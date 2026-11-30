@@ -58,8 +58,9 @@ rounded upward to cents. `OptionConfig.Execution` names how legs fill:
   `option_atomic_book_admission_only`.
 
 `StructureRisk` still reports `MaxLoss` and the protective-first
-`WorstPartialLoss` for both. An arbitrary short-call-first partial fill has
-unbounded loss; this engine refuses such structures in both modes.
+`WorstPartialLoss` for both. The engine never fills a short leg before its
+protection, and in both modes it refuses a structure whose protective-first
+partial state has unbounded loss.
 
 The simulator holds at least this reserve. Cash-secured puts additionally hold
 at least their entire strike obligation plus round-trip fees, without assuming
@@ -67,8 +68,9 @@ an unfilled premium will arrive. Filled lots retain the full reserve in
 addition to premiums already paid. This intentionally uses more collateral
 than the minimum expiry loss. Independently pending orders get no netting,
 protection or proceeds credit from one another. The approved hold remains after
-entry or cancellation. Covered stock appreciation increases that hold to cover
-the added complete and partial loss; falling marks do not release it.
+entry or cancellation. Covered stock appreciation increases that hold by twice
+the added loss per share, more than the single worst state needs; falling marks
+do not release it.
 
 ## Fixed Greek limits
 
@@ -85,7 +87,7 @@ reach** (see the reserve above). Each Greek takes its worst reachable state:
 | Theta | `abs(sum(q*m*theta))`, per calendar day | 2% per day |
 
 Gamma is the second-order loss over a 15% spot move, larger than the S&P 500's
-largest one-day fall since 1987. Every supported structure has a bounded,
+largest one-day fall since the 1987 crash. Every supported structure has a bounded,
 already held loss, so a lot's gamma figure never exceeds its hold. Because the
 position cap also limits each hold, gamma binds only across several lots or
 underlyings. Filled legs stay in every state; a cancelled lot keeps only its

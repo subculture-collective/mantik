@@ -434,6 +434,7 @@ func TestOptionBacktestRejectsInvalidTimelineIdentityAndCancellation(t *testing.
 		"repeated clock":   func(c *OptionBacktestConfig) { c.Times = []time.Time{optionStart, optionStart} },
 		"reversed clock":   func(c *OptionBacktestConfig) { c.Times = []time.Time{optionStart, optionStart.Add(-time.Hour)} },
 		"foreign identity": func(c *OptionBacktestConfig) { c.Book.StrategyID = "other" },
+		"atomic book":      func(c *OptionBacktestConfig) { c.Book.Execution = options.Atomic },
 	} {
 		t.Run(name, func(t *testing.T) {
 			v := cfg

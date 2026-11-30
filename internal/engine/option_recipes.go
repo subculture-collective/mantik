@@ -67,7 +67,8 @@ type OptionBacktestInputs struct {
 // visible and are retried on later supplied sessions, with collateral retained.
 func RunOptionBacktest(ctx context.Context, cfg OptionBacktestConfig) (OptionBacktest, error) {
 	out := OptionBacktest{Version: library.OptionVersion, StructureVersion: options.StructureVersion, EvidenceStatus: "indicative_unqualified"}
-	if cfg.Recipe == nil || cfg.AssetID == "" || len(cfg.Times) == 0 || len(cfg.Times) > 10000 {
+	// Recipe backtests simulate fills, which an atomic admission book cannot.
+	if cfg.Recipe == nil || cfg.AssetID == "" || len(cfg.Times) == 0 || len(cfg.Times) > 10000 || cfg.Book.Execution == options.Atomic {
 		return out, ErrInvalidConfig
 	}
 	for i, at := range cfg.Times {

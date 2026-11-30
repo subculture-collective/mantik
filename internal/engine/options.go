@@ -41,7 +41,7 @@ type OptionConfig struct {
 }
 
 // optionGammaMove is the spot move, as a fraction of spot, over which gamma
-// is measured. It exceeds the S&P 500's largest one-day fall since 1987.
+// is measured. It exceeds the S&P 500's largest one-day fall since the 1987 crash.
 const optionGammaMove = .15
 
 // OptionFill records actual simulated cash movement in dollars. Contracts are
@@ -499,8 +499,9 @@ func (b *OptionBook) hold(l *optionLot, r options.StructureRisk, c options.Chain
 }
 
 // Keep the approved hold even when a cancelled, unused contract has no estimate.
-// Covered stock can appreciate; both complete and partial loss can grow by at
-// most shares times that change. Never release collateral merely on a mark.
+// Covered stock can appreciate; any reachable loss can grow by at most shares
+// times that change, and the hold adds twice that. Never release collateral
+// merely on a mark.
 func optionLotHold(l *optionLot, c options.Chain) *big.Rat {
 	hold := new(big.Rat).Set(l.reserve)
 	if l.coveredShares > 0 && c.Spot.Price > l.reserveSpot {

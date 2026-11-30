@@ -83,7 +83,7 @@ defined-risk package can suffer.
 
 **Recommended.**
 - Measure gamma over a **15% move**: `0.5 × |net gamma| × (0.15 × spot)²`.
-  That covers the S&P 500's largest one-day fall since 1987 (about 12% on
+  That covers the S&P 500's largest one-day fall since the 1987 crash (about 12% on
   16 March 2020) with some room.
 - **Bound each lot's gamma figure by that lot's reserve.** Every supported
   structure has a bounded loss that is already reserved, so a quadratic

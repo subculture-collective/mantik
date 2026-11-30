@@ -74,8 +74,10 @@ before the initial POST, after preparatory GETs and durable intent retention.
 Use this wrapper for integrations; the adapter's required callback is a trusted
 internal boundary, not strategy authority. No simulated fill is treated as a
 broker fill. Admission uses `atomic` execution: the reserve is the complete
-package's maximum loss and Greeks are netted across the package, because
-reconciliation fails closed on any non-proportional child fill. Risk fractions,
+package's maximum loss and Greeks are netted across the package. This relies
+on Alpaca filling an `mleg` order's legs together in their ratios.
+Reconciliation fails closed on any non-proportional child fill, which stops
+further automated action but does not undo an exposure the venue created. Risk fractions,
 minimum margin equity, gross/position/sleeve caps, the cash floor and the Greek
 caps all remain enforced, as defined in
 [option structures](option-structures.md#fixed-greek-limits). The admission book still projects gross buy premiums and holds
