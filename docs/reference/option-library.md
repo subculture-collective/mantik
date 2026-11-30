@@ -11,7 +11,11 @@ broker submission authority.
 
 ## Policy and identity
 
-The recipe policy is `reviewed-option-recipes-v1`. `DefaultOption(kind)` fixes:
+The recipe policy is `reviewed-option-recipes-v2`. Version 2 has the same
+parameters as version 1. It sizes contracts with the
+`protected-indicative-structures-v2` reserve, so a strategy ID or backtest
+from version 1 is never mistaken for one sized under the current rules.
+`DefaultOption(kind)` fixes:
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |

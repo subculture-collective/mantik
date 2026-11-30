@@ -14,7 +14,7 @@ import (
 )
 
 // OptionVersion pins Mantik's reviewed recipe policy, not an upstream code port.
-const OptionVersion = "reviewed-option-recipes-v1"
+const OptionVersion = "reviewed-option-recipes-v2"
 const (
 	CoveredCall    = "covered_call"
 	CashSecuredPut = "cash_secured_put"
