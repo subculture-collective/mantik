@@ -61,7 +61,7 @@ func admit(ctx context.Context, o alpaca.MLegOpen, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	b, err := engine.NewOptionBook(ctx, engine.OptionConfig{Source: admissionChain{o.Chain}, Account: o.Funding.Config.Type, StrategyID: "paper-mleg", SettledCash: cash, FeePerContract: .65, SlippageBps: 5}, o.Chain.AsOf)
+	b, err := engine.NewOptionBook(ctx, engine.OptionConfig{Source: admissionChain{o.Chain}, Account: o.Funding.Config.Type, StrategyID: "paper-mleg", SettledCash: cash, FeePerContract: .65, SlippageBps: 5, Execution: options.Atomic}, o.Chain.AsOf)
 	if err != nil {
 		return err
 	}

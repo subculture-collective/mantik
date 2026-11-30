@@ -85,9 +85,10 @@ each explicit supplied clock, it:
    lot remains outstanding in the report, with `Complete=false`. It does not
    invent a terminal bar or turn a liability into zero.
 
-The shared engine enforces maximum loss plus worst protected partial-fill
-loss, independent reservations, settled cash and the 20% cash floor. Its gross
-absolute Greek ceilings remain delta 20%, gamma 5%, vega 10% and daily theta 2%
+The shared engine reserves the worst protected partial-fill state (including
+the complete one), independent reservations, settled cash and the 20% cash
+floor. Its Greek ceilings, netted within each reachable state of a lot and
+added gross across lots, remain delta 20%, gamma 5%, vega 10% and daily theta 2%
 of equity, with 10% per-underlying sensitivity/reserve limits. Its position,
 sleeve and gross limits, hard halts, kills and breakers remain active. Recipe
 sizing is a candidate budget; a hard-limit refusal can make it smaller or

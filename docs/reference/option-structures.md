@@ -4,7 +4,10 @@
 admits limit orders, reserves collateral, fills retained indicative bars,
 maintains cash and filled contract lots, and closes them. It does not submit
 orders to Alpaca or join the qualified portfolio. Snapshots carry
-`protected-indicative-structures-v1` and `indicative_unqualified`.
+`protected-indicative-structures-v2` and `indicative_unqualified`. Version 2
+(2026-11-30, [risk-model review](../plans/options-risk-model-review.md))
+reserves the worst reachable state and nets Greeks within a lot; v1 summed
+complete and partial loss and added every leg gross.
 
 ## Supported orders
 
@@ -40,13 +43,23 @@ and refused. Cash flows use each buy's maximum limit and each sell's minimum
 limit, with per-contract fees for both entry and exit. Covered-call loss
 includes the dedicated stock's current dollar value and its loss to zero.
 
-The reserve is **maximum complete loss plus a bound on worst partial loss**,
-rounded upward to cents. Protective long legs must all fill before any short
-leg. The partial bound enumerates every permitted filled/unfilled vertex; it
-includes the full vertex as a conservative bound on partial contract quantities.
-Loss is convex in quantities, so intermediate quantities cannot exceed the
-vertices. An arbitrary short-call-first partial fill has unbounded loss; this
-engine does not represent it with a finite spread-width reserve.
+The reserve is the **worst loss over the fill states the order can reach**,
+rounded upward to cents. `OptionConfig.Execution` names how legs fill:
+
+- `sequential` (the default, used by this simulator): one whole leg at a time,
+  protective long legs before any short leg. Every permitted filled/unfilled
+  vertex is reachable, including the full one, so the reserve is the largest
+  vertex loss. Loss is convex in quantities, so intermediate quantities cannot
+  exceed the vertices.
+- `atomic` (the [multi-leg paper route](alpaca-mleg-paper.md)): every leg fills
+  in its fixed ratio or none, so only the empty and complete states are
+  reachable at opening. The reserve is the complete structure's maximum loss.
+  An atomic book only admits orders; `Step` refuses with
+  `option_atomic_book_admission_only`.
+
+`StructureRisk` still reports `MaxLoss` and the protective-first
+`WorstPartialLoss` for both. An arbitrary short-call-first partial fill has
+unbounded loss; this engine refuses such structures in both modes.
 
 The simulator holds at least this reserve. Cash-secured puts additionally hold
 at least their entire strike obligation plus round-trip fees, without assuming
@@ -60,24 +73,29 @@ the added complete and partial loss; falling marks do not release it.
 ## Fixed Greek limits
 
 Chain Greeks use the [existing per-share conventions](option-chains.md).
-For signed contract quantity `q`, multiplier `m = 100` and spot `S`, the
-simulator measures these **gross absolute dollar sensitivities**:
+For signed contract quantity `q`, multiplier `m = 100` and spot `S`, each lot's
+dollar sensitivities are **netted within each fill state the lot can still
+reach** (see the reserve above). Each Greek takes its worst reachable state:
 
-| Limit | Dollar measure | Equity ceiling |
+| Limit | Dollar measure for one state | Equity ceiling |
 | --- | --- | --- |
-| Delta | `abs(q*m*delta) * S` | 20% |
-| Gamma | `abs(q*m*gamma) * S*S / 2` | 5% |
-| Vega | `abs(q*m*vega) * 0.01`, per one volatility percentage point | 10% |
-| Theta | `abs(q*m*theta)`, per calendar day | 2% per day |
+| Delta | `abs(sum(q*m*delta)) * S` | 20% |
+| Gamma | `abs(sum(q*m*gamma)) * (0.15*S)^2 / 2`, at most the lot's hold | 5% |
+| Vega | `abs(sum(q*m*vega)) * 0.01`, per one volatility percentage point | 10% |
+| Theta | `abs(sum(q*m*theta))`, per calendar day | 2% per day |
 
-Gamma uses a full-spot-change stress convention to give its equity fraction
-explicit dollar units. These are conservative simulation conventions, not
-claims about a venue's risk methodology or calibrated stress probabilities.
+Gamma is the second-order loss over a 15% spot move, larger than the S&P 500's
+largest one-day fall since 1987. Every supported structure has a bounded,
+already held loss, so a lot's gamma figure never exceeds its hold. Because the
+position cap also limits each hold, gamma binds only across several lots or
+underlyings. Filled legs stay in every state; a cancelled lot keeps only its
+filled legs. These are conservative simulation conventions, not claims about a
+venue's risk methodology or calibrated stress probabilities.
 
 For each underlying, each sensitivity **and total reserved dollars** must fit
 10% of equity. Owned stock contributes dollar delta. Filled lots and all
-remaining independent orders contribute gross exposure; opposing legs do not
-cancel it. Two asset IDs cannot map to the same underlying within one book.
+remaining independent orders add their lot figures gross; opposing legs in
+different lots do not cancel. Two asset IDs cannot map to the same underlying within one book.
 Equity is marked from local cash and holdings, reduced by remaining opening
 fees and adverse limit-versus-mark gaps. Unreceived short proceeds never fund
 another order. Projected free cash also subtracts each independent pending buy

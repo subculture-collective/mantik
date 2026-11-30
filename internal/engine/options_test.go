@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -232,13 +233,6 @@ func TestOptionEnginePendingAndPositionsConsumeGreekCapacity(t *testing.T) {
 func TestOptionEngineRechecksGreekBrakesAndEvidenceBeforeFill(t *testing.T) {
 	for name, change := range map[string]func(*OptionBook, *optionFixtureSource){
 		"delta": func(_ *OptionBook, s *optionFixtureSource) { s.change = func(c *options.Chain) { c.Spot.Price = 5000 } },
-		"gamma": func(_ *OptionBook, s *optionFixtureSource) {
-			s.change = func(c *options.Chain) {
-				for i := range c.Entries {
-					c.Entries[i].Greeks.Gamma = 1
-				}
-			}
-		},
 		"vega": func(_ *OptionBook, s *optionFixtureSource) {
 			s.change = func(c *options.Chain) {
 				for i := range c.Entries {
@@ -273,6 +267,92 @@ func TestOptionEngineRechecksGreekBrakesAndEvidenceBeforeFill(t *testing.T) {
 			}
 		})
 	}
+}
+
+// One lot's gamma figure never exceeds its held reserve, which the position cap
+// already limits, so a gamma breach needs lots on several underlyings.
+func TestOptionEngineRechecksBoundedGammaBeforeFill(t *testing.T) {
+	ctx := context.Background()
+	b, s := newOptionFixture(t, account.Margin, "20000", nil)
+	shock := 0.0
+	s.change = func(c *options.Chain) {
+		if c.AssetID == "asset-qqq" {
+			c.Underlying, c.Spot.Underlying = "QQQ", "QQQ"
+		}
+		for i := range c.Entries {
+			e := &c.Entries[i]
+			if c.AssetID == "asset-qqq" {
+				e.Symbol = strings.Replace(e.Symbol, "SPY", "QQQ", 1)
+				e.ContractID = e.Symbol
+			}
+			e.Greeks.Delta = .01
+			if shock > 0 {
+				e.Greeks.Gamma = shock
+			}
+		}
+	}
+	order := optionLong()
+	order.Legs[0].Limit = 9.5
+	admitOption(t, b, "spy", order)
+	order.Legs[0].Symbol = "QQQ261218C00100000"
+	r, err := b.Submit(ctx, optionStart, "qqq", "asset-qqq", order)
+	if err != nil || len(r.Reasons) > 0 {
+		t.Fatal(r, err)
+	}
+	shock = 1
+	r, err = b.Step(ctx, optionStart.Add(24*time.Hour), "spy")
+	if err != nil || len(r.Fills) > 0 || !slices.Contains(r.Reasons, "risk_option_gamma") || slices.Contains(r.Reasons, "risk_position_limit") {
+		t.Fatal(r, err)
+	}
+	// The unbounded quadratic for one lot would be 100*1*.5*15^2 = $11,250.
+	l := b.find("spy")
+	_, g, _, _, err := optionLotGreeks(l, mustChain(t, s, "asset-spy"), options.Sequential, l.reserve)
+	if limit, _ := l.reserve.Float64(); err != nil || g != limit {
+		t.Fatal(g, limit, err)
+	}
+}
+
+// An atomic package nets its legs' Greeks because no partial state is
+// reachable; the sequential book must cover its longs-only state.
+func TestOptionAtomicBookNetsPackageGreeksAndOnlyAdmits(t *testing.T) {
+	ctx := context.Background()
+	condor := options.Structure{Kind: "iron_condor", Legs: []options.Leg{optionTestLeg("SPY261218P00090000", 1), optionTestLeg("SPY261218P00095000", -1), optionTestLeg("SPY261218C00105000", -1), optionTestLeg("SPY261218C00110000", 1)}}
+	shock := func(c *options.Chain) {
+		for i := range c.Entries {
+			c.Entries[i].Greeks.Vega = 60000
+		}
+	}
+	seq, s := newOptionFixture(t, account.Margin, "1000000", nil)
+	s.change = shock
+	r, err := seq.Submit(ctx, optionStart, "seq", "asset-spy", condor)
+	if err != nil || !slices.Contains(r.Reasons, "risk_option_vega") {
+		t.Fatal(r, err)
+	}
+	src := &optionFixtureSource{change: shock}
+	atomic, err := NewOptionBook(ctx, OptionConfig{Source: src, Account: account.Margin, StrategyID: "atomic", SettledCash: "1000000", FeePerContract: .65, SlippageBps: 5, Execution: options.Atomic}, optionStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = atomic.Submit(ctx, optionStart, "atomic", "asset-spy", condor)
+	if err != nil || len(r.Reasons) > 0 || r.Risk.Reserve != r.Risk.MaxLoss {
+		t.Fatal(r, err)
+	}
+	r, err = atomic.Step(ctx, optionStart.Add(24*time.Hour), "atomic")
+	if err != nil || !slices.Contains(r.Reasons, "option_atomic_book_admission_only") || len(r.Fills) > 0 {
+		t.Fatal(r, err)
+	}
+	if _, err := NewOptionBook(ctx, OptionConfig{Source: src, Account: account.Margin, StrategyID: "bad", SettledCash: "1", FeePerContract: .65, SlippageBps: 5, Execution: "legged"}, optionStart); err == nil {
+		t.Fatal("unknown execution accepted")
+	}
+}
+
+func mustChain(t *testing.T, s OptionSource, asset string) options.Chain {
+	t.Helper()
+	c, err := s.OptionChain(context.Background(), asset, optionStart.Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 func TestOptionEngineLimitsMissingBarsAndCancellation(t *testing.T) {
@@ -366,11 +446,11 @@ func TestOptionEngineFourLegProtectionAndPartialCancel(t *testing.T) {
 func TestOptionEngineDoesNotNetOpposingIndependentOrders(t *testing.T) {
 	ctx := context.Background()
 	b, s := newOptionFixture(t, account.Margin, "1000000", nil)
-	// Set gamma so either standalone long or covered call fits, but both breach.
-	// Opposing signed contracts would net to zero; gross risk must refuse.
+	// Set vega so either standalone long or covered call fits, but both breach.
+	// Opposing signed contracts would net to zero; independent lots add gross.
 	s.change = func(c *options.Chain) {
 		for i := range c.Entries {
-			c.Entries[i].Greeks.Gamma = .08
+			c.Entries[i].Greeks.Vega = 60000
 		}
 	}
 	admitOption(t, b, "long", optionLong())
@@ -381,12 +461,12 @@ func TestOptionEngineDoesNotNetOpposingIndependentOrders(t *testing.T) {
 	b, s = newOptionFixture(t, account.Margin, "1000000", map[string]int{"asset-spy": 100})
 	s.change = func(c *options.Chain) {
 		for i := range c.Entries {
-			c.Entries[i].Greeks.Gamma = .08
+			c.Entries[i].Greeks.Vega = 60000
 		}
 	}
 	admitOption(t, b, "long", optionLong())
 	r, err = b.Submit(ctx, optionStart, "covered", "asset-spy", options.Structure{Kind: "covered_call", Legs: []options.Leg{optionTestLeg("SPY261218C00100000", -1)}})
-	if err != nil || !slices.Contains(r.Reasons, "risk_option_gamma") {
+	if err != nil || !slices.Contains(r.Reasons, "risk_option_vega") {
 		t.Fatal(r, err)
 	}
 }
@@ -463,7 +543,7 @@ func TestOptionEngineCloseCannotSpendAnotherOrdersCollateral(t *testing.T) {
 	// pending order's reserve. The whole close must refuse before any mutation.
 	s.changeBars = func(bars map[string]options.IndicativeBar) {
 		v := bars["SPY261218C00105000"]
-		v.High = 9900
+		v.High = 9950
 		bars[v.Symbol] = v
 	}
 	before := render(b.cash)

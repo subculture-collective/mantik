@@ -226,7 +226,7 @@ func TestOptionOpeningReservesPendingCash(t *testing.T) {
 	}
 	at := optionStart.Add(48 * time.Hour)
 	order := optionLong()
-	order.Legs[0].Contracts = 10
+	order.Legs[0].Contracts = 20
 	order.Legs[0].Limit = 9
 	r, err := b.Submit(ctx, at, "last", "asset-spy", order)
 	if err != nil {

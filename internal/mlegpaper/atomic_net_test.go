@@ -14,6 +14,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/options"
 )
 
 // This transport has no network fallback. Every request is answered in memory.
@@ -299,30 +300,35 @@ func TestAtomicNetFreshnessAfterBlockingPreparation(t *testing.T) {
 	t.Logf("exact retry and reopened journal remained GET-only: %v; posts=%d", err, v.posts)
 }
 
+// shockShortLegs changes only the package's short legs. Atomic admission nets
+// Greeks within the package, so a uniform shock would offset; an asymmetric
+// one must still be refused.
+func shockShortLegs(o *alpaca.MLegOpen, f func(*options.Entry)) {
+	for _, l := range o.Structure.Legs {
+		for i := range o.Chain.Entries {
+			if l.Contracts < 0 && o.Chain.Entries[i].Symbol == l.Symbol {
+				f(&o.Chain.Entries[i])
+			}
+		}
+	}
+}
+
+// Gamma is absent: one package's gamma figure is bounded by its own reserve,
+// which the position cap already limits. Engine tests cover gamma across lots.
 func TestAtomicNetPolicyKeepsRealAdmissionCaps(t *testing.T) {
 	for name, change := range map[string]func(*alpaca.MLegOpen){
 		"risk_option_delta": func(o *alpaca.MLegOpen) {
-			for i := range o.Chain.Entries {
-				o.Chain.Entries[i].Greeks.Delta = .99
-				if o.Chain.Entries[i].Type == "put" {
-					o.Chain.Entries[i].Greeks.Delta = -.99
+			shockShortLegs(o, func(e *options.Entry) {
+				if e.Type == "put" {
+					e.Greeks.Delta = -.99
 				}
-			}
-		},
-		"risk_option_gamma": func(o *alpaca.MLegOpen) {
-			for i := range o.Chain.Entries {
-				o.Chain.Entries[i].Greeks.Gamma = 1
-			}
+			})
 		},
 		"risk_option_vega": func(o *alpaca.MLegOpen) {
-			for i := range o.Chain.Entries {
-				o.Chain.Entries[i].Greeks.Vega = 200000
-			}
+			shockShortLegs(o, func(e *options.Entry) { e.Greeks.Vega = 200000 })
 		},
 		"risk_option_theta": func(o *alpaca.MLegOpen) {
-			for i := range o.Chain.Entries {
-				o.Chain.Entries[i].Greeks.Theta = -1000
-			}
+			shockShortLegs(o, func(e *options.Entry) { e.Greeks.Theta = -1000 })
 		},
 		"risk_cash_reserve": func(o *alpaca.MLegOpen) {
 			for i := range o.Structure.Legs {

@@ -67,7 +67,7 @@ func TestOptionReviewedPolicySelectionsAndSizing(t *testing.T) {
 					t.Fatal(leg)
 				}
 			}
-			if plan.Risk.Reserve < plan.Risk.MaxLoss+plan.Risk.WorstPartialLoss || plan.Risk.Reserve > 50000 {
+			if plan.Risk.Reserve < math.Max(plan.Risk.MaxLoss, plan.Risk.WorstPartialLoss) || plan.Risk.Reserve > 50000 {
 				t.Fatal(plan.Risk)
 			}
 			// The returned chain cannot rewrite the source cut.
@@ -87,7 +87,8 @@ func TestOptionReviewedPolicySelectionsAndSizing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.Plan(policyChain(), 400000, 20000, 0, .65)
+	// Full strike collateral is about $9,501 per contract: one fits, two do not.
+	p, err := s.Plan(policyChain(), 400000, 15000, 0, .65)
 	if err != nil || len(p.Reasons) > 0 || p.Structure.Legs[0].Contracts != -1 {
 		t.Fatal("reserve budget sizing", p, err)
 	}

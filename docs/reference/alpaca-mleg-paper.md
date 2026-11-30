@@ -73,9 +73,12 @@ The callable product entry is `mlegpaper.Open(ctx, trader, input)`. It binds
 before the initial POST, after preparatory GETs and durable intent retention.
 Use this wrapper for integrations; the adapter's required callback is a trusted
 internal boundary, not strategy authority. No simulated fill is treated as a
-broker fill. Risk fractions, minimum margin equity, gross/position/sleeve caps,
-cash floor, maximum-loss-plus-worst-partial reserve and gross Greek caps all
-remain enforced. The admission book still projects gross buy premiums and holds
+broker fill. Admission uses `atomic` execution: the reserve is the complete
+package's maximum loss and Greeks are netted across the package, because
+reconciliation fails closed on any non-proportional child fill. Risk fractions,
+minimum margin equity, gross/position/sleeve caps, the cash floor and the Greek
+caps all remain enforced, as defined in
+[option structures](option-structures.md#fixed-greek-limits). The admission book still projects gross buy premiums and holds
 its conservative reserve; the atomic paper contract does not change
 `internal/account` or indicative engine execution/settlement semantics.
 The POST clock rechecks contract expiry, spot age and each traded option's

@@ -62,7 +62,7 @@ func TestStructurePayoffAndProtectedPartialReserves(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if math.Abs(r.MaxLoss-tt.max) > .011 || math.Abs(r.WorstPartialLoss-tt.partial) > .011 || r.Reserve+1e-9 < r.MaxLoss+r.WorstPartialLoss || r.CoveredShares != tt.shares {
+			if math.Abs(r.MaxLoss-tt.max) > .011 || math.Abs(r.WorstPartialLoss-tt.partial) > .011 || math.Abs(r.Reserve-math.Max(r.MaxLoss, r.WorstPartialLoss)) > 1e-9 || r.CoveredShares != tt.shares {
 				t.Fatalf("got %+v want max=%v partial=%v shares=%v", r, tt.max, tt.partial, tt.shares)
 			}
 			shortSeen := false

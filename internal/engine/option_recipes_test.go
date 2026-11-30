@@ -163,10 +163,11 @@ func TestOptionRecipesRefuseCashAndBelowMarginFallback(t *testing.T) {
 
 func TestOptionRecipeSizingAndGreekRecheck(t *testing.T) {
 	cfg := recipeConfig(t, library.Vertical, &optionFixtureSource{change: func(c *options.Chain) {
-		// One lot fits the gamma cap; three do not. This forces actual engine
+		// One lot fits the vega cap; two do not. The pending long leg alone is a
+		// reachable state, so netting cannot hide it. This forces actual engine
 		// admission downsizing, not an independently loosened sizing risk policy.
 		for i := range c.Entries {
-			c.Entries[i].Greeks.Gamma = .04
+			c.Entries[i].Greeks.Vega = 60000
 		}
 	}})
 	cfg.Times = cfg.Times[:1]
@@ -180,7 +181,7 @@ func TestOptionRecipeSizingAndGreekRecheck(t *testing.T) {
 			qs = append(qs, e.Contracts)
 		}
 	}
-	if !slices.Equal(qs, []int{3, 2, 1}) || !slices.Contains(r.Events[1].Result.Reasons, "risk_option_gamma") {
+	if !slices.Equal(qs, []int{3, 2, 1}) || !slices.Contains(r.Events[1].Result.Reasons, "risk_option_vega") {
 		t.Fatal(r)
 	}
 	for _, kind := range []string{library.Vertical, library.IronCondor, library.IronButterfly} {
@@ -188,7 +189,7 @@ func TestOptionRecipeSizingAndGreekRecheck(t *testing.T) {
 			cfg := recipeConfig(t, kind, &optionFixtureSource{change: func(c *options.Chain) {
 				if c.AsOf.After(optionStart) {
 					for i := range c.Entries {
-						c.Entries[i].Greeks.Gamma = 1
+						c.Entries[i].Greeks.Vega = 200000
 					}
 				}
 			}})
@@ -200,7 +201,7 @@ func TestOptionRecipeSizingAndGreekRecheck(t *testing.T) {
 			for _, e := range r.Events {
 				if e.Action == "step" {
 					steps++
-					if !slices.Contains(e.Result.Reasons, "risk_option_gamma") || len(e.Result.Fills) != 0 || e.Snapshot.Reserved == "0" {
+					if !slices.Contains(e.Result.Reasons, "risk_option_vega") || len(e.Result.Fills) != 0 || e.Snapshot.Reserved == "0" {
 						t.Fatal(e)
 					}
 				}
@@ -356,8 +357,9 @@ func TestOptionRecipeRetainedPointInTimeRoundTrip(t *testing.T) {
 	}
 }
 
-// Recompute gross sensitivities at every accepted/pending/filled/closed cut,
-// independently of the runner result. A plan's larger pre-admission quantity
+// Recompute sensitivities at every accepted/pending/filled/closed cut,
+// independently of the runner result: netted within each reachable fill state,
+// with gamma over a 15% move bounded by the held reserve. A plan's larger pre-admission quantity
 // must not be substituted for the actual engine-admitted contracts.
 func assertRecipeCaps(t *testing.T, cfg OptionBacktestConfig, result OptionBacktest) {
 	t.Helper()
@@ -385,13 +387,33 @@ func assertRecipeCaps(t *testing.T, cfg OptionBacktestConfig, result OptionBackt
 			if plan == nil {
 				t.Fatal("admission without plan")
 			}
+			s := options.Structure{Kind: plan.Structure.Kind}
+			filled := []bool{}
 			for _, leg := range plan.Structure.Legs {
-				entry := optionEntry(c, leg.Symbol)
-				n := float64(quantity * 100)
-				d += n * math.Abs(entry.Greeks.Delta) * c.Spot.Price
-				g += n * entry.Greeks.Gamma * c.Spot.Price * c.Spot.Price / 2
-				v += n * entry.Greeks.Vega * .01
-				theta += n * math.Abs(entry.Greeks.Theta)
+				sign := 1
+				if leg.Contracts < 0 {
+					sign = -1
+				}
+				s.Legs = append(s.Legs, options.Leg{Symbol: leg.Symbol, Contracts: sign * quantity, Multiplier: 100, Limit: leg.Limit})
+				filled = append(filled, slices.ContainsFunc(event.Snapshot.Positions, func(p OptionHolding) bool { return p.Symbol == leg.Symbol }))
+			}
+			for _, mask := range options.ReachableStates(s, options.Sequential, filled, false) {
+				sd, sg, sv, st := 0.0, 0.0, 0.0, 0.0
+				for i, leg := range s.Legs {
+					if mask&(1<<i) == 0 {
+						continue
+					}
+					entry := optionEntry(c, leg.Symbol)
+					n := float64(leg.Contracts * 100)
+					sd += n * entry.Greeks.Delta * c.Spot.Price
+					sg += n * entry.Greeks.Gamma * .5 * (.15 * c.Spot.Price) * (.15 * c.Spot.Price)
+					sv += n * entry.Greeks.Vega * .01
+					st += n * entry.Greeks.Theta
+				}
+				d, g, v, theta = math.Max(d, math.Abs(sd)), math.Max(g, math.Abs(sg)), math.Max(v, math.Abs(sv)), math.Max(theta, math.Abs(st))
+			}
+			if held, err := strconv.ParseFloat(event.Snapshot.Reserved, 64); err == nil && g > held {
+				g = held
 			}
 		}
 		d += float64(cfg.Book.Stocks[cfg.AssetID]) * c.Spot.Price

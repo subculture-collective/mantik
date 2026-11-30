@@ -6,10 +6,12 @@ import (
 	"slices"
 )
 
-// OptionExposure contains NONNEGATIVE gross dollar sensitivities. Offsets are
-// deliberately not credited, including between independently pending orders.
-// Delta = |delta shares| * spot; Gamma = .5*|gamma|*spot^2 (full spot move);
-// Vega = |vega|*.01 (one volatility percentage point); Theta = |theta|/day.
+// OptionExposure contains NONNEGATIVE dollar sensitivities for one lot or
+// stock holding. A lot nets its own legs within each reachable fill state;
+// offsets between independent lots or pending orders are never credited.
+// Delta = |delta shares| * spot; Gamma = .5*|gamma|*(.15*spot)^2, at most the
+// lot's hold; Vega = |vega|*.01 (one volatility percentage point); Theta =
+// |theta|/day.
 // Underlying is the stable underlying asset ID. Reserve is the dollars at risk.
 type OptionExposure struct {
 	Underlying                         string

@@ -110,13 +110,11 @@ func TestLocalAdmissionCannotUseBrokerBalanceOrOtherCollateral(t *testing.T) {
 			}
 		},
 		"delta": func(o *alpaca.MLegOpen) {
-			for i := range o.Chain.Entries {
-				if o.Chain.Entries[i].Type == "call" {
-					o.Chain.Entries[i].Greeks.Delta = 1
-				} else {
-					o.Chain.Entries[i].Greeks.Delta = -1
+			shockShortLegs(o, func(e *options.Entry) {
+				if e.Type == "put" {
+					e.Greeks.Delta = -1
 				}
-			}
+			})
 			o.Chain.Spot.Price = 10
 		},
 		"cash account": func(o *alpaca.MLegOpen) { o.Funding.Config.Type = account.Cash },

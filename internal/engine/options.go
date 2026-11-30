@@ -28,6 +28,8 @@ type OptionSource interface {
 // imported fully paid shares, separately from SettledCash; they cannot be sold
 // or pledged twice. Prices/Greeks always come from Source. Fees are dollars per
 // contract per side and slippage is basis points, both strictly positive.
+// Execution selects the reachable fill states for reserves and Greek limits;
+// empty means sequential. An atomic book only admits: it cannot simulate fills.
 // This path grants no qualification, capital allocation or broker authority.
 type OptionConfig struct {
 	Source                      OptionSource
@@ -35,7 +37,12 @@ type OptionConfig struct {
 	StrategyID, SettledCash     string
 	Stocks                      map[string]int
 	FeePerContract, SlippageBps float64
+	Execution                   options.Execution
 }
+
+// optionGammaMove is the spot move, as a fraction of spot, over which gamma
+// is measured. It exceeds the S&P 500's largest one-day fall since 1987.
+const optionGammaMove = .15
 
 // OptionFill records actual simulated cash movement in dollars. Contracts are
 // signed, and the full OHLC observation and clocks remain inspectable.
@@ -109,7 +116,10 @@ type OptionBook struct {
 // observes the initial hard-risk baseline from this book, never a broker balance.
 func NewOptionBook(ctx context.Context, cfg OptionConfig, at time.Time) (*OptionBook, error) {
 	cash, ok := decimal(cfg.SettledCash)
-	if !ok || cash.Sign() < 0 || cfg.Source == nil || !cfg.Account.Valid() || cfg.StrategyID == "" || at.IsZero() || !optionFinite(cfg.FeePerContract) || cfg.FeePerContract <= 0 || !optionFinite(cfg.SlippageBps) || cfg.SlippageBps <= 0 || cfg.SlippageBps >= 10000 {
+	if cfg.Execution == "" {
+		cfg.Execution = options.Sequential
+	}
+	if !ok || !cfg.Execution.Valid() || cash.Sign() < 0 || cfg.Source == nil || !cfg.Account.Valid() || cfg.StrategyID == "" || at.IsZero() || !optionFinite(cfg.FeePerContract) || cfg.FeePerContract <= 0 || !optionFinite(cfg.SlippageBps) || cfg.SlippageBps <= 0 || cfg.SlippageBps >= 10000 {
 		return nil, ErrInvalidConfig
 	}
 	stocks := map[string]int{}
@@ -144,7 +154,7 @@ func (b *OptionBook) Submit(ctx context.Context, at time.Time, id, asset string,
 		return OptionResult{}, err
 	}
 	c := chains[asset]
-	r, err := options.Analyze(c, s, b.cfg.FeePerContract)
+	r, err := options.AnalyzeExecution(c, s, b.cfg.FeePerContract, b.cfg.Execution)
 	if err != nil {
 		return optionRefusal(err), nil
 	}
@@ -181,6 +191,9 @@ func (b *OptionBook) Submit(ctx context.Context, at time.Time, id, asset string,
 // entry losses; a gap beyond a limit leaves the order pending with a reason.
 // Marks, all independent reservations, equity and brakes are rechecked first.
 func (b *OptionBook) Step(ctx context.Context, at time.Time, id string) (OptionResult, error) {
+	if b.cfg.Execution == options.Atomic {
+		return refused("option_atomic_book_admission_only"), nil
+	}
 	l := b.find(id)
 	if l == nil || l.closed || l.cancelled {
 		return refused("option_order_not_pending"), nil
@@ -522,20 +535,15 @@ func (b *OptionBook) check(chains map[string]options.Chain) ([]string, error) {
 			perAsset[l.asset] = new(big.Rat)
 		}
 		perAsset[l.asset].Add(perAsset[l.asset], hold)
-		d, g, v, t := 0.0, 0.0, 0.0, 0.0
+		d, g, v, t, err := optionLotGreeks(l, c, b.cfg.Execution, hold)
+		if err != nil {
+			return nil, err
+		}
 		for i, leg := range l.structure.Legs {
 			if l.cancelled && !l.filled[i] {
 				continue
 			}
 			e := optionEntry(c, leg.Symbol)
-			if err := options.UsableGreeks(e); err != nil {
-				return nil, err
-			}
-			n := math.Abs(float64(leg.Contracts * 100))
-			d += n * math.Abs(e.Greeks.Delta) * c.Spot.Price
-			g += n * e.Greeks.Gamma * .5 * c.Spot.Price * c.Spot.Price
-			v += n * e.Greeks.Vega * .01
-			t += n * math.Abs(e.Greeks.Theta)
 			if !l.filled[i] {
 				adverse := math.Max(0, float64(leg.Contracts*100)*(leg.Limit-e.Close)) + float64(absOptionContracts(leg.Contracts))*b.cfg.FeePerContract
 				if !optionFinite(adverse) {
@@ -592,6 +600,47 @@ func (b *OptionBook) check(chains map[string]options.Chain) ([]string, error) {
 	}
 	return reasons, nil
 }
+
+// optionLotGreeks nets one lot's signed dollar Greeks within each fill state it
+// can reach and keeps the worst state for each Greek separately. Independent
+// lots are added gross by the caller. Gamma is the loss over an
+// optionGammaMove spot change, and never more than the lot's held reserve:
+// every supported structure's loss is bounded and already held.
+func optionLotGreeks(l *optionLot, c options.Chain, x options.Execution, hold *big.Rat) (d, g, v, t float64, err error) {
+	states := options.ReachableStates(l.structure, x, l.filled, l.cancelled)
+	used := 0
+	for _, m := range states {
+		used |= m
+	}
+	type greek struct{ d, g, v, t float64 }
+	legs := make([]greek, len(l.structure.Legs))
+	for i, leg := range l.structure.Legs {
+		if used&(1<<i) == 0 {
+			continue
+		}
+		e := optionEntry(c, leg.Symbol)
+		if err := options.UsableGreeks(e); err != nil {
+			return 0, 0, 0, 0, err
+		}
+		n := float64(leg.Contracts * 100)
+		move := optionGammaMove * c.Spot.Price
+		legs[i] = greek{n * e.Greeks.Delta * c.Spot.Price, n * e.Greeks.Gamma * .5 * move * move, n * e.Greeks.Vega * .01, n * e.Greeks.Theta}
+	}
+	for _, m := range states {
+		var s greek
+		for i, x := range legs {
+			if m&(1<<i) != 0 {
+				s.d, s.g, s.v, s.t = s.d+x.d, s.g+x.g, s.v+x.v, s.t+x.t
+			}
+		}
+		d, g, v, t = math.Max(d, math.Abs(s.d)), math.Max(g, math.Abs(s.g)), math.Max(v, math.Abs(s.v)), math.Max(t, math.Abs(s.t))
+	}
+	if limit, _ := hold.Float64(); g > limit {
+		g = limit
+	}
+	return d, g, v, t, nil
+}
+
 func absOptionContracts(q int) int {
 	if q < 0 {
 		return -q

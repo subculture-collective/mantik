@@ -8,7 +8,24 @@ import (
 )
 
 // StructureVersion fixes the supported shapes, dollar reserves and fill ordering.
-const StructureVersion = "protected-indicative-structures-v1"
+// v2 reserves the worst reachable state instead of complete plus partial loss.
+const StructureVersion = "protected-indicative-structures-v2"
+
+// Execution names how an order's legs can fill, and so which partial states
+// the reserve and Greek limits must cover.
+type Execution string
+
+const (
+	// Sequential fills one whole leg at a time with protective longs first, as
+	// the indicative OptionBook does. Every protective-first leg set is reachable.
+	Sequential Execution = "sequential"
+	// Atomic fills every leg in its fixed ratio or none, as an Alpaca mleg
+	// order does. Only the empty and complete states are reachable at opening.
+	Atomic Execution = "atomic"
+)
+
+// Valid reports whether e is a known execution mode.
+func (e Execution) Valid() bool { return e == Sequential || e == Atomic }
 
 // Leg is a signed number of standard 100-share contracts. Limit is dollars per
 // underlying share: maximum paid for a buy, minimum received for a sell.
@@ -27,9 +44,11 @@ type Structure struct {
 	Legs []Leg
 }
 
-// StructureRisk is in dollars. Reserve is rounded UP to cents and includes
-// MaxLoss PLUS WorstPartialLoss; both include round-trip per-contract fees.
-// WorstPartialLoss includes the full vertex as a conservative upper bound.
+// StructureRisk is in dollars, including round-trip per-contract fees. MaxLoss
+// is the complete structure's loss. WorstPartialLoss is the worst
+// protective-first leg set, including the complete one. Reserve, rounded UP to
+// cents, is the worst state the execution can reach: WorstPartialLoss for
+// sequential fills, MaxLoss for atomic fills.
 // CoveredShares is collateral required from already owned, fully paid stock.
 // FillOrder requires all protective longs before any shorts. Arbitrary leg
 // sequencing is unsafe for call spreads and is deliberately unsupported.
@@ -44,12 +63,21 @@ type StructureError string
 
 func (e StructureError) Error() string { return string(e) }
 
-// Analyze validates against a point-in-time standard chain and bounds every
-// permitted partial-fill vertex. Intermediate contract quantities are bounded
-// by those vertices because loss is convex in quantities. No short order may
-// rely on another pending order's protection or stock collateral.
+// Analyze is AnalyzeExecution with sequential fills.
 func Analyze(c Chain, s Structure, feePerContract float64) (StructureRisk, error) {
+	return AnalyzeExecution(c, s, feePerContract, Sequential)
+}
+
+// AnalyzeExecution validates against a point-in-time standard chain and bounds
+// every permitted partial-fill vertex. Intermediate contract quantities are
+// bounded by those vertices because loss is convex in quantities. No short
+// order may rely on another pending order's protection or stock collateral.
+// Atomic execution still refuses structures with an unbounded partial state.
+func AnalyzeExecution(c Chain, s Structure, feePerContract float64, x Execution) (StructureRisk, error) {
 	var out StructureRisk
+	if !x.Valid() {
+		return out, StructureError("option_invalid_execution")
+	}
 	if err := c.Validate(c.AsOf, c.AssetID); err != nil {
 		return out, err
 	}
@@ -112,21 +140,7 @@ func Analyze(c Chain, s Structure, feePerContract float64) (StructureRisk, error
 	// Include the full vertex as a conservative upper bound when a leg is
 	// partially filled in contracts; excluding it can underreserve a put-write.
 	for mask := 0; mask <= full; mask++ {
-		valid := true
-		hasShort := false
-		for i, l := range s.Legs {
-			if mask&(1<<i) != 0 && l.Contracts < 0 {
-				hasShort = true
-			}
-		}
-		if hasShort {
-			for i, l := range s.Legs {
-				if l.Contracts > 0 && mask&(1<<i) == 0 {
-					valid = false
-				}
-			}
-		}
-		if !valid {
+		if !protectiveFirst(s, mask) {
 			continue
 		}
 		loss, err := subsetLoss(c.Spot.Price, s, entries, mask, out.CoveredShares, feePerContract)
@@ -135,11 +149,60 @@ func Analyze(c Chain, s Structure, feePerContract float64) (StructureRisk, error
 		}
 		out.WorstPartialLoss = math.Max(out.WorstPartialLoss, loss)
 	}
-	out.Reserve = centsUp(out.MaxLoss + out.WorstPartialLoss)
+	out.Reserve = centsUp(math.Max(out.MaxLoss, out.WorstPartialLoss))
+	if x == Atomic {
+		out.Reserve = centsUp(out.MaxLoss)
+	}
 	if !finite(out.Reserve) {
 		return StructureRisk{}, StructureError("option_nonfinite_reserve")
 	}
 	return out, nil
+}
+
+// ReachableStates returns the leg sets, as bit masks over s.Legs, that the
+// order can still hold. Filled legs stay held. A cancelled order cannot fill
+// more. Sequential fills reach every protective-first superset of the filled
+// legs; atomic fills reach only the current and complete sets.
+func ReachableStates(s Structure, x Execution, filled []bool, cancelled bool) []int {
+	held := 0
+	for i := range s.Legs {
+		if i < len(filled) && filled[i] {
+			held |= 1 << i
+		}
+	}
+	full := 1<<len(s.Legs) - 1
+	if cancelled || held == full {
+		return []int{held}
+	}
+	if x == Atomic {
+		return []int{held, full}
+	}
+	out := []int{}
+	for mask := 0; mask <= full; mask++ {
+		if mask&held != held || !protectiveFirst(s, mask) {
+			continue
+		}
+		out = append(out, mask)
+	}
+	return out
+}
+
+func protectiveFirst(s Structure, mask int) bool {
+	hasShort := false
+	for i, l := range s.Legs {
+		if mask&(1<<i) != 0 && l.Contracts < 0 {
+			hasShort = true
+		}
+	}
+	if !hasShort {
+		return true
+	}
+	for i, l := range s.Legs {
+		if l.Contracts > 0 && mask&(1<<i) == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // UsableGreeks refuses unavailable and invalid estimates. An ok status is the

@@ -447,8 +447,11 @@ starting values come from Augr's deleted overhaul plan:
 - **Drawdown:** warn at 5%, pause at 10%, halt at 15%.
 - **Daily loss:** 3%.
 - **Options:** Greek caps by equity — delta 20%, gamma 5%, vega 10%,
-  theta 2% per day, 10% per underlying. A multi-leg trade reserves its maximum
-  loss plus the worst case if only some legs fill.
+  theta 2% per day, 10% per underlying, netted within each fill state a trade
+  can reach, with gamma over a 15% move. A multi-leg trade reserves its worst
+  reachable loss: the whole package for an all-or-none order, every
+  protective-first partial fill otherwise
+  ([review](options-risk-model-review.md)).
 - **Margin** within Alpaca's buying power and a Mantik cap.
 
 Other controls:

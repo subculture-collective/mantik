@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"testing"
@@ -84,6 +85,11 @@ func TestOptionRecipeHoldingReportsRiskAndExits(t *testing.T) {
 						e.Close = g.Price
 						e.IV = vol
 						e.Greeks = g
+						// The held short leg's volatility exposure jumps; netting
+						// with its protection cannot hide an asymmetric shock.
+						if vol == .05 && e.Symbol == "SPY261218P00095000" {
+							e.Greeks.Vega = 400000
+						}
 					}
 				}
 			}}
@@ -115,7 +121,7 @@ func TestOptionRecipeHoldingReportsRiskAndExits(t *testing.T) {
 			}
 			breach, exited := false, false
 			for _, e := range r.Events {
-				if e.Action == "risk_breach" && slices.Contains(e.Result.Reasons, "risk_option_gamma") {
+				if e.Action == "risk_breach" && slices.Contains(e.Result.Reasons, "risk_option_vega") {
 					breach = true
 				}
 				if breach && e.Action == "close" && len(e.Result.Fills) > 0 {
@@ -125,15 +131,16 @@ func TestOptionRecipeHoldingReportsRiskAndExits(t *testing.T) {
 					continue
 				}
 				chain, _ := source.OptionChain(context.Background(), cfg.AssetID, e.At)
-				gamma := 0.0
+				vega := 0.0
 				for _, p := range e.Snapshot.Positions {
 					entry := optionEntry(chain, p.Symbol)
-					gamma += float64(absOptionContracts(p.Contracts)*100) * entry.Greeks.Gamma * chain.Spot.Price * chain.Spot.Price / 2
+					vega += float64(p.Contracts*100) * entry.Greeks.Vega * .01
 				}
+				vega = math.Abs(vega)
 				equity, _ := strconv.ParseFloat(e.Snapshot.Equity, 64)
-				t.Logf("hold at=%s grossGamma=%.2f cap=%.2f reasons=%v", e.At.Format(time.RFC3339), gamma, equity*.05, e.Result.Reasons)
-				if gamma > equity*.05 && len(e.Result.Reasons) == 0 {
-					t.Errorf("holding gross gamma exceeds hard ceiling without a reported breach")
+				t.Logf("hold at=%s netVega=%.2f cap=%.2f reasons=%v", e.At.Format(time.RFC3339), vega, equity*.10, e.Result.Reasons)
+				if vega > equity*.10 && len(e.Result.Reasons) == 0 {
+					t.Errorf("holding net vega exceeds hard ceiling without a reported breach")
 				}
 			}
 			if !breach || !exited {

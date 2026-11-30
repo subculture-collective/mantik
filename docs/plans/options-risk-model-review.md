@@ -1,7 +1,8 @@
 # Options risk-model review (#84, before the #85 rerun)
 
-**Status: proposal awaiting owner approval. Nothing here is implemented.**
-The caps described below as current are what `main` enforces today.
+**Status: approved by the owner on 2026-11-30 and implemented as
+`protected-indicative-structures-v2`.** "Current" below means the v1 rules
+this review replaced.
 
 ## Why this review
 
@@ -137,8 +138,11 @@ so the order's own fees put it below that line.
 
 **Recommended.** Keep the rule unchanged. Open a new dedicated #85 funding
 ledger in `synthetic_schedule` mode when the owner approves this design. Its
-first scheduled $500 lands 14 days later, without backdating. Run #85 after
-that, at $2,500.
+first scheduled $500 lands on the first Friday on or after the opening, at
+06:00 Central, without backdating. Run #85 after that, at $2,500.
+
+Done 2026-11-30: ledger `issue85-mleg-20261130` opened at 20:42:52Z (private,
+outside Git). Its first deposit is due 2026-12-04 06:00 CT.
 
 **Alternatives.**
 - Test the threshold before the order's own entry costs. Equity then drops
