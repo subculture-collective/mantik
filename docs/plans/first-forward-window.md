@@ -1,7 +1,8 @@
 # First forward window (#108): blockers and options
 
-**Status: proposal, waiting for the owner's decision.** Nothing here has been
-implemented or declared.
+**Status: the owner approved option A1 and the B fix on 2026-12-01, including
+the proposed 20:15 America/New_York publication rule (to be checked against
+archived receipts first).** Nothing here has been implemented or declared yet.
 
 ## Why this note
 
