@@ -108,10 +108,45 @@ func gateStorageContracts(t *testing.T, s strategygate.Store) {
 	}
 }
 
-func TestMemoryStrategyGates(t *testing.T) { gateStorageContracts(t, NewMemory()) }
+// gatePublicationRuleContracts retains the walk-forward publication rule ID in
+// the declaration while older declarations keep their original hash bytes.
+func gatePublicationRuleContracts(t *testing.T, s strategygate.Store) {
+	t.Helper()
+	ctx := context.Background()
+	raw := json.RawMessage(`{"name":"model","version":"1","params":{},"data":["daily_bars_adjusted"],"warmup":0,"model_driven":true}`)
+	h := sha256.Sum256(raw)
+	d := strategygate.Declaration{Account: "cash", ID: "ruled-gate", Family: "ruled", StrategyID: "strategy-" + hex.EncodeToString(h[:]), Spec: raw, Balance: "2000", Minimum: "1", Benchmark: "cash", Policy: "backtest-gate-v1", DataSHA256: strings.Repeat("a", 64), PublicationRule: "alpaca-sip-daily-2015-ny-v1", Coverage: true, Availability: true}
+	if _, e := s.DeclareStrategyGate(ctx, d); e != nil {
+		t.Fatal(e)
+	}
+	got, e := s.StrategyGate(ctx, d.ID)
+	if e != nil || got.Declaration.PublicationRule != d.PublicationRule || !sameGate(got.Declaration, d) {
+		t.Fatal("publication rule not retained", got.Declaration, e)
+	}
+	changed := d
+	changed.PublicationRule = "receipt-only-v1"
+	if _, e = s.DeclareStrategyGate(ctx, changed); !errors.Is(e, strategygate.ErrConflict) {
+		t.Fatal("publication rule changed after declaration", e)
+	}
+	invalid := d
+	invalid.ID, invalid.PublicationRule = "invalid-rule-gate", "Not a rule"
+	if _, e = s.DeclareStrategyGate(ctx, invalid); !errors.Is(e, strategygate.ErrInvalid) {
+		t.Fatal("malformed publication rule accepted", e)
+	}
+	legacy, e := json.Marshal(strategygate.Declaration{ID: "legacy"})
+	if e != nil || strings.Contains(string(legacy), "PublicationRule") {
+		t.Fatal("an empty rule changes older declaration bytes", string(legacy), e)
+	}
+}
+
+func TestMemoryStrategyGates(t *testing.T) {
+	gateStorageContracts(t, NewMemory())
+	gatePublicationRuleContracts(t, NewMemory())
+}
 func TestPostgresContractsStrategyGates(t *testing.T) {
 	p := timerPostgres(t, "strategy_gates")
 	gateStorageContracts(t, p)
+	gatePublicationRuleContracts(t, p)
 	portfolioJournalContracts(t, p)
 	portfolioFamilyFenceContracts(t, p)
 	ctx := context.Background()

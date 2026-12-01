@@ -44,6 +44,9 @@ conservative publication upper bound, observation and availability time for the
 chunk. It does **not** backdate today's returned revisions to 2016. Historical
 backtest eligibility needs separately reviewed publication assumptions or
 archived observations; a successful backfill alone does not supply that proof.
+The owner-reviewed rule `alpaca-sip-daily-2015-ny-v1` is one such assumption.
+[`strategy-gate --action walk-forward`](portfolio-gates-and-risk.md#walk-forward-from-retained-backfill-bars)
+applies it to a derived view; the stored bars and receipt times stay unchanged.
 A new dedicated journal is needed to observe provider corrections. Never edit
 an existing checkpoint to refresh it. No production service is contacted by the
 command unless its database is explicitly selected.

@@ -62,9 +62,70 @@ mise exec -- go run ./cmd/mantik strategy-gate --id wave9-trend --database-env M
 ```
 
 The declaration is an operator-reviewed experiment, not a strategy-supplied
-admission. A digest binds bytes; it does not attest coverage or source truth.
+admission. `declare` still accepts caller-asserted coverage and availability;
+`walk-forward` computes them instead. A digest binds bytes; it does not attest coverage or source truth.
 The CLI does not accept a caller-authored final pass. A declared experiment
 cannot be substituted for the later prospective qualification record.
+
+## Walk-forward from retained backfill bars
+
+`strategy-gate --action walk-forward` declares a gate and registers all its
+walk-forward attempts on bars retained by [`bars-backfill`](daily-backfill.md).
+Then run `--action evaluate` to record the decision.
+
+```sh
+mise exec -- go run ./cmd/mantik strategy-gate --action walk-forward --input /tmp/mantik-walk-forward.json --database-env MANTIK_GATE_DATABASE_URL --bars-database-env MANTIK_BACKFILL_DATABASE_URL
+mise exec -- go run ./cmd/mantik strategy-gate --action evaluate --id spy-long-flat --database-env MANTIK_GATE_DATABASE_URL
+```
+
+`--bars-database-env` is optional; without it, bars are read from the gate
+database. The input JSON names `id`, `family`, `experiment_id`,
+`base_candidate`, `account`, `balance`, `benchmark` (`cash` or `spy`),
+`benchmark_asset`, `unlevered`, `assets` (stored asset IDs), `as_of`,
+`publication_rule`, `actions` (corporate actions by asset ID), `calendar`,
+`train`, `test`, `purge`, `embargo`, `base_cost`, `stress_cost` and at least
+three `candidates`. Each candidate has a `name`, exactly one `library` or
+`expression` recipe, and a frozen `minimum` trade plan. An empty
+`minimum.StrategyID` is filled from the compiled recipe. Unknown fields are
+refused.
+
+The command reads each asset's bars as they were stored at `as_of`, then:
+
+1. **Coverage.** Every declared session must have exactly one bar for every
+   declared asset and the benchmark asset. A missing bar, a repeated bar, or a
+   bar dated inside the calendar's range on a date the calendar omits fails the
+   check. Bars outside the
+   calendar's first and last session are not used.
+2. **Publication rule.** Only `alpaca-sip-daily-2015-ny-v1` exists: the bar for
+   session D counts as available at 20:15 America/New_York on D, half days
+   included. A bar whose retained receipt is later takes the rule clock as its
+   publication, observation and availability time. An earlier receipt stays,
+   because it is already proof. A receipt before 16:00 New York on D might be a
+   partial bar and is refused, even on a half day. A correction (revision 2 or
+   later) is refused, because its publication time is unknown. The result is
+   never earlier than the session close.
+
+If either check fails, the command stops before declaring anything, so no
+attempt enters the family. Otherwise the declaration records
+`Coverage: true`, `Availability: true` and `PublicationRule`. Its `DataSHA256`
+hashes the rule, read clock, calendar, original stored bars and actions. The
+output also lists the coverage counts, how many bars took the rule clock or
+kept their receipt, and any failed attempt. The command refuses to run again
+once the experiment has registered attempts; evaluate it instead.
+
+Prices are adjusted once with the actions known at `as_of`. That changes price
+levels in earlier history, not the returns a strategy sees. Membership is the
+declared assets that have a completed bar before the read, marked possibly
+survivor-biased. Each run now ends at 23:59 New York on its last session, so a
+bar published at 20:15 counts for that session. A decision at 16:30 New York on
+D sees bars through D-1.
+
+The rule is an owner-reviewed assumption, not a measured fact. Receipts can only
+bound availability from above. Retained captures from 2026-11-16 to 2026-11-30
+show the Nov 13 SPY bar unchanged on Nov 16 from 11:07 to 13:00 New York, and the
+Nov 27 half-day bar received on Nov 30 at 09:30. At 11:07 on Nov 16 the same
+endpoint also returned a partial bar for that day. No retained capture falls
+between a close and 20:15, so none confirms the 20:15 clock itself.
 
 ## One sizing authority
 
@@ -172,6 +233,8 @@ historical clocks and one-ETF membership in a separate replay fixture. The
 original input and its acquisition clocks are not changed. The 520-session
 check is a real-price gate rejection exercise, not large-cap strategy coverage.
 Coverage and historical availability checks fail; no fixture earns incubation.
+It shares the gate source, benchmark, candidate and trial code with
+`strategy-gate --action walk-forward`, but keeps its synthetic clocks.
 
 The command takes the database URL only from the named environment variable:
 

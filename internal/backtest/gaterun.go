@@ -1,0 +1,288 @@
+package backtest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/engine"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
+	strategyspec "git.subcult.tv/subculture-collective/mantik/internal/strategy/spec"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
+)
+
+// GateSource serves retained adjusted bars by their availability clocks. Bars
+// are adjusted once, with the actions known at the declared read clock; within
+// any visible history that changes price levels, not returns. Membership is the
+// declared assets with a completed bar before the read; it is not a historical
+// tradability record.
+type GateSource struct {
+	Series    map[string][]marketdata.AdjustedBar
+	Symbols   map[string]string
+	Members   []string
+	Reference time.Time
+}
+
+func (s GateSource) AdjustedBars(_ context.Context, asset string, at time.Time) (marketdata.Series, error) {
+	bars, ok := s.Series[asset]
+	if !ok {
+		return marketdata.Series{}, errors.New("gate source has no bars for asset")
+	}
+	out := marketdata.Series{AssetID: asset, AsOf: at, Bars: []marketdata.AdjustedBar{}}
+	for _, b := range bars {
+		if !b.Raw.AvailableAt.After(at) {
+			out.Bars = append(out.Bars, b)
+		}
+	}
+	return out, nil
+}
+
+func (s GateSource) StockUniverse(_ context.Context, at time.Time) (marketdata.UniverseReport, error) {
+	u := marketdata.UniverseReport{AsOf: at, ReferenceObservedAt: s.Reference, PossiblySurvivorBiased: true, Members: []marketdata.UniverseMember{}}
+	for _, asset := range s.Members {
+		bars := s.Series[asset]
+		for i := len(bars) - 1; i >= 0; i-- {
+			b := bars[i]
+			if b.Raw.AvailableAt.Before(at) && b.Date < at.Format(time.DateOnly) {
+				u.Members = append(u.Members, marketdata.UniverseMember{AssetID: asset, Symbol: s.Symbols[asset], LastSession: b.Date, Close: b.Close, Sessions: i + 1})
+				break
+			}
+		}
+	}
+	return u, nil
+}
+
+// GateReferences builds the zero-rate cash scenario and the close-to-close
+// benchmark returns on the declared bars. The first session's return is zero.
+func GateReferences(bars []marketdata.AdjustedBar, benchmark, digest string) (cash, spy strategygate.Reference, err error) {
+	cash = strategygate.Reference{Name: "zero-rate-cash-scenario", DataSHA256: digest}
+	spy = strategygate.Reference{Name: benchmark, DataSHA256: digest}
+	for i, b := range bars {
+		cash.Returns = append(cash.Returns, strategygate.ReferenceReturn{Date: b.Date, Return: "0"})
+		ret := "0"
+		if i > 0 {
+			var now, before float64
+			if _, err = fmt.Sscan(b.Close, &now); err != nil {
+				return cash, spy, err
+			}
+			if _, err = fmt.Sscan(bars[i-1].Close, &before); err != nil {
+				return cash, spy, err
+			}
+			ret = fmt.Sprintf("%.12f", now/before-1)
+		}
+		spy.Returns = append(spy.Returns, strategygate.ReferenceReturn{Date: b.Date, Return: ret})
+	}
+	return cash, spy, nil
+}
+
+// GateCandidate binds one compiled strategy factory to its frozen minimum plan.
+// The plan's StrategyID is filled from the compiled strategy when empty.
+func GateCandidate(name string, newStrategy func() (strategy.Strategy, error), plan TradeabilityPlan) (Candidate, strategygate.Variant, error) {
+	s, err := newStrategy()
+	if err != nil {
+		return Candidate{}, strategygate.Variant{}, err
+	}
+	sid, err := s.Spec().ID()
+	if err != nil {
+		return Candidate{}, strategygate.Variant{}, err
+	}
+	if plan.StrategyID == "" {
+		plan.StrategyID = sid
+	}
+	if plan.StrategyID != sid {
+		return Candidate{}, strategygate.Variant{}, fmt.Errorf("candidate %s minimum plan names another strategy", name)
+	}
+	spec, err := json.Marshal(s.Spec())
+	if err != nil {
+		return Candidate{}, strategygate.Variant{}, err
+	}
+	frozen, err := json.Marshal(plan)
+	if err != nil {
+		return Candidate{}, strategygate.Variant{}, err
+	}
+	return Candidate{Name: name, Spec: s.Spec(), Minimum: &plan, New: newStrategy}, strategygate.Variant{Name: name, Spec: spec, Minimum: frozen}, nil
+}
+
+// RunGateTrials registers every walk-forward attempt of an already declared
+// gate in its family, using the declaration's assets, capital and costs. Failed
+// attempts stay retained for EvaluateGate to report.
+func RunGateTrials(ctx context.Context, store GateStore, d strategygate.Declaration, src strategy.BarSource, candidates []Candidate, evidenceClass string) (Experiment, error) {
+	var base, stress engine.CostModel
+	if json.Unmarshal(d.BaseCost, &base) != nil || json.Unmarshal(d.StressCost, &stress) != nil {
+		return Experiment{}, strategygate.ErrInvalid
+	}
+	assets := slices.Clone(d.Assets)
+	slices.Sort(assets)
+	cfg := engine.Config{Source: src, Assets: assets, InitialCash: d.Balance, Account: account.Type(d.Account), Cost: base, Unlevered: d.Unlevered}
+	return WalkForward(ctx, store, cfg, d.Calendar, Design{d.Train, d.Test, d.Purge, d.Embargo}, stress, candidates, engine.Trial{ID: d.ExperimentID, Family: d.Family, DataSHA256: d.DataSHA256, EvidenceClass: evidenceClass})
+}
+
+// WalkForwardGate is a reviewed gate declaration over retained backfill bars.
+// Coverage and availability are not inputs: they are computed from the bars.
+type WalkForwardGate struct {
+	ID              string                                  `json:"id"`
+	Family          string                                  `json:"family"`
+	ExperimentID    string                                  `json:"experiment_id"`
+	BaseCandidate   string                                  `json:"base_candidate"`
+	Account         string                                  `json:"account"`
+	Balance         string                                  `json:"balance"`
+	Benchmark       string                                  `json:"benchmark"`
+	BenchmarkAsset  string                                  `json:"benchmark_asset"`
+	Unlevered       bool                                    `json:"unlevered"`
+	Assets          []string                                `json:"assets"`
+	AsOf            time.Time                               `json:"as_of"`
+	PublicationRule string                                  `json:"publication_rule"`
+	Actions         map[string][]marketdata.CorporateAction `json:"actions"`
+	Calendar        []string                                `json:"calendar"`
+	Train           int                                     `json:"train"`
+	Test            int                                     `json:"test"`
+	Purge           int                                     `json:"purge"`
+	Embargo         int                                     `json:"embargo"`
+	BaseCost        engine.CostModel                        `json:"base_cost"`
+	StressCost      engine.CostModel                        `json:"stress_cost"`
+	Candidates      []WalkForwardCandidate                  `json:"candidates"`
+}
+
+// WalkForwardCandidate is exactly one library or expression recipe.
+type WalkForwardCandidate struct {
+	Name       string                   `json:"name"`
+	Library    *library.Config          `json:"library,omitempty"`
+	Expression *strategyspec.Definition `json:"expression,omitempty"`
+	Minimum    TradeabilityPlan         `json:"minimum"`
+}
+
+// GateEvidence is the computed source review recorded beside the declaration.
+type GateEvidence struct {
+	PublicationRule string              `json:"publication_rule"`
+	AsOf            time.Time           `json:"as_of"`
+	DataSHA256      string              `json:"data_sha256"`
+	Coverage        marketdata.Coverage `json:"coverage"`
+	RuleClocks      int                 `json:"rule_clocks"`
+	ReceiptClocks   int                 `json:"receipt_clocks"`
+}
+
+// PreparedGate is ready for DeclareGate and RunGateTrials.
+type PreparedGate struct {
+	Declaration strategygate.Declaration
+	Candidates  []Candidate
+	Source      GateSource
+	Evidence    GateEvidence
+}
+
+// GateAssets lists every asset the gate reads: the declared assets and the
+// benchmark asset, sorted and distinct.
+func (g WalkForwardGate) GateAssets() []string {
+	out := append(slices.Clone(g.Assets), g.BenchmarkAsset)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// PrepareWalkForwardGate checks coverage on the retained bars read at AsOf,
+// applies the publication rule and builds the declaration. It refuses rather
+// than declaring when either computed check fails, so nothing is registered.
+// The retained bars are not changed; the rule produces a labeled derived view.
+func PrepareWalkForwardGate(g WalkForwardGate, retained map[string][]storage.DailyBar) (PreparedGate, error) {
+	var out PreparedGate
+	if g.AsOf.IsZero() || g.AsOf.After(time.Now()) || g.BenchmarkAsset == "" || len(g.Calendar) == 0 || len(g.Candidates) < 3 {
+		return out, errors.New("walk-forward gate requires a past read clock, benchmark asset, calendar, base and two neighbours")
+	}
+	if _, err := marketdata.PublicationClock(g.PublicationRule, g.Calendar[0]); err != nil {
+		return out, err
+	}
+	first, last := g.Calendar[0], g.Calendar[len(g.Calendar)-1]
+	inRange := map[string][]storage.DailyBar{}
+	for _, asset := range g.GateAssets() {
+		bars := []storage.DailyBar{}
+		for _, b := range retained[asset] {
+			if b.Date >= first && b.Date <= last {
+				bars = append(bars, b)
+			}
+		}
+		inRange[asset] = bars
+	}
+	coverage, err := marketdata.CheckCoverage(g.Calendar, g.GateAssets(), inRange)
+	if err != nil {
+		return out, err
+	}
+	raw, err := json.Marshal(struct {
+		Rule     string
+		AsOf     time.Time
+		Calendar []string
+		Bars     map[string][]storage.DailyBar
+		Actions  map[string][]marketdata.CorporateAction
+	}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, g.Actions})
+	if err != nil {
+		return out, err
+	}
+	sum := sha256.Sum256(raw)
+	digest := hex.EncodeToString(sum[:])
+	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage}
+	start, _ := time.Parse(time.DateOnly, first)
+	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour)}
+	for asset, bars := range inRange {
+		derived, rewritten, err := marketdata.ApplyPublicationRule(g.PublicationRule, bars)
+		if err != nil {
+			return out, err
+		}
+		out.Evidence.RuleClocks += rewritten
+		out.Evidence.ReceiptClocks += len(derived) - rewritten
+		series, err := marketdata.Adjust(asset, derived, g.Actions[asset], g.AsOf)
+		if err != nil {
+			return out, err
+		}
+		out.Source.Series[asset] = series.Bars
+		out.Source.Symbols[asset] = bars[len(bars)-1].Symbol
+	}
+	cash, spy, err := GateReferences(out.Source.Series[g.BenchmarkAsset], "retained-"+out.Source.Symbols[g.BenchmarkAsset]+"-adjusted-close", digest)
+	if err != nil {
+		return out, err
+	}
+	baseCost, err := json.Marshal(g.BaseCost)
+	if err != nil {
+		return out, err
+	}
+	stressCost, err := json.Marshal(g.StressCost)
+	if err != nil {
+		return out, err
+	}
+	d := strategygate.Declaration{SettlementCalendar: "us-equity-t1-v1", EngineVersion: engine.Version, Account: g.Account, BaseCost: baseCost, StressCost: stressCost, Unlevered: g.Unlevered, Assets: slices.Sorted(slices.Values(g.Assets)), ID: g.ID, Family: g.Family, ExperimentID: g.ExperimentID, BaseCandidate: g.BaseCandidate, Balance: g.Balance, Policy: "backtest-gate-v1", Benchmark: g.Benchmark, Calendar: slices.Clone(g.Calendar), Train: g.Train, Test: g.Test, Purge: g.Purge, Embargo: g.Embargo, Cash: cash, SPY: spy, DataSHA256: digest, PublicationRule: g.PublicationRule, Coverage: true, Availability: true}
+	for _, c := range g.Candidates {
+		if (c.Library == nil) == (c.Expression == nil) {
+			return out, fmt.Errorf("candidate %s needs exactly one library or expression recipe", c.Name)
+		}
+		var newStrategy func() (strategy.Strategy, error)
+		if c.Library != nil {
+			cfg := *c.Library
+			newStrategy = func() (strategy.Strategy, error) { return library.New(cfg) }
+		} else {
+			def := *c.Expression
+			newStrategy = func() (strategy.Strategy, error) { return strategyspec.Compile(def) }
+		}
+		candidate, variant, err := GateCandidate(c.Name, newStrategy, c.Minimum)
+		if err != nil {
+			return out, err
+		}
+		if c.Name == g.BaseCandidate {
+			d.Spec = variant.Spec
+			if d.StrategyID, err = candidate.Spec.ID(); err != nil {
+				return out, err
+			}
+		}
+		out.Candidates = append(out.Candidates, candidate)
+		d.Candidates = append(d.Candidates, variant)
+	}
+	if err = validateGateDeclaration(d); err != nil {
+		return out, err
+	}
+	out.Declaration = d
+	return out, nil
+}

@@ -7,10 +7,12 @@ import (
 	"flag"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/backtest"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 )
@@ -25,15 +27,16 @@ func gateFlags(name string, errOut io.Writer) (*flag.FlagSet, *string, *string) 
 
 func runStrategyGate(ctx context.Context, args []string, out, errOut io.Writer) error {
 	fs, db, id := gateFlags("strategy-gate", errOut)
-	action := fs.String("action", "show", "declare, evaluate or show")
-	input := fs.String("input", "", "predeclared experiment JSON for declare")
+	action := fs.String("action", "show", "declare, walk-forward, evaluate or show")
+	input := fs.String("input", "", "predeclared experiment JSON for declare or walk-forward")
+	barsDB := fs.String("bars-database-env", "", "walk-forward only: environment variable holding the retained backfill PostgreSQL URL (default: database-env)")
 	if e := fs.Parse(args); e != nil {
 		if errors.Is(e, flag.ErrHelp) {
 			return nil
 		}
 		return e
 	}
-	if fs.NArg() != 0 || os.Getenv(*db) == "" {
+	if fs.NArg() != 0 || os.Getenv(*db) == "" || *barsDB != "" && (*action != "walk-forward" || os.Getenv(*barsDB) == "") {
 		return errors.New("strategy-gate requires an explicit database environment and flags only")
 	}
 	s, e := storage.OpenPostgres(ctx, os.Getenv(*db))
@@ -43,6 +46,28 @@ func runStrategyGate(ctx context.Context, args []string, out, errOut io.Writer) 
 	defer s.Close()
 	var r strategygate.Record
 	switch *action {
+	case "walk-forward":
+		var g backtest.WalkForwardGate
+		if e = readGateJSON(*input, &g, 4<<20); e != nil {
+			return e
+		}
+		if *id != "" && *id != g.ID {
+			return errors.New("gate ID differs from input")
+		}
+		var bars marketdata.BarReader = s
+		if *barsDB != "" {
+			b, e := storage.OpenPostgres(ctx, os.Getenv(*barsDB))
+			if e != nil {
+				return e
+			}
+			defer b.Close()
+			bars = b
+		}
+		report, runErr := gateWalkForward(ctx, s, bars, g)
+		if report.Gate.Declaration.ID == "" {
+			return runErr
+		}
+		return errors.Join(emit(out, report), runErr)
 	case "declare":
 		var d strategygate.Declaration
 		if e = readGateJSON(*input, &d, 2<<20); e != nil {
@@ -63,6 +88,62 @@ func runStrategyGate(ctx context.Context, args []string, out, errOut io.Writer) 
 		return e
 	}
 	return emit(out, r)
+}
+
+// walkForwardReport shows the declared gate, the computed source review and
+// every attempt. It is not a decision; run --action evaluate afterwards.
+type walkForwardReport struct {
+	Gate     strategygate.Record
+	Evidence backtest.GateEvidence
+	Runs     int
+	Failed   []string
+}
+
+// gateWalkForward reads the retained bars as of the declared clock, refuses
+// unless computed coverage and availability pass, then declares the gate and
+// registers every walk-forward attempt. It refuses an experiment that already
+// has registered attempts, because a rerun would add starts to the family.
+func gateWalkForward(ctx context.Context, store backtest.GateStore, bars marketdata.BarReader, g backtest.WalkForwardGate) (walkForwardReport, error) {
+	var out walkForwardReport
+	retained := map[string][]storage.DailyBar{}
+	for _, asset := range g.GateAssets() {
+		b, e := bars.DailyBarsAsOf(ctx, asset, g.AsOf)
+		if e != nil {
+			return out, e
+		}
+		retained[asset] = b
+	}
+	p, e := backtest.PrepareWalkForwardGate(g, retained)
+	if e != nil {
+		return out, e
+	}
+	if old, e := store.StrategyGate(ctx, g.ID); e == nil && old.Decision != nil {
+		return out, errors.New("gate already has a decision")
+	} else if e != nil && !errors.Is(e, strategygate.ErrNotFound) {
+		return out, e
+	}
+	family, e := store.StrategyTrials(ctx, g.Family)
+	if e != nil {
+		return out, e
+	}
+	for _, t := range family {
+		if strings.HasPrefix(t.Start.ID, g.ExperimentID+"-") {
+			return out, errors.New("experiment already has registered attempts; evaluate it instead of rerunning")
+		}
+	}
+	if out.Gate, e = backtest.DeclareGate(ctx, store, p.Declaration); e != nil {
+		return out, e
+	}
+	out.Evidence = p.Evidence
+	x, runErr := backtest.RunGateTrials(ctx, store, p.Declaration, p.Source, p.Candidates, "historical_market_unqualified")
+	out.Runs = len(x.Runs)
+	out.Failed = []string{}
+	for _, r := range x.Runs {
+		if r.Error != "" {
+			out.Failed = append(out.Failed, r.TrialID)
+		}
+	}
+	return out, runErr
 }
 
 func readGateJSON(path string, v any, limit int64) (err error) {

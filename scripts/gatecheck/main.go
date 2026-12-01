@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
@@ -27,30 +26,6 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 )
 
-type source struct {
-	asset     string
-	bars      []marketdata.AdjustedBar
-	reference time.Time
-}
-
-func (s source) AdjustedBars(_ context.Context, asset string, at time.Time) (marketdata.Series, error) {
-	if asset != s.asset {
-		return marketdata.Series{}, errors.New("fixture asset differs")
-	}
-	n := sort.Search(len(s.bars), func(i int) bool { return s.bars[i].Raw.AvailableAt.After(at) })
-	return marketdata.Series{AssetID: asset, AsOf: at, Bars: s.bars[:n]}, nil
-}
-func (s source) StockUniverse(_ context.Context, at time.Time) (marketdata.UniverseReport, error) {
-	u := marketdata.UniverseReport{AsOf: at, ReferenceObservedAt: s.reference, PossiblySurvivorBiased: true, HistoricalTradabilityVerified: false, Members: []marketdata.UniverseMember{}}
-	for i := len(s.bars) - 1; i >= 0; i-- {
-		b := s.bars[i]
-		if b.Raw.AvailableAt.Before(at) && b.Date < at.Format(time.DateOnly) {
-			u.Members = append(u.Members, marketdata.UniverseMember{AssetID: s.asset, Symbol: "SPY", LastSession: b.Date, Close: b.Close, Sessions: i + 1})
-			break
-		}
-	}
-	return u, nil
-}
 func run() (err error) {
 	input := flag.String("input", "", "retained spycheck normalized input")
 	expected := flag.String("sha256", "", "reviewed normalized input SHA-256")
@@ -95,8 +70,6 @@ func run() (err error) {
 	// fixture explicitly assigns synthetic historical clocks, never qualification.
 	bars := append([]marketdata.AdjustedBar(nil), series.Bars[len(series.Bars)-520:]...)
 	dates := []string{}
-	cash := strategygate.Reference{Name: "zero-rate-cash-scenario", DataSHA256: digest}
-	spy := strategygate.Reference{Name: "retained-SPY-adjusted-close", DataSHA256: digest}
 	for i := range bars {
 		day, e := time.Parse(time.DateOnly, bars[i].Date)
 		if e != nil {
@@ -105,25 +78,16 @@ func run() (err error) {
 		known := day.Add(21 * time.Hour)
 		bars[i].Raw.PublishedAt, bars[i].Raw.ObservedAt, bars[i].Raw.AvailableAt = known, known, known
 		dates = append(dates, bars[i].Date)
-		cash.Returns = append(cash.Returns, strategygate.ReferenceReturn{Date: bars[i].Date, Return: "0"})
-		ret := "0"
-		if i > 0 {
-			var a, b float64
-			if _, e = fmt.Sscan(bars[i].Close, &a); e != nil {
-				return e
-			}
-			if _, e = fmt.Sscan(bars[i-1].Close, &b); e != nil {
-				return e
-			}
-			ret = fmt.Sprintf("%.12f", a/b-1)
-		}
-		spy.Returns = append(spy.Returns, strategygate.ReferenceReturn{Date: bars[i].Date, Return: ret})
+	}
+	cash, spy, e := backtest.GateReferences(bars, "retained-SPY-adjusted-close", digest)
+	if e != nil {
+		return e
 	}
 	start, e := time.Parse(time.DateOnly, dates[0])
 	if e != nil {
 		return e
 	}
-	src := source{asset: in.AssetID, bars: bars, reference: start.Add(-time.Hour)}
+	src := backtest.GateSource{Series: map[string][]marketdata.AdjustedBar{in.AssetID: bars}, Symbols: map[string]string{in.AssetID: "SPY"}, Members: []string{in.AssetID}, Reference: start.Add(-time.Hour)}
 	ctx := context.Background()
 	store, e := storage.OpenPostgres(ctx, os.Getenv(*database))
 	if e != nil {
@@ -133,19 +97,7 @@ func run() (err error) {
 	reports := []strategygate.Record{}
 	families := map[string][]strategytrial.Record{}
 	for _, kind := range []string{library.Trend, library.Momentum, library.Reversal, library.LowVol} {
-		base, e := library.New(library.Default(kind))
-		if e != nil {
-			return e
-		}
-		sid, e := base.Spec().ID()
-		if e != nil {
-			return e
-		}
-		spec, e := json.Marshal(base.Spec())
-		if e != nil {
-			return e
-		}
-		d := strategygate.Declaration{EngineVersion: engine.Version, Account: "cash", ID: *prefix + "-" + kind, Family: "base-" + kind, ExperimentID: *prefix + "-" + kind, StrategyID: sid, BaseCandidate: "base", Balance: "2000", Policy: "backtest-gate-v1", Benchmark: "spy", Spec: spec, Calendar: dates, Train: 300, Test: 100, Purge: 5, Embargo: 5, Cash: cash, SPY: spy, DataSHA256: digest, Coverage: false, Availability: false}
+		d := strategygate.Declaration{EngineVersion: engine.Version, Account: "cash", ID: *prefix + "-" + kind, Family: "base-" + kind, ExperimentID: *prefix + "-" + kind, BaseCandidate: "base", Balance: "2000", Policy: "backtest-gate-v1", Benchmark: "spy", Calendar: dates, Train: 300, Test: 100, Purge: 5, Embargo: 5, Cash: cash, SPY: spy, DataSHA256: digest, Coverage: false, Availability: false}
 		d.Assets = []string{in.AssetID}
 		d.SettlementCalendar = "us-equity-t1-v1"
 		d.BaseCost = []byte(`{"version":"base-v1","fee_bps":"1","slippage_bps":"5"}`)
@@ -154,35 +106,28 @@ func run() (err error) {
 		for i, gross := range []float64{.7, .63, .77} {
 			cfg := library.Default(kind)
 			cfg.Gross = gross
-			s, e := library.New(cfg)
-			if e != nil {
-				return e
-			}
 			name := "base"
 			if i > 0 {
 				name = fmt.Sprintf("neighbour%d", i)
 			}
-			variantID, e := s.Spec().ID()
+			plan := backtest.TradeabilityPlan{Account: account.Cash, Requirements: []backtest.TradeRequirement{{Asset: in.AssetID, Quantity: "1", Price: bars[0].Close, Fee: "1"}}, FixedReserve: "0", MaximumCents: 100000000, MarksAt: time.Now().UTC()}
+			c, variant, e := backtest.GateCandidate(name, func() (strategy.Strategy, error) { return library.New(cfg) }, plan)
 			if e != nil {
 				return e
 			}
-			plan := &backtest.TradeabilityPlan{StrategyID: variantID, Account: account.Cash, Requirements: []backtest.TradeRequirement{{Asset: in.AssetID, Quantity: "1", Price: bars[0].Close, Fee: "1"}}, FixedReserve: "0", MaximumCents: 100000000, MarksAt: time.Now().UTC()}
-			cs = append(cs, backtest.Candidate{Name: name, Spec: s.Spec(), Minimum: plan, New: func() (strategy.Strategy, error) { return library.New(cfg) }})
-			variant, e := json.Marshal(s.Spec())
-			if e != nil {
-				return e
+			if i == 0 {
+				d.Spec = variant.Spec
+				if d.StrategyID, e = c.Spec.ID(); e != nil {
+					return e
+				}
 			}
-			frozenMinimum, e := json.Marshal(plan)
-			if e != nil {
-				return e
-			}
-			d.Candidates = append(d.Candidates, strategygate.Variant{Name: name, Spec: variant, Minimum: frozenMinimum})
+			cs = append(cs, c)
+			d.Candidates = append(d.Candidates, variant)
 		}
 		if _, e = backtest.DeclareGate(ctx, store, d); e != nil {
 			return e
 		}
-		cfg := engine.Config{Source: src, Assets: []string{in.AssetID}, InitialCash: "2000", Account: account.Cash, Cost: engine.CostModel{Version: "base-v1", FeeBps: "1", SlippageBps: "5"}}
-		_, runErr := backtest.WalkForward(ctx, store, cfg, dates, backtest.Design{Train: d.Train, Test: d.Test, Purge: d.Purge, Embargo: d.Embargo}, engine.CostModel{Version: "stress-v1", FeeBps: "2", SlippageBps: "10"}, cs, engine.Trial{ID: d.ExperimentID, Family: d.Family, DataSHA256: digest, EvidenceClass: "historical_market_unqualified"})
+		_, runErr := backtest.RunGateTrials(ctx, store, d, src, cs, "historical_market_unqualified")
 		if runErr != nil {
 			fmt.Fprintln(os.Stderr, "retained experiment has failed attempts for", kind)
 		}

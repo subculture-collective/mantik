@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/engine"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
@@ -41,6 +42,11 @@ func validateGateDeclaration(d strategygate.Declaration) error {
 	sid, e := spec.ID()
 	if e != nil || sid != d.StrategyID {
 		return strategygate.ErrInvalid
+	}
+	if d.PublicationRule != "" {
+		if _, e := marketdata.PublicationClock(d.PublicationRule, time.DateOnly); e != nil {
+			return e
+		}
 	}
 	b, ok := decimal(d.Balance)
 	if !ok || b.Sign() <= 0 {

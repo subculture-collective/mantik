@@ -20,6 +20,7 @@ var (
 	ErrNotFound  = errors.New("strategy gate not found")
 	strategyHash = regexp.MustCompile(`^strategy-[a-f0-9]{64}$`)
 	digest       = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	ruleID       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 )
 
 // Variant freezes one named strategy version before running the experiment.
@@ -41,6 +42,7 @@ type ReferenceReturn struct{ Date, Return string }
 // Declaration freezes the family, calendar, recipe neighbours, current capital
 // and benchmark inputs before any attempt starts. Coverage and Availability are
 // trusted source-review assertions, not attestations inferred from a hash.
+// The walk-forward CLI computes both instead and records its PublicationRule.
 type Declaration struct {
 	SettlementCalendar                                                                       string
 	EngineVersion, Account                                                                   string
@@ -54,13 +56,16 @@ type Declaration struct {
 	Train, Test, Purge, Embargo                                                              int
 	Cash, SPY                                                                                Reference
 	DataSHA256                                                                               string
-	Coverage, Availability                                                                   bool
+	// PublicationRule names the reviewed availability rule that derived the
+	// bars' clocks, when one was applied. Empty keeps older hashes unchanged.
+	PublicationRule        string `json:",omitempty"`
+	Coverage, Availability bool
 }
 
 // Validate checks bounded declaration shape. The backtest evaluator also checks
 // strategy identities and the exact registry experiments before deciding.
 func (d Declaration) Validate() error {
-	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidFamily(d.Family) || !strategyHash.MatchString(d.StrategyID) || !json.Valid(d.Spec) || len(d.Spec) > 64<<10 || !digest.MatchString(d.DataSHA256) || len(d.Candidates) > 32 || len(d.Calendar) > 20000 || d.Policy != "backtest-gate-v1" || (d.Benchmark != "cash" && d.Benchmark != "spy") {
+	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidFamily(d.Family) || !strategyHash.MatchString(d.StrategyID) || !json.Valid(d.Spec) || len(d.Spec) > 64<<10 || !digest.MatchString(d.DataSHA256) || len(d.Candidates) > 32 || len(d.Calendar) > 20000 || d.Policy != "backtest-gate-v1" || (d.Benchmark != "cash" && d.Benchmark != "spy") || d.PublicationRule != "" && !ruleID.MatchString(d.PublicationRule) {
 		return ErrInvalid
 	}
 	raw, e := json.Marshal(d)

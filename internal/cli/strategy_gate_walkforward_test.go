@@ -1,0 +1,128 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/backtest"
+	"git.subcult.tv/subculture-collective/mantik/internal/engine"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	strategyspec "git.subcult.tv/subculture-collective/mantik/internal/strategy/spec"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
+)
+
+const walkForwardAsset = "b28f4066-752a-432f-804f-32f42e9c2b7f"
+
+// walkForwardFixture retains synthetic backfill bars, received in one later
+// chunk as the real backfill does, and a three-candidate long/flat declaration.
+// The calendar crosses the March 2025 daylight-saving change.
+func walkForwardFixture(t *testing.T, price func(int) int, skip string) (*storage.Memory, backtest.WalkForwardGate) {
+	t.Helper()
+	receipt := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
+	calendar := []string{}
+	bars := []storage.DailyBar{}
+	for day := time.Date(2025, 1, 6, 0, 0, 0, 0, time.UTC); len(calendar) < 70; day = day.AddDate(0, 0, 1) {
+		if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+			continue
+		}
+		date := day.Format(time.DateOnly)
+		calendar = append(calendar, date)
+		if date == skip {
+			continue
+		}
+		p := fmt.Sprint(price(len(calendar) - 1))
+		bars = append(bars, storage.DailyBar{AssetID: walkForwardAsset, Symbol: "SPY", Date: date, Open: p, High: p, Low: p, Close: p, VWAP: p, Volume: 1000, TradeCount: 1, PublishedAt: receipt, ObservedAt: receipt, AvailableAt: receipt})
+	}
+	s := storage.NewMemory()
+	if _, e := s.RecordDailyBars(context.Background(), bars); e != nil {
+		t.Fatal(e)
+	}
+	g := backtest.WalkForwardGate{ID: "spy-long-flat", Family: "spy-long-flat", ExperimentID: "spy-long-flat-wf", BaseCandidate: "base", Account: "cash", Balance: "2000", Benchmark: "cash", BenchmarkAsset: walkForwardAsset, Unlevered: true, Assets: []string{walkForwardAsset}, AsOf: receipt.Add(time.Hour), PublicationRule: marketdata.AlpacaSIPDaily2015NY, Calendar: calendar, Train: 20, Test: 20, Purge: 2, Embargo: 2, BaseCost: engine.CostModel{Version: "base", FeeBps: "0", SlippageBps: "0"}, StressCost: engine.CostModel{Version: "stress", FeeBps: "1", SlippageBps: "5"}}
+	for i, gross := range []float64{.2, .3, .4} {
+		name := []string{"base", "neighbour1", "neighbour2"}[i]
+		def := strategyspec.Definition{Name: "long-flat", Score: &strategyspec.Expr{Op: "const", Value: 1}, Gross: gross, LongOnly: true}
+		plan := backtest.TradeabilityPlan{Account: account.Cash, Requirements: []backtest.TradeRequirement{{Asset: walkForwardAsset, Quantity: "1", Price: "100", Fee: "0"}}, FixedReserve: "0", MaximumCents: 1000000, MarksAt: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)}
+		g.Candidates = append(g.Candidates, backtest.WalkForwardCandidate{Name: name, Expression: &def, Minimum: plan})
+	}
+	return s, g
+}
+
+func TestStrategyGateWalkForwardRegistersTrialsForEvaluate(t *testing.T) {
+	for name, price := range map[string]func(int) int{"rising": func(i int) int { return 100 + i }, "falling": func(i int) int { return 200 - i }} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, g := walkForwardFixture(t, price, "")
+			report, e := gateWalkForward(ctx, s, s, g)
+			if e != nil {
+				t.Fatal(e)
+			}
+			d := report.Gate.Declaration
+			if !d.Coverage || !d.Availability || d.PublicationRule != marketdata.AlpacaSIPDaily2015NY || report.Evidence.DataSHA256 != d.DataSHA256 || report.Evidence.Coverage.Bars != 70 || report.Evidence.RuleClocks != 70 || report.Runs != 2*3*3 || len(report.Failed) != 0 {
+				t.Fatal("walk-forward report", report.Evidence, report.Runs, report.Failed, d.PublicationRule)
+			}
+			retained, e := s.DailyBarsAsOf(ctx, walkForwardAsset, g.AsOf)
+			if e != nil || !retained[0].AvailableAt.Equal(time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)) {
+				t.Fatal("retained receipt changed", retained[0], e)
+			}
+			if _, e = gateWalkForward(ctx, s, s, g); e == nil || !strings.Contains(e.Error(), "already has registered attempts") {
+				t.Fatal("rerun added family starts", e)
+			}
+			r, e := backtest.EvaluateGate(ctx, s, g.ID)
+			if e != nil || r.Decision == nil {
+				t.Fatal(r, e)
+			}
+			want := map[string]string{"rising": "passed", "falling": "failed"}[name]
+			if r.Decision.Status != want {
+				t.Fatal("decision", r.Decision.Status, r.Decision.Checks)
+			}
+			for _, c := range r.Decision.Checks {
+				if (c.Code == "source_coverage" || c.Code == "point_in_time" || strings.HasSuffix(c.Code, "/dates")) && !c.Passed {
+					t.Fatal("computed source review or session layout failed", c)
+				}
+			}
+		})
+	}
+}
+
+func TestStrategyGateWalkForwardRefusesUncoveredOrEarlyBarsBeforeDeclaring(t *testing.T) {
+	reasons := map[string]string{"gap": "2025-02-12 missing", "intraday receipt": "precedes the session close", "unknown rule": "unknown rule"}
+	for name, mutate := range map[string]func(*storage.Memory, *backtest.WalkForwardGate){
+		"gap": nil,
+		"intraday receipt": func(s *storage.Memory, g *backtest.WalkForwardGate) {
+			at := time.Date(2025, 4, 14, 15, 0, 0, 0, time.UTC) // 11:00 New York, before the close
+			p := "500"
+			if _, e := s.RecordDailyBars(context.Background(), []storage.DailyBar{{AssetID: walkForwardAsset, Symbol: "SPY", Date: "2025-04-14", Open: p, High: p, Low: p, Close: p, VWAP: p, Volume: 1, TradeCount: 1, PublishedAt: at, ObservedAt: at, AvailableAt: at}}); e != nil {
+				t.Fatal(e)
+			}
+			g.Calendar = append(g.Calendar, "2025-04-14")
+		},
+		"unknown rule": func(_ *storage.Memory, g *backtest.WalkForwardGate) { g.PublicationRule = "receipt-only" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			skip := ""
+			if mutate == nil {
+				skip = "2025-02-12"
+			}
+			s, g := walkForwardFixture(t, func(i int) int { return 100 + i }, skip)
+			if mutate != nil {
+				mutate(s, &g)
+			}
+			if _, e := gateWalkForward(ctx, s, s, g); e == nil || !strings.Contains(e.Error(), reasons[name]) {
+				t.Fatal("unchecked source accepted", e)
+			}
+			if _, e := s.StrategyGate(ctx, g.ID); !errors.Is(e, strategygate.ErrNotFound) {
+				t.Fatal("refused source was declared", e)
+			}
+			if n, e := s.StrategyTrialSearchTotal(ctx, g.Family); e != nil || n != 0 {
+				t.Fatal("refused source registered attempts", n, e)
+			}
+		})
+	}
+}

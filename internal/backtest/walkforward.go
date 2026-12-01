@@ -19,6 +19,14 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 )
 
+var newYork = func() *time.Location {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		panic(err)
+	}
+	return zone
+}()
+
 // Design declares session counts, not calendar-day approximations. Purge must
 // cover the longest label/holding horizon of the candidate family. Embargo
 // sessions after each test are excluded from every subsequent training set.
@@ -231,7 +239,9 @@ func WalkForward(ctx context.Context, store strategytrial.Store, cfg engine.Conf
 				start, _ := time.Parse(time.DateOnly, runDates[0])
 				end, _ := time.Parse(time.DateOnly, runDates[len(runDates)-1])
 				rc.Start = start
-				rc.End = end.Add(23*time.Hour + 59*time.Minute)
+				// End at the last session's New York day, so its bar counts
+				// when published that evening (for example at 20:15 New York).
+				rc.End = time.Date(end.Year(), end.Month(), end.Day(), 23, 59, 0, 0, newYork).UTC()
 				if role == "stress" {
 					rc.Cost = stress
 				}
