@@ -41,7 +41,11 @@ four comparable configurations is explicitly unavailable and skipped, never
 reported as zero. Other missing statistics fail the gate. A pass records stage
 `incubation`; a failure records stage `idea`. A model-driven spec is a distinct
 content-addressed version and takes `forward_only` incubation without a
-historical performance gate. None of these statuses is qualification.
+historical performance gate. A lifecycle probe spec (`"probe": true`) takes
+status `probe` with evidence class `operational_probe`: it runs no trials,
+makes no performance claim and can never pass, be declared forward or qualify
+(see [Lifecycle probe](incubation.md#lifecycle-probe)). None of these statuses
+is qualification.
 
 Deterministic decisions retain the registry family's evidence class. Every
 attempt contributing to that family must be `historical_market_unqualified`;

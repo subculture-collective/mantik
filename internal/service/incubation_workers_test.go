@@ -104,7 +104,11 @@ func advanceIncubationTestSafety(t *testing.T, w *IncubationSafetyWorker, at tim
 func incubationFixtureCoverage(w *IncubationSafetyWorker, store IncubationStore, state account.CappedState, at time.Time) workhealth.Check {
 	ctx, cancel := context.WithTimeout(context.Background(), raceDeadlineScale*2*time.Second)
 	defer cancel()
-	return w.coverageWithClock(ctx, store, state, func() time.Time { return at }, map[string]string{"SPY": "100"})
+	marks := map[string]string{}
+	for _, symbol := range w.policy.Symbols {
+		marks[symbol] = "100"
+	}
+	return w.coverageWithClock(ctx, store, state, func() time.Time { return at }, marks)
 }
 func stopIncubationTestSafety(w *IncubationSafetyWorker) {
 	w.source.(*incubationSafetyFixture).stop()

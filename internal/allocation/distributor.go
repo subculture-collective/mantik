@@ -210,7 +210,7 @@ func Distribute(req RebalanceRequest, snap SizingSnapshot) (Distribution, error)
 	for i, s := range ss {
 		v, ve := sizingRat(s.Risk)
 		m, me := sizingRat(s.Minimum)
-		if !sleeveName.MatchString(s.ID) || i > 0 && ss[i-1].ID == s.ID || versions[s.StrategyID] || len(s.StrategyID) != 73 || !slices.Contains([]string{"qualified", "incubation", "forward_only"}, s.Stage) || ve != nil || v.Sign() <= 0 || me != nil || m.Sign() < 0 {
+		if !sleeveName.MatchString(s.ID) || i > 0 && ss[i-1].ID == s.ID || versions[s.StrategyID] || len(s.StrategyID) != 73 || !slices.Contains([]string{"qualified", "incubation", "forward_only", "probe"}, s.Stage) || ve != nil || v.Sign() <= 0 || me != nil || m.Sign() < 0 {
 			return out, errors.New("invalid sleeve declaration")
 		}
 		versions[s.StrategyID] = true
@@ -233,7 +233,7 @@ func Distribute(req RebalanceRequest, snap SizingSnapshot) (Distribution, error)
 			budget.Mul(e, big.NewRat(5, int64(100*incubation)))
 		}
 		cap := new(big.Rat).Mul(e, big.NewRat(20, 100))
-		if s.ModelDriven || s.Stage == "forward_only" {
+		if s.ModelDriven || s.Stage == "forward_only" || s.Stage == "probe" {
 			cap.Mul(e, big.NewRat(1, 100))
 		}
 		if budget.Cmp(cap) > 0 {

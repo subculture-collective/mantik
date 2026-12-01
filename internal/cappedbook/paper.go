@@ -223,6 +223,9 @@ func (c Client) Rebalance(ctx context.Context, req allocation.RebalanceRequest, 
 			s.Stage = "forward_only"
 			s.ModelDriven = true
 		}
+		if g.Decision.Status == "probe" {
+			s.Stage = "probe"
+		}
 	}
 	if _, e := c.Fund(ctx, req.At); e != nil {
 		return allocation.Distribution{}, e

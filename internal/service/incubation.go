@@ -216,7 +216,7 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 				if err != nil {
 					return out, err
 				}
-				if g.Decision == nil || !g.Decision.AdmitsIncubation() || g.Decision.StrategyID != sid || g.Decision.At.After(req.DecidedAt) || g.DeclaredAt.After(req.DecidedAt) || g.Declaration.Account != string(state.Config.Type) || s.Strategy.Spec().ModelDriven != (g.Decision.Status == "forward_only") {
+				if g.Decision == nil || !g.Decision.AdmitsIncubation() || g.Decision.StrategyID != sid || g.Decision.At.After(req.DecidedAt) || g.DeclaredAt.After(req.DecidedAt) || g.Declaration.Account != string(state.Config.Type) || g.Decision.Status != strategygate.AdmissionStatus(s.Strategy.Spec().ModelDriven, s.Strategy.Spec().Probe) {
 					return out, errors.New("eligible incubation gate required before decision")
 				}
 				assets := slices.Clone(s.Assets)
@@ -279,8 +279,8 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 				}
 				p.Costs[s.SleeveID] = cost
 				stage := "incubation"
-				if g.Decision.Status == "forward_only" {
-					stage = "forward_only"
+				if g.Decision.Status == "forward_only" || g.Decision.Status == "probe" {
+					stage = g.Decision.Status
 				}
 				if owner, ok := roster[s.SleeveID]; ok && owner.Stage == "qualified" {
 					stage = "qualified"

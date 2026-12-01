@@ -42,7 +42,7 @@ A run input has these fields (Go JSON field names are accepted):
 | `ID` | Unique cycle ID, at most 60 characters so the derived rebalance ID fits. Retry the exact same file to recover a response. |
 | `DecidedAt` | Strategy-view clock; it must follow all previously retained book receipts and gate decisions. |
 | `ExecuteAt` | Later execution clock. A new submission must still be within 60 seconds of this clock and of the execution quote. |
-| `Strategies` | Complete active roster. A recipe entry binds `SleeveID`, `GateID`, positive daily-volatility `Risk`, `Assets`, and exactly one `Library` configuration or `Expression` definition. Alternatively, `AnalystCycleID` selects a retained analyst cycle from the configured subscription journal; supplied owner/source bindings must match that receipt. |
+| `Strategies` | Complete active roster. A recipe entry binds `SleeveID`, `GateID`, positive daily-volatility `Risk`, `Assets`, and exactly one `Library` configuration, `Expression` definition or `Probe` configuration (see [Lifecycle probe](#lifecycle-probe)). Alternatively, `AnalystCycleID` selects a retained analyst cycle from the configured subscription journal; supplied owner/source bindings must match that receipt. |
 | `Bars`, `Actions`, `Universe` within each strategy | Recipe source material with original knowledge clocks. Bars bind the executable symbol as both `AssetID` and `Symbol`; a stable-ID-to-symbol resolver is not included here. Supply a reviewed universe when the recipe declares it. Analyst entries obtain sources from their retained receipt and refuse caller-supplied replacements. Option-chain strategies need a chain-capable application source and are outside this stock CLI adapter. |
 | `Calendar` | Retained exchange-calendar coverage: `From`, `Through`, `SourceSHA256`, `ObservedAt`, `Sessions` with `Date`, `OpenAt`, `CloseAt`. Coverage must include every required warmup session through the current New York date. Observation must precede the decision and be at most 24 hours old. Keep original response bytes in private custody. |
 | `Protective` | Optional `true` requests a flat target for every retained sleeve owner. It cannot add risk or change ownership, skips recipe compilation and strategy data/builds, and uses retained costs and state. Fresh executable quotes and limits remain required. |
@@ -71,7 +71,8 @@ retained eligible gate. A
 historical strategy needs a `passed` decision classified as
 `historical_market_unqualified`. Synthetic and legacy unclassified decisions are
 ineligible. Runtime model strategies use the explicit `forward_only` gate route,
-never an invented historical pass. The stock CLI compiles library and expression
+never an invented historical pass. A lifecycle probe uses the `probe` route
+described below. The stock CLI compiles library and expression
 recipes and can load a retained analyst receipt through `AnalystCycleID`.
 The receipt path uses the [model analyst contract](model-analyst.md), including
 its frozen owner/source bindings and code-assigned targets; it launches no model.
@@ -239,6 +240,34 @@ can still reconcile and settle while entry admission is blocked. Its existing
 fresh quote/mark contract remains in force. Health snapshots do not change
 lifecycle policy, promotion, daily reviews, family search accounting or capital
 ownership. No SQL migration or option-paper implementation is required.
+
+## Lifecycle probe
+
+A lifecycle probe exercises the paper order, protection, exit and
+reconciliation path without depending on a market view. Use it to check that
+the system works, never to judge a strategy.
+
+- **Strategy.** `Probe: {"assets": ["AAPL", "MSFT"]}` compiles the
+  `lifecycle_probe` strategy (`probe-v1`) for 1 to 8 stock symbols. It always
+  targets equal long weights, truncated so they never sum above 1, and needs a
+  completed bar for each symbol in the entry's `Bars`. Symbol order does not
+  change its identity; listed `Assets`, if given, must equal the probe's.
+- **Gate.** Declare the probe's spec, which carries `"probe": true`, with
+  `strategy-gate --action declare`. The declaration lists exactly the probe's
+  assets, a nonnegative `Minimum` and `BaseCost`, and has no candidates.
+  `--action evaluate` runs no trials and records status `probe`, evidence class
+  `operational_probe`, and one skipped `backtest_gate` check. A probe spec can
+  never be recorded as `passed`.
+- **Sizing.** The sleeve has stage `probe`. It is capped at 1% of book equity,
+  like a model sandbox, so a non-fractionable stock priced above that cap
+  cannot be probed in a small book.
+- **Exit.** The probe never chooses to exit. The safety supervisor flattens it
+  when `MaximumHoldingSeconds` in the safety policy expires, or a protective
+  cycle flattens it sooner. The safety policy's `Symbols` must cover every
+  probe symbol.
+- **No evidence.** A probe cannot be bound to a forward declaration or a
+  qualification collection, creates no trials and earns no qualification
+  credit.
 
 ## Fill comparison and returns
 

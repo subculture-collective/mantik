@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
@@ -12,6 +13,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy/probe"
 	strategyspec "git.subcult.tv/subculture-collective/mantik/internal/strategy/spec"
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 )
@@ -38,6 +40,7 @@ type IncubationStrategyInput struct {
 	ForwardDeclarationID   string `json:",omitempty"`
 	Library                *library.Config
 	Expression             *strategyspec.Definition
+	Probe                  *probe.Config `json:",omitempty"`
 	Assets                 []string
 	Bars                   map[string][]storage.DailyBar
 	Actions                map[string][]marketdata.CorporateAction
@@ -96,21 +99,49 @@ func IncubationRequestFromInput(in IncubationInput) (IncubationRequest, error) {
 		if entry.AnalystCycleID != "" {
 			return req, errors.New("analyst cycles require the retained analyst bridge")
 		}
-		if (entry.Library == nil) == (entry.Expression == nil) {
-			return req, errors.New("choose exactly one compiled library or expression strategy")
+		if in.Qualification != nil && entry.Probe != nil {
+			return req, forward.ErrInvalid
 		}
-		var s strategy.Strategy
-		if entry.Library != nil {
-			s, e = library.New(*entry.Library)
-		} else {
-			s, e = strategyspec.Compile(*entry.Expression)
-		}
+		s, assets, e := CompileIncubationStrategy(entry)
 		if e != nil {
 			return req, e
 		}
-		req.Strategies = append(req.Strategies, IncubatingStrategy{SleeveID: entry.SleeveID, ForwardDeclarationID: entry.ForwardDeclarationID, GateID: entry.GateID, Risk: entry.Risk, Strategy: s, Source: IncubationSource{entry}, Assets: entry.Assets})
+		req.Strategies = append(req.Strategies, IncubatingStrategy{SleeveID: entry.SleeveID, ForwardDeclarationID: entry.ForwardDeclarationID, GateID: entry.GateID, Risk: entry.Risk, Strategy: s, Source: IncubationSource{entry}, Assets: assets})
 	}
 	return req, nil
+}
+
+// CompileIncubationStrategy builds exactly one compiled library, expression
+// or operational probe strategy and returns the assets it trades. A probe
+// trades exactly its configured assets, which must match any listed assets.
+func CompileIncubationStrategy(entry IncubationStrategyInput) (strategy.Strategy, []string, error) {
+	choices := 0
+	for _, set := range []bool{entry.Library != nil, entry.Expression != nil, entry.Probe != nil} {
+		if set {
+			choices++
+		}
+	}
+	if choices != 1 {
+		return nil, nil, errors.New("choose exactly one compiled library, expression or probe strategy")
+	}
+	switch {
+	case entry.Library != nil:
+		s, e := library.New(*entry.Library)
+		return s, entry.Assets, e
+	case entry.Expression != nil:
+		s, e := strategyspec.Compile(*entry.Expression)
+		return s, entry.Assets, e
+	}
+	s, e := probe.New(*entry.Probe)
+	if e != nil {
+		return nil, nil, e
+	}
+	listed := slices.Clone(entry.Assets)
+	slices.Sort(listed)
+	if len(listed) > 0 && !slices.Equal(listed, s.Assets()) {
+		return nil, nil, errors.New("probe assets differ from listed assets")
+	}
+	return s, s.Assets(), nil
 }
 
 // DecodeIncubationInput is the bounded, strict supervised-cycle decoder.

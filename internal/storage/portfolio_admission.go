@@ -103,6 +103,8 @@ func checkPortfolioAdmissions(s account.CappedState, c account.BookCommand, read
 		model := false
 		if g.Decision.Status == "forward_only" {
 			expected, model = "forward_only", true
+		} else if g.Decision.Status == "probe" {
+			expected = "probe"
 		} else if g.Decision.Status != "passed" {
 			return errors.New("incubation_gate_required")
 		}

@@ -27,11 +27,15 @@ type Spec struct {
 	Data        []string          `json:"data"`
 	Warmup      int               `json:"warmup"`
 	ModelDriven bool              `json:"model_driven,omitempty"`
+	// Probe marks an operational lifecycle probe: fixed targets that exercise
+	// the paper order, protection and reconciliation path with no performance
+	// claim. A probe is never model-driven and can never qualify.
+	Probe bool `json:"probe,omitempty"`
 }
 
 // Validate reports whether the spec is well formed.
 func (s Spec) Validate() error {
-	if !namePattern.MatchString(s.Name) || s.Version == "" || len(s.Version) > 64 || s.Warmup < 0 || len(s.Data) == 0 || len(s.Params) > 64 {
+	if !namePattern.MatchString(s.Name) || s.Version == "" || len(s.Version) > 64 || s.Warmup < 0 || len(s.Data) == 0 || len(s.Params) > 64 || s.Probe && s.ModelDriven {
 		return ErrInvalidSpec
 	}
 	for k, v := range s.Params {
@@ -69,7 +73,8 @@ func (s Spec) ID() (string, error) {
 		Data        []string          `json:"data"`
 		Warmup      int               `json:"warmup"`
 		ModelDriven bool              `json:"model_driven,omitempty"`
-	}{s.Name, s.Version, params, data, s.Warmup, s.ModelDriven})
+		Probe       bool              `json:"probe,omitempty"`
+	}{s.Name, s.Version, params, data, s.Warmup, s.ModelDriven, s.Probe})
 	if err != nil {
 		return "", err
 	}

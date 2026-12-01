@@ -117,8 +117,23 @@ type Decision struct {
 
 // AdmitsIncubation excludes synthetic and legacy unclassified decisions from
 // new exposure. Forward-only models have no historical performance admission.
+// Operational probes are admitted to exercise the paper lifecycle only; they
+// make no performance claim and can never be bound to forward qualification.
 func (d Decision) AdmitsIncubation() bool {
-	return d.Stage == "incubation" && (d.Status == "passed" && d.EvidenceClass == "historical_market_unqualified" || d.Status == "forward_only" && d.EvidenceClass == "forward_only")
+	return d.Stage == "incubation" && (d.Status == "passed" && d.EvidenceClass == "historical_market_unqualified" || d.Status == "forward_only" && d.EvidenceClass == "forward_only" || d.Status == "probe" && d.EvidenceClass == "operational_probe")
+}
+
+// AdmissionStatus is the only non-failed decision status a spec may receive:
+// forward_only for model-driven specs, probe for operational probes, and
+// passed for every other strategy.
+func AdmissionStatus(modelDriven, probe bool) string {
+	switch {
+	case modelDriven:
+		return "forward_only"
+	case probe:
+		return "probe"
+	}
+	return "passed"
 }
 
 // Validate checks internal status/check consistency, not external provenance.
@@ -140,7 +155,7 @@ func (d Decision) Validate() error {
 		if !fail || d.Stage != "idea" {
 			return ErrInvalid
 		}
-	case "passed", "forward_only":
+	case "passed", "forward_only", "probe":
 		if fail || !d.AdmitsIncubation() {
 			return ErrInvalid
 		}

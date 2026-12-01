@@ -14,10 +14,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/research"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
-	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	analyststrategy "git.subcult.tv/subculture-collective/mantik/internal/strategy/analyst"
-	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
-	strategyspec "git.subcult.tv/subculture-collective/mantik/internal/strategy/spec"
 )
 
 type incubationInput = service.IncubationInput
@@ -48,20 +45,10 @@ func incubationRequestFromJournal(ctx context.Context, in incubationInput, journ
 		return req, nil
 	}
 	for _, entry := range in.Strategies {
-		choices := 0
-		if entry.Library != nil {
-			choices++
-		}
-		if entry.Expression != nil {
-			choices++
-		}
 		if entry.AnalystCycleID != "" {
-			choices++
-		}
-		if choices != 1 {
-			return req, errors.New("choose exactly one compiled library, expression or retained analyst cycle")
-		}
-		if entry.AnalystCycleID != "" {
+			if entry.Library != nil || entry.Expression != nil || entry.Probe != nil {
+				return req, errors.New("choose exactly one compiled library, expression, probe or retained analyst cycle")
+			}
 			if journal == nil || fs == nil {
 				return req, errors.New("retained analyst registry required")
 			}
@@ -100,16 +87,11 @@ func incubationRequestFromJournal(ctx context.Context, in incubationInput, journ
 			req.Strategies = append(req.Strategies, service.IncubatingStrategy{SleeveID: entry.SleeveID, GateID: record.Declaration.GateID, ForwardDeclarationID: record.Declaration.ID, Risk: risk, Strategy: compiled, Source: original.Data, Assets: expected})
 			continue
 		}
-		var s strategy.Strategy
-		if entry.Library != nil {
-			s, e = library.New(*entry.Library)
-		} else {
-			s, e = strategyspec.Compile(*entry.Expression)
-		}
+		s, assets, e := service.CompileIncubationStrategy(entry)
 		if e != nil {
 			return req, e
 		}
-		req.Strategies = append(req.Strategies, service.IncubatingStrategy{SleeveID: entry.SleeveID, ForwardDeclarationID: entry.ForwardDeclarationID, GateID: entry.GateID, Risk: entry.Risk, Strategy: s, Source: incubationSource{Input: entry}, Assets: entry.Assets})
+		req.Strategies = append(req.Strategies, service.IncubatingStrategy{SleeveID: entry.SleeveID, ForwardDeclarationID: entry.ForwardDeclarationID, GateID: entry.GateID, Risk: entry.Risk, Strategy: s, Source: incubationSource{Input: entry}, Assets: assets})
 	}
 	return req, nil
 }

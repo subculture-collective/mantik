@@ -22,7 +22,9 @@ func forwardSource(d forward.Declaration, g strategygate.Record, b account.Cappe
 		return "", forward.ErrConflict
 	}
 	sid, e := spec.ID()
-	if e != nil || sid != d.StrategyID || g.Declaration.Family != d.Family || g.Decision == nil || !g.Decision.AdmitsIncubation() || g.Decision.StrategyID != sid || g.Declaration.Account != string(b.Config.Type) {
+	// An operational probe makes no performance claim, so it can never be
+	// declared for forward qualification.
+	if e != nil || spec.Probe || g.Decision != nil && g.Decision.Status == "probe" || sid != d.StrategyID || g.Declaration.Family != d.Family || g.Decision == nil || !g.Decision.AdmitsIncubation() || g.Decision.StrategyID != sid || g.Declaration.Account != string(b.Config.Type) {
 		return "", forward.ErrConflict
 	}
 	return strategygate.Hash(struct {

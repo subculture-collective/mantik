@@ -278,10 +278,10 @@ func checkPortfolioRisk(r *bookReplay, order BookOrder, prices map[string]string
 		parts := strings.SplitN(key, "/", 2)
 		gross.Add(gross, v)
 		owner, known := r.sleeves[parts[0]]
-		if !known || owner.Stage == "incubation" || owner.Stage == "forward_only" {
+		if !known || owner.Stage == "incubation" || owner.Stage == "forward_only" || owner.Stage == "probe" {
 			incubation.Add(incubation, v)
 		}
-		if owner.ModelDriven || owner.Stage == "forward_only" {
+		if owner.ModelDriven || owner.Stage == "forward_only" || owner.Stage == "probe" {
 			if models[owner.StrategyID] == nil {
 				models[owner.StrategyID] = new(big.Rat)
 			}

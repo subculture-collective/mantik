@@ -98,7 +98,7 @@ func validateIncubationPlan(s CappedState, c BookCommand) error {
 		seen[d.SleeveID] = true
 		found := false
 		for _, sleeve := range p.Rebalance.Sleeves {
-			if sleeve.ID == d.SleeveID && sleeve.StrategyID == d.StrategyID && (sleeve.Stage == "incubation" || sleeve.Stage == "forward_only" || sleeve.Stage == "qualified") {
+			if sleeve.ID == d.SleeveID && sleeve.StrategyID == d.StrategyID && (sleeve.Stage == "incubation" || sleeve.Stage == "forward_only" || sleeve.Stage == "probe" || sleeve.Stage == "qualified") {
 				found = true
 			}
 		}

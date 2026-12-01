@@ -34,11 +34,12 @@ func validateGateDecision(r strategygate.Record, d strategygate.Decision) error 
 	}
 	var spec struct {
 		ModelDriven bool `json:"model_driven"`
+		Probe       bool `json:"probe"`
 	}
 	if json.Unmarshal(r.Declaration.Spec, &spec) != nil {
 		return strategygate.ErrInvalid
 	}
-	if spec.ModelDriven && d.Status == "passed" || !spec.ModelDriven && d.Status == "forward_only" {
+	if d.Status != "failed" && d.Status != strategygate.AdmissionStatus(spec.ModelDriven, spec.Probe) {
 		return strategygate.ErrInvalid
 	}
 	return nil

@@ -217,7 +217,7 @@ func PreviewPortfolioBudgets(s CappedState, req allocation.RebalanceRequest, pri
 				budget.Set(available)
 			}
 		}
-		if owner.ModelDriven || owner.Stage == "forward_only" {
+		if owner.ModelDriven || owner.Stage == "forward_only" || owner.Stage == "probe" {
 			cap := new(big.Rat).Mul(equity, big.NewRat(1, 100))
 			if cap.Sign() < 0 {
 				cap.SetInt64(0)

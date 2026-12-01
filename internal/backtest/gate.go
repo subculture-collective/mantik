@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/engine"
+	"git.subcult.tv/subculture-collective/mantik/internal/executioncost"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy/probe"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 )
@@ -61,6 +64,9 @@ func validateGateDeclaration(d strategygate.Declaration) error {
 			return strategygate.ErrInvalid
 		}
 		return nil
+	}
+	if spec.Probe {
+		return validateProbeDeclaration(d, spec)
 	}
 	var declaredBase, declaredStress engine.CostModel
 	if d.EngineVersion != engine.Version || json.Unmarshal(d.BaseCost, &declaredBase) != nil || json.Unmarshal(d.StressCost, &declaredStress) != nil || !HarsherCost(declaredBase, declaredStress) {
@@ -158,6 +164,32 @@ func gateBenchmark(r strategygate.Reference, dates []strategytrial.DailyReturn) 
 	return b
 }
 
+// validateProbeDeclaration accepts only the reviewed lifecycle probe with its
+// exact assets, a nonnegative minimum and declared execution costs. A probe
+// runs no trials, so it has no candidates, calendar or performance checks.
+func validateProbeDeclaration(d strategygate.Declaration, spec strategy.Spec) error {
+	m, ok := decimal(d.Minimum)
+	if !ok || m.Sign() < 0 || spec.Name != probe.Name || spec.Version != probe.Version || len(d.Candidates) != 0 {
+		return strategygate.ErrInvalid
+	}
+	if _, e := executioncost.FromDeclaration(d.BaseCost, false); e != nil {
+		return e
+	}
+	s, e := probe.New(probe.Config{Assets: strings.Split(spec.Params["assets"], ",")})
+	if e != nil {
+		return strategygate.ErrInvalid
+	}
+	if want, e := s.Spec().ID(); e != nil || want != d.StrategyID {
+		return strategygate.ErrInvalid
+	}
+	assets := slices.Clone(d.Assets)
+	slices.Sort(assets)
+	if !slices.Equal(assets, s.Assets()) {
+		return errors.New("probe gate assets must equal the probe's assets")
+	}
+	return nil
+}
+
 // EvaluateGate computes once from retained runs, preserving every failed check.
 // An exact retry reads the original decision, including its snapshot/search N.
 func EvaluateGate(ctx context.Context, store GateStore, id string) (strategygate.Record, error) {
@@ -199,6 +231,12 @@ func EvaluateGate(ctx context.Context, store GateStore, id string) (strategygate
 		out.Status, out.Stage, out.Minimum = "forward_only", "incubation", d.Minimum
 		out.EvidenceClass = "forward_only"
 		out.Checks = append(out.Checks, strategygate.Check{Code: "backtest_gate", Skipped: true, Reason: "runtime_model_requires_forward_only_path"})
+		return store.RecordStrategyGate(ctx, out)
+	}
+	if spec.Probe {
+		out.Status, out.Stage, out.Minimum = "probe", "incubation", d.Minimum
+		out.EvidenceClass = "operational_probe"
+		out.Checks = append(out.Checks, strategygate.Check{Code: "backtest_gate", Skipped: true, Reason: "operational_probe_makes_no_performance_claim"})
 		return store.RecordStrategyGate(ctx, out)
 	}
 	if len(family) > 0 {
