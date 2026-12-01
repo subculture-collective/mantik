@@ -138,11 +138,20 @@ func positivePaperDecimal(s string) bool {
 }
 
 // Validate checks the adapter order grammar before a local reservation is made.
-func (o StockOrder) Validate() error { return o.validate() }
+func (o StockOrder) Validate() error { return o.validateNew() }
 
 func (o StockOrder) validate() error {
 	if !paperID.MatchString(o.ClientOrderID) || !symbolPattern.MatchString(o.Symbol) || !positivePaperDecimal(o.Qty) || !slices.Contains([]string{"buy", "sell"}, o.Side) || o.TimeInForce != "day" || !slices.Contains([]string{"market", "limit"}, o.Type) || (o.Type == "limit" && !positivePaperDecimal(o.LimitPrice)) || (o.Type == "market" && o.LimitPrice != "") {
 		return errors.New("invalid simple day stock order")
+	}
+	return nil
+}
+
+// validateNew adds the venue tick rule for a new submission. Retained intents
+// from before the rule keep their original prices so they can be looked up.
+func (o StockOrder) validateNew() error {
+	if err := o.validate(); err != nil {
+		return err
 	}
 	if o.Type == "limit" {
 		price, _ := new(big.Rat).SetString(o.LimitPrice)
@@ -260,7 +269,7 @@ func (p *PaperTrader) Submit(ctx context.Context, o StockOrder) (PaperOrder, err
 // durable intent retention, immediately before POST. A refusal durably aborts
 // that ID. Retained intents recover by GET only, without calling beforePost.
 func (p *PaperTrader) SubmitChecked(ctx context.Context, o StockOrder, beforePost func() error) (PaperOrder, error) {
-	if err := o.validate(); err != nil {
+	if err := o.validateNew(); err != nil {
 		return PaperOrder{}, err
 	}
 	if err := p.enter(); err != nil {

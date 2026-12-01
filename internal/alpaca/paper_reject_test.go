@@ -2,6 +2,7 @@ package alpaca
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math/big"
 	"net/http"
@@ -126,11 +127,40 @@ func TestStockLimitTicks(t *testing.T) {
 	}
 	o := testStockOrder()
 	o.Side, o.LimitPrice = "sell", "349.135345"
-	if o.validate() == nil {
+	if o.Validate() == nil {
 		t.Fatal("accepted a sub-penny limit")
 	}
-	o.LimitPrice = "0.1234"
 	if o.validate() != nil {
+		t.Fatal("a retained pre-rule intent must stay readable")
+	}
+	o.LimitPrice = "0.1234"
+	if o.Validate() != nil {
 		t.Fatal("refused a valid sub-dollar tick")
+	}
+}
+
+// An intent retained before the tick rule, with an off-tick limit, can still be
+// looked up and resolved as absent.
+func TestPaperOffTickRetainedIntentStaysRecoverable(t *testing.T) {
+	ctx := context.Background()
+	p, root, posts := rejectFixture(t, 422, 404)
+	o := testStockOrder()
+	o.Side, o.LimitPrice = "sell", "1.005"
+	raw, _ := json.Marshal(o)
+	if err := p.journal.writeOnce("paper-intent-mantik-test.json", raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Order(ctx, "mantik-test"); !errors.Is(err, ErrSubmissionUnknown) {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-11 * time.Minute)
+	if err := os.Chtimes(filepath.Join(root, "paper-intent-mantik-test.json"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ResolveAbsent(ctx, "mantik-test", 10*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Order(ctx, "mantik-test"); !errors.Is(err, ErrPaperRejected) || *posts != 0 {
+		t.Fatal(err, *posts)
 	}
 }
