@@ -142,7 +142,7 @@ func EvaluateQualificationCollection(ctx context.Context, state account.CappedSt
 	controlled := !a.EntryEligible || !b.EntryEligible || !opened.IsZero() && opened.Before(d.WindowStart)
 	if controlled {
 		decision.State = book.State
-		hold = a.OutcomeOpen && b.OutcomeOpen && !a.HoldExpired && !b.HoldExpired && !opened.IsZero() && !opened.Before(d.WindowStart)
+		hold = a.OutcomeOpen && b.OutcomeOpen && !a.ExitDue && !b.ExitDue && !opened.IsZero() && !opened.Before(d.WindowStart)
 	}
 	if account.ReviewExitRequired(state, s.SleeveID, sid, p.DecidedAt) {
 		controlled = true

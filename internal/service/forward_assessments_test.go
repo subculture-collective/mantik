@@ -25,6 +25,11 @@ import (
 // Compiled service fixture with an isolated in-memory venue; no provider calls.
 func qualificationRunnerFixture(t *testing.T) (IncubationRunner, IncubationRequest, *incubationTestStrategy, *incubationTestBroker, forward.Declaration, forward.AssessmentPlan) {
 	t.Helper()
+	return qualificationRunnerFixtureWithLead(t, 0)
+}
+
+func qualificationRunnerFixtureWithLead(t *testing.T, lead int64) (IncubationRunner, IncubationRequest, *incubationTestStrategy, *incubationTestBroker, forward.Declaration, forward.AssessmentPlan) {
+	t.Helper()
 	ctx := context.Background()
 	r, req, s, b := incubationFixture(t, false)
 	def := qualificationDefinition()
@@ -79,7 +84,7 @@ func qualificationRunnerFixture(t *testing.T) (IncubationRunner, IncubationReque
 	bench := strategy.Spec{Name: "cash", Version: "1", Data: []string{strategy.KindDailyBars}}
 	bid, _ := bench.ID()
 	sid, _ := compiled.Spec().ID()
-	d := forward.Declaration{ID: "qualified-runner", Family: "incubation-fixture", GateID: req.Strategies[0].GateID, BookID: r.BookID, SleeveID: req.Strategies[0].SleeveID, StrategyID: sid, Spec: compiled.Spec(), Benchmark: forward.Benchmark{StrategyID: bid, Spec: bench}, WindowStart: req.DecidedAt, WindowEnd: req.DecidedAt.Add(7 * 24 * time.Hour), OutcomeDeadline: req.DecidedAt.Add(8 * 24 * time.Hour), MaxHoldingSeconds: 60, EligibilityTTLSeconds: 7 * 86400, MinSessions: 6, MinIndependentDecisions: 6, MinimumNetExcess: "0.01", MaximumDrawdown: "0.15", MaxSearchTrials: 4}
+	d := forward.Declaration{ID: "qualified-runner", Family: "incubation-fixture", GateID: req.Strategies[0].GateID, BookID: r.BookID, SleeveID: req.Strategies[0].SleeveID, StrategyID: sid, Spec: compiled.Spec(), Benchmark: forward.Benchmark{StrategyID: bid, Spec: bench}, WindowStart: req.DecidedAt, WindowEnd: req.DecidedAt.Add(7 * 24 * time.Hour), OutcomeDeadline: req.DecidedAt.Add(8 * 24 * time.Hour), MaxHoldingSeconds: 60, EligibilityTTLSeconds: 7 * 86400, MinSessions: 6, MinIndependentDecisions: 6, MinimumNetExcess: "0.01", MaximumDrawdown: "0.15", MaxSearchTrials: 4, ExitLeadSeconds: lead}
 	at := req.DecidedAt.Add(-time.Second / 2)
 	if _, e := r.Store.(forward.Store).DeclareForward(ctx, d, func() time.Time { return at }); e != nil {
 		t.Fatal(e)
@@ -153,6 +158,64 @@ func collectQualificationRunnerEvidence(t *testing.T, r IncubationRunner, req In
 				t.Fatal(e)
 			}
 		}
+	}
+}
+
+func qualificationCycle(t *testing.T, req IncubationRequest, d forward.Declaration, p forward.AssessmentPlan, id string, at time.Time, member bool, limit string) IncubationRequest {
+	t.Helper()
+	next := nextForwardCycle(req, id, at)
+	point := forward.BenchmarkObservation{StrategyID: d.Benchmark.StrategyID, Index: "100", EvidenceClass: "prospective_market_unqualified", ObservedAt: next.ExecuteAt, ReceivedAt: next.ExecuteAt}
+	point.Raw, _ = json.Marshal(struct {
+		StrategyID, Index, EvidenceClass string
+		ObservedAt, ReceivedAt           time.Time
+	}{point.StrategyID, point.Index, point.EvidenceClass, point.ObservedAt, point.ReceivedAt})
+	point.SourceSHA256 = forward.SourceDigest(point.Raw)
+	next.Qualification = &forward.Collection{PlanID: p.ID, Benchmark: point}
+	next.Limits = map[string]string{"SPY": limit}
+	return compiledQualificationRequest(t, next, member)
+}
+
+// The exit lead flattens a still-invested strategy inside the holding limit,
+// and the durable evaluator's replay accepts that code-driven flat.
+func TestQualificationExitLeadCollectsFlatBeforeLimit(t *testing.T) {
+	ctx := context.Background()
+	for _, lead := range []int64{0, 30} {
+		t.Run(fmt.Sprintf("lead-%d", lead), func(t *testing.T) { qualificationExitLeadCase(ctx, t, lead) })
+	}
+}
+
+func qualificationExitLeadCase(ctx context.Context, t *testing.T, lead int64) {
+	r, req, _, b, d, p := qualificationRunnerFixtureWithLead(t, lead)
+	entry := qualificationCycle(t, req, d, p, "lead-entry", d.WindowStart, true, "101")
+	r.now = func() time.Time { return entry.ExecuteAt }
+	healthyIncubationWorkers(t, r, entry.ExecuteAt)
+	out, e := r.Run(ctx, entry)
+	if e != nil || len(out.Distribution.Orders) != 1 {
+		t.Fatal(out, e)
+	}
+	o := out.Distribution.Orders[0]
+	filled := entry.ExecuteAt.Add(time.Second)
+	b.fill(t, o.ID, "lead-entry-fill", o.Quantity, "100", "0", filled, true)
+	if _, e = r.Sync(ctx, filled.Add(time.Second), entry.Quotes); e != nil {
+		t.Fatal(e)
+	}
+	// 35 seconds into a 60-second hold: past a 30-second lead, before the
+	// limit. The universe still contains SPY, so only the lead forces a flat.
+	exit := qualificationCycle(t, req, d, p, "lead-exit", filled.Add(35*time.Second), true, "99")
+	r.now = func() time.Time { return exit.ExecuteAt }
+	healthyIncubationWorkers(t, r, exit.ExecuteAt)
+	out, e = r.Run(ctx, exit)
+	if e != nil || out.Plan.Qualification == nil {
+		t.Fatal(lead, out, e)
+	}
+	if lead == 0 {
+		if len(out.Distribution.Orders) != 0 {
+			t.Fatal("without a lead the invested strategy keeps holding", out.Distribution.Orders)
+		}
+		return
+	}
+	if len(out.Distribution.Orders) != 1 || !out.Distribution.Orders[0].ReduceOnly || out.Distribution.Orders[0].Side != "sell" {
+		t.Fatal("lead must flatten inside the limit", out.Distribution.Orders)
 	}
 }
 
@@ -409,6 +472,10 @@ func compiledQualificationRequest(t *testing.T, req IncubationRequest, member bo
 
 func TestPostgresContractsQualificationRunnerCollectsDistinctEvidence(t *testing.T) {
 	TestQualificationRunnerCollectsDistinctEvidence(t)
+}
+
+func TestPostgresContractsQualificationExitLeadCollectsFlatBeforeLimit(t *testing.T) {
+	TestQualificationExitLeadCollectsFlatBeforeLimit(t)
 }
 
 type review92UniverseSource struct {

@@ -22,6 +22,11 @@ import (
 
 func forwardRunnerFixture(t *testing.T) (IncubationRunner, IncubationRequest, *incubationTestStrategy, *incubationTestBroker, forward.Record) {
 	t.Helper()
+	return forwardRunnerFixtureWithLead(t, 0)
+}
+
+func forwardRunnerFixtureWithLead(t *testing.T, lead int64) (IncubationRunner, IncubationRequest, *incubationTestStrategy, *incubationTestBroker, forward.Record) {
+	t.Helper()
 	r, req, s, b := incubationFixture(t, false)
 	bench := strategy.Spec{Name: "cash", Version: "1", Data: []string{strategy.KindDailyBars}}
 	bid, e := bench.ID()
@@ -32,7 +37,7 @@ func forwardRunnerFixture(t *testing.T) (IncubationRunner, IncubationRequest, *i
 	if e != nil {
 		t.Fatal(e)
 	}
-	d := forward.Declaration{ID: "forward-runner", Family: "incubation-fixture", GateID: req.Strategies[0].GateID, BookID: r.BookID, SleeveID: req.Strategies[0].SleeveID, StrategyID: sid, Spec: s.Spec(), Benchmark: forward.Benchmark{StrategyID: bid, Spec: bench}, WindowStart: req.DecidedAt, WindowEnd: req.DecidedAt.Add(14 * 24 * time.Hour), OutcomeDeadline: req.DecidedAt.Add(42 * 24 * time.Hour), MaxHoldingSeconds: 28 * 86400, EligibilityTTLSeconds: 28 * 86400, MinSessions: 5, MinIndependentDecisions: 5, MinimumNetExcess: "0", MaximumDrawdown: "0.15", MaxSearchTrials: 4}
+	d := forward.Declaration{ID: "forward-runner", Family: "incubation-fixture", GateID: req.Strategies[0].GateID, BookID: r.BookID, SleeveID: req.Strategies[0].SleeveID, StrategyID: sid, Spec: s.Spec(), Benchmark: forward.Benchmark{StrategyID: bid, Spec: bench}, WindowStart: req.DecidedAt, WindowEnd: req.DecidedAt.Add(14 * 24 * time.Hour), OutcomeDeadline: req.DecidedAt.Add(42 * 24 * time.Hour), MaxHoldingSeconds: 28 * 86400, EligibilityTTLSeconds: 28 * 86400, MinSessions: 5, MinIndependentDecisions: 5, MinimumNetExcess: "0", MaximumDrawdown: "0.15", MaxSearchTrials: 4, ExitLeadSeconds: lead}
 	record, e := r.Store.(forward.Store).DeclareForward(context.Background(), d, func() time.Time { return req.DecidedAt.Add(-time.Second / 2) })
 	if e != nil {
 		t.Fatal(e)
@@ -124,6 +129,59 @@ func TestForwardRunnerMultiweekHoldAndOutcomeTail(t *testing.T) {
 	opened, e := account.ForwardHoldingOpened(state, "trend", closeReq.ExecuteAt)
 	if e != nil || !opened.Equal(filled) {
 		t.Fatal("oldest exposure clock reset", opened, e)
+	}
+}
+
+// With an exit lead, the runner requests its code-driven flat before the hard
+// holding limit, so the exit can fill inside the declared bound. Without one,
+// the same cycle keeps holding.
+func TestForwardExitLeadFlattensBeforeHoldingLimit(t *testing.T) {
+	ctx := context.Background()
+	for _, lead := range []int64{0, 2 * 86400} {
+		r, req, s, b, record := forwardRunnerFixtureWithLead(t, lead)
+		wantSchema := forward.Schema
+		if lead > 0 {
+			wantSchema = forward.SchemaV2
+		}
+		if record.Schema != wantSchema {
+			t.Fatal(lead, record.Schema)
+		}
+		out, e := r.Run(ctx, req)
+		if e != nil || len(out.Distribution.Orders) != 1 {
+			t.Fatal(out, e)
+		}
+		order := out.Distribution.Orders[0]
+		filled := req.ExecuteAt.Add(time.Second)
+		b.fill(t, order.ID, "forward-entry", order.Quantity, "100", "0", filled, true)
+		if _, e = r.Sync(ctx, filled.Add(time.Second), req.Quotes); e != nil {
+			t.Fatal(e)
+		}
+		s.decide = func(strategy.View) (strategy.Decision, error) {
+			return strategy.Decision{}, errors.New("strategy must not be called")
+		}
+		// One day before the 28-day hard limit: inside the 2-day lead only.
+		at := filled.Add(27 * 24 * time.Hour)
+		cycle := nextForwardCycle(req, "exit-lead", at)
+		cycle.Limits = map[string]string{"SPY": "99"}
+		r.now = func() time.Time { return cycle.ExecuteAt }
+		healthyIncubationWorkers(t, r, cycle.ExecuteAt)
+		out, e = r.Run(ctx, cycle)
+		if e != nil || s.calls != 1 {
+			t.Fatal(lead, out, e, s.calls)
+		}
+		eligibility, e := r.Store.(forward.Store).ForwardEligibility(ctx, record.Declaration.ID, cycle.ExecuteAt)
+		if e != nil || eligibility.HoldExpired || eligibility.EntryEligible || eligibility.ExitDue != (lead > 0) {
+			t.Fatal(lead, eligibility, e)
+		}
+		if lead == 0 {
+			if len(out.Distribution.Orders) != 0 || !out.Plan.Rebalance.Targets[0].Decision.HoldExposure {
+				t.Fatal("v1 declaration must keep holding until the limit", out)
+			}
+			continue
+		}
+		if len(out.Distribution.Orders) != 1 || !out.Distribution.Orders[0].ReduceOnly || out.Distribution.Orders[0].Side != "sell" || out.Plan.Rebalance.Targets[0].Decision.HoldExposure {
+			t.Fatal("exit lead must flatten before the limit", out)
+		}
 	}
 }
 

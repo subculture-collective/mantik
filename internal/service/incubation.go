@@ -327,7 +327,7 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 						if !a.EntryEligible || !b.EntryEligible || !opened.IsZero() && opened.Before(decl.WindowStart) {
 							controlled = true
 							d.State = book.State
-							holdExposure = a.OutcomeOpen && b.OutcomeOpen && !a.HoldExpired && !b.HoldExpired && !opened.IsZero() && !opened.Before(decl.WindowStart)
+							holdExposure = a.OutcomeOpen && b.OutcomeOpen && !a.ExitDue && !b.ExitDue && !opened.IsZero() && !opened.Before(decl.WindowStart)
 						}
 					}
 				}

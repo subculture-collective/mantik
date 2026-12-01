@@ -61,7 +61,7 @@ func newForward(d forward.Declaration, at time.Time, starts []strategytrial.Star
 			return forward.Record{}, forward.ErrInvalid
 		}
 	}
-	r := forward.Record{Schema: forward.Schema, Declaration: d, DeclaredAt: at.UTC(), SearchStarts: starts, SearchTotal: int64(len(starts)), SourceSHA256: source}
+	r := forward.Record{Schema: d.RecordSchema(), Declaration: d, DeclaredAt: at.UTC(), SearchStarts: starts, SearchTotal: int64(len(starts)), SourceSHA256: source}
 	r.SHA256 = workerplan.Hash(r)
 	raw, e := json.Marshal(r)
 	if e != nil || len(raw) > 2<<20 {

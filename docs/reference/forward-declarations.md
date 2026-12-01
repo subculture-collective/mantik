@@ -28,6 +28,8 @@ The JSON declaration contains:
 - `max_holding_seconds` and `eligibility_ttl_seconds`, each from one second
   through 90 days. Eligibility TTL starts at the window start. New target
   decisions stop at the earlier of TTL expiry and window end.
+- Optional `exit_lead_seconds`, from zero up to but not including
+  `max_holding_seconds`. See [Exit lead](#exit-lead).
 
 The window may last up to 90 days and start at most 365 days after registration.
 The outcome deadline must allow the entire maximum holding duration after window
@@ -99,7 +101,8 @@ validation and the retained receipt journal remain unchanged. The clock starts
 at the oldest continuously open exposure in the sleeve. Adding or partially reducing positions does not
 reset it; fully flattening does. This is conservative across multiple assets.
 Pre-window exposure must flatten before it can participate in this window.
-Both the decision and execution clocks are checked. At holding expiry or the
+Both the decision and execution clocks are checked. At holding expiry (or the
+exit lead, when declared) or the
 outcome deadline, the next run requests an explicit flat target without calling
 `Decide` or loading strategy data. It still requires the existing paper gate,
 current executable quote, order sizing, settlement and hard risk checks. It
@@ -111,6 +114,28 @@ The book persists positions across sessions and weeks. Day-order fill clocks and
 allow stale execution; they are separate from a filled position's holding time.
 An eligibility check reads the retained book and actual registry; a historical
 clock preceding retained book state is refused.
+
+## Exit lead
+
+Without an exit lead, the runner requests the code-driven flat only once the
+holding limit has passed, so the exit fill always lands after the limit. The
+[prospective assessor](forward-assessments.md) then reports
+`maximum_holding_exceeded` and the window cannot be assessed.
+
+A positive `exit_lead_seconds` makes eligibility report `exit_due` from
+`opened + max_holding_seconds - exit_lead_seconds`. From then on, the runner
+and the qualification collector request an explicit flat target without
+calling the strategy, and no new entry or add is admitted. `hold_expired` still
+marks the hard limit itself. The independent safety worker keeps flattening
+only at that hard limit, as a backstop. A backstop exit is an unclassified fill
+for the assessment, so it makes the assessment `unavailable`. The runner only
+acts when it is invoked, so choose a lead longer than the interval between
+runner cycles plus the expected time to fill.
+
+A declaration with a positive lead is retained under schema
+`mantik-forward-declaration-v2`. A declaration without one omits the field and
+keeps schema `mantik-forward-declaration-v1`, with its original bytes and
+hashes.
 
 ## Compatibility and qualification boundary
 
