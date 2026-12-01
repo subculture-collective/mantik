@@ -22,6 +22,11 @@ Every response must contain exactly `action` and `asset`:
 
 Unknown fields, duplicate or differently cased keys, nulls, missing fields,
 trailing JSON, markdown, unknown assets and unsupported actions fail closed.
+The one exception, since `analyst-v2`, is a single code fence (```` ``` ```` or
+```` ```json ````) wrapping the entire reply, which is removed before parsing.
+Text before or after the fence, a second fence or another language tag still
+fails closed. Opus 5.5 wrapped a `flat` reply this way on 2026-12-01, which
+`analyst-v1` refused as `invalid_output`.
 Models cannot supply weights, money, quantity, stops, orders, health or activation.
 Categorical views are advisory observations, not finalized decision explanations.
 
@@ -32,7 +37,7 @@ exact model, inclusive training cutoff, provider documentation URL, reviewer and
 review clock, frozen assets, daily call limit and per-call timeout. The external
 review receipt hash must equal `Config.MetadataHash()`. `Config.Spec()` returns a
 canonical `ModelDriven` identity binding all of those settings and protocol
-version `analyst-v1`. A changed model, cutoff, budget, timeout or asset set changes
+version `analyst-v2`. A changed model, protocol version, cutoff, budget, timeout or asset set changes
 the strategy identity. No cutoff is guessed or obtained from model output.
 
 The input names an already retained forward declaration, whose exact spec,

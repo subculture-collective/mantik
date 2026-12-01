@@ -82,12 +82,17 @@ func TestStrictCategoricalOutput(t *testing.T) {
 		`{"action":"long","asset":"SPY","orders":[]}`, `{"action":"long","asset":"SPY","health":"ready"}`,
 		`{"action":"long","asset":"UNKNOWN"}`, `{"action":"short","asset":"SPY"}`, `{"action":"hold","asset":"SPY"}`,
 		`{"action":"flat","asset":""} {}`, "```json\n{}\n```", strings.Repeat("x", 4097),
+		"Here:\n```json\n{\"action\":\"flat\",\"asset\":\"\"}\n```", "```json\n{\"action\":\"flat\",\"asset\":\"\"}\n```\nDone.",
+		"```json\n{\"action\":\"flat\",\"asset\":\"\"}\n```\n```json\n{}\n```", "```python\n{\"action\":\"flat\",\"asset\":\"\"}\n```",
+		"```json {\"action\":\"flat\",\"asset\":\"\"} ```",
 	} {
 		if _, e := Parse(raw, []string{"SPY"}); e == nil {
 			t.Fatal("accepted", raw)
 		}
 	}
-	for _, raw := range []string{`{"action":"long","asset":"SPY"}`, `{"asset":"","action":"hold"}`, `{"action":"flat","asset":""}`} {
+	for _, raw := range []string{`{"action":"long","asset":"SPY"}`, `{"asset":"","action":"hold"}`, `{"action":"flat","asset":""}`,
+		// analyst-v2: one fence around the whole reply, as observed live on 2026-12-01.
+		"```json\n{\"action\":\"flat\",\"asset\":\"\"}\n```\n", "```\n{\"action\":\"long\",\"asset\":\"SPY\"}\n```"} {
 		if _, e := Parse(raw, []string{"SPY"}); e != nil {
 			t.Fatal(raw, e)
 		}

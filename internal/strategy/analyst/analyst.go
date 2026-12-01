@@ -16,7 +16,8 @@ import (
 )
 
 // Version pins the roles, prompt protocol, long-only mapping and evidence rules.
-const Version = "analyst-v1"
+// analyst-v2 accepts one surrounding ```json code fence around the reply.
+const Version = "analyst-v2"
 
 // ErrNoTarget prevents the legacy weight-reuse path from turning an outage into orders.
 var ErrNoTarget = errors.New("analyst has no target; exposure-hold bridge required")
@@ -80,12 +81,14 @@ type Selection struct {
 }
 
 // Parse rejects unknown, duplicate, differently cased, missing and null fields,
-// trailing JSON, markdown and assets outside the frozen universe.
+// trailing JSON, other markdown and assets outside the frozen universe. One
+// code fence (``` or ```json) around the whole object is removed first.
 func Parse(raw string, assets []string) (Selection, error) {
 	bad := errors.New("invalid categorical analyst output")
 	if len(raw) > 4096 {
 		return Selection{}, bad
 	}
+	raw = unfence(raw)
 	d := json.NewDecoder(strings.NewReader(raw))
 	t, e := d.Token()
 	if e != nil || t != json.Delim('{') {
@@ -122,6 +125,21 @@ func Parse(raw string, assets []string) (Selection, error) {
 		return s, nil
 	}
 	return Selection{}, bad
+}
+
+// unfence removes one code fence that wraps the entire reply. Text before or
+// after the fence, or a fence inside the object, is left for Parse to refuse.
+func unfence(raw string) string {
+	s := strings.TrimSpace(raw)
+	for _, open := range []string{"```json\n", "```\n"} {
+		if strings.HasPrefix(s, open) && strings.HasSuffix(s, "\n```") {
+			inner := s[len(open) : len(s)-len("\n```")]
+			if !strings.Contains(inner, "```") {
+				return inner
+			}
+		}
+	}
+	return raw
 }
 
 // Receipt binds one completed workflow to its exact view, never a backtest result.
