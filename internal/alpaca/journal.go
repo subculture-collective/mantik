@@ -221,6 +221,16 @@ func (j *Journal) read(name string, max int64) ([]byte, error) {
 	}
 	return raw, err
 }
+
+// modTime reports when a retained journal file was last written.
+func (j *Journal) modTime(name string) (time.Time, error) {
+	info, err := j.root.Lstat(name)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return info.ModTime(), nil
+}
+
 func (j *Journal) syncDirectory() error {
 	f, err := j.root.Open(".")
 	if err != nil {

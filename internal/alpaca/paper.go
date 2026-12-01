@@ -14,6 +14,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -22,6 +23,18 @@ import (
 var ErrPaperNotSubmitted = errors.New("paper order was not submitted")
 
 var ErrSubmissionUnknown = errors.New("paper submission unresolved; recover with the same client order ID")
+
+// ErrPaperRejected means the venue definitively rejected a submission, so the
+// order was never created. Its client ID stays fenced; a new exit or entry
+// needs a new client ID. The capped book releases the reservation.
+var ErrPaperRejected = errors.New("paper order rejected by the venue and never created")
+
+// definiteRejection lists POST statuses that mean the venue did not accept the
+// request: malformed, forbidden or failed validation. Timeouts, rate limits and
+// 5xx stay unresolved.
+func definiteRejection(status int) bool {
+	return status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusUnprocessableEntity
+}
 
 // PaperCredentials selects either API keys or an OAuth bearer, never both.
 type PaperCredentials struct {
@@ -131,7 +144,29 @@ func (o StockOrder) validate() error {
 	if !paperID.MatchString(o.ClientOrderID) || !symbolPattern.MatchString(o.Symbol) || !positivePaperDecimal(o.Qty) || !slices.Contains([]string{"buy", "sell"}, o.Side) || o.TimeInForce != "day" || !slices.Contains([]string{"market", "limit"}, o.Type) || (o.Type == "limit" && !positivePaperDecimal(o.LimitPrice)) || (o.Type == "market" && o.LimitPrice != "") {
 		return errors.New("invalid simple day stock order")
 	}
+	if o.Type == "limit" {
+		price, _ := new(big.Rat).SetString(o.LimitPrice)
+		if StockLimit(price, o.Side == "buy").Cmp(price) != 0 {
+			return errors.New("stock limit price must be a whole cent, or 0.0001 below $1")
+		}
+	}
 	return nil
+}
+
+// StockLimit rounds a stock limit price to the venue's tick: a whole cent at $1
+// and above, $0.0001 below. Buys round up and sells round down, so the rounded
+// limit is never less conservative than the price it came from.
+func StockLimit(price *big.Rat, buy bool) *big.Rat {
+	tick := big.NewRat(1, 100)
+	if price.Cmp(big.NewRat(1, 1)) < 0 {
+		tick = big.NewRat(1, 10000)
+	}
+	steps := new(big.Rat).Quo(price, tick)
+	n := new(big.Int).Quo(steps.Num(), steps.Denom())
+	if buy && new(big.Rat).SetInt(n).Cmp(steps) != 0 {
+		n.Add(n, big.NewInt(1))
+	}
+	return new(big.Rat).Mul(new(big.Rat).SetInt(n), tick)
 }
 
 // request retains every bounded raw response before its caller decodes it.
@@ -285,7 +320,65 @@ func (p *PaperTrader) SubmitChecked(ctx context.Context, o StockOrder, beforePos
 		}
 	}
 	// Never retry POST, even for a rejection, timeout, truncated response or 5xx.
+	// A definite rejection that the venue also cannot find is recorded so the
+	// reservation can be released instead of blocking every later cycle.
+	if err == nil && definiteRejection(status) {
+		order, lookupStatus, lookupErr := p.lookupStatus(ctx, o)
+		if lookupErr == nil {
+			return order, nil
+		}
+		if lookupStatus == http.StatusNotFound {
+			return PaperOrder{}, errors.Join(ErrPaperRejected, p.writeRejection(o.ClientOrderID, "post_status_"+strconv.Itoa(status)+"_then_not_found", Digest(string(raw))))
+		}
+		return PaperOrder{}, ErrSubmissionUnknown
+	}
 	return p.lookup(ctx, o)
+}
+
+// writeRejection durably fences a client ID as rejected by the venue.
+func (p *PaperTrader) writeRejection(clientID, reason, evidence string) error {
+	raw, err := json.Marshal(struct{ AccountID, ClientID, Reason, EvidenceSHA256 string }{p.account, clientID, reason, evidence})
+	if err != nil {
+		return err
+	}
+	return p.journal.writeOnce("paper-rejected-"+clientID+".json", raw)
+}
+
+// ResolveAbsent records a venue rejection for an unresolved submission that the
+// venue still cannot find at least minAge after its intent was retained. It
+// is an explicit operator recovery for submissions retained before rejections
+// were recorded; it never POSTs and never applies to a found order.
+func (p *PaperTrader) ResolveAbsent(ctx context.Context, clientID string, minAge time.Duration) error {
+	if !paperID.MatchString(clientID) || minAge < 10*time.Minute {
+		return errors.New("resolve-absent requires a client ID and at least ten minutes")
+	}
+	if err := p.enter(); err != nil {
+		return err
+	}
+	defer func() { <-p.gate }()
+	if err := p.bind(ctx); err != nil {
+		return err
+	}
+	name := "paper-intent-" + clientID + ".json"
+	raw, err := p.journal.read(name, MaxBytes)
+	if err != nil {
+		return errors.Join(errors.New("no retained intent for this client ID"), err)
+	}
+	var intent StockOrder
+	if json.Unmarshal(raw, &intent) != nil || intent.ClientOrderID != clientID || intent.validate() != nil {
+		return errors.New("invalid retained paper intent")
+	}
+	retained, err := p.journal.modTime(name)
+	if err != nil {
+		return err
+	}
+	if time.Since(retained) < minAge {
+		return errors.New("intent is too recent to resolve as absent")
+	}
+	if _, status, err := p.lookupStatus(ctx, intent); err == nil || status != http.StatusNotFound {
+		return errors.New("venue order exists or lookup is inconclusive; nothing resolved")
+	}
+	return p.writeRejection(clientID, "operator_resolved_absent_after_"+minAge.String(), "")
 }
 
 func decodePaperOrder(raw []byte, want StockOrder) (PaperOrder, error) {
@@ -303,15 +396,30 @@ func samePaperDecimal(a, b string) bool {
 }
 
 func (p *PaperTrader) lookup(ctx context.Context, o StockOrder) (PaperOrder, error) {
+	order, status, err := p.lookupStatus(ctx, o)
+	if err == nil {
+		return order, nil
+	}
+	if status == http.StatusNotFound {
+		if _, readErr := p.journal.read("paper-rejected-"+o.ClientOrderID+".json", MaxBytes); readErr == nil {
+			return PaperOrder{}, ErrPaperRejected
+		}
+	}
+	return PaperOrder{}, ErrSubmissionUnknown
+}
+
+// lookupStatus reads one order by its original client ID and reports the HTTP
+// status, so a caller can tell a missing order from an inconclusive read.
+func (p *PaperTrader) lookupStatus(ctx context.Context, o StockOrder) (PaperOrder, int, error) {
 	raw, status, err := p.request(ctx, http.MethodGet, "/v2/orders:by_client_order_id?"+url.Values{"client_order_id": {o.ClientOrderID}}.Encode(), nil)
 	if err != nil || status != 200 {
-		return PaperOrder{}, ErrSubmissionUnknown
+		return PaperOrder{}, status, ErrSubmissionUnknown
 	}
 	order, err := decodePaperOrder(raw, o)
 	if err != nil {
-		return PaperOrder{}, ErrSubmissionUnknown
+		return PaperOrder{}, status, ErrSubmissionUnknown
 	}
-	return order, nil
+	return order, status, nil
 }
 
 // Cancel cancels only an order previously declared in this journal.

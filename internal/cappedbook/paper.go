@@ -148,6 +148,11 @@ func (c Client) submit(ctx context.Context, o account.BookOrder, marks map[strin
 		}
 	}
 	response, err := c.Broker.Submit(ctx, order)
+	if errors.Is(err, alpaca.ErrPaperRejected) {
+		// The venue never created the order; release its reservation.
+		_, releaseErr := c.append(ctx, account.BookCommand{ID: "reject-" + o.ID, Kind: "reject", At: o.At, OrderID: o.ID})
+		return response, errors.Join(err, releaseErr)
+	}
 	if err != nil {
 		if abortErr := c.Broker.AbortUnsubmitted(ctx, o.ID); abortErr == nil {
 			_, releaseErr := c.append(ctx, account.BookCommand{ID: "reject-" + o.ID, Kind: "reject", At: o.At, OrderID: o.ID})
@@ -407,6 +412,13 @@ func (c Client) SyncState(ctx context.Context, at time.Time, marks map[string]st
 			continue
 		}
 		v, err := c.Broker.Order(ctx, id)
+		if errors.Is(err, alpaca.ErrPaperRejected) {
+			s, err = appendReconciled(account.BookCommand{ID: "reject-" + id, Kind: "reject", At: at, OrderID: id})
+			if err != nil {
+				return account.CappedState{}, err
+			}
+			continue
+		}
 		if errors.Is(err, alpaca.ErrPaperNotSubmitted) {
 			if err = c.Broker.AbortUnsubmitted(ctx, id); err != nil {
 				return account.CappedState{}, err

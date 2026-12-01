@@ -46,7 +46,7 @@ func runAlpacaPaper(ctx context.Context, args []string, out, errOut io.Writer) e
 	fs.StringVar(&root, "journal", "", "absolute private paper journal directory")
 	fs.StringVar(&credentials, "credentials-file", "", "mode-0600 JSON with key/secret or oauth_token")
 	fs.StringVar(&account, "account-id", "", "expected paper account ID")
-	fs.StringVar(&action, "action", "", "submit, mleg-open, mleg-close, cancel, reconcile or fills")
+	fs.StringVar(&action, "action", "", "submit, mleg-open, mleg-close, cancel, resolve-absent, reconcile or fills")
 	fs.StringVar(&input, "input", "", "order JSON or complete expected asset-ID/quantity map")
 	fs.StringVar(&clientID, "client-order-id", "", "original client ID for cancellation")
 	fs.StringVar(&after, "after", "", "RFC3339 lower bound for fills")
@@ -103,6 +103,13 @@ func runAlpacaPaper(ctx context.Context, args []string, out, errOut io.Writer) e
 			return err
 		}
 		return emit(out, result)
+	case "resolve-absent":
+		// Explicit operator recovery for an unresolved submission the venue never
+		// created. It never POSTs; the capped book releases the reservation on sync.
+		if err := p.ResolveAbsent(ctx, clientID, 10*time.Minute); err != nil {
+			return err
+		}
+		return emit(out, map[string]string{"client_order_id": clientID, "resolution": "rejected_absent"})
 	case "cancel":
 		if err := p.Cancel(ctx, clientID); err != nil {
 			return err

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/cappedbook"
 	"git.subcult.tv/subculture-collective/mantik/internal/executioncost"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
@@ -469,13 +470,12 @@ func (w *IncubationSafetyWorker) cycle(ctx context.Context, clock Clock) (accoun
 		if !ok {
 			return state, errors.New("invalid protective quote")
 		}
-		price := executioncost.Price(bid, maxSlip, false)
-		scaled := new(big.Rat).Mul(price, big.NewRat(1000000000, 1))
-		units := new(big.Int).Quo(scaled.Num(), scaled.Denom())
-		if units.Sign() <= 0 {
-			return state, errors.New("protective price below ledger precision")
+		// Round down to the venue tick; an off-tick limit is rejected outright.
+		price := alpaca.StockLimit(executioncost.Price(bid, maxSlip, false), false)
+		if price.Sign() <= 0 {
+			return state, errors.New("protective price below the venue tick")
 		}
-		limits[symbol] = new(big.Rat).SetFrac(units, big.NewInt(1000000000)).FloatString(9)
+		limits[symbol] = price.FloatString(4)
 	}
 	if _, err := runner.Run(ctx, req); err != nil {
 		return state, err

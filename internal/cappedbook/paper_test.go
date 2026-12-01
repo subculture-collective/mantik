@@ -25,6 +25,7 @@ type fakePaper struct {
 	orders    map[string]alpaca.PaperOrder
 	fills     []json.RawMessage
 	ambiguous bool
+	rejected  map[string]bool
 }
 
 func (b *fakePaper) PaperAccountID() string { return "paper-account" }
@@ -34,6 +35,9 @@ func (b *fakePaper) Submit(_ context.Context, o alpaca.StockOrder) (alpaca.Paper
 	b.posts++
 	v := alpaca.PaperOrder{ID: "venue-" + o.ClientOrderID, ClientOrderID: o.ClientOrderID, Symbol: o.Symbol, Qty: o.Qty, Side: o.Side, Type: o.Type, TimeInForce: o.TimeInForce, LimitPrice: o.LimitPrice, Status: "new", FilledQty: "0"}
 	b.orders[o.ClientOrderID] = v
+	if b.rejected[o.ClientOrderID] {
+		return alpaca.PaperOrder{}, alpaca.ErrPaperRejected
+	}
 	if b.ambiguous {
 		return alpaca.PaperOrder{}, alpaca.ErrSubmissionUnknown
 	}
@@ -42,6 +46,9 @@ func (b *fakePaper) Submit(_ context.Context, o alpaca.StockOrder) (alpaca.Paper
 func (b *fakePaper) Order(_ context.Context, id string) (alpaca.PaperOrder, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.rejected[id] {
+		return alpaca.PaperOrder{}, alpaca.ErrPaperRejected
+	}
 	v, ok := b.orders[id]
 	if !ok {
 		return v, alpaca.ErrPaperNotSubmitted
@@ -442,4 +449,44 @@ func TestPendingCoverReservesItsAdversePriceBeforeNewExposure(t *testing.T) {
 // admission/bypass tests use Submit and Rebalance in portfolio_test.go.
 func (c Client) submitLedgerTest(ctx context.Context, o account.BookOrder, marks map[string]string) (alpaca.PaperOrder, error) {
 	return c.submit(ctx, o, marks, "reserve")
+}
+
+func TestVenueRejectionReleasesReservation(t *testing.T) {
+	ctx := context.Background()
+	marks := map[string]string{"SPY": "100"}
+	for _, when := range []string{"submit", "sync"} {
+		t.Run(when, func(t *testing.T) {
+			c, b, at := paperFixture(t)
+			o := account.BookOrder{ID: "rejected", Symbol: "SPY", Quantity: "16", Limit: "100", Side: "buy", Fee: "0", At: at}
+			if when == "submit" {
+				b.rejected = map[string]bool{"rejected": true}
+				if _, e := c.submitLedgerTest(ctx, o, marks); !errors.Is(e, alpaca.ErrPaperRejected) {
+					t.Fatal(e)
+				}
+			} else {
+				b.ambiguous = true
+				if _, e := c.submitLedgerTest(ctx, o, marks); !errors.Is(e, alpaca.ErrSubmissionUnknown) {
+					t.Fatal(e)
+				}
+				b.rejected = map[string]bool{"rejected": true}
+				if _, e := c.Sync(ctx, at.Add(time.Minute), marks); e != nil {
+					t.Fatal(e)
+				}
+			}
+			s, e := c.Store.CappedBook(ctx, "book")
+			if e != nil {
+				t.Fatal(e)
+			}
+			snap, e := account.SnapshotCapped(s, marks, at.Add(2*time.Minute))
+			if e != nil || len(snap.Pending) != 0 {
+				t.Fatal("rejected reservation still pending", snap.Pending, e)
+			}
+			// The released capital can be reserved again under a new client ID.
+			b.rejected, b.ambiguous = nil, false
+			o.ID, o.At = "replacement", at.Add(2*time.Minute)
+			if _, e = c.submitLedgerTest(ctx, o, marks); e != nil || b.posts != 2 {
+				t.Fatal(e, b.posts)
+			}
+		})
+	}
 }

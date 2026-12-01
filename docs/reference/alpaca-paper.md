@@ -22,7 +22,10 @@ do not change the stock order grammar.
 `--action submit --input` takes a JSON order with `client_order_id`, `symbol`,
 `qty`, `side`, `type`, `time_in_force` and, for limits, `limit_price`. Supported
 types are market and limit, with day time in force and exact decimal strings.
-The asset endpoint must identify a tradable US equity.
+The asset endpoint must identify a tradable US equity. A limit price must sit
+on the venue tick: a whole cent at $1 and above, $0.0001 below. The adapter
+refuses an off-tick limit before writing any intent; `alpaca.StockLimit` rounds
+buys up and sells down to the tick.
 
 The journal owns a process lock. It fsyncs the order intent before the only
 POST. Every later invocation with the same client ID does only a lookup using
@@ -34,6 +37,21 @@ permanent submission fences cannot be retired by rollover.
 An unavailable lookup leaves the submission unresolved. It never authorizes
 another POST. A different order under that ID conflicts. Do not use a fresh
 client ID to work around an unresolved submission.
+
+A definite rejection is different. When the POST returns 400, 403 or 422 and
+the lookup by client ID then returns 404, the venue never created the order.
+The adapter writes `paper-rejected-<client ID>.json` and returns
+`alpaca.ErrPaperRejected`; later lookups that still return 404 return the same
+error. The client ID stays fenced and is never posted again. The capped book
+records a `reject` event that releases the reservation, so the next cycle can
+try again under a new client ID. A 408, 429, 5xx, transport failure or an
+order the venue can find is never recorded as rejected.
+
+`--action resolve-absent --client-order-id` is an operator recovery for an
+unresolved submission retained before rejections were recorded. It does not
+POST. It records the same rejection only when the intent is at least ten
+minutes old and the venue still returns 404 for that client ID. The capped
+book releases the reservation on its next sync.
 
 Raw HTTP responses (including errors and partial bodies) are stored with
 method, path, status, observation time, digest and original bytes before any
