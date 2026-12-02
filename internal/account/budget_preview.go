@@ -226,7 +226,11 @@ func PreviewPortfolioBudgets(s CappedState, req allocation.RebalanceRequest, pri
 				budget.Set(cap)
 			}
 		}
+		// Compare at the distributor's nine-decimal precision. An exact cap a
+		// fraction of a nano-dollar below the rounded nominal budget is the same
+		// budget, not committed capacity.
 		a.Budget = budget.FloatString(9)
+		budget, _ = bookRat(a.Budget)
 		minimum, _ := bookRat(owner.Minimum)
 		if budget.Sign() <= 0 || budget.Cmp(minimum) < 0 || budget.Cmp(nominal) < 0 {
 			a.Status, a.Reason = "wait", "committed_capacity"
