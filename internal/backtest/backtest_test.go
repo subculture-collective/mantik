@@ -14,6 +14,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 )
 
@@ -293,6 +294,15 @@ func TestAssessmentUsesCompleteRegistryFamilyAndDatedBenchmarks(t *testing.T) {
 	after, e := Assess(ctx, store, target, cash, spy, 4)
 	if e != nil || after.SearchTotal != 5 || after.PBO.Value != nil || after.PBO.Reason != "incomplete_comparable_trials" || after.DSR.Value == nil || *after.DSR.Value >= *before.DSR.Value {
 		t.Fatal("failed attempt omitted from penalty", before, after, e)
+	}
+	// backtest-gate-v2 (#148): a repeated start of an already-tried
+	// configuration is still registered, but is not a new selection.
+	v2, e := AssessPolicy(ctx, store, target, cash, spy, 4, strategygate.PolicyV2)
+	if e != nil || v2.SearchTotal != 5 || v2.Configurations != 4 || v2.DSR.Value == nil || *v2.DSR.Value != *before.DSR.Value || *v2.DSR.Value <= *after.DSR.Value {
+		t.Fatal("v2 must deflate by distinct configurations", before, after, v2, e)
+	}
+	if _, e = AssessPolicy(ctx, store, target, cash, spy, 4, "backtest-gate-v9"); e == nil {
+		t.Fatal("unknown policy accepted")
 	}
 	cash.Returns[0].Date = "2025-01-01"
 	after, e = Assess(ctx, store, target, cash, spy, 4)

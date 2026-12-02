@@ -65,7 +65,7 @@ type Declaration struct {
 // Validate checks bounded declaration shape. The backtest evaluator also checks
 // strategy identities and the exact registry experiments before deciding.
 func (d Declaration) Validate() error {
-	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidFamily(d.Family) || !strategyHash.MatchString(d.StrategyID) || !json.Valid(d.Spec) || len(d.Spec) > 64<<10 || !digest.MatchString(d.DataSHA256) || len(d.Candidates) > 32 || len(d.Calendar) > 20000 || d.Policy != "backtest-gate-v1" || (d.Benchmark != "cash" && d.Benchmark != "spy") || d.PublicationRule != "" && !ruleID.MatchString(d.PublicationRule) {
+	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidFamily(d.Family) || !strategyHash.MatchString(d.StrategyID) || !json.Valid(d.Spec) || len(d.Spec) > 64<<10 || !digest.MatchString(d.DataSHA256) || len(d.Candidates) > 32 || len(d.Calendar) > 20000 || !ValidPolicy(d.Policy) || (d.Benchmark != "cash" && d.Benchmark != "spy") || d.PublicationRule != "" && !ruleID.MatchString(d.PublicationRule) {
 		return ErrInvalid
 	}
 	raw, e := json.Marshal(d)
@@ -115,6 +115,18 @@ type Decision struct {
 	At                                                      time.Time
 }
 
+// Gate policies. v1 deflates the Sharpe ratio by every registry start in the
+// family; v2 by the number of distinct strategy configurations started, since
+// folds, cost-stress and train runs of one configuration are not extra
+// selections (#148). Both register and report every start.
+const (
+	PolicyV1 = "backtest-gate-v1"
+	PolicyV2 = "backtest-gate-v2"
+)
+
+// ValidPolicy reports whether a declaration names a known gate policy.
+func ValidPolicy(p string) bool { return p == PolicyV1 || p == PolicyV2 }
+
 // AdmitsIncubation excludes synthetic and legacy unclassified decisions from
 // new exposure. Forward-only models have no historical performance admission.
 // Operational probes are admitted to exercise the paper lifecycle only; they
@@ -138,7 +150,7 @@ func AdmissionStatus(modelDriven, probe bool) string {
 
 // Validate checks internal status/check consistency, not external provenance.
 func (d Decision) Validate() error {
-	if !strategytrial.ValidID(d.ID) || !strategyHash.MatchString(d.StrategyID) || !digest.MatchString(d.DeclarationSHA256) || !digest.MatchString(d.FamilySHA256) || d.Policy != "backtest-gate-v1" || d.At.IsZero() || len(d.Checks) == 0 || len(d.Checks) > 20000 || d.SearchTotal < 0 {
+	if !strategytrial.ValidID(d.ID) || !strategyHash.MatchString(d.StrategyID) || !digest.MatchString(d.DeclarationSHA256) || !digest.MatchString(d.FamilySHA256) || !ValidPolicy(d.Policy) || d.At.IsZero() || len(d.Checks) == 0 || len(d.Checks) > 20000 || d.SearchTotal < 0 {
 		return ErrInvalid
 	}
 	fail := false

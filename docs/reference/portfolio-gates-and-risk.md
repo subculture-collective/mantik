@@ -25,7 +25,14 @@ and a complete failed report rather than leaving the declaration undecided.
 starts in search multiplicity. Expected attempts must match the declaration,
 version, data identity and exact fold manifests. The report lists each failed
 check and preserves numerical values or unavailable reasons. Policy
-`backtest-gate-v1` requires:
+`backtest-gate-v1` requires the list below. `backtest-gate-v2` (#148) has the
+same checks and thresholds but deflates the Sharpe ratio differently. v1 uses
+N = every registry start in the family (folds × candidates × train, test and
+stress roles). v2 uses N = the number of distinct strategy configurations
+started in the family, including failed and unfinished ones, because folds and
+cost-stress runs of one configuration are not extra selections. Both register,
+retain and report every start as `SearchTotal`. A recorded v1 decision keeps
+its meaning; choose the policy when declaring, never after seeing a result.
 
 - at least two complete folds of twenty or more OOS sessions;
 - all predeclared training, test and cost-stress attempts complete;
@@ -90,7 +97,8 @@ database. The input JSON names `id`, `family`, `experiment_id`,
 `train`, `test`, `purge`, `embargo`, `base_cost`, `stress_cost` and at least
 three `candidates`. Each candidate has a `name`, exactly one `library` or
 `expression` recipe, and a frozen `minimum` trade plan. An empty
-`minimum.StrategyID` is filled from the compiled recipe. Unknown fields are
+`minimum.StrategyID` is filled from the compiled recipe. An optional `policy`
+names `backtest-gate-v1` (the default) or `backtest-gate-v2`. Unknown fields are
 refused.
 
 The command reads each asset's bars as they were stored at `as_of`, then:

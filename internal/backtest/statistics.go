@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 )
 
@@ -212,18 +213,32 @@ type BenchmarkReturn struct{ Date, Return string }
 
 // Assessment reports diagnostics and the predeclared per-strategy tradeability.
 type Assessment struct {
-	TrialID, Family                 string
-	SearchTotal                     int64
+	TrialID, Family string
+	SearchTotal     int64
+	// Configurations is the number of distinct strategy versions started in
+	// the family, including failed and unfinished starts.
+	Configurations                  int64
 	DSR, PBO, CashExcess, SPYExcess Statistic
 	Minimum                         *TradeabilityReport
 	MinimumReason                   string
 	CashBenchmark, SPYBenchmark     Benchmark
 }
 
-// Assess uses the complete retained family snapshot. All starts contribute to N;
-// all completed comparable configurations contribute to dispersion and CSCV.
-// Failed/unfinished comparable runs make CSCV unavailable, never zero.
+// Assess uses the complete retained family snapshot under backtest-gate-v1:
+// every start contributes to the DSR's N. All completed comparable
+// configurations contribute to dispersion and CSCV. Failed/unfinished
+// comparable runs make CSCV unavailable, never zero.
 func Assess(ctx context.Context, store strategytrial.Store, target string, cash, spy Benchmark, partitions int) (Assessment, error) {
+	return AssessPolicy(ctx, store, target, cash, spy, partitions, strategygate.PolicyV1)
+}
+
+// AssessPolicy is Assess under a named gate policy. backtest-gate-v2 sets the
+// DSR's N to the number of distinct strategy configurations started in the
+// family, including failed and unfinished ones; the dispersion is unchanged.
+func AssessPolicy(ctx context.Context, store strategytrial.Store, target string, cash, spy Benchmark, partitions int, policy string) (Assessment, error) {
+	if !strategygate.ValidPolicy(policy) {
+		return Assessment{}, strategygate.ErrInvalid
+	}
 	r, err := store.StrategyTrial(ctx, target)
 	if err != nil {
 		return Assessment{}, err
@@ -238,6 +253,11 @@ func Assess(ctx context.Context, store strategytrial.Store, target string, cash,
 		return out, err
 	}
 	out.SearchTotal = int64(len(family))
+	configurations := map[string]bool{}
+	for _, v := range family {
+		configurations[v.Start.StrategyID] = true
+	}
+	out.Configurations = int64(len(configurations))
 	found := false
 	for _, v := range family {
 		if v.Start.ID == target {
@@ -364,7 +384,11 @@ func Assess(ctx context.Context, store strategytrial.Store, target string, cash,
 		}
 		sd = math.Sqrt(sd / float64(len(srs)-1))
 	}
-	out.DSR = DeflatedSharpe(m, out.SearchTotal, sd)
+	n := out.SearchTotal
+	if policy == strategygate.PolicyV2 {
+		n = out.Configurations
+	}
+	out.DSR = DeflatedSharpe(m, n, sd)
 	out.PBO = missing("too_few_trials")
 	if incomplete {
 		out.PBO = missing("incomplete_comparable_trials")

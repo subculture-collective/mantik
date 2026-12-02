@@ -381,7 +381,7 @@ func EvaluateGate(ctx context.Context, store GateStore, id string) (strategygate
 				if role == "stress" {
 					continue
 				}
-				a, e := Assess(ctx, frozen, runID, cash, spy, 4)
+				a, e := AssessPolicy(ctx, frozen, runID, cash, spy, 4, d.Policy)
 				if e != nil {
 					check(code+"/statistics_integrity", false, "comparable_family_statistics_could_not_be_computed")
 					continue

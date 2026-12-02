@@ -126,3 +126,27 @@ func TestStrategyGateWalkForwardRefusesUncoveredOrEarlyBarsBeforeDeclaring(t *te
 		})
 	}
 }
+
+// backtest-gate-v2 (#148) flows from the walk-forward input to the declared
+// and decided gate; an empty policy stays v1 and an unknown one is refused.
+func TestStrategyGateWalkForwardPolicy(t *testing.T) {
+	ctx := context.Background()
+	for policy, want := range map[string]string{"": "backtest-gate-v1", "backtest-gate-v2": "backtest-gate-v2", "backtest-gate-v9": ""} {
+		s, g := walkForwardFixture(t, func(i int) int { return 100 + i }, "")
+		g.Policy = policy
+		report, e := gateWalkForward(ctx, s, s, g)
+		if want == "" {
+			if e == nil {
+				t.Fatal("unknown policy accepted")
+			}
+			continue
+		}
+		if e != nil || report.Gate.Declaration.Policy != want {
+			t.Fatal(policy, report.Gate.Declaration.Policy, e)
+		}
+		r, e := backtest.EvaluateGate(ctx, s, g.ID)
+		if e != nil || r.Decision == nil || r.Decision.Policy != want || r.Decision.Status != "passed" {
+			t.Fatal(policy, r.Decision, e)
+		}
+	}
+}

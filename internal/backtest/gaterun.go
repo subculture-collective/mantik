@@ -150,6 +150,8 @@ type WalkForwardGate struct {
 	BaseCost        engine.CostModel                        `json:"base_cost"`
 	StressCost      engine.CostModel                        `json:"stress_cost"`
 	Candidates      []WalkForwardCandidate                  `json:"candidates"`
+	// Policy is backtest-gate-v1 (the default when empty) or backtest-gate-v2.
+	Policy string `json:"policy,omitempty"`
 }
 
 // WalkForwardCandidate is exactly one library or expression recipe.
@@ -190,6 +192,14 @@ func (g WalkForwardGate) GateAssets() []string {
 // applies the publication rule and builds the declaration. It refuses rather
 // than declaring when either computed check fails, so nothing is registered.
 // The retained bars are not changed; the rule produces a labeled derived view.
+// walkForwardPolicy keeps inputs without a policy on backtest-gate-v1.
+func walkForwardPolicy(p string) string {
+	if p == "" {
+		return strategygate.PolicyV1
+	}
+	return p
+}
+
 func PrepareWalkForwardGate(g WalkForwardGate, retained map[string][]storage.DailyBar) (PreparedGate, error) {
 	var out PreparedGate
 	if g.AsOf.IsZero() || g.AsOf.After(time.Now()) || g.BenchmarkAsset == "" || len(g.Calendar) == 0 || len(g.Candidates) < 3 {
@@ -254,7 +264,7 @@ func PrepareWalkForwardGate(g WalkForwardGate, retained map[string][]storage.Dai
 	if err != nil {
 		return out, err
 	}
-	d := strategygate.Declaration{SettlementCalendar: "us-equity-t1-v1", EngineVersion: engine.Version, Account: g.Account, BaseCost: baseCost, StressCost: stressCost, Unlevered: g.Unlevered, Assets: slices.Sorted(slices.Values(g.Assets)), ID: g.ID, Family: g.Family, ExperimentID: g.ExperimentID, BaseCandidate: g.BaseCandidate, Balance: g.Balance, Policy: "backtest-gate-v1", Benchmark: g.Benchmark, Calendar: slices.Clone(g.Calendar), Train: g.Train, Test: g.Test, Purge: g.Purge, Embargo: g.Embargo, Cash: cash, SPY: spy, DataSHA256: digest, PublicationRule: g.PublicationRule, Coverage: true, Availability: true}
+	d := strategygate.Declaration{SettlementCalendar: "us-equity-t1-v1", EngineVersion: engine.Version, Account: g.Account, BaseCost: baseCost, StressCost: stressCost, Unlevered: g.Unlevered, Assets: slices.Sorted(slices.Values(g.Assets)), ID: g.ID, Family: g.Family, ExperimentID: g.ExperimentID, BaseCandidate: g.BaseCandidate, Balance: g.Balance, Policy: walkForwardPolicy(g.Policy), Benchmark: g.Benchmark, Calendar: slices.Clone(g.Calendar), Train: g.Train, Test: g.Test, Purge: g.Purge, Embargo: g.Embargo, Cash: cash, SPY: spy, DataSHA256: digest, PublicationRule: g.PublicationRule, Coverage: true, Availability: true}
 	for _, c := range g.Candidates {
 		if (c.Library == nil) == (c.Expression == nil) {
 			return out, fmt.Errorf("candidate %s needs exactly one library or expression recipe", c.Name)
