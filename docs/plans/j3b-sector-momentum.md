@@ -1,9 +1,10 @@
 # #108 second gate experiment: US sector momentum (draft)
 
-**Status: proposed on 2026-12-02. Nothing is declared, backfilled or run.**
-The owner approves or changes the decisions below before any trial starts.
-Each declared candidate adds to the family's search count, so the design is
-fixed before data is examined.
+**Status: approved by the owner on 2026-12-02 ("run it now with SPY
+benchmark, per-fold DSR").** Decisions 1–3 below are settled: run now, SPY
+benchmark, per-fold DSR under `backtest-gate-v2`. Decision 4 (the forward
+window) is needed only after a pass. The design is fixed here before the data
+for the nine ETFs is backfilled or examined.
 
 ## Why a new experiment
 
