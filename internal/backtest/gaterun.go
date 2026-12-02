@@ -26,7 +26,11 @@ import (
 // declared assets with a completed bar before the read; it is not a historical
 // tradability record.
 type GateSource struct {
-	Series    map[string][]marketdata.AdjustedBar
+	Series map[string][]marketdata.AdjustedBar
+	// Applied holds each asset's actions as adjusted at the declaration clock.
+	// The engine marks holdings at raw prices, so it needs them to split held
+	// shares and credit dividends.
+	Applied   map[string][]marketdata.CorporateAction
 	Symbols   map[string]string
 	Members   []string
 	Reference time.Time
@@ -37,13 +41,36 @@ func (s GateSource) AdjustedBars(_ context.Context, asset string, at time.Time) 
 	if !ok {
 		return marketdata.Series{}, errors.New("gate source has no bars for asset")
 	}
-	out := marketdata.Series{AssetID: asset, AsOf: at, Bars: []marketdata.AdjustedBar{}}
+	out := marketdata.Series{AssetID: asset, AsOf: at, Bars: []marketdata.AdjustedBar{}, Applied: []marketdata.CorporateAction{}}
 	for _, b := range bars {
 		if !b.Raw.AvailableAt.After(at) {
 			out.Bars = append(out.Bars, b)
 		}
 	}
+	// As in marketdata.Adjust, a read lists only the actions known at its clock
+	// whose ex-date has arrived in New York.
+	today := at.In(gateZone).Format(time.DateOnly)
+	for _, c := range s.Applied[asset] {
+		if !c.KnownAt.After(at) && c.ExDate <= today {
+			out.Applied = append(out.Applied, c)
+		}
+	}
 	return out, nil
+}
+
+var gateZone = func() *time.Location {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		panic(err)
+	}
+	return zone
+}()
+
+// add stores one asset's series adjusted at the declaration clock.
+func (s *GateSource) add(symbol string, series marketdata.Series) {
+	s.Series[series.AssetID] = series.Bars
+	s.Applied[series.AssetID] = series.Applied
+	s.Symbols[series.AssetID] = symbol
 }
 
 func (s GateSource) StockUniverse(_ context.Context, at time.Time) (marketdata.UniverseReport, error) {
@@ -237,7 +264,7 @@ func PrepareWalkForwardGate(g WalkForwardGate, retained map[string][]storage.Dai
 	digest := hex.EncodeToString(sum[:])
 	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage}
 	start, _ := time.Parse(time.DateOnly, first)
-	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour)}
+	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour)}
 	for asset, bars := range inRange {
 		derived, rewritten, err := marketdata.ApplyPublicationRule(g.PublicationRule, bars)
 		if err != nil {
@@ -249,8 +276,7 @@ func PrepareWalkForwardGate(g WalkForwardGate, retained map[string][]storage.Dai
 		if err != nil {
 			return out, err
 		}
-		out.Source.Series[asset] = series.Bars
-		out.Source.Symbols[asset] = bars[len(bars)-1].Symbol
+		out.Source.add(bars[len(bars)-1].Symbol, series)
 	}
 	cash, spy, err := GateReferences(out.Source.Series[g.BenchmarkAsset], "retained-"+out.Source.Symbols[g.BenchmarkAsset]+"-adjusted-close", digest)
 	if err != nil {

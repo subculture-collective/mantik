@@ -101,6 +101,14 @@ three `candidates`. Each candidate has a `name`, exactly one `library` or
 names `backtest-gate-v1` (the default) or `backtest-gate-v2`. Unknown fields are
 refused.
 
+The declared `actions` reach the engine as well as the adjusted bars. The engine
+marks holdings at raw prices, so it splits held shares on a split's ex-date and
+credits cash dividends. A read lists only the actions known at its clock. Gates
+run before 2026-12-03 did not pass the actions to the engine: a held position
+lost value on a forward split and no dividend was credited. Their decisions keep
+their recorded meaning; the sector-momentum gate of 2026-12-02 is the one
+recorded run with a split inside a test fold.
+
 The command reads each asset's bars as they were stored at `as_of`, then:
 
 1. **Coverage.** Every declared session must have exactly one bar for every
