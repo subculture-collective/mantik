@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpacarecord"
 	"git.subcult.tv/subculture-collective/mantik/internal/backtest"
 	"git.subcult.tv/subculture-collective/mantik/internal/engine"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
@@ -43,7 +44,7 @@ func walkForwardFixture(t *testing.T, price func(int) int, skip string) (*storag
 	if _, e := s.RecordDailyBars(context.Background(), bars); e != nil {
 		t.Fatal(e)
 	}
-	g := backtest.WalkForwardGate{ID: "spy-long-flat", Family: "spy-long-flat", ExperimentID: "spy-long-flat-wf", BaseCandidate: "base", Account: "cash", Balance: "2000", Benchmark: "cash", BenchmarkAsset: walkForwardAsset, Unlevered: true, Assets: []string{walkForwardAsset}, AsOf: receipt.Add(time.Hour), PublicationRule: marketdata.AlpacaSIPDaily2015NY, Calendar: calendar, Train: 20, Test: 20, Purge: 2, Embargo: 2, BaseCost: engine.CostModel{Version: "base", FeeBps: "0", SlippageBps: "0"}, StressCost: engine.CostModel{Version: "stress", FeeBps: "1", SlippageBps: "5"}}
+	g := backtest.WalkForwardGate{ID: "spy-long-flat", Family: "spy-long-flat", ExperimentID: "spy-long-flat-wf", BaseCandidate: "base", Account: "cash", Balance: "2000", Benchmark: "cash", BenchmarkAsset: walkForwardAsset, Unlevered: true, Assets: []string{walkForwardAsset}, AsOf: receipt.Add(time.Hour), PublicationRule: marketdata.AlpacaSIPDaily2015NY, ActionProcessLagDays: 10, MaxDailyReturn: "0.5", Calendar: calendar, Train: 20, Test: 20, Purge: 2, Embargo: 2, BaseCost: engine.CostModel{Version: "base", FeeBps: "0", SlippageBps: "0"}, StressCost: engine.CostModel{Version: "stress", FeeBps: "1", SlippageBps: "5"}}
 	for i, gross := range []float64{.2, .3, .4} {
 		name := []string{"base", "neighbour1", "neighbour2"}[i]
 		def := strategyspec.Definition{Name: "long-flat", Score: &strategyspec.Expr{Op: "const", Value: 1}, Gross: gross, LongOnly: true}
@@ -53,12 +54,19 @@ func walkForwardFixture(t *testing.T, price func(int) int, skip string) (*storag
 	return s, g
 }
 
+// walkForwardActions is one retained, terminal Alpaca page that spans the
+// fixture's process dates and reports no SPY action.
+func walkForwardActions() []alpacarecord.CorporateActionSnapshot {
+	requested := time.Date(2025, 5, 15, 12, 0, 0, 0, time.UTC)
+	return []alpacarecord.CorporateActionSnapshot{{CaptureID: "spy-actions", RequestedAt: &requested, AvailableAt: requested.Add(time.Minute), Contract: alpacarecord.CorporateActionContract, Symbols: []string{"SPY"}, Start: "2024-12-01", End: "2025-04-30", PageState: "terminal_page_only", Records: []alpacarecord.CorporateActionRecord{}}}
+}
+
 func TestStrategyGateWalkForwardRegistersTrialsForEvaluate(t *testing.T) {
 	for name, price := range map[string]func(int) int{"rising": func(i int) int { return 100 + i }, "falling": func(i int) int { return 200 - i }} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			s, g := walkForwardFixture(t, price, "")
-			report, e := gateWalkForward(ctx, s, s, g)
+			report, e := gateWalkForward(ctx, s, s, walkForwardActions(), g)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -66,11 +74,16 @@ func TestStrategyGateWalkForwardRegistersTrialsForEvaluate(t *testing.T) {
 			if !d.Coverage || !d.Availability || d.PublicationRule != marketdata.AlpacaSIPDaily2015NY || report.Evidence.DataSHA256 != d.DataSHA256 || report.Evidence.Coverage.Bars != 70 || report.Evidence.RuleClocks != 70 || report.Runs != 2*3*3 || len(report.Failed) != 0 {
 				t.Fatal("walk-forward report", report.Evidence, report.Runs, report.Failed, d.PublicationRule)
 			}
+			// Coverage is computed from the retained page, which reports no
+			// action, and the engine holding SPY tracks its reference exactly.
+			if d.ActionCoverage != marketdata.ActionCoverageMethod || d.MaxDailyReturn != "0.5" || len(report.Evidence.Actions) != 1 || !report.Evidence.Actions[0].Covered() || !report.Evidence.BenchmarkCheck.Passed || report.Evidence.BenchmarkCheck.MaxDailyGapBPS != "0.0000" {
+				t.Fatal("computed action coverage or benchmark self-check", d, report.Evidence)
+			}
 			retained, e := s.DailyBarsAsOf(ctx, walkForwardAsset, g.AsOf)
 			if e != nil || !retained[0].AvailableAt.Equal(time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)) {
 				t.Fatal("retained receipt changed", retained[0], e)
 			}
-			if _, e = gateWalkForward(ctx, s, s, g); e == nil || !strings.Contains(e.Error(), "already has registered attempts") {
+			if _, e = gateWalkForward(ctx, s, s, walkForwardActions(), g); e == nil || !strings.Contains(e.Error(), "already has registered attempts") {
 				t.Fatal("rerun added family starts", e)
 			}
 			r, e := backtest.EvaluateGate(ctx, s, g.ID)
@@ -91,9 +104,12 @@ func TestStrategyGateWalkForwardRegistersTrialsForEvaluate(t *testing.T) {
 }
 
 func TestStrategyGateWalkForwardRefusesUncoveredOrEarlyBarsBeforeDeclaring(t *testing.T) {
-	reasons := map[string]string{"gap": "2025-02-12 missing", "intraday receipt": "precedes the session close", "unknown rule": "unknown rule"}
+	reasons := map[string]string{"gap": "2025-02-12 missing", "intraday receipt": "precedes the session close", "unknown rule": "unknown rule", "no action evidence": "SPY alpaca_source_missing", "no return bound": "one-day return bound"}
 	for name, mutate := range map[string]func(*storage.Memory, *backtest.WalkForwardGate){
-		"gap": nil,
+		// The journal holds no corporate-action page for the gate (see below).
+		"no action evidence": func(*storage.Memory, *backtest.WalkForwardGate) {},
+		"no return bound":    func(_ *storage.Memory, g *backtest.WalkForwardGate) { g.MaxDailyReturn = "" },
+		"gap":                nil,
 		"intraday receipt": func(s *storage.Memory, g *backtest.WalkForwardGate) {
 			at := time.Date(2025, 4, 14, 15, 0, 0, 0, time.UTC) // 11:00 New York, before the close
 			p := "500"
@@ -114,7 +130,11 @@ func TestStrategyGateWalkForwardRefusesUncoveredOrEarlyBarsBeforeDeclaring(t *te
 			if mutate != nil {
 				mutate(s, &g)
 			}
-			if _, e := gateWalkForward(ctx, s, s, g); e == nil || !strings.Contains(e.Error(), reasons[name]) {
+			actions := walkForwardActions()
+			if name == "no action evidence" {
+				actions = nil
+			}
+			if _, e := gateWalkForward(ctx, s, s, actions, g); e == nil || !strings.Contains(e.Error(), reasons[name]) {
 				t.Fatal("unchecked source accepted", e)
 			}
 			if _, e := s.StrategyGate(ctx, g.ID); !errors.Is(e, strategygate.ErrNotFound) {
@@ -134,7 +154,7 @@ func TestStrategyGateWalkForwardPolicy(t *testing.T) {
 	for policy, want := range map[string]string{"": "backtest-gate-v1", "backtest-gate-v2": "backtest-gate-v2", "backtest-gate-v9": ""} {
 		s, g := walkForwardFixture(t, func(i int) int { return 100 + i }, "")
 		g.Policy = policy
-		report, e := gateWalkForward(ctx, s, s, g)
+		report, e := gateWalkForward(ctx, s, s, walkForwardActions(), g)
 		if want == "" {
 			if e == nil {
 				t.Fatal("unknown policy accepted")

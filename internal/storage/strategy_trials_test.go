@@ -20,6 +20,8 @@ func registryStart(id string) strategytrial.Start {
 	return strategytrial.Start{ID: id, Family: "trend", StrategyID: "strategy-" + strings.Repeat("a", 64), Spec: json.RawMessage(`{"name":"trend","version":"1","params":{"lookback":"20"}}`), Config: json.RawMessage(`{"start":"2016-01-01","cash":"2000","factor":1e0}`), DataSHA256: strings.Repeat("b", 64), EvidenceClass: "synthetic_fixture", Parents: []string{}, StartedAt: time.Date(2026, 11, 14, 23, 0, 0, 123456000, time.UTC)}
 }
 
+var registryDiagnostics = strategytrial.Diagnostics{WorstDate: "2026-01-05", WorstReturn: "-0.01", Turnover: "1.5", AverageGross: "0.8", CashDays: 1, UnsettledClippedBuys: 2, CostPaid: "0.75"}
+
 func TestMemoryStrategyTrials(t *testing.T) { strategyTrialContracts(t, NewMemory()) }
 func TestPostgresContractsStrategyTrials(t *testing.T) {
 	p := timerPostgres(t, "strategy_trials")
@@ -106,11 +108,23 @@ func strategyTrialContracts(t *testing.T, s strategytrial.Store) {
 			status = "completed"
 		}
 		o := strategytrial.Outcome{Status: status, FinishedAt: start.StartedAt.Add(time.Minute)}
+		if id == "complete" {
+			o.Diagnostics = registryDiagnostics
+		} else if err := s.FinishStrategyTrial(ctx, id, strategytrial.Outcome{Status: status, FinishedAt: o.FinishedAt, Diagnostics: registryDiagnostics}); !errors.Is(err, strategytrial.ErrInvalid) {
+			t.Fatal("diagnostics retained without a completed run", err)
+		}
 		if err := s.FinishStrategyTrial(ctx, id, o); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.FinishStrategyTrial(ctx, id, o); err != nil {
 			t.Fatal(err)
+		}
+		if id == "complete" {
+			changed := o
+			changed.Diagnostics.CashDays++
+			if err := s.FinishStrategyTrial(ctx, id, changed); !errors.Is(err, strategytrial.ErrConflict) {
+				t.Fatal("diagnostics rewritten", err)
+			}
 		}
 		o.Status = "completed"
 		o.FinishedAt = o.FinishedAt.Add(time.Second)
@@ -168,8 +182,11 @@ func strategyTrialContracts(t *testing.T, s strategytrial.Store) {
 	complete.Returns[0].Return = "99"
 	complete.Outcome.Status = "crashed"
 	complete, err = s.StrategyTrial(ctx, "complete")
-	if err != nil || complete.Returns[0].Return != "-0.01" || complete.Outcome.Status != "completed" {
+	if err != nil || complete.Returns[0].Return != "-0.01" || complete.Outcome.Status != "completed" || complete.Outcome.Diagnostics != registryDiagnostics {
 		t.Fatal(complete, err)
+	}
+	if failed, err := s.StrategyTrial(ctx, "failed"); err != nil || failed.Outcome.Diagnostics != (strategytrial.Diagnostics{}) {
+		t.Fatal("outcome without diagnostics gained some", failed, err)
 	}
 	if _, err := s.StrategyTrial(ctx, "missing"); !errors.Is(err, strategytrial.ErrNotFound) {
 		t.Fatal(err)

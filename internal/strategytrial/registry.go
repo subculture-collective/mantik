@@ -85,11 +85,14 @@ func (d DailyReturn) Validate() error {
 type Outcome struct {
 	Status     string    `json:"status"`
 	FinishedAt time.Time `json:"finished_at"`
+	// Diagnostics summarise a completed engine run. Outcomes recorded before
+	// #156, and those of other runners, have none.
+	Diagnostics Diagnostics `json:"diagnostics,omitzero"`
 }
 
 // Validate checks the terminal status and clock.
 func (o Outcome) Validate() error {
-	if !validTime(o.FinishedAt) {
+	if !validTime(o.FinishedAt) || o.Diagnostics != (Diagnostics{}) && (o.Status != "completed" || o.Diagnostics.Validate() != nil) {
 		return ErrInvalid
 	}
 	switch o.Status {
@@ -97,6 +100,41 @@ func (o Outcome) Validate() error {
 		return nil
 	}
 	return ErrInvalid
+}
+
+// Diagnostics explain a completed run without replaying it. Decimal values are
+// the engine's rendered text.
+type Diagnostics struct {
+	// WorstDate is the first session with the lowest daily return, WorstReturn.
+	WorstDate   string `json:"worst_date"`
+	WorstReturn string `json:"worst_return"`
+	// Turnover is the notional of every fill at its fill price, buys and sells,
+	// divided by the average closing equity.
+	Turnover string `json:"turnover"`
+	// AverageGross is the mean over sessions of the positions' absolute value
+	// at the close divided by the equity.
+	AverageGross string `json:"average_gross"`
+	// CashDays counts sessions that closed holding no position.
+	CashDays int `json:"cash_days"`
+	// UnsettledClippedBuys counts unlevered buys reduced or skipped because
+	// part of the cash had not settled.
+	UnsettledClippedBuys int `json:"unsettled_clipped_buys"`
+	// CostPaid is every fill's fee plus its slippage against the open.
+	CostPaid string `json:"cost_paid"`
+}
+
+// Validate checks the session date, decimal text and counts.
+func (d Diagnostics) Validate() error {
+	at, err := time.Parse(time.DateOnly, d.WorstDate)
+	if err != nil || at.Year() < 1900 || d.CashDays < 0 || d.UnsettledClippedBuys < 0 {
+		return ErrInvalid
+	}
+	for _, v := range []string{d.WorstReturn, d.Turnover, d.AverageGross, d.CostPaid} {
+		if !number.MatchString(v) {
+			return ErrInvalid
+		}
+	}
+	return nil
 }
 
 // Record is a declaration followed by its retained daily returns and optional

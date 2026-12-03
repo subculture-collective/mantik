@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -57,6 +58,9 @@ func validateGateDeclaration(d strategygate.Declaration) error {
 	}
 	if d.Account != "cash" && d.Account != "margin" {
 		return strategygate.ErrInvalid
+	}
+	if bound, ok := decimal(d.MaxDailyReturn); d.MaxDailyReturn != "" && (!ok || bound.Sign() <= 0) {
+		return errors.New("gate one-day return bound must be a positive decimal")
 	}
 	if spec.ModelDriven {
 		m, ok := decimal(d.Minimum)
@@ -356,6 +360,10 @@ func EvaluateGate(ctx context.Context, store GateStore, id string) (strategygate
 					dates = append(dates, day.Date)
 				}
 				check(code+"/dates", slices.Equal(dates, wantDates), "all_declared_sessions_must_be_retained")
+				if d.MaxDailyReturn != "" {
+					within, reason := dailyBound(v.Returns, d.MaxDailyReturn)
+					check(code+"/daily_return_bound", within, reason)
+				}
 				if role == "train" {
 					continue
 				}
@@ -387,7 +395,7 @@ func EvaluateGate(ctx context.Context, store GateStore, id string) (strategygate
 					continue
 				}
 				metric := func(s Statistic) strategygate.Metric { return strategygate.Metric{Value: s.Value, Reason: s.Reason} }
-				out.Diagnostics = append(out.Diagnostics, strategygate.Diagnostic{TrialID: runID, DSR: metric(a.DSR), PBO: metric(a.PBO), CashExcess: metric(a.CashExcess), SPYExcess: metric(a.SPYExcess)})
+				out.Diagnostics = append(out.Diagnostics, strategygate.Diagnostic{TrialID: runID, DSR: metric(a.DSR), PBO: metric(a.PBO), CashExcess: metric(a.CashExcess), SPYExcess: metric(a.SPYExcess), Run: v.Outcome.Diagnostics})
 				check(code+"/DSR", a.DSR.Value != nil && *a.DSR.Value >= .95, "deflated_sharpe_at_least_0.95; "+a.DSR.Reason)
 				if a.PBO.Value == nil && a.PBO.Reason == "too_few_trials" {
 					out.Checks = append(out.Checks, strategygate.Check{Code: code + "/PBO", Skipped: true, Reason: "unavailable_with_fewer_than_four_comparable_configurations"})
@@ -406,4 +414,25 @@ func EvaluateGate(ctx context.Context, store GateStore, id string) (strategygate
 	}
 	check("neighbour_sensitivity", neighbours == len(folds)*(len(d.Candidates)-1) && positive*3 >= neighbours*2, "at_least_two_thirds_of_all_predeclared_neighbour_tests_must_beat_cash")
 	return store.RecordStrategyGate(ctx, out)
+}
+
+// dailyBound checks every retained one-day return against the declared bound
+// in either direction. A failure names the first session beyond it.
+func dailyBound(returns []strategytrial.DailyReturn, bound string) (bool, string) {
+	limit, _ := decimal(bound)
+	first, beyond := "", 0
+	for _, x := range returns {
+		r, ok := new(big.Rat).SetString(x.Return)
+		if ok && new(big.Rat).Abs(r).Cmp(limit) <= 0 {
+			continue
+		}
+		if beyond == 0 {
+			first = x.Date + " returned " + x.Return
+		}
+		beyond++
+	}
+	if beyond == 0 {
+		return true, "one_day_return_within_declared_bound_" + bound
+	}
+	return false, fmt.Sprintf("one_day_return_beyond_declared_bound_%s; first: %s; sessions: %d", bound, first, beyond)
 }

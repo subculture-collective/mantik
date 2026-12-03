@@ -94,6 +94,10 @@ func TestRecordedEngineTrials(t *testing.T) {
 			if len(r.Returns) != expected {
 				t.Fatal("lost partial returns", r)
 			}
+			// Only a completed run retains its diagnostics with the outcome.
+			if completed := status == "completed"; completed != (r.Outcome.Diagnostics != strategytrial.Diagnostics{}) || completed && r.Outcome.Diagnostics != result.Diagnostics {
+				t.Fatal("outcome diagnostics", r.Outcome, result.Diagnostics)
+			}
 			if status == "completed" {
 				for i, day := range result.Days {
 					if r.Returns[i] != (strategytrial.DailyReturn{Date: day.Date, Return: day.Return, Equity: day.Equity}) {

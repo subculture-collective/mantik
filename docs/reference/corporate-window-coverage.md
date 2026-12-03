@@ -8,6 +8,10 @@ only retained, owner-verified sources; a caller cannot supply rows, matches or
 a coverage flag. This page describes the derivation; assessment v12
 [retains it per declared instrument](paper-evaluation-assessments.md#corporate-action-window-coverage).
 
+Walk-forward gates apply this method's Alpaca rules over a whole session
+calendar, without Polygon or issuer reconciliation, as
+[`alpaca-calendar-action-coverage-v1`](portfolio-gates-and-risk.md#corporate-action-coverage).
+
 A `covered` window is evidence that the sources agree. By itself it applies no
 dividend or split and grants no admission, execution or qualification credit;
 assessment v13 applies its matched actions through

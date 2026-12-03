@@ -53,6 +53,20 @@ func sameTrial(a, b strategytrial.Start) bool {
 	y, err := json.Marshal(b)
 	return err == nil && bytes.Equal(x, y)
 }
+
+// trialDiagnostics decodes a retained outcome's optional diagnostics.
+func trialDiagnostics(raw []byte) (strategytrial.Diagnostics, error) {
+	var d strategytrial.Diagnostics
+	if raw == nil {
+		return d, nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&d); err != nil {
+		return d, err
+	}
+	return d, d.Validate()
+}
 func copyStrategyTrial(r strategytrial.Record) strategytrial.Record {
 	r.Start.Spec = slices.Clone(r.Start.Spec)
 	r.Start.Config = slices.Clone(r.Start.Config)
@@ -292,9 +306,13 @@ func (p *Postgres) appendStrategyTrial(ctx context.Context, id string, d strateg
 	}
 	if o != nil {
 		var old strategytrial.Outcome
-		err = tx.QueryRow(ctx, "SELECT status,finished_at FROM mantik_strategy_trial_outcomes WHERE trial_id=$1", id).Scan(&old.Status, &old.FinishedAt)
+		var diagnostics []byte
+		err = tx.QueryRow(ctx, "SELECT status,finished_at,diagnostics FROM mantik_strategy_trial_outcomes WHERE trial_id=$1", id).Scan(&old.Status, &old.FinishedAt, &diagnostics)
 		if err == nil {
 			old.FinishedAt = old.FinishedAt.UTC()
+			if old.Diagnostics, err = trialDiagnostics(diagnostics); err != nil {
+				return err
+			}
 			if old != *o {
 				return strategytrial.ErrConflict
 			}
@@ -303,7 +321,13 @@ func (p *Postgres) appendStrategyTrial(ctx context.Context, id string, d strateg
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO mantik_strategy_trial_outcomes(trial_id,status,finished_at) VALUES($1,$2,$3)", id, o.Status, o.FinishedAt)
+		var retained any
+		if o.Diagnostics != (strategytrial.Diagnostics{}) {
+			if retained, err = json.Marshal(o.Diagnostics); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, "INSERT INTO mantik_strategy_trial_outcomes(trial_id,status,finished_at,diagnostics) VALUES($1,$2,$3,$4)", id, o.Status, o.FinishedAt, retained)
 	} else {
 		var old strategytrial.DailyReturn
 		err = tx.QueryRow(ctx, "SELECT to_char(session_date,'YYYY-MM-DD'),daily_return,equity FROM mantik_strategy_trial_returns WHERE trial_id=$1 AND session_date=$2::date", id, d.Date).Scan(&old.Date, &old.Return, &old.Equity)
@@ -374,9 +398,13 @@ func (p *Postgres) StrategyTrial(ctx context.Context, id string) (strategytrial.
 		return r, err
 	}
 	var o strategytrial.Outcome
-	err = tx.QueryRow(ctx, "SELECT status,finished_at FROM mantik_strategy_trial_outcomes WHERE trial_id=$1", id).Scan(&o.Status, &o.FinishedAt)
+	var diagnostics []byte
+	err = tx.QueryRow(ctx, "SELECT status,finished_at,diagnostics FROM mantik_strategy_trial_outcomes WHERE trial_id=$1", id).Scan(&o.Status, &o.FinishedAt, &diagnostics)
 	if err == nil {
 		o.FinishedAt = o.FinishedAt.UTC()
+		if o.Diagnostics, err = trialDiagnostics(diagnostics); err != nil {
+			return r, err
+		}
 		r.Outcome = &o
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return r, err
@@ -480,8 +508,12 @@ func (p *Postgres) StrategyTrials(ctx context.Context, family string) ([]strateg
 			return nil, err
 		}
 		var o strategytrial.Outcome
-		err = tx.QueryRow(ctx, `SELECT status,finished_at FROM mantik_strategy_trial_outcomes WHERE trial_id=$1`, r.Start.ID).Scan(&o.Status, &o.FinishedAt)
+		var diagnostics []byte
+		err = tx.QueryRow(ctx, `SELECT status,finished_at,diagnostics FROM mantik_strategy_trial_outcomes WHERE trial_id=$1`, r.Start.ID).Scan(&o.Status, &o.FinishedAt, &diagnostics)
 		if err == nil {
+			if o.Diagnostics, err = trialDiagnostics(diagnostics); err != nil {
+				return nil, err
+			}
 			r.Outcome = &o
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err

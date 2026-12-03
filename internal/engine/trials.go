@@ -39,7 +39,8 @@ type trialStrategy struct {
 func (s trialStrategy) Spec() strategy.Spec { return s.spec }
 
 // RunTrial records a start before running the engine, each daily return before
-// the next decision, and a terminal outcome. Any registry failure stops the run.
+// the next decision, and a terminal outcome; a completed outcome carries the
+// run's diagnostics. Any registry failure stops the run.
 // Use a fresh ID for every execution: an existing ID never reruns the engine.
 // A hard process exit can leave no outcome, but its start and saved returns
 // remain queryable and count toward the family's search total.
@@ -116,7 +117,11 @@ func runTrial(ctx context.Context, cfg Config, store strategytrial.Store, trial 
 		// if storage is down the unfinished start still counts and remains visible.
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		finishErr := store.FinishStrategyTrial(finishCtx, trial.ID, strategytrial.Outcome{Status: status, FinishedAt: now()})
+		outcome := strategytrial.Outcome{Status: status, FinishedAt: now()}
+		if status == "completed" {
+			outcome.Diagnostics = out.Diagnostics
+		}
+		finishErr := store.FinishStrategyTrial(finishCtx, trial.ID, outcome)
 		if finishErr != nil {
 			err = errors.Join(err, fmt.Errorf("retain trial outcome: %w", finishErr))
 		}

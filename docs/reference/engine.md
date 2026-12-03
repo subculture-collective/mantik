@@ -121,6 +121,13 @@ total overnight buying power, maintenance requirement, margin excess and
 maintenance shortfall. Buying power is total permitted exposure, not unused
 order capacity. Market losses are reported without forcing liquidation.
 
+`Result.Diagnostics` summarises the run: the worst day and its date,
+turnover, average gross, sessions that closed in cash, unlevered buys that
+unsettled cash reduced or skipped, and the cost paid. Such a clipped buy used
+to leave no record. `RunTrial` retains the diagnostics with a completed
+outcome; the [trial registry](strategy-trials.md#run-diagnostics) defines each
+field.
+
 ## Limits
 
 - One strategy per run, with no sleeves. The capital distributor (#73) comes

@@ -43,6 +43,16 @@ its meaning; choose the policy when declaring, never after seeing a result.
 - at least two-thirds of predeclared neighbour OOS tests beat cash;
 - the predeclared minimum trade plan fits the current book balance.
 
+A declaration with `MaxDailyReturn` (every walk-forward declaration since #156)
+adds an integrity check to every attempt, under either policy:
+`fold_N/<candidate>/<role>/daily_return_bound` fails when any retained one-day
+return is beyond the bound in either direction, and its reason names the first
+such session, its return and how many sessions were beyond. A declaration
+without the field, as every gate recorded before #156 is, gets no such check
+and evaluates as before. Each base-candidate test diagnostic also copies that
+trial's retained run diagnostics (see
+[Run diagnostics](#run-diagnostics)) when the trial has them.
+
 Each stress component must be no more favourable than base. PBO with fewer than
 four comparable configurations is explicitly unavailable and skipped, never
 reported as zero. Other missing statistics fail the gate. A pass records stage
@@ -85,37 +95,43 @@ walk-forward attempts on bars retained by [`bars-backfill`](daily-backfill.md).
 Then run `--action evaluate` to record the decision.
 
 ```sh
-mise exec -- go run ./cmd/mantik strategy-gate --action walk-forward --input /tmp/mantik-walk-forward.json --database-env MANTIK_GATE_DATABASE_URL --bars-database-env MANTIK_BACKFILL_DATABASE_URL
+mise exec -- go run ./cmd/mantik strategy-gate --action walk-forward --input /tmp/mantik-walk-forward.json --database-env MANTIK_GATE_DATABASE_URL --bars-database-env MANTIK_BACKFILL_DATABASE_URL --actions-journal /absolute/private/alpaca-journal
 mise exec -- go run ./cmd/mantik strategy-gate --action evaluate --id spy-long-flat --database-env MANTIK_GATE_DATABASE_URL
 ```
 
 `--bars-database-env` is optional; without it, bars are read from the gate
-database. The input JSON names `id`, `family`, `experiment_id`,
+database. `--actions-journal` is required for `walk-forward` and refused
+otherwise. It names the private Alpaca journal that holds the
+[retained corporate-action snapshots](alpaca-corporate-action-snapshots.md);
+the command reads every snapshot available at `as_of` and changes nothing in
+the journal. The input JSON names `id`, `family`, `experiment_id`,
 `base_candidate`, `account`, `balance`, `benchmark` (`cash` or `spy`),
 `benchmark_asset`, `unlevered`, `assets` (stored asset IDs), `as_of`,
-`publication_rule`, `actions` (corporate actions by asset ID), `calendar`,
+`publication_rule`, `action_process_lag_days`, `max_daily_return`, `calendar`,
 `train`, `test`, `purge`, `embargo`, `base_cost`, `stress_cost` and at least
-three `candidates`. Each candidate has a `name`, exactly one `library` or
-`expression` recipe, and a frozen `minimum` trade plan. An empty
-`minimum.StrategyID` is filled from the compiled recipe. An optional `policy`
-names `backtest-gate-v1` (the default) or `backtest-gate-v2`. Unknown fields are
-refused.
+three `candidates`. `action_exclusions` is optional. Each candidate has a
+`name`, exactly one `library` or `expression` recipe, and a frozen `minimum`
+trade plan. An empty `minimum.StrategyID` is filled from the compiled recipe.
+An optional `policy` names `backtest-gate-v1` (the default) or
+`backtest-gate-v2`. Unknown fields are refused, including the hand-declared
+`actions` map that inputs carried before #156.
 
-The declared `actions` reach the engine as well as the adjusted bars. The engine
+The derived actions reach the engine as well as the adjusted bars. The engine
 marks holdings at raw prices, so it splits held shares on a split's ex-date and
 credits cash dividends. A read lists only the actions known at its clock. Gates
 run before 2026-12-03 did not pass the actions to the engine: a held position
 lost value on a forward split and no dividend was credited. Their decisions keep
 their recorded meaning; the sector-momentum gate of 2026-12-02 is the one
-recorded run with a split inside a test fold.
+recorded run with a split inside a test fold. It also declared only five splits
+and no dividends by hand.
 
 The command reads each asset's bars as they were stored at `as_of`, then:
 
-1. **Coverage.** Every declared session must have exactly one bar for every
-   declared asset and the benchmark asset. A missing bar, a repeated bar, or a
-   bar dated inside the calendar's range on a date the calendar omits fails the
-   check. Bars outside the
-   calendar's first and last session are not used.
+1. **Bar coverage.** Every declared session must have exactly one bar for
+   every declared asset and the benchmark asset. A missing bar, a repeated bar,
+   or a bar dated inside the calendar's range on a date the calendar omits
+   fails the check. Bars outside the calendar's first and last session are not
+   used.
 2. **Publication rule.** Only `alpaca-sip-daily-2015-ny-v1` exists: the bar for
    session D counts as available at 20:15 America/New_York on D, half days
    included. A bar whose retained receipt is later takes the rule clock as its
@@ -124,14 +140,111 @@ The command reads each asset's bars as they were stored at `as_of`, then:
    partial bar and is refused, even on a half day. A correction (revision 2 or
    later) is refused, because its publication time is unknown. The result is
    never earlier than the session close.
+3. **Corporate-action coverage.** Each gate asset's splits and cash dividends
+   with an ex-date in the calendar come from the retained Alpaca snapshots,
+   never from the input (see below). Any coverage reason refuses the gate.
+4. **Benchmark self-check.** The engine holding the benchmark asset must track
+   the benchmark reference series (see below).
 
-If either check fails, the command stops before declaring anything, so no
-attempt enters the family. Otherwise the declaration records
-`Coverage: true`, `Availability: true` and `PublicationRule`. Its `DataSHA256`
-hashes the rule, read clock, calendar, original stored bars and actions. The
-output also lists the coverage counts, how many bars took the rule clock or
-kept their receipt, and any failed attempt. The command refuses to run again
-once the experiment has registered attempts; evaluate it instead.
+If any check fails, the command stops before declaring anything, so no attempt
+enters the family. A corporate-action refusal lists the first ten problems,
+each prefixed with the asset's ticker. Otherwise the declaration records the
+computed `Coverage`,
+`Availability: true`, `PublicationRule`, `ActionCoverage` (the method name),
+`ExcludedActions` and `MaxDailyReturn`. Its `DataSHA256` hashes the rule, read
+clock, calendar, original stored bars, the coverage method and lag, the derived
+actions and the exclusions. The output also lists the bar coverage counts, how
+many bars took the rule clock or kept their receipt, each asset's action
+coverage, the self-check figures and any failed attempt. The command refuses to
+run again once the experiment has registered attempts; evaluate it instead.
+
+### Corporate-action coverage
+
+Method `alpaca-calendar-action-coverage-v1` (`marketdata.CalendarActions`)
+applies the Alpaca rules of the
+[corporate-action window coverage](corporate-window-coverage.md) method to the
+whole calendar, one asset and its ticker at a time. It does not reconcile
+Polygon or an issuer document: those windows are at most 366 days and service
+custody holds 32 sources, which does not fit an 11-year, multi-asset calendar.
+
+- **Process span.** Alpaca filters by process date, which for a cash dividend
+  is its pay date, and for a split can fall shortly before its ex-date.
+  `action_process_lag_days` (0 to 120) bounds that distance in either
+  direction. The counted snapshots must tile
+  `[first session - lag, last session + lag]` with no gap; otherwise the reason
+  is `alpaca_process_span_gap:<dates>`, `alpaca_process_span_incomplete:<dates>`
+  or `alpaca_source_missing`. A used record whose own process date is farther
+  from its ex-date than the lag is `process_lag_exceeded:<id>`: it shows the
+  span is too short for actions like it near the calendar's ends.
+- **Counted snapshots.** A snapshot counts only when it names the ticker,
+  overlaps the span, was acquired through the journal (a manual recording
+  does not count) after its own span closed, is a single terminal page, and
+  was available by `as_of`. Others are counted in `ignored_captures` and
+  contribute nothing.
+- **Records.** Records that name the ticker with an ex-date in the calendar
+  are used; name changes are skipped. A source ID keeps its latest available
+  version; two different versions available at the same time are a reason.
+  `cash_dividends` need a pay date (`dividend_without_pay_date:<id>`
+  otherwise) and are unsupported with a `sub_type`, `foreign: true` or a
+  currency other than USD. Splits use `old_rate` and `new_rate`. Any other
+  kind that names the ticker, such as a spin-off or stock dividend, is
+  `alpaca_unsupported_action_kind:<kind>:<id>`.
+- **Duplicates.** The same action (kind, ex-date and amount or ratio) under a
+  second source ID is dropped and listed in `duplicates`, so it is applied
+  once.
+- **Exclusions.** `action_exclusions` lists `{asset_id, source_id, reason}`
+  entries the owner reviewed. A matched record is left out and recorded in the
+  declaration's `ExcludedActions` with its reason. An exclusion without a
+  reason, one that matches no used record, or one for an asset outside the
+  gate is itself a reason. A rule cannot tell every misreported record: Alpaca
+  reported XLF's 2016-09-19 distribution of XLRE shares as a cash dividend of
+  0.139146, which is a share ratio. Excluding it leaves that day's price drop
+  uncompensated; the one-day return bound below is then the check that sees it.
+- **Knowledge clock.** Each derived action is treated as known from 00:00 New
+  York on its ex-date. The responses were fetched years later; an action is
+  announced before it goes ex, so this clock is never earlier than the market
+  knew it.
+
+### Benchmark self-check
+
+Method `engine-hold-vs-reference-v1` runs the engine, not as a registered
+trial, holding the benchmark asset over the whole calendar: target weight 1 at
+every decision, unlevered, at the declared account, balance and base cost. The
+reference is the declared SPY series, the close-to-close returns of the
+benchmark's adjusted closes. The first decision fills at the next session's
+open. That entry session carries the overnight gap and the entry cost, so the
+comparison starts on the session after it.
+
+After entry the engine stays fully invested, so the remaining differences are:
+an earned dividend held as an unpaid receivable until its pay date, while the
+reference reinvests it at the ex-date close; the cost of reinvesting it once
+paid; and rounding. Each moves a session's return by far less than 10 bps.
+Over the calendar, each dividend's pay-date timing can add a few basis points.
+The check therefore requires:
+
+- every compared session's return within **10 bps** of the reference;
+- the compounded growth within **10 bps × (1 + dividends after entry)** of the
+  reference's.
+
+A missed split moves one session by tens of percent. A missed or doubled
+dividend moves its ex-date by its yield, about 30 to 50 bps a quarter for SPY.
+An engine given no actions, as gate runs were before #152, fails on the
+benchmark's first split or dividend after entry. The output records the entry date, compared sessions, dividends, the
+largest daily gap and its date, the compounded tracking difference and both
+tolerances.
+
+### One-day return bound and run diagnostics
+
+`max_daily_return` is a positive decimal, such as `0.25`, declared before any
+result is seen. It becomes the declaration's `MaxDailyReturn` and the
+`daily_return_bound` integrity check on every attempt described under
+[Recorded gate decisions](#recorded-gate-decisions).
+
+<a id="run-diagnostics"></a>Every completed engine trial retains its run
+diagnostics with its outcome (see
+[Daily strategy trial registry](strategy-trials.md#run-diagnostics)): the worst
+day and its date, turnover, average gross, days fully in cash, buys clipped by
+unsettled cash and the cost paid. Retained earlier trials have none.
 
 Prices are adjusted once with the actions known at `as_of`. That changes price
 levels in earlier history, not the returns a strategy sees. Membership is the

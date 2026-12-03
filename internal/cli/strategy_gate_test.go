@@ -23,4 +23,13 @@ func TestStrategyGateAndRiskHelpAndExplicitDatabaseBoundary(t *testing.T) {
 			}
 		})
 	}
+	// Walk-forward actions come only from a retained journal, which no other
+	// action reads. Both refusals happen before any database is opened.
+	t.Setenv("MANTIK_UNUSED_GATE_DB", "postgres://unused.invalid/mantik")
+	for _, args := range [][]string{{"--action", "walk-forward"}, {"--action", "evaluate", "--actions-journal", "/tmp/journal"}} {
+		var out, errOut bytes.Buffer
+		if e := Run(context.Background(), append([]string{"strategy-gate", "--database-env", "MANTIK_UNUSED_GATE_DB"}, args...), &out, &errOut); e == nil || !strings.Contains(e.Error(), "--actions-journal") {
+			t.Fatal(args, e)
+		}
+	}
 }

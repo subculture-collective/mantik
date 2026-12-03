@@ -21,7 +21,8 @@ input-manifest SHA-256 and an evidence class (`synthetic_fixture` or
   calendar identity;
 - lineage, input-manifest hash, evidence class and the start time;
 - each session's time-weighted return and marked equity;
-- one terminal outcome, when available.
+- one terminal outcome, when available, with the run's diagnostics when it
+  completed (see [Run diagnostics](#run-diagnostics)).
 
 A custom settlement callback must have a versioned `CalendarID`. The default
 calendar is recorded as `us-equity-t1-v1`. The input hash and evidence class
@@ -34,6 +35,27 @@ book is marked and before the next strategy decision. A failed decision can
 therefore leave that session's return, even though no new decision was made.
 The retained decimal strings come directly from the engine; returns exclude
 deposits as profit under the engine's time-weighted accounting.
+
+## Run diagnostics
+
+A completed `RunTrial` outcome carries `diagnostics`, computed by the engine
+(`Result.Diagnostics`) so a result can be explained without replaying it:
+
+| Field | Meaning |
+| --- | --- |
+| `worst_date`, `worst_return` | The first session with the lowest daily return, and that return. |
+| `turnover` | The notional of every fill at its fill price, buys and sells, divided by the average closing equity. |
+| `average_gross` | The mean over sessions of the positions' absolute value at the close divided by the equity. |
+| `cash_days` | Sessions that closed holding no position. |
+| `unsettled_clipped_buys` | Unlevered buys reduced or skipped because part of the cash had not settled. A buy clipped only by its own costs does not count. |
+| `cost_paid` | Every fill's fee plus its slippage against the open. |
+
+Decimal values are the engine's rendered text. Failed, crashed and abandoned
+outcomes have none, and the registry refuses diagnostics on them. Outcomes
+recorded before #156, and those written by other runners, have none; their
+JSON is unchanged, so retained family and decision hashes stay valid. The
+diagnostics are part of the outcome: an exact retry must repeat them, and a
+changed value conflicts.
 
 ## Failures and recovery
 
@@ -93,6 +115,10 @@ Existing immutable reports remain readable. Resolution requires every declared
 ID to exist in the family, under the same lock as manual starts and admission.
 Interrupted legacy journal calls/replies also fence PostgreSQL family readers.
 Unknown output remains unavailable rather than being assigned an invented N.
+
+Schema 128 adds a nullable `diagnostics` JSON object column to
+`mantik_strategy_trial_outcomes`. Existing outcomes keep `NULL`; the row
+remains append-only.
 
 The new tables must travel together in a backup. Migration is additive and
 leaves historical trial records unchanged. An older binary refuses the newer

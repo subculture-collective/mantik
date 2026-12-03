@@ -95,6 +95,14 @@ A retained snapshot only shows what one page said when it was fetched. It does
 not prove Alpaca's coverage is complete, so a read built from snapshots is
 only as complete as the snapshots it was given.
 
+`marketdata.CalendarActions` is the coverage-checked form used by
+[walk-forward gates](portfolio-gates-and-risk.md#corporate-action-coverage).
+For one asset over a session calendar it requires journal-acquired terminal
+pages that tile the process dates, keeps each source ID's latest version,
+drops an action repeated under a second ID, and reports any unsupported kind,
+unsupported cash dividend or dividend without a pay date instead of failing on
+the first one. Its actions are known from 00:00 New York on their ex-date.
+
 ## Limits
 
 - Splits and cash dividends only. Spin-offs, mergers, stock dividends and

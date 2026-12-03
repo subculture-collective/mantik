@@ -21,6 +21,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/executioncost"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 )
 
 // Scale is the number of decimal places results are rounded to when rendered.
@@ -153,6 +154,46 @@ type Result struct {
 	Account     account.Type      `json:"account"`
 	Unlevered   bool              `json:"unlevered"`
 	Refusals    []Refusal         `json:"refusals"`
+	// Diagnostics summarise the run; RunTrial retains them with the outcome.
+	Diagnostics strategytrial.Diagnostics `json:"diagnostics"`
+}
+
+// tally accumulates a run's diagnostics exactly.
+type tally struct {
+	worst                       *big.Rat
+	worstDate                   string
+	traded, cost, equity, gross *big.Rat
+	cashDays, unsettledClipped  int
+}
+
+func (t *tally) day(date string, ret, equity *big.Rat, held map[string]*big.Rat, last map[string]*big.Rat) {
+	if t.worst == nil || ret.Cmp(t.worst) < 0 {
+		t.worst, t.worstDate = new(big.Rat).Set(ret), date
+	}
+	t.equity.Add(t.equity, equity)
+	value := new(big.Rat)
+	for a, q := range held {
+		if q.Sign() != 0 {
+			value.Add(value, new(big.Rat).Abs(new(big.Rat).Mul(q, last[a])))
+		}
+	}
+	if value.Sign() == 0 {
+		t.cashDays++
+	} else if equity.Sign() > 0 {
+		t.gross.Add(t.gross, value.Quo(value, equity))
+	}
+}
+
+func (t *tally) result(days int) strategytrial.Diagnostics {
+	if days == 0 {
+		return strategytrial.Diagnostics{}
+	}
+	n := big.NewRat(int64(days), 1)
+	turnover := new(big.Rat)
+	if average := new(big.Rat).Quo(t.equity, n); average.Sign() > 0 {
+		turnover.Quo(t.traded, average)
+	}
+	return strategytrial.Diagnostics{WorstDate: t.worstDate, WorstReturn: render(t.worst), Turnover: render(turnover), AverageGross: render(new(big.Rat).Quo(t.gross, n)), CashDays: t.cashDays, UnsettledClippedBuys: t.unsettledClipped, CostPaid: render(t.cost)}
 }
 
 type session struct {
@@ -265,6 +306,7 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 	var prior *time.Time
 	equity := new(big.Rat).Set(cash)
 	book := strategy.Book{}
+	stats := tally{traded: new(big.Rat), cost: new(big.Rat), equity: new(big.Rat), gross: new(big.Rat)}
 	for _, s := range sessions {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
@@ -378,6 +420,11 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 					available := funds.Settled()
 					unitCost := new(big.Rat).Mul(price, new(big.Rat).Add(big.NewRat(1, 1), fee))
 					affordable := truncateShares(new(big.Rat).Quo(available, unitCost))
+					// Count a buy that unsettled cash, rather than costs or
+					// the whole balance, reduced or skipped.
+					if delta.Cmp(affordable) > 0 && truncateShares(new(big.Rat).Quo(funds.Cash(), unitCost)).Cmp(affordable) > 0 {
+						stats.unsettledClipped++
+					}
 					if affordable.Sign() <= 0 {
 						continue
 					}
@@ -405,6 +452,9 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 				}
 				cash = funds.Cash()
 				shares[a] = target
+				stats.traded.Add(stats.traded, new(big.Rat).Abs(notional))
+				stats.cost.Add(stats.cost, cost)
+				stats.cost.Add(stats.cost, new(big.Rat).Abs(new(big.Rat).Mul(delta, new(big.Rat).Sub(price, b.open))))
 				out.Fills = append(out.Fills, Fill{Date: s.date, DecidedOn: decidedOn, Asset: a, Shares: render(delta), Open: render(b.open), Price: render(price), Fee: render(cost)})
 				book.Fills = append(book.Fills, strategy.Fill{Asset: a, Time: openTime(s.day), Quantity: render(delta), Price: render(price)})
 			}
@@ -440,6 +490,7 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 		equity = next
 		twr := new(big.Rat).Sub(growth, big.NewRat(1, 1))
 		day := Day{Date: s.date, DecidedAt: s.at.UTC(), Cash: render(cash), Equity: render(equity), Deposited: render(deposited), Return: render(ret), TWR: render(twr), Positions: positions}
+		stats.day(s.date, ret, equity, shares, last)
 		day.Receivable = render(receivable)
 		if receivable.Sign() < 0 {
 			funds.AddCash(receivable)
@@ -514,6 +565,7 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 			out.Pending = append(out.Pending, strategy.Target{Asset: a, Weight: render(w)})
 		}
 	}
+	out.Diagnostics = stats.result(len(out.Days))
 	return out, nil
 }
 

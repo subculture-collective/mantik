@@ -60,13 +60,33 @@ type Declaration struct {
 	// bars' clocks, when one was applied. Empty keeps older hashes unchanged.
 	PublicationRule        string `json:",omitempty"`
 	Coverage, Availability bool
+	// ActionCoverage names the method that computed corporate-action coverage
+	// from retained provider responses, and ExcludedActions the records the
+	// owner left out with a reason. Declarations before #156 have neither.
+	ActionCoverage  string           `json:",omitempty"`
+	ExcludedActions []ExcludedAction `json:",omitempty"`
+	// MaxDailyReturn, when set, bounds every trial's one-day return in either
+	// direction as an integrity check. Older declarations have no bound.
+	MaxDailyReturn string `json:",omitempty"`
+}
+
+// ExcludedAction is one retained provider record left out of a gate.
+type ExcludedAction struct {
+	AssetID  string `json:"asset_id"`
+	SourceID string `json:"source_id"`
+	Reason   string `json:"reason"`
 }
 
 // Validate checks bounded declaration shape. The backtest evaluator also checks
 // strategy identities and the exact registry experiments before deciding.
 func (d Declaration) Validate() error {
-	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidFamily(d.Family) || !strategyHash.MatchString(d.StrategyID) || !json.Valid(d.Spec) || len(d.Spec) > 64<<10 || !digest.MatchString(d.DataSHA256) || len(d.Candidates) > 32 || len(d.Calendar) > 20000 || !ValidPolicy(d.Policy) || (d.Benchmark != "cash" && d.Benchmark != "spy") || d.PublicationRule != "" && !ruleID.MatchString(d.PublicationRule) {
+	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidFamily(d.Family) || !strategyHash.MatchString(d.StrategyID) || !json.Valid(d.Spec) || len(d.Spec) > 64<<10 || !digest.MatchString(d.DataSHA256) || len(d.Candidates) > 32 || len(d.Calendar) > 20000 || !ValidPolicy(d.Policy) || (d.Benchmark != "cash" && d.Benchmark != "spy") || d.PublicationRule != "" && !ruleID.MatchString(d.PublicationRule) || d.ActionCoverage != "" && !ruleID.MatchString(d.ActionCoverage) || len(d.ExcludedActions) > 256 {
 		return ErrInvalid
+	}
+	for _, x := range d.ExcludedActions {
+		if x.AssetID == "" || x.SourceID == "" || x.Reason == "" || len(x.AssetID) > 128 || len(x.SourceID) > 128 || len(x.Reason) > 512 {
+			return ErrInvalid
+		}
 	}
 	raw, e := json.Marshal(d)
 	if e != nil || len(raw) > 2<<20 {
@@ -97,10 +117,12 @@ type Metric struct {
 	Reason string
 }
 
-// Diagnostic records the actual statistics behind a fold's checks.
+// Diagnostic records the actual statistics behind a fold's checks. Run copies
+// the trial's retained run diagnostics, when it has them.
 type Diagnostic struct {
 	TrialID                         string
 	DSR, PBO, CashExcess, SPYExcess Metric
+	Run                             strategytrial.Diagnostics `json:",omitzero"`
 }
 
 // Decision names an immutable policy and complete registry snapshot. A later
