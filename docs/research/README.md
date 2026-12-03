@@ -42,3 +42,6 @@ source inspection do not establish reproduction or performance.
 
 - [Six-case reported-revenue diagnostic](revenue-diagnostic-20261019.md) — three
   revenue extractions, three abstentions and preserved exact wording differences.
+
+- [Pre-2016 daily history source](pre-2016-daily-source.md) — K4 (#159): free
+  sources compared, issuer NAV cross-check, proposed publication rule and owner steps.
