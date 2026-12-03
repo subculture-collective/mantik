@@ -23,7 +23,10 @@ func TestOwnerBookTerminalWalkthrough(t *testing.T) {
 	ctx := context.Background()
 	s := storage.NewMemory()
 	at := time.Now().UTC().Add(-time.Second)
-	cfg := account.DefaultCappedConfig("owner-walkthrough", "isolated-paper", account.Cash, at.AddDate(0, 0, -6))
+	// The first deposit falls on the first Friday 06:00 Chicago after opening.
+	// Opening nine days back keeps one due, at least two days old, on any
+	// weekday; six days back left none on Thursdays.
+	cfg := account.DefaultCappedConfig("owner-walkthrough", "isolated-paper", account.Cash, at.AddDate(0, 0, -9))
 	cfg.FundingMode = account.OwnerReceipts
 	b, err := s.CreateCappedBook(ctx, cfg)
 	if err != nil {
