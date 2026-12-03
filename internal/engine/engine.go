@@ -28,7 +28,10 @@ import (
 const Scale = 12
 
 // Version binds the accounting convention independently of strategy identity.
-const Version = "daily-equity-receivables-v2"
+// v3 changes no accounting rule. It marks results produced after walk-forward
+// gate runs began passing declared corporate actions to the book (#152), so
+// gate records from before and after that fix can be told apart.
+const Version = "daily-equity-receivables-v3"
 
 var (
 	ErrInvalidConfig = errors.New("invalid engine config")

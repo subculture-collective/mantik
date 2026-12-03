@@ -66,6 +66,43 @@ These were made by the owner on 2026-11-13:
 - **Model uncertainty:** "probability scoring not applicable" meets the #25
   criterion.
 
+The owner made these on 2026-12-03, after the
+[decision engine evaluation](decision-engine-evaluation.md). They replace the
+earlier text where the two differ; the sections below are updated to match.
+
+- **A gate pass certifies alpha.** The gate scores one pooled record of every
+  post-warm-up session as total return over a dated T-bill rate. It tests the
+  intercept of a regression on the declared benchmark at 5% across the
+  research programme. This replaces per-fold deflated Sharpe and raw excess
+  over SPY.
+- **#108 stays blocked** until a gate-passed strategy runs a forward window.
+  A discovery programme comes first.
+- **Hypothesis budget K = 8** for the first programme, counting the two
+  already run.
+- **If K is spent and nothing passes,** 1.0's natural window may run with
+  nothing admitted, and that is reported.
+- **History:** add one pre-2016 daily source with raw closes and corporate
+  actions, starting with a free tier and cross-checked against a second
+  source.
+- **Forward assessment** scores daily marked returns against a benchmark
+  matched to each day's exposure, over 126 sessions. It replaces the day-sign
+  test and the 90-day cap, and serves as a consistency check.
+- **Strategy supply:** the next programme uses multi-asset long-only books
+  (gross up to 1.0, with bond, gold and international ETFs). The interface and
+  roadmap must plan for every trade type: hedged and long/short books, margin
+  financing, options and event-driven strategies.
+- **One labelled rehearsal window** may trade on paper without a gate pass. It
+  earns no qualification credit and runs under its own issue.
+- **One paper account.** The qualification window shares the existing book,
+  so cross-sleeve flattening must be fixed in code before any window.
+- **Model- and agent-proposed hypotheses** may be tested on history before
+  the model's training cutoff, under the conditions in the Research desk
+  section.
+- **The bars-only model analyst is paused.** No new analyst windows until it
+  has richer inputs or a qualification path.
+- **Engine version** `daily-equity-receivables-v3` marks gate runs after the
+  corporate-action fix (#152).
+
 ## Goals
 
 1. **A base library of well-studied strategies.** Each implemented from or
@@ -105,7 +142,9 @@ These make the result a failure even if it works technically:
 
 - A model sets size, places an order, raises a limit or activates a strategy.
 - A strategy trades without passing the gates. That includes library
-  strategies, model ideas and the analyst.
+  strategies, model ideas and the analyst. The one exception is a labelled
+  rehearsal window that earns no qualification credit (owner decision,
+  2026-12-03).
 - Paper results that flatter: zero fees, instant fills at the decision price,
   midpoint fills, unlimited margin.
 - A deposit counted as profit.
@@ -341,8 +380,18 @@ including failed, crashed and abandoned ones. Every trial counts toward the
 search total used by the statistical gates.
 
 **Model training data.** A model may have memorised prices up to its training
-cutoff. Evidence for a model-proposed idea therefore comes only from data after
-that cutoff, or from forward paper trading.
+cutoff. A model- or agent-proposed idea may be tested on earlier history only
+when all of these hold (owner decision, 2026-12-03):
+
+- it cites a publication dated before the test window;
+- deterministic code runs it once;
+- it counts toward the programme's hypothesis budget;
+- its proposer is recorded.
+
+Choosing among published ideas with hindsight is still possible, so the
+forward window remains the untainted test. Otherwise, evidence for a
+model-proposed idea comes only from data after the cutoff, or from forward
+paper trading.
 
 **Triggers:**
 - a schedule;
@@ -363,6 +412,14 @@ size or trade anything.
    - Parameter-neighbour sensitivity.
    - Comparison with cash and SPY.
    - A test that the strategy still works at the account's current size.
+
+   From policy `backtest-gate-v3` (owner decision, 2026-12-03), fixed
+   pre-declared rules are scored on one pooled record of every post-warm-up
+   session, as total return over a dated T-bill rate, instead of per fold. The
+   deflated Sharpe ratio and raw comparison with SPY give way to one test: the
+   alpha of a regression on the declared benchmark, at 5% across the
+   programme's hypothesis budget. The integrity, cost, neighbour and size
+   checks stay. v1 and v2 decisions keep their meaning.
 2. **Incubation.** A small fixed paper budget from the incubation pool, at
    least one strategy at a time. This proves the paper-trading path with real
    quotes; it earns no qualification credit. It replaces the "mechanics grant"
@@ -373,7 +430,12 @@ size or trade anything.
    - purged holdout;
    - day-clustered sign test, adjusted for the search total.
 
-   These rules are generalised from the threshold rule to any strategy.
+   These rules are generalised from the threshold rule to any strategy. A new
+   assessment policy (owner decision, 2026-12-03) replaces the sign test: daily
+   marked returns against a benchmark matched to each day's actual exposure,
+   over 126 sessions, as a consistency check. Selection is charged at the
+   gate, so one window is one test. A declaration that cannot pass is
+   refused.
 4. **Qualified.** The strategy gets a sleeve.
 5. **Demotion and retirement.** The overseer cuts or removes the sleeve on
    drawdown beyond budget, edge decay or failed fills. A demoted strategy can

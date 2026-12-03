@@ -1,8 +1,9 @@
 # Decision engine evaluation: why #108 keeps failing
 
-**Status: evaluation for owner review, 2026-12-02. Nothing here is approved.**
-It proposes work and lists the decisions only the owner can make. No gate was
-run, no trial was registered and no retained bar was backtested to write it.
+**Status: evaluated 2026-12-02; the owner decided all eleven questions on
+2026-12-03 (see [Owner decisions](#owner-decisions-2026-12-03)).** The plan
+below reflects those answers. No gate was run, no trial was registered and no
+retained bar was backtested to write it.
 
 ## Method
 
@@ -204,7 +205,8 @@ In order. Sizes: S, M, L.
    benchmark asset tracks the benchmark series; retain per-run diagnostics
    (worst day, turnover, gross, days in cash, clipped buys); refuse a run with
    an implausible one-day return.
-3. **One owner decision document** for the choices below.
+3. **Owner decisions.** Done on 2026-12-03; recorded below and in
+   `docs/plans/trading-system.md`.
 4. **A new gate policy version (L).** Earlier decisions keep their meaning.
    Integrity checks stay hard ANDs. Score one pooled record of every
    post-warm-up session for fixed rules. Use total return in excess of a dated
@@ -215,16 +217,18 @@ In order. Sizes: S, M, L.
 5. **In parallel, make the forward path runnable (L).** Fix sizing,
    protective-exit classification, the unexposed-sleeve loop, the late-fill
    rule and an "aborted for operational cause" outcome. Build a collector that
-   computes the benchmark index from retained bars. Use a dedicated book. Then
-   run one labelled, non-qualifying rehearsal under its own issue.
+   computes the benchmark index from retained bars. The window shares the
+   existing book, so the safety loop must skip unexposed sleeves and keep
+   protective exits per sleeve before any window. Then run one labelled,
+   non-qualifying rehearsal under its own issue.
 6. **A new forward assessment version (L).** Daily marked returns against a
    benchmark matched on actual exposure, a reachability refusal, and a longer
    window. Treat it as a consistency check; no forward window of this length
    is a significance test.
 7. **Widen the supply (M to L).** Rebalance cadence, pending clipped buys, a
    work budget scaled to the real asset count, gross 1.0. Backfill a declared
-   multi-asset ETF set with full actions. Decide on pre-2016 history and on
-   hedged books.
+   multi-asset ETF set with full actions, and add pre-2016 history from a free
+   source first.
 8. **Register a programme.** K hypotheses including the two already spent,
    each with its forward plan and stated power, run once each. Add a discovery
    epic with the exit "K hypotheses evaluated; at least one admitted, or the
@@ -232,8 +236,10 @@ In order. Sizes: S, M, L.
 9. **The first pass goes to a forward window, and #108 closes on that.** If the
    budget runs out, report it and stop.
 
-Deferred: point-in-time stock membership, filings data, options, leverage and
-rewiring the model desk.
+Planned after the first programme, so the engine can make any type of trade:
+hedged and long/short books with borrow costs, margin financing, options
+through the gate, event-driven inputs (news, filings, earnings), point-in-time
+stock membership and rewiring the model desk.
 
 ### What this plan does not promise
 
@@ -244,31 +250,30 @@ space Mantik can express today. Realised appraisal ratios in the record are
 plan gives a real edge a fair chance of being recognised. It cannot create
 one.
 
-## Decisions for the owner
+## Owner decisions, 2026-12-03
 
-1. **What a gate pass certifies.** Recommended: alpha over a pre-declared
-   benchmark at 5% across the programme. This reverses the 2026-12-02 choice
-   of per-fold DSR and raw SPY excess, and replaces the DSR named in
-   `docs/plans/trading-system.md`.
-2. **#108 scope.** Keep it blocked until a gate-passed strategy exists
-   (recommended), or accept an exploratory close that says nothing about any
-   strategy.
-3. **Whether a non-qualifying rehearsal may trade on paper**, given the
-   anti-goal "a strategy trades without passing the gates".
-4. **A second Alpaca paper account** for a dedicated qualification book. One
-   book per broker account is enforced.
-5. **The hypothesis budget K**, and what happens when it is spent, including
-   whether 1.0 may run its natural window with nothing admitted.
-6. **Data.** Stay on free 2016-onward bars or add pre-2016 history.
-7. **Forward assessment.** Replacing the sign test and lifting the 90-day cap
-   changes the approved design.
-8. **Supply scope.** Allow hedged or long/short books, or accept that
-   long-only candidates will rarely pass an honest benchmark-relative test.
-9. **Model-proposed hypotheses.** Whether they may be tested on pre-cutoff
-   history when they cite a prior publication.
-10. **The bars-only analyst.** Whether to keep spending forward windows on it.
-11. **Policy naming for #152.** Whether applying actions in gate runs needs a
-    new policy or engine version label.
+| # | Question | Decision |
+|---|---|---|
+| 1 | What a gate pass certifies | Alpha over a pre-declared benchmark: one pooled record, total return over a dated T-bill rate, 5% across the programme. Replaces per-fold DSR and raw SPY excess (the 2026-12-02 choice). |
+| 2 | #108 scope | Stays blocked until a gate-passed strategy runs a forward window. A discovery epic comes first. |
+| 3 | Rehearsal on paper | Allowed: one labelled window with no qualification credit, under its own issue. |
+| 4 | Second paper account | No. The window shares the existing book; cross-sleeve flattening is fixed in code first. |
+| 5a | Hypothesis budget | K = 8, counting the two already run. |
+| 5b | If K is spent with no pass | 1.0's natural window may run with nothing admitted, and that is reported. |
+| 6 | History | Add one pre-2016 source with raw closes and actions, free tier first, cross-checked. |
+| 7 | Forward assessment | Daily marked returns against an exposure-matched benchmark over 126 sessions, with a reachability refusal. Replaces the sign test and the 90-day cap. |
+| 8 | Supply scope | Multi-asset long-only for the next programme. The engine must be planned to support every trade type. |
+| 9 | Model-proposed hypotheses | May use pre-cutoff history if they cite a publication dated before the test window, run once in code, count in K and record the proposer. |
+| 10 | Bars-only analyst | Paused: no new analyst windows until it has richer inputs or a qualification path. |
+| 11 | Labelling #152 | Engine version bumped to `daily-equity-receivables-v3`. |
+
+The work is tracked in Epic K #154 (discovery programme, #156–#164), Epic J #57
+(forward path, #165–#169) and Epic L #155 (every trade type). #108 is blocked
+on #164, #166 and #169.
+
+The power figures behind these choices assume normal returns and about 2,480
+scored sessions. At K = 8 each test needs an alpha t of about 2.5. It passes a
+true appraisal ratio of 1.0 about 74% of the time and 0.5 about 18%.
 
 ## Not examined
 

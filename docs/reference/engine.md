@@ -92,7 +92,10 @@ return is zero with or without one, and an overnight gap is not diluted by
 the deposit. Earned unpaid dividends enter both open/close valuation, so a
 flow between ex-date and payment cannot distort TWR. They remain unspendable
 until payment. Results and registered settings bind engine version
-`daily-equity-receivables-v2`.
+`daily-equity-receivables-v3`. v3 has the same accounting rules as v2. It
+marks results from after 2026-12-03, when walk-forward gate runs began passing
+declared splits and dividends to the book (#152). Gate records bound to v2 kept
+their decisions; a v2 declaration can no longer be run.
 
 ## Costs
 
