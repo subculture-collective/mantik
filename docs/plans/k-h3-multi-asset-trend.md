@@ -46,12 +46,12 @@ code, counted in K, proposer recorded.
 | Field | Proposal |
 | --- | --- |
 | Universe | Faber's five classes, as ETFs: SPY (US stocks), EFA (developed ex-US stocks), IEF (7–10 year Treasuries), VNQ (US REITs), DBC (commodities). All five have traded since February 2006 or earlier and still trade, so the set has no survivorship gap in the window. K7 (#162) must include them. |
-| Signal | For each asset, at each month end: in if the close is above the mean of the last 210 closes (about 10 months), out otherwise. |
+| Signal | For each asset, at each monthly re-target: in if the close is above the mean of the last 210 closes (about 10 months), out otherwise. |
 | Weights | 1/5 of equity per "in" asset. An "out" asset's fifth stays in cash at the T-bill rate. Weights are **not** renormalised across the "in" assets. |
-| Cadence | Monthly, re-targeted once per month (needs K6 cadence). |
+| Cadence | `cadence: monthly` (#172): re-target on the first session of each calendar month, using the bars available at that decision, and hold in between. Faber used the month-end close, one session earlier. This was settled on 2026-12-04, after K6 defined the cadence and before any bar for these assets was read. |
 | Benchmark | Equal-weight buy-and-hold of the five ETFs, rebalanced monthly, total return (owner decision, 2026-12-04). |
 | Policy | `backtest-gate-v3` (#158): one pooled record, total return over the T-bill rate, alpha t-test on the benchmark at 5% across K = 8. |
-| Test window | From 2008-01-02, once pre-2016 history lands (K4 #159, K5 #160). Only if K4 finds no usable free source: the first month end after the 210-session warm-up from 2016-01-04. Both end 2026-11-30. |
+| Test window | From 2008-01-02, once pre-2016 history lands (K4 #159, K5 #160). Only if K4 finds no usable free source: the first monthly re-target after the 210-session warm-up from 2016-01-04. Both end 2026-11-30. |
 | Costs | Base 1 bps fee + 5 bps slippage; stress 2 + 10 bps. |
 | Account | Cash, unlevered, long only, gross up to 1.0 (needs K6). |
 | Family | The programme's single search family, fixed at registration (#163). |
