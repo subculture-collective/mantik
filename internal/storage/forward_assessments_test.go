@@ -362,7 +362,7 @@ func TestPostgresContractsForwardAssessmentUpgradeFrom125(t *testing.T) {
 	if e = p.migrate(ctx); e != nil {
 		t.Fatal(e)
 	}
-	if e = p.pool.QueryRow(ctx, "SELECT max(version) FROM mantik_schema").Scan(&version); e != nil || version != 127 {
+	if e = p.pool.QueryRow(ctx, "SELECT max(version) FROM mantik_schema").Scan(&version); e != nil || version != expectedSchemaVersion {
 		t.Fatal("combined journal/assessment upgrade incomplete", version, e)
 	}
 	current, e := p.ForwardDeclaration(ctx, d.ID)
