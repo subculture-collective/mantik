@@ -50,7 +50,9 @@ quotes and zero fees or slippage.
   cost stress, declared neighbours, DSR/CSCV and per-strategy minimum capital.
   [Recorded gates and portfolio risk](docs/reference/portfolio-gates-and-risk.md)
   preserve pass/fail reasons, forward-only model admission, sleeve sizing and
-  persistent order brakes.
+  persistent order brakes. Policy `backtest-gate-v3` scores one pooled record
+  with a Newey-West alpha test against a declared, possibly composite,
+  benchmark over the dated T-bill rate.
 - **Multi-leg paper orders**: the [durable options lifecycle](docs/reference/alpaca-mleg-paper.md)
   requires an explicit versioned paper atomic-net-premium contract, admits up to
   four protected option legs against dedicated local funding, and reconciles

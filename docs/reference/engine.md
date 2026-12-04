@@ -103,23 +103,26 @@ until payment.
 
 When a run is given a dated cash-rate series (`Config.CashRates`), positive
 settled cash earns it before each session's open: the rate known at the
-previous session's 16:30 decision time, simple ACT/360 over the calendar days
+previous session's 16:30 decision time, converted from DTB3's discount basis
+to a money-market yield, simple ACT/360 over the calendar days
 since that session. The day records `cash_interest`; the result and trial
 settings record `cash_rate`. Margin debits are not charged. A run without a
 series earns nothing. A flat book's daily return then equals the gate's cash
-reference exactly. See [Dated cash rates](cash-rates.md).
+reference, up to rounding at 12 decimal places. See [Dated cash rates](cash-rates.md).
 
 ## Versions
 
 Results and registered settings bind engine version
-`daily-equity-receivables-v5`. v5 adds cash interest (#157); a run without
-rates computes the same numbers as v4. v4 keeps an unlevered buy clipped by
+`daily-equity-receivables-v6`. v6 pays the T-bill rate as the bill's
+money-market yield, y = 360·d/(360 − 91·d), instead of its discount rate d
+(#158), so the same rates credit slightly more interest; a run without rates
+computes the same numbers as v4 and v5. v5 added cash interest (#157). v4 keeps an unlevered buy clipped by
 unsettled cash pending and records the clip as a refusal (#161). A strategy
 that re-targets every session fills as under v3; one that holds between
 scheduled re-targets now completes the clipped buy. v3 had the same accounting
 rules as v2 and marked results from after 2026-12-03, when walk-forward gate
 runs began passing declared splits and dividends to the book (#152). Gate
-records bound to v2, v3 or v4 keep their decisions; their declarations can no
+records bound to v2 through v5 keep their decisions; their declarations can no
 longer be run.
 
 ## Costs

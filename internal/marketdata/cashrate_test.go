@@ -96,18 +96,40 @@ func TestCashRateAccrualAndExcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []*big.Rat{new(big.Rat), big.NewRat(36, 360000), big.NewRat(72, 360000), big.NewRat(72*2, 360000)}
+	// Each accrual is the money-market yield over 360 per calendar day:
+	// 3.6% discount is 36000·3.6/(36000 − 91·3.6) = 9/89181 a day, and 7.2% is
+	// 18/88362 a day.
+	want := []*big.Rat{new(big.Rat), big.NewRat(9, 89181), big.NewRat(18, 88362), big.NewRat(36, 88362)}
 	for i := range want {
 		if got[i].Cmp(want[i]) != 0 {
 			t.Fatal(i, got[i], want[i])
 		}
 	}
-	excess, err := c.ExcessReturns([]string{"2025-01-06", "2025-01-07"}, []string{"0.5", "0.0001"}, clock)
+	excess, err := c.ExcessReturns([]string{"2025-01-06", "2025-01-07"}, []string{"0.5", "9/89181"}, clock)
 	if err != nil || excess[0].Cmp(big.NewRat(1, 2)) != 0 || excess[1].Sign() != 0 {
 		t.Fatal(excess, err)
 	}
 	if _, err := c.SessionReturns([]string{"2024-12-31", "2025-01-02"}, clock); !errors.Is(err, ErrCashRate) {
 		t.Fatal("accrual used a rate before it was known", err)
+	}
+}
+
+// DTB3 is a discount rate; accrual uses the bill's money-market yield,
+// y = 360·d/(360 − 91·d) (#158). 5.00% discount is 36000/7109 ≈ 5.0640%.
+func TestMoneyMarketYieldConvertsTheDiscountBasis(t *testing.T) {
+	for d, want := range map[string]*big.Rat{"5": big.NewRat(36000, 7109), "0": new(big.Rat), "3.6": big.NewRat(36*36000, 356724)} {
+		p, _ := new(big.Rat).SetString(d)
+		y, err := MoneyMarketYield(p)
+		if err != nil || y.Cmp(want) != 0 {
+			t.Fatal(d, y, err)
+		}
+	}
+	y, _ := MoneyMarketYield(big.NewRat(5, 1))
+	if y.FloatString(4) != "5.0640" {
+		t.Fatal(y.FloatString(6))
+	}
+	if _, err := MoneyMarketYield(big.NewRat(400, 1)); !errors.Is(err, ErrCashRate) {
+		t.Fatal("a discount with no price was converted", err)
 	}
 }
 

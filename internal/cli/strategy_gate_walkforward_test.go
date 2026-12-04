@@ -107,8 +107,9 @@ func TestStrategyGateWalkForwardRegistersTrialsForEvaluate(t *testing.T) {
 			if !d.Coverage || !d.Availability || d.PublicationRule != marketdata.AlpacaSIPDaily2015NY || report.Evidence.DataSHA256 != d.DataSHA256 || report.Evidence.Coverage.Bars != 70 || report.Evidence.RuleClocks != 70 || report.Runs != 2*3*3 || len(report.Failed) != 0 {
 				t.Fatal("walk-forward report", report.Evidence, report.Runs, report.Failed, d.PublicationRule)
 			}
-			// The cash reference is the dated rate: 3.6% over one calendar day is 0.0001.
-			if d.Cash.Name != "dated-DTB3-cash" || d.Cash.Returns[0].Return != "0" || d.Cash.Returns[1].Return != "0.000100000000" || report.Evidence.CashSeries != "DTB3" || report.Evidence.CashRule != marketdata.FREDDTB3SecondWeekday || report.Evidence.CashRuleClocks != report.Evidence.CashRates || report.Evidence.CashRates < 70 {
+			// The cash reference is the dated rate: a 3.6% discount is a money-market
+			// yield of about 3.633%, which earns 9/89181 over one calendar day.
+			if d.Cash.Name != "dated-DTB3-cash" || d.Cash.Returns[0].Return != "0" || d.Cash.Returns[1].Return != "0.000100918357" || report.Evidence.CashSeries != "DTB3" || report.Evidence.CashRule != marketdata.FREDDTB3SecondWeekday || report.Evidence.CashRuleClocks != report.Evidence.CashRates || report.Evidence.CashRates < 70 {
 				t.Fatal("cash reference", d.Cash.Name, d.Cash.Returns[:2], report.Evidence)
 			}
 			trials, e := s.StrategyTrials(ctx, g.Family)

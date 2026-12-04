@@ -27,8 +27,9 @@ type GateStore interface {
 }
 
 // DeclareGate freezes the exact experiment before its first registry start.
-// Thresholds are versioned code: DSR >= .95, PBO <= .2 when available, positive
-// benchmark/stress excess and at least two-thirds positive neighbour tests.
+// Thresholds are versioned code. Under v1 and v2: DSR >= .95, PBO <= .2 when
+// available, positive benchmark/stress excess and at least two-thirds positive
+// neighbour tests. Under v3: see evaluatePooled.
 func DeclareGate(ctx context.Context, store GateStore, d strategygate.Declaration) (strategygate.Record, error) {
 	if e := validateGateDeclaration(d); e != nil {
 		return strategygate.Record{}, e
@@ -58,6 +59,9 @@ func validateGateDeclaration(d strategygate.Declaration) error {
 	}
 	if d.Account != "cash" && d.Account != "margin" {
 		return strategygate.ErrInvalid
+	}
+	if d.Policy == strategygate.PolicyV3 && (spec.ModelDriven || spec.Probe) {
+		return errors.New("backtest-gate-v3 scores fixed pre-declared rules only; a fitted, runtime-model or probe candidate needs another policy")
 	}
 	if spec.ModelDriven {
 		m, ok := decimal(d.Minimum)
@@ -121,6 +125,9 @@ func validateGateDeclaration(d strategygate.Declaration) error {
 	}
 	if !base {
 		return strategygate.ErrInvalid
+	}
+	if d.Policy == strategygate.PolicyV3 {
+		return validatePooledDeclaration(d)
 	}
 	folds, e := Folds(d.Calendar, Design{d.Train, d.Test, d.Purge, d.Embargo})
 	if e != nil || len(folds) < 2 || d.Test < 20 || len(folds)*len(d.Candidates) > 1000 {
@@ -253,7 +260,14 @@ func EvaluateGate(ctx context.Context, store GateStore, id string) (strategygate
 	check("source_coverage", d.Coverage, "reviewed_universe_and_price_coverage_required")
 	if m := d.Measurement; m != nil {
 		check("source_actions", m.Actions.Complete, "every_split_and_cash_dividend_in_the_calendar_must_come_from_complete_retained_provider_pages")
-		check("benchmark_self_check", m.Benchmark.Passed, "buy_and_hold_benchmark_must_track_its_reference_within_costs")
+		tracked := m.Benchmark.Passed
+		if d.Policy == strategygate.PolicyV3 {
+			tracked = len(m.Components) > 0
+			for _, c := range m.Components {
+				tracked = tracked && c.Passed
+			}
+		}
+		check("benchmark_self_check", tracked, "buy_and_hold_benchmark_must_track_its_reference_within_costs")
 	}
 	for _, v := range d.Candidates {
 		var plan TradeabilityPlan
@@ -270,6 +284,12 @@ func EvaluateGate(ctx context.Context, store GateStore, id string) (strategygate
 		}
 	}
 	check("point_in_time", d.Availability, "historical_availability_evidence_required")
+	if d.Policy == strategygate.PolicyV3 {
+		if e = evaluatePooled(d, r.DeclaredAt, family, &out, check); e != nil {
+			return r, e
+		}
+		return store.RecordStrategyGate(ctx, out)
+	}
 	folds, _ := Folds(d.Calendar, Design{d.Train, d.Test, d.Purge, d.Embargo})
 	frozen := frozenFamily{Store: store, records: family}
 	byID := map[string]strategytrial.Record{}

@@ -172,6 +172,12 @@ func RunGateTrials(ctx context.Context, store GateStore, d strategygate.Declarat
 	assets := slices.Clone(d.Assets)
 	slices.Sort(assets)
 	cfg := engine.Config{Source: src, Assets: assets, InitialCash: d.Balance, Account: account.Type(d.Account), Cost: base, Unlevered: d.Unlevered, CashRates: rates}
+	if d.Policy == strategygate.PolicyV3 {
+		if d.Pooled == nil {
+			return Experiment{}, strategygate.ErrInvalid
+		}
+		return RunPooled(ctx, store, cfg, d.Calendar, d.Pooled.Warmup, stress, candidates, engine.Trial{ID: d.ExperimentID, Family: d.Family, DataSHA256: d.DataSHA256, EvidenceClass: evidenceClass})
+	}
 	return WalkForward(ctx, store, cfg, d.Calendar, Design{d.Train, d.Test, d.Purge, d.Embargo}, stress, candidates, engine.Trial{ID: d.ExperimentID, Family: d.Family, DataSHA256: d.DataSHA256, EvidenceClass: evidenceClass})
 }
 
@@ -202,11 +208,24 @@ type WalkForwardGate struct {
 	BaseCost         engine.CostModel       `json:"base_cost"`
 	StressCost       engine.CostModel       `json:"stress_cost"`
 	Candidates       []WalkForwardCandidate `json:"candidates"`
-	// Policy is backtest-gate-v1 (the default when empty) or backtest-gate-v2.
+	// Policy is backtest-gate-v1 (the default when empty), backtest-gate-v2
+	// or backtest-gate-v3. v3 needs Pooled, no BenchmarkAsset, Benchmark
+	// "declared" and no fold design.
 	Policy string `json:"policy,omitempty"`
+	// Pooled holds the backtest-gate-v3 inputs.
+	Pooled *PooledInput `json:"pooled,omitempty"`
 	// CashSeries names the retained cash-rate series, such as DTB3, read at
 	// AsOf under its reviewed rule.
 	CashSeries string `json:"cash_series"`
+}
+
+// PooledInput is the backtest-gate-v3 part of a walk-forward input. The power
+// record is computed from it.
+type PooledInput struct {
+	Warmup    int                               `json:"warmup"`
+	Lag       int                               `json:"lag"`
+	K         int                               `json:"k"`
+	Benchmark strategygate.BenchmarkDeclaration `json:"benchmark"`
 }
 
 // WalkForwardCandidate is exactly one library or expression recipe.
@@ -243,9 +262,17 @@ type PreparedGate struct {
 }
 
 // GateAssets lists every asset the gate reads: the declared assets and the
-// benchmark asset, sorted and distinct.
+// benchmark asset or v3 benchmark components, sorted and distinct.
 func (g WalkForwardGate) GateAssets() []string {
-	out := append(slices.Clone(g.Assets), g.BenchmarkAsset)
+	out := slices.Clone(g.Assets)
+	if g.BenchmarkAsset != "" {
+		out = append(out, g.BenchmarkAsset)
+	}
+	if g.Pooled != nil {
+		for _, c := range g.Pooled.Benchmark.Components {
+			out = append(out, c.Asset)
+		}
+	}
 	slices.Sort(out)
 	return slices.Compact(out)
 }
@@ -271,7 +298,16 @@ const cashLead = 31
 // produce labeled derived views.
 func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate) (PreparedGate, error) {
 	var out PreparedGate
-	if g.AsOf.IsZero() || g.AsOf.After(time.Now()) || g.BenchmarkAsset == "" || len(g.Calendar) == 0 || len(g.Candidates) < 3 || g.DailyReturnBound == "" {
+	pooled := walkForwardPolicy(g.Policy) == strategygate.PolicyV3
+	if pooled != (g.Pooled != nil) || pooled && (g.BenchmarkAsset != "" || g.Benchmark != "declared") {
+		return out, errors.New("backtest-gate-v3 needs pooled inputs and a declared benchmark instead of a benchmark asset; other policies take neither")
+	}
+	if pooled {
+		if err := validBenchmark(g.Pooled.Benchmark); err != nil {
+			return out, err
+		}
+	}
+	if g.AsOf.IsZero() || g.AsOf.After(time.Now()) || !pooled && g.BenchmarkAsset == "" || len(g.Calendar) == 0 || len(g.Candidates) < 3 || g.DailyReturnBound == "" {
 		return out, errors.New("walk-forward gate requires a past read clock, benchmark asset, calendar, daily return bound, base and two neighbours")
 	}
 	if _, err := marketdata.PublicationClock(g.PublicationRule, g.Calendar[0]); err != nil {
@@ -352,17 +388,40 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		}
 		out.Source.add(bars[len(bars)-1].Symbol, series)
 	}
-	cashRef, spy, err := GateReferences(out.Source.Series[g.BenchmarkAsset], "retained-"+out.Source.Symbols[g.BenchmarkAsset]+"-adjusted-close", digest, &out.Cash)
-	if err != nil {
-		return out, err
+	selfCheck := func(asset string) (strategygate.Reference, strategygate.Reference, strategygate.BenchmarkTracking, error) {
+		cashRef, ref, err := GateReferences(out.Source.Series[asset], "retained-"+out.Source.Symbols[asset]+"-adjusted-close", digest, &out.Cash)
+		if err != nil {
+			return cashRef, ref, strategygate.BenchmarkTracking{}, err
+		}
+		tracking, err := TrackBenchmark(ctx, out.Source, asset, g.Calendar, g.Balance, account.Type(g.Account), g.BaseCost, ref)
+		if err == nil && !tracking.Passed {
+			err = fmt.Errorf("benchmark self-check failed: buy-and-hold of %s grew %s against reference %s from %s to %s; gap %s exceeds cost share %s plus slack %s", tracking.Asset, tracking.RunGrowth, tracking.ReferenceGrowth, tracking.From, tracking.To, tracking.Gap, tracking.CostShare, tracking.Slack)
+		}
+		return cashRef, ref, tracking, err
 	}
-	tracking, err := TrackBenchmark(ctx, out.Source, g.BenchmarkAsset, g.Calendar, g.Balance, account.Type(g.Account), g.BaseCost, spy)
-	if err != nil {
-		return out, err
-	}
-	out.Evidence.Measurement.Benchmark = tracking
-	if !tracking.Passed {
-		return out, fmt.Errorf("benchmark self-check failed: buy-and-hold of %s grew %s against reference %s from %s to %s; gap %s exceeds cost share %s plus slack %s", tracking.Asset, tracking.RunGrowth, tracking.ReferenceGrowth, tracking.From, tracking.To, tracking.Gap, tracking.CostShare, tracking.Slack)
+	var cashRef, spy strategygate.Reference
+	if pooled {
+		// Every component is checked; the cash reference depends only on the
+		// calendar, and the benchmark is built from the same adjusted bars.
+		for _, c := range g.Pooled.Benchmark.Components {
+			var tracking strategygate.BenchmarkTracking
+			if cashRef, _, tracking, err = selfCheck(c.Asset); err != nil {
+				return out, err
+			}
+			out.Evidence.Measurement.Components = append(out.Evidence.Measurement.Components, tracking)
+		}
+		returns, err := CompositeReturns(out.Source.Series, g.Calendar, g.Pooled.Benchmark)
+		if err != nil {
+			return out, err
+		}
+		spy = strategygate.Reference{Name: g.Pooled.Benchmark.Name, DataSHA256: digest, Returns: returns}
+	} else {
+		var tracking strategygate.BenchmarkTracking
+		cashRef, spy, tracking, err = selfCheck(g.BenchmarkAsset)
+		out.Evidence.Measurement.Benchmark = tracking
+		if err != nil {
+			return out, err
+		}
 	}
 	measurement := out.Evidence.Measurement
 	baseCost, err := json.Marshal(g.BaseCost)
@@ -374,6 +433,11 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		return out, err
 	}
 	d := strategygate.Declaration{SettlementCalendar: "us-equity-t1-v1", EngineVersion: engine.Version, Account: g.Account, BaseCost: baseCost, StressCost: stressCost, Unlevered: g.Unlevered, Assets: slices.Sorted(slices.Values(g.Assets)), ID: g.ID, Family: g.Family, ExperimentID: g.ExperimentID, BaseCandidate: g.BaseCandidate, Balance: g.Balance, Policy: walkForwardPolicy(g.Policy), Benchmark: g.Benchmark, Calendar: slices.Clone(g.Calendar), Train: g.Train, Test: g.Test, Purge: g.Purge, Embargo: g.Embargo, Cash: cashRef, SPY: spy, DataSHA256: digest, PublicationRule: g.PublicationRule, Coverage: coverage.Bars == coverage.Sessions*coverage.Assets && actionCoverage.Complete, Availability: true, DailyReturnBound: g.DailyReturnBound, Measurement: &measurement}
+	if pooled {
+		p := g.Pooled
+		d.Benchmark = "declared"
+		d.Pooled = &strategygate.PooledAlpha{Warmup: p.Warmup, Lag: p.Lag, K: p.K, Benchmark: p.Benchmark, Power: DeclaredPower(len(g.Calendar)-p.Warmup, p.K)}
+	}
 	for _, c := range g.Candidates {
 		if (c.Library == nil) == (c.Expression == nil) {
 			return out, fmt.Errorf("candidate %s needs exactly one library or expression recipe", c.Name)

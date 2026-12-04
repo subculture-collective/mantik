@@ -33,6 +33,9 @@ started in the family, including failed and unfinished ones, because folds and
 cost-stress runs of one configuration are not extra selections. Both register,
 retain and report every start as `SearchTotal`. A recorded v1 decision keeps
 its meaning; choose the policy when declaring, never after seeing a result.
+`backtest-gate-v3` (#158) replaces the per-fold statistics with one pooled
+alpha test; see [backtest-gate-v3](#backtest-gate-v3-pooled-alpha). The list
+below is v1 and v2.
 
 - at least two complete folds of twenty or more OOS sessions;
 - all predeclared training, test and cost-stress attempts complete;
@@ -102,8 +105,11 @@ as `DTB3`; see [Dated cash rates](cash-rates.md)), `calendar`, `daily_return_bou
 carry one are refused as unknown. Each candidate has a `name`, exactly one `library` or
 `expression` recipe, and a frozen `minimum` trade plan. An empty
 `minimum.StrategyID` is filled from the compiled recipe. An optional `policy`
-names `backtest-gate-v1` (the default) or `backtest-gate-v2`. Unknown fields are
-refused.
+names `backtest-gate-v1` (the default), `backtest-gate-v2` or
+`backtest-gate-v3`. A v3 input sets `benchmark` to `declared`, leaves out
+`benchmark_asset` and the fold design (`train`, `test`, `purge`, `embargo`),
+and adds `pooled`; see [backtest-gate-v3](#backtest-gate-v3-pooled-alpha).
+Unknown fields are refused.
 
 The actions reach the engine as well as the adjusted bars. The engine
 marks holdings at raw prices, so it splits held shares on a split's ex-date and
@@ -190,6 +196,131 @@ fields, so v1 and v2 declarations made earlier replay to the same decision
 
 Each registered run keeps its diagnostics with its outcome; see
 [strategy trials](strategy-trials.md).
+
+### backtest-gate-v3: pooled alpha
+
+Owner decision 1 of 2026-12-03 sets what a v3 pass certifies: alpha over a
+benchmark declared in advance, on one pooled record of total returns over the
+dated T-bill rate, at 5% across the programme's hypothesis budget. v1 and v2
+declarations keep their tags and decisions; the golden replay test still holds
+them.
+
+**Declaration.** A v3 walk-forward input carries:
+
+```json
+"policy": "backtest-gate-v3",
+"benchmark": "declared",
+"pooled": {
+  "warmup": 210,
+  "lag": 5,
+  "k": 8,
+  "benchmark": {
+    "name": "equal-weight-five",
+    "components": [{"asset": "<SPY id>", "weight": "0.2"}, {"asset": "<EFA id>", "weight": "0.2"}],
+    "rebalance": "monthly"
+  }
+}
+```
+
+- `warmup` is the number of calendar sessions read only as history. Every
+  session after it is scored; at least 252 must remain.
+- `lag` is the Newey-West lag in sessions, from 0 to 252.
+- `k` is the programme's hypothesis budget. Until the programme registry
+  (#163) exists it is declared here. The test's level is 0.05/K.
+- `benchmark` lists 1 to 32 distinct retained assets with positive decimal
+  weights that sum to exactly 1. `rebalance` is `monthly` (weights reset at
+  the close before each calendar month's first session, matching the
+  expression `cadence: monthly` rule) or `none` (buy and hold). One component
+  with weight 1 is a single-asset benchmark. The components are read, checked
+  for coverage and actions, and bound into `DataSHA256` like the strategy's
+  assets.
+
+The command builds the benchmark's daily total return from the components'
+adjusted closes (`backtest.CompositeReturns`) and stores it in the
+declaration's `SPY` reference under the benchmark's name. It runs the
+[benchmark self-check](#walk-forward-from-retained-backfill-bars) on every
+component and records them in `Measurement.Components`. It requires dated
+cash (`cash_series`). The benchmark is fixed before any trial runs; nothing in
+the evaluator chooses or switches it on realised beta. `--action declare`
+refuses v3, so a v3 benchmark or cash series is never typed in.
+
+The declaration also records `Power`, computed before any trial runs from
+the scored session count N and K, with the normal approximation:
+
+    power(AR) = Φ(AR · √(N/252) − z(1 − 0.05/K))
+
+AR is the true appraisal ratio: annual alpha over annual residual volatility.
+`appraisal_0_3` and `appraisal_1_0` are the power at AR = 0.3 and 1.0. At
+K = 8 the critical value is z(0.99375) = 2.4977. N = 4,763 (2008-2026) gives
+11.6% and 96.8%; N = 2,520 (ten years) gives 6.1% and 74.7%. Evaluation
+refuses a declaration whose power record does not match its N and K.
+
+v3 scores fixed, pre-declared rules. Every library and expression candidate
+is one. Train/test splitting would apply only to a fitted candidate, and none
+exists, so a v3 declaration of a runtime-model or probe spec is refused.
+
+**Runs.** Each candidate runs twice through the engine from
+`Calendar[warmup]` to the last session, with the warm-up sessions visible as
+history: `<experiment>-<candidate>-pooled` at base cost and
+`<experiment>-<candidate>-stress` at stress cost. The run layout is
+`pooled-v1`, and each run's config binds the warm-up and a manifest of its
+scored sessions.
+
+**Test.** For a run with daily total returns s_t, the benchmark's b_t and the
+cash return c_t, regress y_t = s_t − c_t on x_t = b_t − c_t with an intercept.
+The Newey-West (Bartlett) covariance with the declared lag L gives the
+intercept's standard error:
+
+    S = Σ_t e_t² z_t z_tᵀ + Σ_{l=1..L} (1 − l/(L+1)) Σ_{t>l} e_t e_{t−l} (z_t z_{t−l}ᵀ + z_{t−l} z_tᵀ)
+    V = n/(n−2) · (ZᵀZ)⁻¹ S (ZᵀZ)⁻¹,   t = α / √V₀₀,   z_t = (1, x_t)
+
+The one significance test is one-sided: the base candidate's base-cost t must
+be at least z(1 − 0.05/K).
+
+**Checks.** Every check is a hard AND:
+
+- `evidence_class`, `source_coverage`, `source_actions`,
+  `benchmark_self_check` (every component), `minimum_plan_clock/<candidate>`
+  and `point_in_time`, as in v1 and v2;
+- for each candidate and role (`pooled`, `stress`):
+  `<candidate>/<role>/completed`, `/declaration` (version, data identity,
+  warm-up and scored sessions), `/engine_settings`, `/minimum_plan`,
+  `/dates` (every post-warm-up session retained) and `/daily_return_bound`;
+  `<candidate>/stress/harsher_cost`; a run whose config cannot be read fails
+  `/config_integrity`, and one whose cash or benchmark return is missing
+  fails `/statistics_integrity`;
+- `pooled_alpha`: the base candidate's base-cost alpha t is at least the
+  critical value;
+- `cost_stress`: the base candidate's alpha at stress cost is above zero;
+- `neighbour_sensitivity`: every neighbour's alpha at base cost is above
+  zero, the sign a passing base alpha has;
+- `minimum`: the declared balance fits the base candidate's frozen minimum
+  trade plan.
+
+The cost and neighbour rules are robustness checks on the point estimate, not
+further significance tests. Requiring a significant t at stress cost or for
+each neighbour would test the same hypothesis several times at the full
+level. That spends the alpha budget more than once and cuts power below the
+declared figures. A sign check still fails an edge that costs or a nearby
+parameter erase. Under v1 two-thirds of the neighbour fold tests had to beat
+cash; v3 has one record per neighbour, so every neighbour must agree. These
+rules were chosen before any v3 run on real data.
+
+**Diagnostics.** Each run with a usable record gets a diagnostic with its
+annualised alpha (252 × the intercept), beta, t and session count, and its
+compound excess over cash and over the benchmark. The base run is also split
+into calendar years, each with its own alpha, beta and t. These sub-periods
+take the place of folds and are reported only, never checked. DSR and PBO are
+not computed under v3.
+
+**Null test.** `TestPooledAlphaFalsePassRateIsNearTheDeclaredLevel`
+simulates 20,000 strategies with zero true alpha over 2,520 sessions: beta
+0.8, benchmark volatility that doubles for 50 sessions of every 250, AR(1)
+residuals with coefficient 0.05, lag 5. The false-pass rate was 5.4% at
+K = 1 (level 5%) and 0.675% at K = 8 (level 0.625%). With residual
+autocorrelation of 0.2 and the same lag over 1,000 sessions, the rate rises to
+5.5–6% and 0.7–1.0%, because the Bartlett kernel underestimates the variance.
+Choose a lag that covers the residuals' dependence.
 
 Prices are adjusted once with the actions known at `as_of`. That changes price
 levels in earlier history, not the returns a strategy sees. Membership is the

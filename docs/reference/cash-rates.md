@@ -106,28 +106,37 @@ the retained series.
 
 ## Accrual
 
-Cash earns simple interest, ACT/360, at the rate known when the previous
-session decided (16:30 New York):
+Cash earns simple interest, ACT/360, at the money-market yield of the rate
+known when the previous session decided (16:30 New York):
 
-    return(session i) = rate(known at decision of session i-1) / 100
+    return(session i) = y(known at decision of session i-1) / 100
                         × calendar days from session i-1 to session i / 360
 
 The first session earns nothing. A Friday-to-Monday step earns three days.
-`DTB3` is a discount yield on a 360-day year. Using it directly as the money
-yield understates a bill's return by a few basis points a year, which is the
-conservative side for a strategy measured against cash.
+
+`DTB3` is quoted on a discount basis: a bill with discount rate d and 91 days
+to maturity costs 1 − 91·d/360 and pays 1. Since #158 the rate is converted to
+the bill's money-market yield before it accrues (`marketdata.MoneyMarketYield`):
+
+    y = 360·d / (360 − 91·d)      (d and y as fractions)
+
+For example, d = 5.00% gives y = 36000/7109 ≈ 5.0640%. Accruing the discount
+rate itself, as engine v5 did, understated the bill's return by about 10–15
+basis points a year at 4–5% rates, which slightly inflated a strategy's excess
+over cash.
 
 ## The engine pays idle cash
 
 There were two choices: pay idle cash the rate in the engine, or hold a T-bill
 ETF such as BIL or SGOV as the flat asset. Mantik pays the rate in the engine
-(engine version `daily-equity-receivables-v5`):
+(engine version `daily-equity-receivables-v6`; v5 paid the unconverted
+discount rate):
 
 - A long-only book declared at gross 0.7 or 0.9 always holds 10–30% in cash.
   A flat asset cannot reach that residual, so it would still earn zero and the
   gate would still reward market exposure.
 - With the engine paying the same accrual as the cash reference, a flat book
-  has zero excess return exactly. That is the baseline gate v3 (#158) needs
+  has zero excess return, up to the engine's rounding at 12 decimal places. That is the baseline gate v3 (#158) needs
   for "total return in excess of a dated T-bill rate".
 - A flat asset would change every strategy's targets, add trading costs and
   ETF fees, and need its own bars and actions in every gate.
@@ -172,3 +181,7 @@ In `internal/marketdata`:
   cash returns that the engine pays and the gate references.
 - `CashRates.ExcessReturns(dates, returns, engine.DecisionClock)` subtracts
   them from daily total returns.
+
+Gate v3 (`backtest-gate-v3`, see [Strategy gates](portfolio-gates-and-risk.md#backtest-gate-v3-pooled-alpha))
+subtracts these session returns from both the strategy's and the declared
+benchmark's daily total returns.

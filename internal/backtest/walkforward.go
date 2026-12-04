@@ -158,53 +158,17 @@ func WalkForward(ctx context.Context, store strategytrial.Store, cfg engine.Conf
 	if cfg.Source == nil || store == nil || !HarsherCost(cfg.Cost, stress) || len(candidates) < 1 || len(candidates) > 32 || !strategytrial.ValidID(trial.ID) {
 		return out, errors.New("invalid experiment")
 	}
-	seen := map[string]bool{}
-	specs := []strategy.Spec{}
-	plans := []*TradeabilityPlan{}
-	for _, c := range candidates {
-		if !strategytrial.ValidID(c.Name) || seen[c.Name] || c.New == nil {
-			return out, errors.New("invalid candidate")
-		}
-		seen[c.Name] = true
-		raw, err := json.Marshal(c.Spec)
-		if err != nil {
-			return out, err
-		}
-		var spec strategy.Spec
-		if err = json.Unmarshal(raw, &spec); err != nil {
-			return out, err
-		}
-		sid, err := spec.ID()
-		if err != nil {
-			return out, err
-		}
-		specs = append(specs, spec)
-		if c.Minimum == nil || c.Minimum.MarksAt.After(time.Now()) {
-			return out, errors.New("candidate requires a minimum trade plan with known marks before execution")
-		}
-		if c.Minimum.StrategyID != sid {
-			return out, errors.New("minimum trade declaration differs from strategy identity")
-		}
-		if _, err := Tradeability(*c.Minimum); err != nil {
-			return out, err
-		}
-		planRaw, err := json.Marshal(c.Minimum)
-		if err != nil {
-			return out, err
-		}
-		var plan TradeabilityPlan
-		if err = json.Unmarshal(planRaw, &plan); err != nil {
-			return out, err
-		}
-		plans = append(plans, &plan)
-
+	specs, plans, err := checkCandidates(candidates, func(name string) []string {
+		ids := []string{}
 		for fi := range folds {
 			for _, role := range []string{"train", "test", "stress"} {
-				if !strategytrial.ValidID(fmt.Sprintf("%s-f%d-%s-%s", trial.ID, fi, c.Name, role)) {
-					return out, errors.New("experiment ID exceeds registry bound")
-				}
+				ids = append(ids, fmt.Sprintf("%s-f%d-%s-%s", trial.ID, fi, name, role))
 			}
 		}
+		return ids
+	})
+	if err != nil {
+		return out, err
 	}
 	var failures []error
 	for i, f := range folds {
@@ -214,19 +178,7 @@ func WalkForward(ctx context.Context, store strategytrial.Store, cfg engine.Conf
 					return out, errors.Join(append(failures, err)...)
 				}
 				id := fmt.Sprintf("%s-f%d-%s-%s", trial.ID, i, c.Name, role)
-				s, factoryErr := safeCandidate(c.New)
-				want, _ := specs[ci].ID()
-				if factoryErr == nil {
-					got, e := s.Spec().ID()
-					if e != nil || got != want {
-						factoryErr = errors.New("candidate identity changed")
-					}
-				}
-				if factoryErr != nil {
-					s = specStrategy{specs[ci]}
-				}
 				rc := cfg
-				rc.Strategy = s
 				runDates := f.Test
 				if role == "train" {
 					runDates = f.Train
@@ -257,10 +209,7 @@ func WalkForward(ctx context.Context, store strategytrial.Store, cfg engine.Conf
 				if err != nil {
 					return out, err
 				}
-				if factoryErr != nil {
-					rc.Source = failedSource{factoryErr}
-				}
-				result, runErr := engine.RunTrial(ctx, rc, store, t)
+				result, runErr := runAttempt(ctx, store, rc, c, specs[ci], t)
 				r := Run{TrialID: id, Candidate: c.Name, Role: role, Fold: i, Result: result}
 				if runErr != nil {
 					r.Error = "run_failed"
@@ -271,6 +220,79 @@ func WalkForward(ctx context.Context, store strategytrial.Store, cfg engine.Conf
 		}
 	}
 	return out, errors.Join(failures...)
+}
+
+// runAttempt registers one run of a fresh candidate strategy. A factory that
+// fails or changes identity still registers a failed attempt under the
+// declared spec.
+func runAttempt(ctx context.Context, store strategytrial.Store, rc engine.Config, c Candidate, spec strategy.Spec, t engine.Trial) (engine.Result, error) {
+	s, factoryErr := safeCandidate(c.New)
+	want, _ := spec.ID()
+	if factoryErr == nil {
+		got, e := s.Spec().ID()
+		if e != nil || got != want {
+			factoryErr = errors.New("candidate identity changed")
+		}
+	}
+	if factoryErr != nil {
+		s = specStrategy{spec}
+		rc.Source = failedSource{factoryErr}
+	}
+	rc.Strategy = s
+	return engine.RunTrial(ctx, rc, store, t)
+}
+
+// checkCandidates requires distinct named candidates, each with a minimum
+// trade plan known before execution and bound to its strategy identity, and
+// registry-valid run IDs. It returns each candidate's spec and plan copy.
+func checkCandidates(candidates []Candidate, ids func(string) []string) ([]strategy.Spec, []*TradeabilityPlan, error) {
+	seen := map[string]bool{}
+	specs := []strategy.Spec{}
+	plans := []*TradeabilityPlan{}
+	for _, c := range candidates {
+		if !strategytrial.ValidID(c.Name) || seen[c.Name] || c.New == nil {
+			return nil, nil, errors.New("invalid candidate")
+		}
+		seen[c.Name] = true
+		raw, err := json.Marshal(c.Spec)
+		if err != nil {
+			return nil, nil, err
+		}
+		var spec strategy.Spec
+		if err = json.Unmarshal(raw, &spec); err != nil {
+			return nil, nil, err
+		}
+		sid, err := spec.ID()
+		if err != nil {
+			return nil, nil, err
+		}
+		specs = append(specs, spec)
+		if c.Minimum == nil || c.Minimum.MarksAt.After(time.Now()) {
+			return nil, nil, errors.New("candidate requires a minimum trade plan with known marks before execution")
+		}
+		if c.Minimum.StrategyID != sid {
+			return nil, nil, errors.New("minimum trade declaration differs from strategy identity")
+		}
+		if _, err := Tradeability(*c.Minimum); err != nil {
+			return nil, nil, err
+		}
+		planRaw, err := json.Marshal(c.Minimum)
+		if err != nil {
+			return nil, nil, err
+		}
+		var plan TradeabilityPlan
+		if err = json.Unmarshal(planRaw, &plan); err != nil {
+			return nil, nil, err
+		}
+		plans = append(plans, &plan)
+
+		for _, id := range ids(c.Name) {
+			if !strategytrial.ValidID(id) {
+				return nil, nil, errors.New("experiment ID exceeds registry bound")
+			}
+		}
+	}
+	return specs, plans, nil
 }
 
 // FoldManifest binds exact date lists without exceeding the registry JSON bound.

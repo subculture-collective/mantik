@@ -138,12 +138,32 @@ func (c CashRates) KnownAt(t time.Time) (CashRate, error) {
 	return r, nil
 }
 
+// BillDays is the term, in days, of the 3-month bill DTB3 quotes.
+const BillDays = 91
+
+// MoneyMarketYield converts a bill discount rate d, in percent, to the
+// money-market (ACT/360 simple) yield y of the same bill, in percent:
+//
+//	y = 360·d / (360 − 91·d)   with d and y as fractions,
+//
+// which in percent is 36000·d / (36000 − 91·d). A bill bought at a discount d
+// costs 1 − d·91/360 and pays 1, so its simple return over 91 days is
+// d·91/360 divided by that price. For example, d = 5.00% gives y ≈ 5.0640%.
+func MoneyMarketYield(discount *big.Rat) (*big.Rat, error) {
+	den := new(big.Rat).Sub(big.NewRat(36000, 1), new(big.Rat).Mul(big.NewRat(BillDays, 1), discount))
+	if den.Sign() <= 0 {
+		return nil, fmt.Errorf("%w: discount %s has no yield", ErrCashRate, discount.FloatString(4))
+	}
+	y := new(big.Rat).Mul(big.NewRat(36000, 1), discount)
+	return y.Quo(y, den), nil
+}
+
 // Accrual is the simple return idle cash earns from the close of session from
-// to the close of session to: the rate known at known, times the calendar
-// days between, over 360. DTB3 is quoted on a discount basis with a 360-day
-// year; using the discount rate as the money yield understates the bill's
-// return slightly, which is the conservative side for a strategy compared
-// against cash.
+// to the close of session to: the money-market yield of the rate known at
+// known (MoneyMarketYield), times the calendar days between, over 360. DTB3 is
+// quoted on a discount basis with a 360-day year; the discount rate itself
+// understates the bill's return by about 10–15 basis points a year at 4–5%,
+// so it is converted first (#158).
 func (c CashRates) Accrual(from, to string, known time.Time) (*big.Rat, error) {
 	start, e1 := time.Parse(time.DateOnly, from)
 	end, e2 := time.Parse(time.DateOnly, to)
@@ -158,8 +178,12 @@ func (c CashRates) Accrual(from, to string, known time.Time) (*big.Rat, error) {
 	if err != nil {
 		return nil, err
 	}
+	y, err := MoneyMarketYield(p)
+	if err != nil {
+		return nil, err
+	}
 	days := int64(end.Sub(start) / (24 * time.Hour))
-	return p.Mul(p, big.NewRat(days, 36000)), nil
+	return y.Mul(y, big.NewRat(days, 36000)), nil
 }
 
 // SessionReturns is the cash return for each session in dates: zero for the

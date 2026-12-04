@@ -139,14 +139,64 @@ func gatePublicationRuleContracts(t *testing.T, s strategygate.Store) {
 	}
 }
 
+// gatePooledContracts retains a backtest-gate-v3 declaration and a failed
+// decision with alpha diagnostics byte for byte (#158), while v1 and v2
+// declarations and diagnostics keep their original bytes.
+func gatePooledContracts(t *testing.T, s strategygate.Store) {
+	t.Helper()
+	ctx := context.Background()
+	raw := json.RawMessage(`{"name":"hold","version":"1","params":{},"data":["daily_bars_adjusted"],"warmup":0}`)
+	h := sha256.Sum256(raw)
+	d := strategygate.Declaration{Account: "cash", ID: "pooled-gate", Family: "pooled", StrategyID: "strategy-" + hex.EncodeToString(h[:]), Spec: raw, Balance: "2000", Benchmark: "declared", Policy: strategygate.PolicyV3, DataSHA256: strings.Repeat("a", 64), Cash: strategygate.Reference{Name: "dated-DTB3-cash"}, SPY: strategygate.Reference{Name: "equal-weight"},
+		Pooled: &strategygate.PooledAlpha{Warmup: 210, Lag: 5, K: 8, Benchmark: strategygate.BenchmarkDeclaration{Name: "equal-weight", Components: []strategygate.Component{{Asset: "a", Weight: "0.5"}, {Asset: "b", Weight: "0.5"}}, Rebalance: "monthly"}, Power: strategygate.Power{Sessions: 4763, Level: "0.00625", CriticalT: "2.4977", Appraisal0_3: "0.1163", Appraisal1_0: "0.9678"}}}
+	for name, bad := range map[string]func(*strategygate.Declaration){
+		"v3 without pooled": func(d *strategygate.Declaration) { d.Pooled = nil },
+		"v2 with pooled":    func(d *strategygate.Declaration) { d.Policy = strategygate.PolicyV2 },
+		"v3 with spy":       func(d *strategygate.Declaration) { d.Benchmark = "spy" },
+		"declared under v1": func(d *strategygate.Declaration) { d.Policy, d.Pooled = strategygate.PolicyV1, nil },
+	} {
+		x := d
+		x.ID = "invalid-pooled"
+		bad(&x)
+		if _, e := s.DeclareStrategyGate(ctx, x); !errors.Is(e, strategygate.ErrInvalid) {
+			t.Fatal(name, "accepted", e)
+		}
+	}
+	r, e := s.DeclareStrategyGate(ctx, d)
+	if e != nil {
+		t.Fatal(e)
+	}
+	dh, _ := strategygate.Hash(d)
+	tval, alpha := 1.2, .0001
+	decision := strategygate.Decision{ID: d.ID, StrategyID: d.StrategyID, DeclarationSHA256: dh, FamilySHA256: strings.Repeat("b", 64), Policy: d.Policy, EvidenceClass: "historical_market_unqualified", Status: "failed", Stage: "idea", At: r.DeclaredAt, Checks: []strategygate.Check{{Code: "pooled_alpha", Reason: "one_sided_newey_west_alpha_t_at_least_2.4977_at_level_0.00625_lag_5"}},
+		Diagnostics: []strategygate.Diagnostic{{TrialID: "pooled-exp-base-pooled", Alpha: &strategygate.Alpha{Sessions: 4763, AlphaPerSession: &alpha, T: &tval}}, {TrialID: "pooled-exp-base-pooled", Alpha: &strategygate.Alpha{Period: "2008", Sessions: 253, Reason: "alpha_variance_unavailable"}}}}
+	if _, e = s.RecordStrategyGate(ctx, decision); e != nil {
+		t.Fatal(e)
+	}
+	got, e := s.StrategyGate(ctx, d.ID)
+	if e != nil || got.Decision == nil || !sameGate(got.Declaration, d) || !sameGate(*got.Decision, decision) {
+		t.Fatal("v3 gate not retained exactly", got, e)
+	}
+	legacy, e := json.Marshal(strategygate.Diagnostic{TrialID: "legacy"})
+	if e != nil || strings.Contains(string(legacy), "Alpha") {
+		t.Fatal("an empty alpha changes older diagnostic bytes", string(legacy), e)
+	}
+	legacy, e = json.Marshal(strategygate.Declaration{ID: "legacy"})
+	if e != nil || strings.Contains(string(legacy), "Pooled") {
+		t.Fatal("an empty pooled block changes older declaration bytes", string(legacy), e)
+	}
+}
+
 func TestMemoryStrategyGates(t *testing.T) {
 	gateStorageContracts(t, NewMemory())
 	gatePublicationRuleContracts(t, NewMemory())
+	gatePooledContracts(t, NewMemory())
 }
 func TestPostgresContractsStrategyGates(t *testing.T) {
 	p := timerPostgres(t, "strategy_gates")
 	gateStorageContracts(t, p)
 	gatePublicationRuleContracts(t, p)
+	gatePooledContracts(t, p)
 	portfolioJournalContracts(t, p)
 	portfolioFamilyFenceContracts(t, p)
 	ctx := context.Background()

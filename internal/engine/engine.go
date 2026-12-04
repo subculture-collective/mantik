@@ -34,8 +34,10 @@ const Scale = 12
 // v4 keeps an unlevered buy that unsettled cash clipped pending until the cash
 // settles, and records each such clip as a refusal (#161). v5 credits idle
 // settled cash with a dated T-bill rate when a run is given one (#157); a run
-// without a rate accrues nothing, exactly as v4 did.
-const Version = "daily-equity-receivables-v5"
+// without a rate accrues nothing, exactly as v4 did. v6 pays that rate as
+// the bill's money-market yield instead of its discount rate (#158), so the
+// same rates credit slightly more interest than v5 did.
+const Version = "daily-equity-receivables-v6"
 
 var (
 	ErrInvalidConfig = errors.New("invalid engine config")

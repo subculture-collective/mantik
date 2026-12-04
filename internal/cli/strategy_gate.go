@@ -88,6 +88,11 @@ func runStrategyGate(ctx context.Context, args []string, out, errOut io.Writer) 
 		if *id != "" && *id != d.ID {
 			return errors.New("gate ID differs from input")
 		}
+		// A v3 benchmark and cash series are built from retained bars and
+		// rates, never typed in, so only walk-forward may declare one.
+		if d.Policy == strategygate.PolicyV3 {
+			return errors.New("backtest-gate-v3 gates are declared only by --action walk-forward")
+		}
 		r, e = backtest.DeclareGate(ctx, s, d)
 	case "evaluate":
 		r, e = backtest.EvaluateGate(ctx, s, *id)

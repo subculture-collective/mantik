@@ -68,13 +68,69 @@ type Declaration struct {
 	// which keep their original bytes and decisions.
 	DailyReturnBound string       `json:",omitempty"`
 	Measurement      *Measurement `json:",omitempty"`
+	// Pooled holds the backtest-gate-v3 inputs and is nil under v1 and v2.
+	// Under v3, Benchmark is "declared" and SPY holds the declared
+	// benchmark's total returns, named by Pooled.Benchmark.Name.
+	Pooled *PooledAlpha `json:",omitempty"`
+}
+
+// PooledAlpha is the backtest-gate-v3 declaration (#158): fixed rules scored
+// on one pooled record of every session after Warmup, as total return over
+// the dated cash rate, by one one-sided Newey-West t-test on the intercept of
+// a regression on the declared benchmark, at 0.05/K.
+type PooledAlpha struct {
+	// Warmup is the number of calendar sessions read as history only. Runs
+	// start at Calendar[Warmup] and score every session from there on.
+	Warmup int `json:"warmup"`
+	// Lag is the Newey-West lag in sessions.
+	Lag int `json:"lag"`
+	// K is the programme's hypothesis budget; the test's level is 0.05/K.
+	K         int                  `json:"k"`
+	Benchmark BenchmarkDeclaration `json:"benchmark"`
+	Power     Power                `json:"power"`
+}
+
+// BenchmarkDeclaration fixes the benchmark before any data is read: fixed
+// weights over retained assets, reset to those weights on the declared
+// cadence, as total return. One component with weight 1 is a single-asset
+// benchmark. Nothing changes it after the declaration.
+type BenchmarkDeclaration struct {
+	Name       string      `json:"name"`
+	Components []Component `json:"components"`
+	// Rebalance is "monthly" (reset at the close before the first session
+	// of each calendar month) or "none" (buy and hold from the first session).
+	Rebalance string `json:"rebalance"`
+}
+
+// Component is one benchmark asset and its fixed weight, as decimal text.
+type Component struct {
+	Asset  string `json:"asset"`
+	Weight string `json:"weight"`
+}
+
+// Power records, before any trial runs, the chance the test passes at true
+// appraisal ratios (annual alpha over annual residual volatility) of 0.3 and
+// 1.0, under the normal approximation:
+//
+//	power(AR) = Φ(AR·√(Sessions/252) − z(1 − Level))
+//
+// Values are decimal text at four places.
+type Power struct {
+	Sessions     int    `json:"sessions"`
+	Level        string `json:"level"`
+	CriticalT    string `json:"critical_t"`
+	Appraisal0_3 string `json:"appraisal_0_3"`
+	Appraisal1_0 string `json:"appraisal_1_0"`
 }
 
 // Measurement is the computed source review that a walk-forward gate records
 // before declaring. A gate whose measurement fails is refused, not declared.
+// Under backtest-gate-v3 Benchmark is unused and Components holds one
+// self-check per declared benchmark component.
 type Measurement struct {
-	Actions   ActionCoverage    `json:"actions"`
-	Benchmark BenchmarkTracking `json:"benchmark"`
+	Actions    ActionCoverage      `json:"actions"`
+	Benchmark  BenchmarkTracking   `json:"benchmark"`
+	Components []BenchmarkTracking `json:"components,omitempty"`
 }
 
 // ActionCoverage reports, per gate asset, the splits and cash dividends taken
@@ -131,7 +187,7 @@ type BenchmarkTracking struct {
 // Validate checks bounded declaration shape. The backtest evaluator also checks
 // strategy identities and the exact registry experiments before deciding.
 func (d Declaration) Validate() error {
-	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidFamily(d.Family) || !strategyHash.MatchString(d.StrategyID) || !json.Valid(d.Spec) || len(d.Spec) > 64<<10 || !digest.MatchString(d.DataSHA256) || len(d.Candidates) > 32 || len(d.Calendar) > 20000 || !ValidPolicy(d.Policy) || (d.Benchmark != "cash" && d.Benchmark != "spy") || d.PublicationRule != "" && !ruleID.MatchString(d.PublicationRule) {
+	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidFamily(d.Family) || !strategyHash.MatchString(d.StrategyID) || !json.Valid(d.Spec) || len(d.Spec) > 64<<10 || !digest.MatchString(d.DataSHA256) || len(d.Candidates) > 32 || len(d.Calendar) > 20000 || !ValidPolicy(d.Policy) || (d.Policy == PolicyV3) != (d.Pooled != nil) || (d.Policy == PolicyV3) != (d.Benchmark == "declared") || (d.Policy != PolicyV3 && d.Benchmark != "cash" && d.Benchmark != "spy") || d.PublicationRule != "" && !ruleID.MatchString(d.PublicationRule) {
 		return ErrInvalid
 	}
 	if d.DailyReturnBound != "" {
@@ -169,10 +225,26 @@ type Metric struct {
 	Reason string
 }
 
-// Diagnostic records the actual statistics behind a fold's checks.
+// Diagnostic records the actual statistics behind a fold's checks. Under
+// backtest-gate-v3 it records one pooled run, or with Period one calendar
+// year of the base run, which is reported and never checked.
 type Diagnostic struct {
 	TrialID                         string
 	DSR, PBO, CashExcess, SPYExcess Metric
+	Alpha                           *Alpha `json:",omitempty"`
+}
+
+// Alpha is a regression of a run's excess returns on the benchmark's excess
+// returns. AlphaPerSession and Beta are the OLS estimates; T is the intercept
+// over its Newey-West standard error; AnnualAlpha is 252 times the intercept.
+type Alpha struct {
+	Period          string `json:",omitempty"`
+	Sessions        int
+	AlphaPerSession *float64 `json:",omitempty"`
+	AnnualAlpha     *float64 `json:",omitempty"`
+	Beta            *float64 `json:",omitempty"`
+	T               *float64 `json:",omitempty"`
+	Reason          string   `json:",omitempty"`
 }
 
 // Decision names an immutable policy and complete registry snapshot. A later
@@ -190,14 +262,17 @@ type Decision struct {
 // Gate policies. v1 deflates the Sharpe ratio by every registry start in the
 // family; v2 by the number of distinct strategy configurations started, since
 // folds, cost-stress and train runs of one configuration are not extra
-// selections (#148). Both register and report every start.
+// selections (#148). v3 (#158) replaces per-fold statistics with one pooled
+// alpha test against a declared benchmark. All register and report every
+// start.
 const (
 	PolicyV1 = "backtest-gate-v1"
 	PolicyV2 = "backtest-gate-v2"
+	PolicyV3 = "backtest-gate-v3"
 )
 
 // ValidPolicy reports whether a declaration names a known gate policy.
-func ValidPolicy(p string) bool { return p == PolicyV1 || p == PolicyV2 }
+func ValidPolicy(p string) bool { return p == PolicyV1 || p == PolicyV2 || p == PolicyV3 }
 
 // AdmitsIncubation excludes synthetic and legacy unclassified decisions from
 // new exposure. Forward-only models have no historical performance admission.

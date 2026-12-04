@@ -19,7 +19,8 @@ func (flat) Decide(strategy.View) (strategy.Decision, error) {
 	return strategy.Decision{Targets: []strategy.Target{}}, nil
 }
 
-// syntheticRate is 3.6% a year, so one calendar day accrues exactly 0.0001.
+// syntheticRate is a 3.6% discount rate. Its money-market yield accrues
+// 9/89181 (about 0.000100919) per calendar day.
 func syntheticRate(percent string) *marketdata.CashRates {
 	known := time.Date(2026, 1, 2, 22, 0, 0, 0, time.UTC)
 	return &marketdata.CashRates{Series: "DTB3", Rule: marketdata.FREDDTB3SecondWeekday, Rates: []marketdata.CashRate{{Date: "2025-12-31", Percent: percent, KnownAt: known}}}
@@ -37,7 +38,7 @@ func TestIdleCashEarnsTheKnownRate(t *testing.T) {
 	}
 	for _, d := range r.Days[1:] {
 		got, _ := new(big.Rat).SetString(d.Return)
-		if got.Cmp(big.NewRat(1, 10000)) != 0 || d.Interest == "" {
+		if got.FloatString(Scale) != big.NewRat(9, 89181).FloatString(Scale) || d.Interest == "" {
 			t.Fatal("a flat book must earn exactly the cash rate", d)
 		}
 	}
@@ -51,8 +52,9 @@ func TestIdleCashEarnsTheKnownRate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Returns are rendered at Scale places, so only the rounding is left.
 	for i, e := range excess {
-		if e.Sign() != 0 {
+		if new(big.Rat).Abs(e).Cmp(big.NewRat(1, 1000000000000)) > 0 {
 			t.Fatal("flat book shows excess", dates[i], e)
 		}
 	}
@@ -83,7 +85,7 @@ func TestZeroRateMatchesARunWithoutRates(t *testing.T) {
 	// remaining settled cash only and the last equity is higher than without it.
 	rat := func(s string) *big.Rat { r, _ := new(big.Rat).SetString(s); return r }
 	last := len(paid.Days) - 1
-	if paid.Days[1].Interest != "0.1" || paid.Days[2].Interest == "" || rat(paid.Days[2].Interest).Cmp(rat(paid.Days[1].Interest)) >= 0 || rat(paid.Days[last].Equity).Cmp(rat(plain.Days[last].Equity)) <= 0 {
+	if paid.Days[1].Interest != big.NewRat(9000, 89181).FloatString(Scale) || paid.Days[2].Interest == "" || rat(paid.Days[2].Interest).Cmp(rat(paid.Days[1].Interest)) >= 0 || rat(paid.Days[last].Equity).Cmp(rat(plain.Days[last].Equity)) <= 0 {
 		t.Fatal(paid.Days[1].Interest, paid.Days[2].Interest, paid.Days[last].Equity, plain.Days[last].Equity)
 	}
 }
