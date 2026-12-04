@@ -1,6 +1,10 @@
-# Programme hypothesis 3: multi-asset trend filter (draft)
+# Programme hypothesis 3: multi-asset trend filter
 
-**Status: draft for the owner, 2026-12-04. Not registered, not run.** This is
+**Status: approved by the owner on 2026-12-04 ("register it, use recommended
+options"), with the equal-weight five-asset benchmark, and run only after
+pre-2016 history lands. Not yet run.** The design below is frozen. Until the
+programme registry (#163) exists, this note is the registration record; #163
+must import it unchanged. This is
 the third of the K = 8 hypotheses in the discovery programme (Epic K #154).
 It would count toward #108 only through that programme: #108 stays blocked
 until a gate-passed strategy runs a forward window (owner decision 2,
@@ -45,9 +49,9 @@ code, counted in K, proposer recorded.
 | Signal | For each asset, at each month end: in if the close is above the mean of the last 210 closes (about 10 months), out otherwise. |
 | Weights | 1/5 of equity per "in" asset. An "out" asset's fifth stays in cash at the T-bill rate. Weights are **not** renormalised across the "in" assets. |
 | Cadence | Monthly, re-targeted once per month (needs K6 cadence). |
-| Benchmark | Equal-weight buy-and-hold of the five ETFs, rebalanced monthly, total return. |
+| Benchmark | Equal-weight buy-and-hold of the five ETFs, rebalanced monthly, total return (owner decision, 2026-12-04). |
 | Policy | `backtest-gate-v3` (#158): one pooled record, total return over the T-bill rate, alpha t-test on the benchmark at 5% across K = 8. |
-| Test window | From 2008-01-02 if pre-2016 history lands (K4 #159, K5 #160); otherwise the first month end after the 210-session warm-up from 2016-01-04. Both end 2026-11-30. |
+| Test window | From 2008-01-02, once pre-2016 history lands (K4 #159, K5 #160). Only if K4 finds no usable free source: the first month end after the 210-session warm-up from 2016-01-04. Both end 2026-11-30. |
 | Costs | Base 1 bps fee + 5 bps slippage; stress 2 + 10 bps. |
 | Account | Cash, unlevered, long only, gross up to 1.0 (needs K6). |
 | Family | The programme's single search family, fixed at registration (#163). |
@@ -121,15 +125,15 @@ a consistency check, not a significance test. Sizing must fit the
 incubation budget (J5 #166): five ETFs at one fifth of a $125 sleeve needs
 fractional shares.
 
-## Decisions for the owner
+## Owner decisions, 2026-12-04
 
-1. **Register this as hypothesis 3, or choose another.** It spends one of the
-   six remaining slots.
-2. **Benchmark: the equal-weight five-asset mix (proposed), or 60/40
-   SPY/IEF.** The mix matches the hypothesis; 60/40 is the familiar bar but
-   mixes a timing test with an asset-mix test.
-3. **Wait for pre-2016 history (proposed), or run on 2016 onward.** The
-   power table is the trade-off.
+1. **Registered as hypothesis 3.** It spends one of the six remaining slots.
+2. **Benchmark:** the equal-weight five-asset mix, rebalanced monthly. The
+   60/40 SPY/IEF alternative was rejected because it mixes a timing test with
+   an asset-mix test.
+3. **History:** wait for pre-2016 history (K4 #159, K5 #160), and test from
+   2008-01-02. If K4 records that no usable free source exists, the 2016
+   window applies, as #164 already provides.
 
 ## What this does not claim
 
