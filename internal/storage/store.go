@@ -61,6 +61,8 @@ type Memory struct {
 	optionData                 map[string]OptionRecord
 	kalshi                     kalshiStore
 	dailyBars                  map[string]map[string][]DailyBar
+	cashRates                  map[string]map[string][]CashRate
+	cashRateResponses          map[string]CashRateResponse
 	paperRecordScopes          map[string]paperRecordScope
 	paperRecordEpochs          map[string]PaperRecordEpoch
 	paperRecordRetiredEpochs   map[string]int64

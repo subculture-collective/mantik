@@ -32,8 +32,10 @@ const Scale = 12
 // v3 changed no accounting rule. It marked results produced after walk-forward
 // gate runs began passing declared corporate actions to the book (#152).
 // v4 keeps an unlevered buy that unsettled cash clipped pending until the cash
-// settles, and records each such clip as a refusal (#161).
-const Version = "daily-equity-receivables-v4"
+// settles, and records each such clip as a refusal (#161). v5 credits idle
+// settled cash with a dated T-bill rate when a run is given one (#157); a run
+// without a rate accrues nothing, exactly as v4 did.
+const Version = "daily-equity-receivables-v5"
 
 var (
 	ErrInvalidConfig = errors.New("invalid engine config")
@@ -79,6 +81,11 @@ type Config struct {
 	// SettlementDate overrides the default US equity T+1 calendar, for
 	// exceptional clearing closures. It must return a later UTC civil date.
 	SettlementDate func(time.Time) time.Time
+	// CashRates, when set, credits positive settled cash with interest before
+	// each session's open: the rate known at the previous session's decision
+	// time, simple ACT/360 over the calendar days since that session. Margin
+	// debits are not charged. A run without it earns no interest.
+	CashRates *marketdata.CashRates
 }
 
 // Position is a holding in shares, rendered to Scale places.
@@ -105,17 +112,19 @@ type Fill struct {
 // that value plus the deposits to the close. TWR chains the returns from the
 // start of the run, so deposits never count as profit.
 type Day struct {
-	Date       string        `json:"date"`
-	DecidedAt  time.Time     `json:"decided_at"`
-	Cash       string        `json:"cash"`
-	Receivable string        `json:"dividend_receivable"`
-	Equity     string        `json:"equity"`
-	Deposited  string        `json:"deposited"`
-	Return     string        `json:"return"`
-	TWR        string        `json:"twr"`
-	Positions  []Position    `json:"positions"`
-	Decided    bool          `json:"decided"`
-	Account    AccountStatus `json:"account"`
+	Date       string     `json:"date"`
+	DecidedAt  time.Time  `json:"decided_at"`
+	Cash       string     `json:"cash"`
+	Receivable string     `json:"dividend_receivable"`
+	Equity     string     `json:"equity"`
+	Deposited  string     `json:"deposited"`
+	Return     string     `json:"return"`
+	TWR        string     `json:"twr"`
+	Positions  []Position `json:"positions"`
+	// Interest is the cash interest credited before this session's open.
+	Interest string        `json:"cash_interest,omitempty"`
+	Decided  bool          `json:"decided"`
+	Account  AccountStatus `json:"account"`
 }
 
 // AccountStatus is the capped book's cash and margin readback at the close.
@@ -159,6 +168,8 @@ type Result struct {
 	Refusals    []Refusal         `json:"refusals"`
 	// Diagnostics explain the run; they are retained with a completed trial.
 	Diagnostics strategytrial.Diagnostics `json:"diagnostics"`
+	// CashRate names the series and rule that paid interest, if any.
+	CashRate string `json:"cash_rate,omitempty"`
 }
 
 type session struct {
@@ -262,6 +273,7 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 	out := Result{StrategyID: id, Cost: cfg.Cost, Start: cfg.Start.UTC(), End: cfg.End.UTC(), InitialCash: render(cash), Days: []Day{}, Fills: []Fill{}, Deposits: []Deposit{}, Pending: []strategy.Target{}, Account: kind, Refusals: []Refusal{}}
 	out.Unlevered = cfg.Unlevered
 	out.Version = Version
+	out.CashRate = cashRate(cfg)
 	growth := big.NewRat(1, 1) // chained time-weighted growth
 	shares := map[string]*big.Rat{}
 	last := map[string]*big.Rat{} // last raw close seen per asset
@@ -277,6 +289,19 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 	for _, s := range sessions {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
+		}
+		// Interest on cash that stayed settled since the previous close, at
+		// the rate known when that session decided.
+		var interest *big.Rat
+		if cfg.CashRates != nil && prior != nil {
+			rate, err := cfg.CashRates.Accrual(prior.Format(time.DateOnly), s.date, decisionTime(*prior))
+			if err != nil {
+				return Result{}, fmt.Errorf("cash interest for %s: %w", s.date, err)
+			}
+			if base := funds.Settled(); base.Sign() > 0 {
+				interest = quantize(base.Mul(base, rate))
+				funds.AddCash(interest)
+			}
 		}
 		funds.Advance(s.day)
 		// Corporate actions since the previous session, in ex-date order with
@@ -479,6 +504,9 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 		}
 		equitySum.Add(equitySum, equity)
 		day.Receivable = render(receivable)
+		if interest != nil {
+			day.Interest = render(interest)
+		}
 		if receivable.Sign() < 0 {
 			funds.AddCash(receivable)
 		}
@@ -662,6 +690,16 @@ func kindOrder(kind string) int {
 // fixed clock keeps decision times independent of later bar corrections. A bar
 // that becomes available after this time is not in that session's view.
 const decisionHour, decisionMinute = 16, 30
+
+// DecisionClock is the decision time of the session dated date: 16:30
+// America/New_York. Cash-rate reads for a session use this clock.
+func DecisionClock(date string) time.Time {
+	day, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return time.Time{}
+	}
+	return decisionTime(day)
+}
 
 func decisionTime(day time.Time) time.Time {
 	return time.Date(day.Year(), day.Month(), day.Day(), decisionHour, decisionMinute, 0, 0, newYork).UTC()

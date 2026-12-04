@@ -16,6 +16,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	strategyspec "git.subcult.tv/subculture-collective/mantik/internal/strategy/spec"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
+	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 )
 
 const walkForwardAsset = "b28f4066-752a-432f-804f-32f42e9c2b7f"
@@ -63,7 +64,8 @@ func walkForwardFixture(t *testing.T, price func(int) int, skip string) (*storag
 	if _, e := s.RecordDailyBars(context.Background(), bars); e != nil {
 		t.Fatal(e)
 	}
-	g := backtest.WalkForwardGate{ID: "spy-long-flat", Family: "spy-long-flat", ExperimentID: "spy-long-flat-wf", BaseCandidate: "base", Account: "cash", Balance: "2000", Benchmark: "cash", BenchmarkAsset: walkForwardAsset, Unlevered: true, Assets: []string{walkForwardAsset}, AsOf: receipt.Add(time.Hour), PublicationRule: marketdata.AlpacaSIPDaily2015NY, Calendar: calendar, DailyReturnBound: "0.25", Train: 20, Test: 20, Purge: 2, Embargo: 2, BaseCost: engine.CostModel{Version: "base", FeeBps: "0", SlippageBps: "0"}, StressCost: engine.CostModel{Version: "stress", FeeBps: "1", SlippageBps: "5"}}
+	retainSyntheticCash(t, s, "2024-12-02", calendar[len(calendar)-1], receipt)
+	g := backtest.WalkForwardGate{ID: "spy-long-flat", Family: "spy-long-flat", ExperimentID: "spy-long-flat-wf", BaseCandidate: "base", Account: "cash", Balance: "2000", Benchmark: "cash", BenchmarkAsset: walkForwardAsset, Unlevered: true, Assets: []string{walkForwardAsset}, AsOf: receipt.Add(time.Hour), PublicationRule: marketdata.AlpacaSIPDaily2015NY, CashSeries: "DTB3", Calendar: calendar, DailyReturnBound: "0.25", Train: 20, Test: 20, Purge: 2, Embargo: 2, BaseCost: engine.CostModel{Version: "base", FeeBps: "0", SlippageBps: "0"}, StressCost: engine.CostModel{Version: "stress", FeeBps: "1", SlippageBps: "5"}}
 	for i, gross := range []float64{.2, .3, .4} {
 		name := []string{"base", "neighbour1", "neighbour2"}[i]
 		def := strategyspec.Definition{Name: "long-flat", Score: &strategyspec.Expr{Op: "const", Value: 1}, Gross: gross, LongOnly: true}
@@ -71,6 +73,25 @@ func walkForwardFixture(t *testing.T, price func(int) int, skip string) (*storag
 		g.Candidates = append(g.Candidates, backtest.WalkForwardCandidate{Name: name, Expression: &def, Minimum: plan})
 	}
 	return s, g
+}
+
+// retainSyntheticCash retains a synthetic 3.6% DTB3 rate for every weekday
+// from first to last, in one later response, as a backfill would.
+func retainSyntheticCash(t *testing.T, s *storage.Memory, first, last string, receipt time.Time) {
+	t.Helper()
+	body := "observation_date,DTB3\n"
+	rates := []storage.CashRate{}
+	start, _ := time.Parse(time.DateOnly, first)
+	for day := start; day.Format(time.DateOnly) <= last; day = day.AddDate(0, 0, 1) {
+		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday {
+			body += day.Format(time.DateOnly) + ",3.6\n"
+			rates = append(rates, storage.CashRate{Series: "DTB3", Date: day.Format(time.DateOnly), Percent: "3.6"})
+		}
+	}
+	res := storage.CashRateResponse{Series: "DTB3", RequestURL: "https://example.test/graph/fredgraph.csv?id=DTB3", ReceivedAt: receipt, Body: []byte(body), SHA256: workerplan.Digest([]byte(body))}
+	if _, e := s.RetainCashRates(context.Background(), res, rates); e != nil {
+		t.Fatal(e)
+	}
 }
 
 func TestStrategyGateWalkForwardRegistersTrialsForEvaluate(t *testing.T) {
@@ -85,6 +106,14 @@ func TestStrategyGateWalkForwardRegistersTrialsForEvaluate(t *testing.T) {
 			d := report.Gate.Declaration
 			if !d.Coverage || !d.Availability || d.PublicationRule != marketdata.AlpacaSIPDaily2015NY || report.Evidence.DataSHA256 != d.DataSHA256 || report.Evidence.Coverage.Bars != 70 || report.Evidence.RuleClocks != 70 || report.Runs != 2*3*3 || len(report.Failed) != 0 {
 				t.Fatal("walk-forward report", report.Evidence, report.Runs, report.Failed, d.PublicationRule)
+			}
+			// The cash reference is the dated rate: 3.6% over one calendar day is 0.0001.
+			if d.Cash.Name != "dated-DTB3-cash" || d.Cash.Returns[0].Return != "0" || d.Cash.Returns[1].Return != "0.000100000000" || report.Evidence.CashSeries != "DTB3" || report.Evidence.CashRule != marketdata.FREDDTB3SecondWeekday || report.Evidence.CashRuleClocks != report.Evidence.CashRates || report.Evidence.CashRates < 70 {
+				t.Fatal("cash reference", d.Cash.Name, d.Cash.Returns[:2], report.Evidence)
+			}
+			trials, e := s.StrategyTrials(ctx, g.Family)
+			if e != nil || len(trials) == 0 || !strings.Contains(string(trials[0].Start.Config), `"cash_rate":"DTB3/`+marketdata.FREDDTB3SecondWeekday+`"`) {
+				t.Fatal("trial does not record its cash rate", e)
 			}
 			retained, e := s.DailyBarsAsOf(ctx, walkForwardAsset, g.AsOf)
 			if e != nil || !retained[0].AvailableAt.Equal(time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)) {
@@ -111,7 +140,7 @@ func TestStrategyGateWalkForwardRegistersTrialsForEvaluate(t *testing.T) {
 }
 
 func TestStrategyGateWalkForwardRefusesUncoveredOrEarlyBarsBeforeDeclaring(t *testing.T) {
-	reasons := map[string]string{"gap": "2025-02-12 missing", "intraday receipt": "precedes the session close", "unknown rule": "unknown rule"}
+	reasons := map[string]string{"gap": "2025-02-12 missing", "intraday receipt": "precedes the session close", "unknown rule": "unknown rule", "no cash series": "cash-rate series", "cash correction": "not a first revision"}
 	for name, mutate := range map[string]func(*storage.Memory, *backtest.WalkForwardGate){
 		"gap": nil,
 		"intraday receipt": func(s *storage.Memory, g *backtest.WalkForwardGate) {
@@ -122,7 +151,16 @@ func TestStrategyGateWalkForwardRefusesUncoveredOrEarlyBarsBeforeDeclaring(t *te
 			}
 			g.Calendar = append(g.Calendar, "2025-04-14")
 		},
-		"unknown rule": func(_ *storage.Memory, g *backtest.WalkForwardGate) { g.PublicationRule = "receipt-only" },
+		"unknown rule":   func(_ *storage.Memory, g *backtest.WalkForwardGate) { g.PublicationRule = "receipt-only" },
+		"no cash series": func(_ *storage.Memory, g *backtest.WalkForwardGate) { g.CashSeries = "" },
+		// The rule covers first revisions only; a later corrected value is refused.
+		"cash correction": func(s *storage.Memory, g *backtest.WalkForwardGate) {
+			body := []byte("observation_date,DTB3\n2025-02-03,3.7\n")
+			res := storage.CashRateResponse{Series: "DTB3", RequestURL: "https://example.test/graph/fredgraph.csv?id=DTB3", ReceivedAt: g.AsOf.Add(-time.Minute), Body: body, SHA256: workerplan.Digest(body)}
+			if _, e := s.RetainCashRates(context.Background(), res, []storage.CashRate{{Series: "DTB3", Date: "2025-02-03", Percent: "3.7"}}); e != nil {
+				t.Fatal(e)
+			}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()

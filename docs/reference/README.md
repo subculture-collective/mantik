@@ -130,6 +130,7 @@ Keep exploratory notes in `docs/research/` until they become stable references.
 - [Daily engine](engine.md) — steps sessions, fills each decision at the next open with a versioned cost model, applies splits, dividends and scheduled deposits, and reports time-weighted returns with byte-identical results.
 
 - [Resumable daily stock backfills](daily-backfill.md)
+- [Dated cash rates](cash-rates.md) — FRED's DTB3 3-month T-bill rate, retained with its raw response and hash, read under a reviewed availability rule; the gate's cash reference and the engine's idle-cash interest.
 - [Point-in-time stock universe](stock-universe.md)
 - [Indicative option data](option-data.md)
 - [Reviewed option recipes](option-library.md) — cash income and margin-only

@@ -100,8 +100,10 @@ earlier text where the two differ; the sections below are updated to match.
   section.
 - **The bars-only model analyst is paused.** No new analyst windows until it
   has richer inputs or a qualification path.
-- **Engine version** `daily-equity-receivables-v3` marks gate runs after the
-  corporate-action fix (#152).
+- **Engine version** `daily-equity-receivables-v3` marked gate runs after the
+  corporate-action fix (#152). v4 completes unlevered buys clipped by
+  unsettled cash (#161). `daily-equity-receivables-v5` pays idle cash a dated
+  T-bill rate (#157).
 
 ## Goals
 

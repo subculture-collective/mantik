@@ -93,7 +93,7 @@ func TestTrackBenchmarkRefusesAnEngineWithoutActions(t *testing.T) {
 	}
 	src := GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}}
 	src.add("XYZ", series)
-	_, spy, err := GateReferences(series.Bars, "XYZ", strings.Repeat("a", 64))
+	_, spy, err := GateReferences(series.Bars, "XYZ", strings.Repeat("a", 64), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

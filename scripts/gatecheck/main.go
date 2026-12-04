@@ -79,7 +79,7 @@ func run() (err error) {
 		bars[i].Raw.PublishedAt, bars[i].Raw.ObservedAt, bars[i].Raw.AvailableAt = known, known, known
 		dates = append(dates, bars[i].Date)
 	}
-	cash, spy, e := backtest.GateReferences(bars, "retained-SPY-adjusted-close", digest)
+	cash, spy, e := backtest.GateReferences(bars, "retained-SPY-adjusted-close", digest, nil)
 	if e != nil {
 		return e
 	}
@@ -133,7 +133,7 @@ func run() (err error) {
 		if _, e = backtest.DeclareGate(ctx, store, d); e != nil {
 			return e
 		}
-		_, runErr := backtest.RunGateTrials(ctx, store, d, src, cs, "historical_market_unqualified")
+		_, runErr := backtest.RunGateTrials(ctx, store, d, src, nil, cs, "historical_market_unqualified")
 		if runErr != nil {
 			fmt.Fprintln(os.Stderr, "retained experiment has failed attempts for", kind)
 		}

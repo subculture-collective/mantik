@@ -95,7 +95,8 @@ journal whose retained [corporate-action pages](alpaca-corporate-action-snapshot
 supply the splits and dividends. The input JSON names `id`, `family`,
 `experiment_id`, `base_candidate`, `account`, `balance`, `benchmark` (`cash`
 or `spy`), `benchmark_asset`, `unlevered`, `assets` (stored asset IDs),
-`as_of`, `publication_rule`, `calendar`, `daily_return_bound`, `train`,
+`as_of`, `publication_rule`, `cash_series` (a retained cash-rate series such
+as `DTB3`; see [Dated cash rates](cash-rates.md)), `calendar`, `daily_return_bound`, `train`,
 `test`, `purge`, `embargo`, `base_cost`, `stress_cost` and at least three
 `candidates`. Since #156 the input has no `actions` field; inputs that still
 carry one are refused as unknown. Each candidate has a `name`, exactly one `library` or
@@ -167,7 +168,9 @@ attempt enters the family. Otherwise the declaration records the computed
 per asset (pages, splits and dividends in the calendar, duplicates, rule
 clocks, excluded and refused records) and the benchmark tracking result. Its
 `DataSHA256` hashes the rule, read clock, calendar, original stored bars and
-the derived actions. The output also lists the coverage counts, how many bars
+the derived actions and the dated cash rates with their clocks. The cash
+reference is the dated T-bill accrual, which the engine also pays on idle
+cash; gates declared before #157 used a zero-rate cash scenario. The output also lists the coverage counts, how many bars
 took the rule clock or kept their receipt, the measurement and any failed
 attempt. The command refuses to run again once the experiment has registered
 attempts; evaluate it instead.

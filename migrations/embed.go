@@ -415,3 +415,8 @@ var ForwardAssessmentPlans string
 //
 //go:embed 0128_strategy_trial_diagnostics.sql
 var StrategyTrialDiagnostics string
+
+// CashRates retains dated cash-rate responses and the rates parsed from them.
+//
+//go:embed 0129_cash_rates.sql
+var CashRates string

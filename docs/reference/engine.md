@@ -97,14 +97,30 @@ therefore never counts as profit: on a day when prices do not move, the
 return is zero with or without one, and an overnight gap is not diluted by
 the deposit. Earned unpaid dividends enter both open/close valuation, so a
 flow between ex-date and payment cannot distort TWR. They remain unspendable
-until payment. Results and registered settings bind engine version
-`daily-equity-receivables-v4`. v4 keeps an unlevered buy clipped by unsettled
-cash pending and records the clip as a refusal (#161). A strategy that
-re-targets every session fills as under v3; one that holds between scheduled
-re-targets now completes the clipped buy. v3 had the same accounting rules as
-v2 and marked results from after 2026-12-03, when walk-forward gate runs began
-passing declared splits and dividends to the book (#152). Gate records bound
-to v2 or v3 keep their decisions; their declarations can no longer be run.
+until payment.
+
+## Cash interest
+
+When a run is given a dated cash-rate series (`Config.CashRates`), positive
+settled cash earns it before each session's open: the rate known at the
+previous session's 16:30 decision time, simple ACT/360 over the calendar days
+since that session. The day records `cash_interest`; the result and trial
+settings record `cash_rate`. Margin debits are not charged. A run without a
+series earns nothing. A flat book's daily return then equals the gate's cash
+reference exactly. See [Dated cash rates](cash-rates.md).
+
+## Versions
+
+Results and registered settings bind engine version
+`daily-equity-receivables-v5`. v5 adds cash interest (#157); a run without
+rates computes the same numbers as v4. v4 keeps an unlevered buy clipped by
+unsettled cash pending and records the clip as a refusal (#161). A strategy
+that re-targets every session fills as under v3; one that holds between
+scheduled re-targets now completes the clipped buy. v3 had the same accounting
+rules as v2 and marked results from after 2026-12-03, when walk-forward gate
+runs began passing declared splits and dividends to the book (#152). Gate
+records bound to v2, v3 or v4 keep their decisions; their declarations can no
+longer be run.
 
 ## Costs
 

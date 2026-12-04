@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -90,13 +91,31 @@ func (s GateSource) StockUniverse(_ context.Context, at time.Time) (marketdata.U
 	return u, nil
 }
 
-// GateReferences builds the zero-rate cash scenario and the close-to-close
-// benchmark returns on the declared bars. The first session's return is zero.
-func GateReferences(bars []marketdata.AdjustedBar, benchmark, digest string) (cash, spy strategygate.Reference, err error) {
+// GateReferences builds the cash and close-to-close benchmark returns on the
+// declared bars. The first session's return is zero. With rates, each later
+// session's cash return is the accrual the engine credits to idle cash, from
+// the rate known at the previous session's decision time. Without rates it is
+// the zero-rate scenario, kept only for synthetic accounting fixtures.
+func GateReferences(bars []marketdata.AdjustedBar, benchmark, digest string, rates *marketdata.CashRates) (cash, spy strategygate.Reference, err error) {
 	cash = strategygate.Reference{Name: "zero-rate-cash-scenario", DataSHA256: digest}
 	spy = strategygate.Reference{Name: benchmark, DataSHA256: digest}
+	accrued := make([]*big.Rat, len(bars))
+	if rates != nil {
+		cash.Name = "dated-" + rates.Series + "-cash"
+		dates := make([]string, len(bars))
+		for i, b := range bars {
+			dates[i] = b.Date
+		}
+		if accrued, err = rates.SessionReturns(dates, engine.DecisionClock); err != nil {
+			return cash, spy, err
+		}
+	}
 	for i, b := range bars {
-		cash.Returns = append(cash.Returns, strategygate.ReferenceReturn{Date: b.Date, Return: "0"})
+		c := "0"
+		if accrued[i] != nil && accrued[i].Sign() != 0 {
+			c = accrued[i].FloatString(12)
+		}
+		cash.Returns = append(cash.Returns, strategygate.ReferenceReturn{Date: b.Date, Return: c})
 		ret := "0"
 		if i > 0 {
 			var now, before float64
@@ -144,14 +163,15 @@ func GateCandidate(name string, newStrategy func() (strategy.Strategy, error), p
 // RunGateTrials registers every walk-forward attempt of an already declared
 // gate in its family, using the declaration's assets, capital and costs. Failed
 // attempts stay retained for EvaluateGate to report.
-func RunGateTrials(ctx context.Context, store GateStore, d strategygate.Declaration, src strategy.BarSource, candidates []Candidate, evidenceClass string) (Experiment, error) {
+// Rates, when set, pays idle cash the same accrual as the cash reference.
+func RunGateTrials(ctx context.Context, store GateStore, d strategygate.Declaration, src strategy.BarSource, rates *marketdata.CashRates, candidates []Candidate, evidenceClass string) (Experiment, error) {
 	var base, stress engine.CostModel
 	if json.Unmarshal(d.BaseCost, &base) != nil || json.Unmarshal(d.StressCost, &stress) != nil {
 		return Experiment{}, strategygate.ErrInvalid
 	}
 	assets := slices.Clone(d.Assets)
 	slices.Sort(assets)
-	cfg := engine.Config{Source: src, Assets: assets, InitialCash: d.Balance, Account: account.Type(d.Account), Cost: base, Unlevered: d.Unlevered}
+	cfg := engine.Config{Source: src, Assets: assets, InitialCash: d.Balance, Account: account.Type(d.Account), Cost: base, Unlevered: d.Unlevered, CashRates: rates}
 	return WalkForward(ctx, store, cfg, d.Calendar, Design{d.Train, d.Test, d.Purge, d.Embargo}, stress, candidates, engine.Trial{ID: d.ExperimentID, Family: d.Family, DataSHA256: d.DataSHA256, EvidenceClass: evidenceClass})
 }
 
@@ -184,6 +204,9 @@ type WalkForwardGate struct {
 	Candidates       []WalkForwardCandidate `json:"candidates"`
 	// Policy is backtest-gate-v1 (the default when empty) or backtest-gate-v2.
 	Policy string `json:"policy,omitempty"`
+	// CashSeries names the retained cash-rate series, such as DTB3, read at
+	// AsOf under its reviewed rule.
+	CashSeries string `json:"cash_series"`
 }
 
 // WalkForwardCandidate is exactly one library or expression recipe.
@@ -204,6 +227,10 @@ type GateEvidence struct {
 	RuleClocks      int                      `json:"rule_clocks"`
 	ReceiptClocks   int                      `json:"receipt_clocks"`
 	Measurement     strategygate.Measurement `json:"measurement"`
+	CashSeries      string                   `json:"cash_series"`
+	CashRule        string                   `json:"cash_rule"`
+	CashRates       int                      `json:"cash_rates"`
+	CashRuleClocks  int                      `json:"cash_rule_clocks"`
 }
 
 // PreparedGate is ready for DeclareGate and RunGateTrials.
@@ -211,6 +238,7 @@ type PreparedGate struct {
 	Declaration strategygate.Declaration
 	Candidates  []Candidate
 	Source      GateSource
+	Cash        marketdata.CashRates
 	Evidence    GateEvidence
 }
 
@@ -230,13 +258,18 @@ func walkForwardPolicy(p string) string {
 	return p
 }
 
+// cashLead is how far before the first session a gate keeps cash rates: the
+// first accrual reads the rate known at the first session's decision time.
+const cashLead = 31
+
 // PrepareWalkForwardGate checks bar coverage on the retained bars read at
 // AsOf, takes the corporate actions from the retained provider pages read at
-// AsOf (GateActions), applies the publication rule, runs the benchmark
-// self-check (TrackBenchmark) and builds the declaration. It refuses rather
-// than declaring when any computed check fails, so nothing is registered. The
-// retained bars are not changed; the rule produces a labeled derived view.
-func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot) (PreparedGate, error) {
+// AsOf (GateActions), applies the publication rules to the bars and the cash
+// rates, runs the benchmark self-check (TrackBenchmark) and builds the
+// declaration. It refuses rather than declaring when any computed check fails,
+// so nothing is registered. The retained rows are not changed; the rules
+// produce labeled derived views.
+func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate) (PreparedGate, error) {
 	var out PreparedGate
 	if g.AsOf.IsZero() || g.AsOf.After(time.Now()) || g.BenchmarkAsset == "" || len(g.Calendar) == 0 || len(g.Candidates) < 3 || g.DailyReturnBound == "" {
 		return out, errors.New("walk-forward gate requires a past read clock, benchmark asset, calendar, daily return bound, base and two neighbours")
@@ -244,7 +277,24 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 	if _, err := marketdata.PublicationClock(g.PublicationRule, g.Calendar[0]); err != nil {
 		return out, err
 	}
+	cashRule, ok := marketdata.FREDSeries[g.CashSeries]
+	if !ok {
+		return out, errors.New("walk-forward gate requires a retained cash-rate series with a reviewed rule")
+	}
 	first, last := g.Calendar[0], g.Calendar[len(g.Calendar)-1]
+	start, _ := time.Parse(time.DateOnly, first)
+	lead := start.AddDate(0, 0, -cashLead).Format(time.DateOnly)
+	window := []storage.CashRate{}
+	for _, r := range rates {
+		if r.Date >= lead && r.Date <= last {
+			window = append(window, r)
+		}
+	}
+	cash, cashFromRule, err := marketdata.ApplyCashRateRule(cashRule, g.CashSeries, window)
+	if err != nil {
+		return out, err
+	}
+	out.Cash = cash
 	inRange := map[string][]storage.DailyBar{}
 	for _, asset := range g.GateAssets() {
 		bars := []storage.DailyBar{}
@@ -280,14 +330,14 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		Calendar []string
 		Bars     map[string][]storage.DailyBar
 		Actions  map[string][]marketdata.CorporateAction
-	}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions})
+		Cash     marketdata.CashRates
+	}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash})
 	if err != nil {
 		return out, err
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
-	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}}
-	start, _ := time.Parse(time.DateOnly, first)
+	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}, CashSeries: g.CashSeries, CashRule: cashRule, CashRates: len(out.Cash.Rates), CashRuleClocks: cashFromRule}
 	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour)}
 	for asset, bars := range inRange {
 		derived, rewritten, err := marketdata.ApplyPublicationRule(g.PublicationRule, bars)
@@ -302,7 +352,7 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		}
 		out.Source.add(bars[len(bars)-1].Symbol, series)
 	}
-	cash, spy, err := GateReferences(out.Source.Series[g.BenchmarkAsset], "retained-"+out.Source.Symbols[g.BenchmarkAsset]+"-adjusted-close", digest)
+	cashRef, spy, err := GateReferences(out.Source.Series[g.BenchmarkAsset], "retained-"+out.Source.Symbols[g.BenchmarkAsset]+"-adjusted-close", digest, &out.Cash)
 	if err != nil {
 		return out, err
 	}
@@ -323,7 +373,7 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 	if err != nil {
 		return out, err
 	}
-	d := strategygate.Declaration{SettlementCalendar: "us-equity-t1-v1", EngineVersion: engine.Version, Account: g.Account, BaseCost: baseCost, StressCost: stressCost, Unlevered: g.Unlevered, Assets: slices.Sorted(slices.Values(g.Assets)), ID: g.ID, Family: g.Family, ExperimentID: g.ExperimentID, BaseCandidate: g.BaseCandidate, Balance: g.Balance, Policy: walkForwardPolicy(g.Policy), Benchmark: g.Benchmark, Calendar: slices.Clone(g.Calendar), Train: g.Train, Test: g.Test, Purge: g.Purge, Embargo: g.Embargo, Cash: cash, SPY: spy, DataSHA256: digest, PublicationRule: g.PublicationRule, Coverage: coverage.Bars == coverage.Sessions*coverage.Assets && actionCoverage.Complete, Availability: true, DailyReturnBound: g.DailyReturnBound, Measurement: &measurement}
+	d := strategygate.Declaration{SettlementCalendar: "us-equity-t1-v1", EngineVersion: engine.Version, Account: g.Account, BaseCost: baseCost, StressCost: stressCost, Unlevered: g.Unlevered, Assets: slices.Sorted(slices.Values(g.Assets)), ID: g.ID, Family: g.Family, ExperimentID: g.ExperimentID, BaseCandidate: g.BaseCandidate, Balance: g.Balance, Policy: walkForwardPolicy(g.Policy), Benchmark: g.Benchmark, Calendar: slices.Clone(g.Calendar), Train: g.Train, Test: g.Test, Purge: g.Purge, Embargo: g.Embargo, Cash: cashRef, SPY: spy, DataSHA256: digest, PublicationRule: g.PublicationRule, Coverage: coverage.Bars == coverage.Sessions*coverage.Assets && actionCoverage.Complete, Availability: true, DailyReturnBound: g.DailyReturnBound, Measurement: &measurement}
 	for _, c := range g.Candidates {
 		if (c.Library == nil) == (c.Expression == nil) {
 			return out, fmt.Errorf("candidate %s needs exactly one library or expression recipe", c.Name)

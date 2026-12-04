@@ -57,7 +57,7 @@ func runStrategyGate(ctx context.Context, args []string, out, errOut io.Writer) 
 		if *id != "" && *id != g.ID {
 			return errors.New("gate ID differs from input")
 		}
-		var bars marketdata.BarReader = s
+		var bars gateData = s
 		if *barsDB != "" {
 			b, e := storage.OpenPostgres(ctx, os.Getenv(*barsDB))
 			if e != nil {
@@ -111,12 +111,18 @@ type walkForwardReport struct {
 	Failed   []string
 }
 
-// gateWalkForward reads the retained bars and corporate-action pages as of the
-// declared clock, refuses unless computed coverage, availability and the
-// benchmark self-check pass, then declares the gate and
+// gateData is the retained backfill store: daily bars and cash rates.
+type gateData interface {
+	marketdata.BarReader
+	CashRatesAsOf(context.Context, string, time.Time) ([]storage.CashRate, error)
+}
+
+// gateWalkForward reads the retained bars, corporate-action pages and cash
+// rates as of the declared clock, refuses unless computed coverage,
+// availability and the benchmark self-check pass, then declares the gate and
 // registers every walk-forward attempt. It refuses an experiment that already
 // has registered attempts, because a rerun would add starts to the family.
-func gateWalkForward(ctx context.Context, store backtest.GateStore, bars marketdata.BarReader, pages []alpacarecord.CorporateActionSnapshot, g backtest.WalkForwardGate) (walkForwardReport, error) {
+func gateWalkForward(ctx context.Context, store backtest.GateStore, bars gateData, pages []alpacarecord.CorporateActionSnapshot, g backtest.WalkForwardGate) (walkForwardReport, error) {
 	var out walkForwardReport
 	retained := map[string][]storage.DailyBar{}
 	for _, asset := range g.GateAssets() {
@@ -126,7 +132,14 @@ func gateWalkForward(ctx context.Context, store backtest.GateStore, bars marketd
 		}
 		retained[asset] = b
 	}
-	p, e := backtest.PrepareWalkForwardGate(ctx, g, retained, pages)
+	rates := []storage.CashRate{}
+	if g.CashSeries != "" {
+		var e error
+		if rates, e = bars.CashRatesAsOf(ctx, g.CashSeries, g.AsOf); e != nil {
+			return out, e
+		}
+	}
+	p, e := backtest.PrepareWalkForwardGate(ctx, g, retained, pages, rates)
 	if e != nil {
 		return out, e
 	}
@@ -148,7 +161,7 @@ func gateWalkForward(ctx context.Context, store backtest.GateStore, bars marketd
 		return out, e
 	}
 	out.Evidence = p.Evidence
-	x, runErr := backtest.RunGateTrials(ctx, store, p.Declaration, p.Source, p.Candidates, "historical_market_unqualified")
+	x, runErr := backtest.RunGateTrials(ctx, store, p.Declaration, p.Source, &p.Cash, p.Candidates, "historical_market_unqualified")
 	out.Runs = len(x.Runs)
 	out.Failed = []string{}
 	for _, r := range x.Runs {
