@@ -1,0 +1,1506 @@
+[
+ {
+  "Policy": "backtest-gate-v1",
+  "Status": "failed",
+  "Stage": "idea",
+  "EvidenceClass": "historical_market_unqualified",
+  "Minimum": "100.00",
+  "SearchTotal": 18,
+  "Checks": [
+   {
+    "Code": "evidence_class",
+    "Reason": "operational_gate_requires_historical_market_trials",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "source_coverage",
+    "Reason": "reviewed_universe_and_price_coverage_required",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "minimum_plan_clock/base",
+    "Reason": "minimum_trade_plan_must_be_known_when_gate_is_declared",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "minimum_plan_clock/n1",
+    "Reason": "minimum_trade_plan_must_be_known_when_gate_is_declared",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "minimum_plan_clock/n2",
+    "Reason": "minimum_trade_plan_must_be_known_when_gate_is_declared",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "point_in_time",
+    "Reason": "historical_availability_evidence_required",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/train/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/train/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/train/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/train/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/train/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/cash",
+    "Reason": "positive_costed_excess_over_dated_cash_required",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/spy",
+    "Reason": "positive_costed_excess_over_dated_SPY_required",
+    "Passed": false,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/DSR",
+    "Reason": "deflated_sharpe_at_least_0.95; ",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/PBO",
+    "Reason": "unavailable_with_fewer_than_four_comparable_configurations",
+    "Passed": false,
+    "Skipped": true
+   },
+   {
+    "Code": "fold_0/base/test/minimum",
+    "Reason": "current_book_and_account_must_fit_predeclared_trade_plan",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/harsher_cost",
+    "Reason": "each_cost_component_must_not_improve",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/cash",
+    "Reason": "positive_costed_excess_over_dated_cash_required",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/spy",
+    "Reason": "positive_costed_excess_over_dated_SPY_required",
+    "Passed": false,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/train/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/train/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/train/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/train/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/train/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/test/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/test/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/test/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/test/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/test/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/stress/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/stress/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/stress/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/stress/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/stress/harsher_cost",
+    "Reason": "each_cost_component_must_not_improve",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/stress/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/train/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/train/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/train/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/train/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/train/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/test/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/test/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/test/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/test/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/test/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/stress/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/stress/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/stress/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/stress/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/stress/harsher_cost",
+    "Reason": "each_cost_component_must_not_improve",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/stress/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/train/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/train/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/train/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/train/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/train/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/cash",
+    "Reason": "positive_costed_excess_over_dated_cash_required",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/spy",
+    "Reason": "positive_costed_excess_over_dated_SPY_required",
+    "Passed": false,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/DSR",
+    "Reason": "deflated_sharpe_at_least_0.95; ",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/PBO",
+    "Reason": "unavailable_with_fewer_than_four_comparable_configurations",
+    "Passed": false,
+    "Skipped": true
+   },
+   {
+    "Code": "fold_1/base/test/minimum",
+    "Reason": "current_book_and_account_must_fit_predeclared_trade_plan",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/harsher_cost",
+    "Reason": "each_cost_component_must_not_improve",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/cash",
+    "Reason": "positive_costed_excess_over_dated_cash_required",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/spy",
+    "Reason": "positive_costed_excess_over_dated_SPY_required",
+    "Passed": false,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/train/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/train/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/train/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/train/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/train/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/test/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/test/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/test/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/test/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/test/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/stress/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/stress/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/stress/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/stress/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/stress/harsher_cost",
+    "Reason": "each_cost_component_must_not_improve",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/stress/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/train/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/train/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/train/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/train/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/train/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/test/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/test/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/test/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/test/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/test/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/stress/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/stress/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/stress/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/stress/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/stress/harsher_cost",
+    "Reason": "each_cost_component_must_not_improve",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/stress/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "neighbour_sensitivity",
+    "Reason": "at_least_two_thirds_of_all_predeclared_neighbour_tests_must_beat_cash",
+    "Passed": true,
+    "Skipped": false
+   }
+  ],
+  "Diagnostics": [
+   {
+    "TrialID": "gate-exp-f0-base-test",
+    "DSR": {
+     "Value": 0.9958317907507251,
+     "Reason": ""
+    },
+    "PBO": {
+     "Value": null,
+     "Reason": "too_few_trials"
+    },
+    "CashExcess": {
+     "Value": 0.027777047472913985,
+     "Reason": ""
+    },
+    "SPYExcess": {
+     "Value": -0.4581703485054409,
+     "Reason": ""
+    }
+   },
+   {
+    "TrialID": "gate-exp-f1-base-test",
+    "DSR": {
+     "Value": 0.9957113730960124,
+     "Reason": ""
+    },
+    "PBO": {
+     "Value": null,
+     "Reason": "too_few_trials"
+    },
+    "CashExcess": {
+     "Value": 0.02374174991057787,
+     "Reason": ""
+    },
+    "SPYExcess": {
+     "Value": -0.46220564606777703,
+     "Reason": ""
+    }
+   }
+  ]
+ },
+ {
+  "Policy": "backtest-gate-v2",
+  "Status": "failed",
+  "Stage": "idea",
+  "EvidenceClass": "historical_market_unqualified",
+  "Minimum": "100.00",
+  "SearchTotal": 18,
+  "Checks": [
+   {
+    "Code": "evidence_class",
+    "Reason": "operational_gate_requires_historical_market_trials",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "source_coverage",
+    "Reason": "reviewed_universe_and_price_coverage_required",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "minimum_plan_clock/base",
+    "Reason": "minimum_trade_plan_must_be_known_when_gate_is_declared",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "minimum_plan_clock/n1",
+    "Reason": "minimum_trade_plan_must_be_known_when_gate_is_declared",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "minimum_plan_clock/n2",
+    "Reason": "minimum_trade_plan_must_be_known_when_gate_is_declared",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "point_in_time",
+    "Reason": "historical_availability_evidence_required",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/train/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/train/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/train/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/train/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/train/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/cash",
+    "Reason": "positive_costed_excess_over_dated_cash_required",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/spy",
+    "Reason": "positive_costed_excess_over_dated_SPY_required",
+    "Passed": false,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/DSR",
+    "Reason": "deflated_sharpe_at_least_0.95; ",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/test/PBO",
+    "Reason": "unavailable_with_fewer_than_four_comparable_configurations",
+    "Passed": false,
+    "Skipped": true
+   },
+   {
+    "Code": "fold_0/base/test/minimum",
+    "Reason": "current_book_and_account_must_fit_predeclared_trade_plan",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/harsher_cost",
+    "Reason": "each_cost_component_must_not_improve",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/cash",
+    "Reason": "positive_costed_excess_over_dated_cash_required",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/base/stress/spy",
+    "Reason": "positive_costed_excess_over_dated_SPY_required",
+    "Passed": false,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/train/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/train/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/train/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/train/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/train/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/test/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/test/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/test/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/test/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/test/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/stress/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/stress/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/stress/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/stress/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/stress/harsher_cost",
+    "Reason": "each_cost_component_must_not_improve",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n1/stress/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/train/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/train/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/train/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/train/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/train/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/test/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/test/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/test/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/test/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/test/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/stress/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/stress/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/stress/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/stress/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/stress/harsher_cost",
+    "Reason": "each_cost_component_must_not_improve",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_0/n2/stress/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/train/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/train/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/train/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/train/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/train/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/cash",
+    "Reason": "positive_costed_excess_over_dated_cash_required",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/spy",
+    "Reason": "positive_costed_excess_over_dated_SPY_required",
+    "Passed": false,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/DSR",
+    "Reason": "deflated_sharpe_at_least_0.95; ",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/test/PBO",
+    "Reason": "unavailable_with_fewer_than_four_comparable_configurations",
+    "Passed": false,
+    "Skipped": true
+   },
+   {
+    "Code": "fold_1/base/test/minimum",
+    "Reason": "current_book_and_account_must_fit_predeclared_trade_plan",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/harsher_cost",
+    "Reason": "each_cost_component_must_not_improve",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/cash",
+    "Reason": "positive_costed_excess_over_dated_cash_required",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/base/stress/spy",
+    "Reason": "positive_costed_excess_over_dated_SPY_required",
+    "Passed": false,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/train/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/train/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/train/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/train/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/train/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/test/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/test/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/test/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/test/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/test/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/stress/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/stress/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/stress/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/stress/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/stress/harsher_cost",
+    "Reason": "each_cost_component_must_not_improve",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n1/stress/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/train/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/train/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/train/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/train/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/train/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/test/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/test/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/test/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/test/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/test/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/stress/completed",
+    "Reason": "expected_registered_attempt_must_complete",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/stress/declaration",
+    "Reason": "run_must_match_predeclared_version_inputs_and_purged_fold",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/stress/engine_settings",
+    "Reason": "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/stress/minimum_plan",
+    "Reason": "run_minimum_trade_plan_must_match_the_frozen_gate_declaration",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/stress/harsher_cost",
+    "Reason": "each_cost_component_must_not_improve",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "fold_1/n2/stress/dates",
+    "Reason": "all_declared_sessions_must_be_retained",
+    "Passed": true,
+    "Skipped": false
+   },
+   {
+    "Code": "neighbour_sensitivity",
+    "Reason": "at_least_two_thirds_of_all_predeclared_neighbour_tests_must_beat_cash",
+    "Passed": true,
+    "Skipped": false
+   }
+  ],
+  "Diagnostics": [
+   {
+    "TrialID": "gate-exp-f0-base-test",
+    "DSR": {
+     "Value": 0.9958317907508432,
+     "Reason": ""
+    },
+    "PBO": {
+     "Value": null,
+     "Reason": "too_few_trials"
+    },
+    "CashExcess": {
+     "Value": 0.027777047472913985,
+     "Reason": ""
+    },
+    "SPYExcess": {
+     "Value": -0.4581703485054409,
+     "Reason": ""
+    }
+   },
+   {
+    "TrialID": "gate-exp-f1-base-test",
+    "DSR": {
+     "Value": 0.9957113730962474,
+     "Reason": ""
+    },
+    "PBO": {
+     "Value": null,
+     "Reason": "too_few_trials"
+    },
+    "CashExcess": {
+     "Value": 0.02374174991057787,
+     "Reason": ""
+    },
+    "SPYExcess": {
+     "Value": -0.46220564606777703,
+     "Reason": ""
+    }
+   }
+  ]
+ }
+]
