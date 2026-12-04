@@ -60,6 +60,10 @@ func copyStrategyTrial(r strategytrial.Record) strategytrial.Record {
 	r.Returns = slices.Clone(r.Returns)
 	if r.Outcome != nil {
 		o := *r.Outcome
+		if o.Diagnostics != nil {
+			d := *o.Diagnostics
+			o.Diagnostics = &d
+		}
 		r.Outcome = &o
 	}
 	return r
@@ -155,12 +159,13 @@ func (m *Memory) FinishStrategyTrial(ctx context.Context, id string, o strategyt
 		return strategytrial.ErrConflict
 	}
 	if r.Outcome != nil {
-		if *r.Outcome == o {
+		if r.Outcome.Equal(o) {
 			return nil
 		}
 		return strategytrial.ErrConflict
 	}
 	r.Outcome = &o
+	r = copyStrategyTrial(r)
 	m.strategyTrials[id] = r
 	return nil
 }
@@ -292,10 +297,14 @@ func (p *Postgres) appendStrategyTrial(ctx context.Context, id string, d strateg
 	}
 	if o != nil {
 		var old strategytrial.Outcome
-		err = tx.QueryRow(ctx, "SELECT status,finished_at FROM mantik_strategy_trial_outcomes WHERE trial_id=$1", id).Scan(&old.Status, &old.FinishedAt)
+		var diagnostics []byte
+		err = tx.QueryRow(ctx, "SELECT status,finished_at,diagnostics FROM mantik_strategy_trial_outcomes WHERE trial_id=$1", id).Scan(&old.Status, &old.FinishedAt, &diagnostics)
 		if err == nil {
 			old.FinishedAt = old.FinishedAt.UTC()
-			if old != *o {
+			if old.Diagnostics, err = trialDiagnostics(diagnostics); err != nil {
+				return err
+			}
+			if !old.Equal(*o) {
 				return strategytrial.ErrConflict
 			}
 			return tx.Commit(ctx)
@@ -303,7 +312,16 @@ func (p *Postgres) appendStrategyTrial(ctx context.Context, id string, d strateg
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO mantik_strategy_trial_outcomes(trial_id,status,finished_at) VALUES($1,$2,$3)", id, o.Status, o.FinishedAt)
+		var raw *string
+		if o.Diagnostics != nil {
+			b, err := json.Marshal(o.Diagnostics)
+			if err != nil {
+				return err
+			}
+			text := string(b)
+			raw = &text
+		}
+		_, err = tx.Exec(ctx, "INSERT INTO mantik_strategy_trial_outcomes(trial_id,status,finished_at,diagnostics) VALUES($1,$2,$3,$4::json)", id, o.Status, o.FinishedAt, raw)
 	} else {
 		var old strategytrial.DailyReturn
 		err = tx.QueryRow(ctx, "SELECT to_char(session_date,'YYYY-MM-DD'),daily_return,equity FROM mantik_strategy_trial_returns WHERE trial_id=$1 AND session_date=$2::date", id, d.Date).Scan(&old.Date, &old.Return, &old.Equity)
@@ -374,9 +392,13 @@ func (p *Postgres) StrategyTrial(ctx context.Context, id string) (strategytrial.
 		return r, err
 	}
 	var o strategytrial.Outcome
-	err = tx.QueryRow(ctx, "SELECT status,finished_at FROM mantik_strategy_trial_outcomes WHERE trial_id=$1", id).Scan(&o.Status, &o.FinishedAt)
+	var diagnostics []byte
+	err = tx.QueryRow(ctx, "SELECT status,finished_at,diagnostics FROM mantik_strategy_trial_outcomes WHERE trial_id=$1", id).Scan(&o.Status, &o.FinishedAt, &diagnostics)
 	if err == nil {
 		o.FinishedAt = o.FinishedAt.UTC()
+		if o.Diagnostics, err = trialDiagnostics(diagnostics); err != nil {
+			return r, err
+		}
 		r.Outcome = &o
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return r, err
@@ -480,12 +502,28 @@ func (p *Postgres) StrategyTrials(ctx context.Context, family string) ([]strateg
 			return nil, err
 		}
 		var o strategytrial.Outcome
-		err = tx.QueryRow(ctx, `SELECT status,finished_at FROM mantik_strategy_trial_outcomes WHERE trial_id=$1`, r.Start.ID).Scan(&o.Status, &o.FinishedAt)
+		var diagnostics []byte
+		err = tx.QueryRow(ctx, `SELECT status,finished_at,diagnostics FROM mantik_strategy_trial_outcomes WHERE trial_id=$1`, r.Start.ID).Scan(&o.Status, &o.FinishedAt, &diagnostics)
 		if err == nil {
+			if o.Diagnostics, err = trialDiagnostics(diagnostics); err != nil {
+				return nil, err
+			}
 			r.Outcome = &o
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
 	}
 	return out, tx.Commit(ctx)
+}
+
+// trialDiagnostics decodes an optional retained diagnostics column.
+func trialDiagnostics(raw []byte) (*strategytrial.Diagnostics, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var d strategytrial.Diagnostics
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return nil, err
+	}
+	return &d, nil
 }

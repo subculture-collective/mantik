@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpacarecord"
 	"git.subcult.tv/subculture-collective/mantik/internal/engine"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -154,29 +156,32 @@ func RunGateTrials(ctx context.Context, store GateStore, d strategygate.Declarat
 }
 
 // WalkForwardGate is a reviewed gate declaration over retained backfill bars.
-// Coverage and availability are not inputs: they are computed from the bars.
+// Coverage, availability and corporate actions are not inputs: they are
+// computed from the retained bars and provider pages.
 type WalkForwardGate struct {
-	ID              string                                  `json:"id"`
-	Family          string                                  `json:"family"`
-	ExperimentID    string                                  `json:"experiment_id"`
-	BaseCandidate   string                                  `json:"base_candidate"`
-	Account         string                                  `json:"account"`
-	Balance         string                                  `json:"balance"`
-	Benchmark       string                                  `json:"benchmark"`
-	BenchmarkAsset  string                                  `json:"benchmark_asset"`
-	Unlevered       bool                                    `json:"unlevered"`
-	Assets          []string                                `json:"assets"`
-	AsOf            time.Time                               `json:"as_of"`
-	PublicationRule string                                  `json:"publication_rule"`
-	Actions         map[string][]marketdata.CorporateAction `json:"actions"`
-	Calendar        []string                                `json:"calendar"`
-	Train           int                                     `json:"train"`
-	Test            int                                     `json:"test"`
-	Purge           int                                     `json:"purge"`
-	Embargo         int                                     `json:"embargo"`
-	BaseCost        engine.CostModel                        `json:"base_cost"`
-	StressCost      engine.CostModel                        `json:"stress_cost"`
-	Candidates      []WalkForwardCandidate                  `json:"candidates"`
+	ID              string    `json:"id"`
+	Family          string    `json:"family"`
+	ExperimentID    string    `json:"experiment_id"`
+	BaseCandidate   string    `json:"base_candidate"`
+	Account         string    `json:"account"`
+	Balance         string    `json:"balance"`
+	Benchmark       string    `json:"benchmark"`
+	BenchmarkAsset  string    `json:"benchmark_asset"`
+	Unlevered       bool      `json:"unlevered"`
+	Assets          []string  `json:"assets"`
+	AsOf            time.Time `json:"as_of"`
+	PublicationRule string    `json:"publication_rule"`
+	Calendar        []string  `json:"calendar"`
+	// DailyReturnBound is the largest one-day return magnitude a trial may
+	// record before it fails the integrity check, for example "0.25".
+	DailyReturnBound string                 `json:"daily_return_bound"`
+	Train            int                    `json:"train"`
+	Test             int                    `json:"test"`
+	Purge            int                    `json:"purge"`
+	Embargo          int                    `json:"embargo"`
+	BaseCost         engine.CostModel       `json:"base_cost"`
+	StressCost       engine.CostModel       `json:"stress_cost"`
+	Candidates       []WalkForwardCandidate `json:"candidates"`
 	// Policy is backtest-gate-v1 (the default when empty) or backtest-gate-v2.
 	Policy string `json:"policy,omitempty"`
 }
@@ -190,13 +195,15 @@ type WalkForwardCandidate struct {
 }
 
 // GateEvidence is the computed source review recorded beside the declaration.
+// Measurement is also frozen in the declaration.
 type GateEvidence struct {
-	PublicationRule string              `json:"publication_rule"`
-	AsOf            time.Time           `json:"as_of"`
-	DataSHA256      string              `json:"data_sha256"`
-	Coverage        marketdata.Coverage `json:"coverage"`
-	RuleClocks      int                 `json:"rule_clocks"`
-	ReceiptClocks   int                 `json:"receipt_clocks"`
+	PublicationRule string                   `json:"publication_rule"`
+	AsOf            time.Time                `json:"as_of"`
+	DataSHA256      string                   `json:"data_sha256"`
+	Coverage        marketdata.Coverage      `json:"coverage"`
+	RuleClocks      int                      `json:"rule_clocks"`
+	ReceiptClocks   int                      `json:"receipt_clocks"`
+	Measurement     strategygate.Measurement `json:"measurement"`
 }
 
 // PreparedGate is ready for DeclareGate and RunGateTrials.
@@ -215,10 +222,6 @@ func (g WalkForwardGate) GateAssets() []string {
 	return slices.Compact(out)
 }
 
-// PrepareWalkForwardGate checks coverage on the retained bars read at AsOf,
-// applies the publication rule and builds the declaration. It refuses rather
-// than declaring when either computed check fails, so nothing is registered.
-// The retained bars are not changed; the rule produces a labeled derived view.
 // walkForwardPolicy keeps inputs without a policy on backtest-gate-v1.
 func walkForwardPolicy(p string) string {
 	if p == "" {
@@ -227,10 +230,16 @@ func walkForwardPolicy(p string) string {
 	return p
 }
 
-func PrepareWalkForwardGate(g WalkForwardGate, retained map[string][]storage.DailyBar) (PreparedGate, error) {
+// PrepareWalkForwardGate checks bar coverage on the retained bars read at
+// AsOf, takes the corporate actions from the retained provider pages read at
+// AsOf (GateActions), applies the publication rule, runs the benchmark
+// self-check (TrackBenchmark) and builds the declaration. It refuses rather
+// than declaring when any computed check fails, so nothing is registered. The
+// retained bars are not changed; the rule produces a labeled derived view.
+func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot) (PreparedGate, error) {
 	var out PreparedGate
-	if g.AsOf.IsZero() || g.AsOf.After(time.Now()) || g.BenchmarkAsset == "" || len(g.Calendar) == 0 || len(g.Candidates) < 3 {
-		return out, errors.New("walk-forward gate requires a past read clock, benchmark asset, calendar, base and two neighbours")
+	if g.AsOf.IsZero() || g.AsOf.After(time.Now()) || g.BenchmarkAsset == "" || len(g.Calendar) == 0 || len(g.Candidates) < 3 || g.DailyReturnBound == "" {
+		return out, errors.New("walk-forward gate requires a past read clock, benchmark asset, calendar, daily return bound, base and two neighbours")
 	}
 	if _, err := marketdata.PublicationClock(g.PublicationRule, g.Calendar[0]); err != nil {
 		return out, err
@@ -250,19 +259,34 @@ func PrepareWalkForwardGate(g WalkForwardGate, retained map[string][]storage.Dai
 	if err != nil {
 		return out, err
 	}
+	symbols := map[string][]string{}
+	for asset, bars := range inRange {
+		for _, b := range bars {
+			if !slices.Contains(symbols[asset], b.Symbol) {
+				symbols[asset] = append(symbols[asset], b.Symbol)
+			}
+		}
+	}
+	actions, actionCoverage, err := GateActions(g.Calendar, symbols, pages, g.AsOf)
+	if err != nil {
+		return out, err
+	}
+	if !actionCoverage.Complete {
+		return out, actionCoverageError(actionCoverage)
+	}
 	raw, err := json.Marshal(struct {
 		Rule     string
 		AsOf     time.Time
 		Calendar []string
 		Bars     map[string][]storage.DailyBar
 		Actions  map[string][]marketdata.CorporateAction
-	}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, g.Actions})
+	}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions})
 	if err != nil {
 		return out, err
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
-	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage}
+	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}}
 	start, _ := time.Parse(time.DateOnly, first)
 	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour)}
 	for asset, bars := range inRange {
@@ -272,7 +296,7 @@ func PrepareWalkForwardGate(g WalkForwardGate, retained map[string][]storage.Dai
 		}
 		out.Evidence.RuleClocks += rewritten
 		out.Evidence.ReceiptClocks += len(derived) - rewritten
-		series, err := marketdata.Adjust(asset, derived, g.Actions[asset], g.AsOf)
+		series, err := marketdata.Adjust(asset, derived, actions[asset], g.AsOf)
 		if err != nil {
 			return out, err
 		}
@@ -282,6 +306,15 @@ func PrepareWalkForwardGate(g WalkForwardGate, retained map[string][]storage.Dai
 	if err != nil {
 		return out, err
 	}
+	tracking, err := TrackBenchmark(ctx, out.Source, g.BenchmarkAsset, g.Calendar, g.Balance, account.Type(g.Account), g.BaseCost, spy)
+	if err != nil {
+		return out, err
+	}
+	out.Evidence.Measurement.Benchmark = tracking
+	if !tracking.Passed {
+		return out, fmt.Errorf("benchmark self-check failed: buy-and-hold of %s grew %s against reference %s from %s to %s; gap %s exceeds cost share %s plus slack %s", tracking.Asset, tracking.RunGrowth, tracking.ReferenceGrowth, tracking.From, tracking.To, tracking.Gap, tracking.CostShare, tracking.Slack)
+	}
+	measurement := out.Evidence.Measurement
 	baseCost, err := json.Marshal(g.BaseCost)
 	if err != nil {
 		return out, err
@@ -290,7 +323,7 @@ func PrepareWalkForwardGate(g WalkForwardGate, retained map[string][]storage.Dai
 	if err != nil {
 		return out, err
 	}
-	d := strategygate.Declaration{SettlementCalendar: "us-equity-t1-v1", EngineVersion: engine.Version, Account: g.Account, BaseCost: baseCost, StressCost: stressCost, Unlevered: g.Unlevered, Assets: slices.Sorted(slices.Values(g.Assets)), ID: g.ID, Family: g.Family, ExperimentID: g.ExperimentID, BaseCandidate: g.BaseCandidate, Balance: g.Balance, Policy: walkForwardPolicy(g.Policy), Benchmark: g.Benchmark, Calendar: slices.Clone(g.Calendar), Train: g.Train, Test: g.Test, Purge: g.Purge, Embargo: g.Embargo, Cash: cash, SPY: spy, DataSHA256: digest, PublicationRule: g.PublicationRule, Coverage: true, Availability: true}
+	d := strategygate.Declaration{SettlementCalendar: "us-equity-t1-v1", EngineVersion: engine.Version, Account: g.Account, BaseCost: baseCost, StressCost: stressCost, Unlevered: g.Unlevered, Assets: slices.Sorted(slices.Values(g.Assets)), ID: g.ID, Family: g.Family, ExperimentID: g.ExperimentID, BaseCandidate: g.BaseCandidate, Balance: g.Balance, Policy: walkForwardPolicy(g.Policy), Benchmark: g.Benchmark, Calendar: slices.Clone(g.Calendar), Train: g.Train, Test: g.Test, Purge: g.Purge, Embargo: g.Embargo, Cash: cash, SPY: spy, DataSHA256: digest, PublicationRule: g.PublicationRule, Coverage: coverage.Bars == coverage.Sessions*coverage.Assets && actionCoverage.Complete, Availability: true, DailyReturnBound: g.DailyReturnBound, Measurement: &measurement}
 	for _, c := range g.Candidates {
 		if (c.Library == nil) == (c.Expression == nil) {
 			return out, fmt.Errorf("candidate %s needs exactly one library or expression recipe", c.Name)
@@ -322,4 +355,19 @@ func PrepareWalkForwardGate(g WalkForwardGate, retained map[string][]storage.Dai
 	}
 	out.Declaration = d
 	return out, nil
+}
+
+// actionCoverageError names the first uncovered session or refused record of
+// each incomplete asset.
+func actionCoverageError(c strategygate.ActionCoverage) error {
+	problems := []string{}
+	for _, a := range c.Assets {
+		if len(a.Uncovered) > 0 {
+			problems = append(problems, fmt.Sprintf("%s has no complete retained action page for %s", a.Asset, a.Uncovered[0]))
+		}
+		for _, r := range a.Refused {
+			problems = append(problems, fmt.Sprintf("%s action %s (%s, ex-date %s) refused: %s", a.Asset, r.SourceID, r.Kind, r.ExDate, r.Reason))
+		}
+	}
+	return fmt.Errorf("action coverage incomplete: %s", strings.Join(problems[:min(len(problems), 10)], "; "))
 }

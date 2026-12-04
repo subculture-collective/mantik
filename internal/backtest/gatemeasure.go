@@ -1,0 +1,271 @@
+package backtest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpacarecord"
+	"git.subcult.tv/subculture-collective/mantik/internal/engine"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
+)
+
+// ActionRuleExDateOpen gives a retained action that was received after its
+// ex-date the knowledge clock 09:30 New York on its ex-date. An earlier receipt
+// keeps its own clock. Splits and dividends are announced before they go ex,
+// and the engine applies an action at the first session open on or after its
+// ex-date, so the rule never lets a strategy see an action before the market
+// does. It is an assumption, like the bar publication rule.
+const ActionRuleExDateOpen = "alpaca-action-ex-date-open-v1"
+
+// BenchmarkSlack is the tracking allowance beyond costs; see
+// strategygate.BenchmarkTracking.
+const BenchmarkSlack = "0.005"
+
+const maxUncovered = 10
+
+// GateActions takes every split and cash dividend for each gate asset from
+// retained provider pages read at asOf. Symbols lists each asset's tickers.
+//
+// A calendar session is covered when it lies in the process-date window of a
+// complete retained page chain for the asset's ticker: a first page followed,
+// through its continuation tokens, by a terminal page. Records from every page
+// are read; one provider record repeated across pages becomes one action at its
+// earliest receipt. When a source ID has several versions, the latest received
+// one is applied and earlier ones are excluded.
+//
+// A record that cannot be applied (a dividend without a pay date, an in-kind
+// distribution or an invalid record) is refused when its ex-date falls inside
+// the calendar, or its ex-date is unreadable, and is otherwise excluded. Either
+// way its reason is recorded. Coverage is complete only when every asset has
+// no uncovered session and no refused record.
+func GateActions(calendar []string, symbols map[string][]string, pages []alpacarecord.CorporateActionSnapshot, asOf time.Time) (map[string][]marketdata.CorporateAction, strategygate.ActionCoverage, error) {
+	out := strategygate.ActionCoverage{Rule: ActionRuleExDateOpen, Complete: true, Assets: []strategygate.AssetAction{}}
+	actions := map[string][]marketdata.CorporateAction{}
+	if len(calendar) == 0 || asOf.IsZero() {
+		return actions, out, errors.New("action coverage requires a calendar and read clock")
+	}
+	first, last := calendar[0], calendar[len(calendar)-1]
+	visible := []alpacarecord.CorporateActionSnapshot{}
+	for _, p := range pages {
+		if !p.AvailableAt.IsZero() && !p.AvailableAt.After(asOf) {
+			visible = append(visible, p)
+		}
+	}
+	for _, asset := range slices.Sorted(func(yield func(string) bool) {
+		for a := range symbols {
+			if !yield(a) {
+				return
+			}
+		}
+	}) {
+		tickers := slices.Sorted(slices.Values(symbols[asset]))
+		tickers = slices.Compact(tickers)
+		review := strategygate.AssetAction{Asset: asset, Symbols: tickers, Uncovered: []string{}, Excluded: []strategygate.ExcludedAction{}, Refused: []strategygate.ExcludedAction{}}
+		covered := map[string]bool{}
+		mine := []alpacarecord.CorporateActionSnapshot{}
+		for _, p := range visible {
+			if slices.ContainsFunc(tickers, func(t string) bool { return slices.Contains(p.Symbols, t) }) {
+				mine = append(mine, p)
+			}
+		}
+		for _, chain := range completeChains(mine) {
+			review.Pages += len(chain)
+			for _, d := range calendar {
+				if d >= chain[0].Start && d <= chain[0].End {
+					covered[d] = true
+				}
+			}
+		}
+		for _, d := range calendar {
+			if !covered[d] && len(review.Uncovered) < maxUncovered {
+				review.Uncovered = append(review.Uncovered, d)
+			}
+		}
+		// Read every record, then keep one action per source ID: its latest
+		// received version, at the earliest receipt of that exact version.
+		type version struct {
+			action marketdata.CorporateAction
+			read   marketdata.AlpacaRead
+		}
+		bySource := map[string][]version{}
+		order := []string{}
+		for _, ticker := range tickers {
+			reads, err := marketdata.ReadAlpacaActions(mine, ticker)
+			if err != nil {
+				return actions, out, err
+			}
+			for _, r := range reads {
+				key := r.Action.SourceID
+				if _, ok := bySource[key]; !ok {
+					order = append(order, key)
+				}
+				same := slices.IndexFunc(bySource[key], func(v version) bool {
+					a, b := v.action, r.Action
+					a.KnownAt, b.KnownAt = time.Time{}, time.Time{}
+					return a == b && v.read.Reason == r.Reason
+				})
+				if same >= 0 {
+					review.Duplicates++
+					if r.Action.KnownAt.Before(bySource[key][same].action.KnownAt) {
+						bySource[key][same].action.KnownAt = r.Action.KnownAt
+					}
+					continue
+				}
+				bySource[key] = append(bySource[key], version{r.Action, r})
+			}
+		}
+		slices.Sort(order)
+		for _, id := range order {
+			versions := bySource[id]
+			slices.SortStableFunc(versions, func(a, b version) int { return a.action.KnownAt.Compare(b.action.KnownAt) })
+			for _, v := range versions[:len(versions)-1] {
+				review.Excluded = append(review.Excluded, excluded(v.action, "superseded_by_later_receipt"))
+			}
+			v := versions[len(versions)-1]
+			inCalendar := v.action.ExDate >= first && v.action.ExDate <= last
+			if v.read.Err != nil {
+				if _, err := time.Parse(time.DateOnly, v.action.ExDate); err != nil || inCalendar {
+					review.Refused = append(review.Refused, excluded(v.action, v.read.Reason))
+				} else {
+					review.Excluded = append(review.Excluded, excluded(v.action, v.read.Reason))
+				}
+				continue
+			}
+			a := v.action
+			ex, _ := time.Parse(time.DateOnly, a.ExDate)
+			if rule := time.Date(ex.Year(), ex.Month(), ex.Day(), 9, 30, 0, 0, gateZone).UTC(); a.KnownAt.After(rule) {
+				a.KnownAt = rule
+				review.RuleClocks++
+			}
+			if inCalendar {
+				if a.Kind == "split" {
+					review.Splits++
+				} else {
+					review.Dividends++
+				}
+			}
+			actions[asset] = append(actions[asset], a)
+		}
+		if len(review.Uncovered) > 0 || len(review.Refused) > 0 {
+			out.Complete = false
+		}
+		out.Assets = append(out.Assets, review)
+	}
+	return actions, out, nil
+}
+
+func excluded(a marketdata.CorporateAction, reason string) strategygate.ExcludedAction {
+	return strategygate.ExcludedAction{SourceID: a.SourceID, Kind: a.Kind, ExDate: a.ExDate, Reason: reason}
+}
+
+// completeChains returns each first page linked by its continuation tokens to
+// a terminal page with the same query scope. A broken or ambiguous link leaves
+// that chain out.
+func completeChains(pages []alpacarecord.CorporateActionSnapshot) [][]alpacarecord.CorporateActionSnapshot {
+	scope := func(p alpacarecord.CorporateActionSnapshot) string {
+		return strings.Join(append([]string{p.Contract, p.Start, p.End}, p.Symbols...), "\x00")
+	}
+	out := [][]alpacarecord.CorporateActionSnapshot{}
+	for _, root := range pages {
+		if root.PageToken != "" {
+			continue
+		}
+		chain := []alpacarecord.CorporateActionSnapshot{root}
+		for current := root; ; {
+			if current.PageState == "terminal_page_only" {
+				out = append(out, chain)
+				break
+			}
+			if current.NextPageToken == nil || *current.NextPageToken == "" || len(chain) >= 32 {
+				break
+			}
+			next := -1
+			for i, p := range pages {
+				if p.PageToken == *current.NextPageToken && scope(p) == scope(root) {
+					if next >= 0 {
+						next = -2
+						break
+					}
+					next = i
+				}
+			}
+			if next < 0 {
+				break
+			}
+			current = pages[next]
+			chain = append(chain, current)
+		}
+	}
+	return out
+}
+
+type holdBenchmark struct{ asset string }
+
+func (h holdBenchmark) Spec() strategy.Spec {
+	return strategy.Spec{Name: "benchmark-hold", Version: "1", Data: []string{strategy.KindDailyBars}}
+}
+func (h holdBenchmark) Decide(strategy.View) (strategy.Decision, error) {
+	return strategy.Decision{Targets: []strategy.Target{{Asset: h.asset, Weight: "1"}}}, nil
+}
+
+// TrackBenchmark runs a buy-and-hold of the benchmark asset through the engine
+// on the gate source and compares it with the declared benchmark reference. It
+// measures from the first close with a position to the last session, using the
+// declared balance, account and base cost on an unlevered book. It is never a
+// registered trial.
+func TrackBenchmark(ctx context.Context, src strategy.BarSource, asset string, calendar []string, balance string, kind account.Type, cost engine.CostModel, reference strategygate.Reference) (strategygate.BenchmarkTracking, error) {
+	out := strategygate.BenchmarkTracking{Asset: asset, Slack: BenchmarkSlack}
+	if len(calendar) < 3 {
+		return out, errors.New("benchmark self-check requires at least three sessions")
+	}
+	start, _ := time.Parse(time.DateOnly, calendar[0])
+	end, err := time.Parse(time.DateOnly, calendar[len(calendar)-1])
+	if err != nil {
+		return out, err
+	}
+	r, err := engine.Run(ctx, engine.Config{Strategy: holdBenchmark{asset}, Source: src, Assets: []string{asset}, Start: start, End: time.Date(end.Year(), end.Month(), end.Day(), 23, 59, 0, 0, gateZone).UTC(), InitialCash: balance, Account: kind, Cost: cost, Unlevered: true})
+	if err != nil {
+		return out, fmt.Errorf("benchmark self-check run: %w", err)
+	}
+	from := slices.IndexFunc(r.Days, func(d engine.Day) bool { return len(d.Positions) > 0 })
+	if from < 0 || from == len(r.Days)-1 {
+		return out, errors.New("benchmark self-check never held the benchmark")
+	}
+	refs := map[string]string{}
+	for _, x := range reference.Returns {
+		refs[x.Date] = x.Return
+	}
+	runGrowth, refGrowth := 1.0, 1.0
+	for _, d := range r.Days[from+1:] {
+		var x, y float64
+		ref, ok := refs[d.Date]
+		if _, err := fmt.Sscan(d.Return, &x); err != nil {
+			return out, err
+		}
+		if _, err := fmt.Sscan(ref, &y); !ok || err != nil {
+			return out, fmt.Errorf("benchmark self-check has no reference return on %s", d.Date)
+		}
+		runGrowth *= 1 + x
+		refGrowth *= 1 + y
+	}
+	var initial, paid, slack float64
+	if _, err := fmt.Sscan(balance, &initial); err != nil || initial <= 0 {
+		return out, errors.New("benchmark self-check requires a positive balance")
+	}
+	_, _ = fmt.Sscan(r.Diagnostics.CostPaid, &paid)
+	_, _ = fmt.Sscan(BenchmarkSlack, &slack)
+	gap := runGrowth/refGrowth - 1
+	out.From, out.To = r.Days[from+1].Date, r.Days[len(r.Days)-1].Date
+	out.RunGrowth, out.ReferenceGrowth = fmt.Sprintf("%.12f", runGrowth), fmt.Sprintf("%.12f", refGrowth)
+	out.Gap, out.CostShare = fmt.Sprintf("%.12f", gap), fmt.Sprintf("%.12f", paid/initial)
+	out.Passed = math.Abs(gap) <= paid/initial+slack
+	return out, nil
+}

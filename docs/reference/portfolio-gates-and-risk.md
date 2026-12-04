@@ -85,23 +85,26 @@ walk-forward attempts on bars retained by [`bars-backfill`](daily-backfill.md).
 Then run `--action evaluate` to record the decision.
 
 ```sh
-mise exec -- go run ./cmd/mantik strategy-gate --action walk-forward --input /tmp/mantik-walk-forward.json --database-env MANTIK_GATE_DATABASE_URL --bars-database-env MANTIK_BACKFILL_DATABASE_URL
+mise exec -- go run ./cmd/mantik strategy-gate --action walk-forward --input /tmp/mantik-walk-forward.json --database-env MANTIK_GATE_DATABASE_URL --bars-database-env MANTIK_BACKFILL_DATABASE_URL --actions-journal /path/to/alpaca-journal
 mise exec -- go run ./cmd/mantik strategy-gate --action evaluate --id spy-long-flat --database-env MANTIK_GATE_DATABASE_URL
 ```
 
 `--bars-database-env` is optional; without it, bars are read from the gate
-database. The input JSON names `id`, `family`, `experiment_id`,
-`base_candidate`, `account`, `balance`, `benchmark` (`cash` or `spy`),
-`benchmark_asset`, `unlevered`, `assets` (stored asset IDs), `as_of`,
-`publication_rule`, `actions` (corporate actions by asset ID), `calendar`,
-`train`, `test`, `purge`, `embargo`, `base_cost`, `stress_cost` and at least
-three `candidates`. Each candidate has a `name`, exactly one `library` or
+database. `--actions-journal` is required: it names the existing Alpaca
+journal whose retained [corporate-action pages](alpaca-corporate-action-snapshots.md)
+supply the splits and dividends. The input JSON names `id`, `family`,
+`experiment_id`, `base_candidate`, `account`, `balance`, `benchmark` (`cash`
+or `spy`), `benchmark_asset`, `unlevered`, `assets` (stored asset IDs),
+`as_of`, `publication_rule`, `calendar`, `daily_return_bound`, `train`,
+`test`, `purge`, `embargo`, `base_cost`, `stress_cost` and at least three
+`candidates`. Since #156 the input has no `actions` field; inputs that still
+carry one are refused as unknown. Each candidate has a `name`, exactly one `library` or
 `expression` recipe, and a frozen `minimum` trade plan. An empty
 `minimum.StrategyID` is filled from the compiled recipe. An optional `policy`
 names `backtest-gate-v1` (the default) or `backtest-gate-v2`. Unknown fields are
 refused.
 
-The declared `actions` reach the engine as well as the adjusted bars. The engine
+The actions reach the engine as well as the adjusted bars. The engine
 marks holdings at raw prices, so it splits held shares on a split's ex-date and
 credits cash dividends. A read lists only the actions known at its clock. Gates
 run before 2026-12-03 did not pass the actions to the engine: a held position
@@ -125,13 +128,65 @@ The command reads each asset's bars as they were stored at `as_of`, then:
    later) is refused, because its publication time is unknown. The result is
    never earlier than the session close.
 
-If either check fails, the command stops before declaring anything, so no
-attempt enters the family. Otherwise the declaration records
-`Coverage: true`, `Availability: true` and `PublicationRule`. Its `DataSHA256`
-hashes the rule, read clock, calendar, original stored bars and actions. The
-output also lists the coverage counts, how many bars took the rule clock or
-kept their receipt, and any failed attempt. The command refuses to run again
-once the experiment has registered attempts; evaluate it instead.
+3. **Action coverage** (`backtest.GateActions`). Splits and cash dividends
+   come only from the retained provider pages received by `as_of`, read for
+   every ticker the asset's bars carry. A calendar session is covered when it
+   lies in the process-date window of a complete page chain: a first page
+   followed, through its continuation tokens, by a terminal page. The same
+   provider record on several pages becomes one action at its earliest
+   receipt; when a source ID has several versions, the latest received one
+   applies and the others are listed as `superseded_by_later_receipt`. A
+   dividend without a pay date (`dividend_without_pay_date`), an in-kind
+   distribution such as a stock dividend, spin-off or merger
+   (`in_kind_distribution`) or an unreadable record (`invalid_record`) refuses
+   the gate when its ex-date is inside the calendar or unreadable, and is
+   listed as excluded otherwise. Any uncovered session or refused record
+   refuses the gate.
+4. **Action clock** (`alpaca-action-ex-date-open-v1`). An action received
+   after its ex-date counts as known at 09:30 New York on the ex-date; an
+   earlier receipt keeps its own clock. Without the rule, an action captured
+   in 2026 would be invisible to a 2019 run and the book would not split its
+   shares. Like the publication rule, it is an assumption, not a measured
+   fact. Pages are queried by process date, which is not the ex-date, so a
+   covered calendar is the strongest claim the retained pages support; it does
+   not prove the provider listed every action.
+5. **Benchmark self-check** (`backtest.TrackBenchmark`). The engine holds the
+   benchmark asset at full weight on an unlevered book with the declared
+   balance, account and base cost. From the first close with a position to the
+   last session, its growth must match the declared benchmark reference within
+   the cost it paid as a share of the balance plus a slack of 0.5%. The slack
+   covers dividends, which the engine pays as cash on the pay date while the
+   adjusted-close reference reinvests them on the ex-date. A failure means the
+   book and the reference measure the asset differently, as gate runs before
+   #152 did.
+
+If any check fails, the command stops before declaring anything, so no
+attempt enters the family. Otherwise the declaration records the computed
+`Coverage` (every bar and every action covered), `Availability: true`,
+`PublicationRule`, `DailyReturnBound` and `Measurement`: the action review
+per asset (pages, splits and dividends in the calendar, duplicates, rule
+clocks, excluded and refused records) and the benchmark tracking result. Its
+`DataSHA256` hashes the rule, read clock, calendar, original stored bars and
+the derived actions. The output also lists the coverage counts, how many bars
+took the rule clock or kept their receipt, the measurement and any failed
+attempt. The command refuses to run again once the experiment has registered
+attempts; evaluate it instead.
+
+### Evaluation checks added in #156
+
+Evaluation adds these checks only for a declaration that carries the new
+fields, so v1 and v2 declarations made earlier replay to the same decision
+(`TestGateV1AndV2DecisionsReplayUnchanged` holds them to a golden file):
+
+- `source_actions` and `benchmark_self_check` restate the frozen measurement.
+- `fold_N/<candidate>/<role>/daily_return_bound` fails any train, test or
+  stress run with a one-day return whose magnitude exceeds
+  `daily_return_bound`. Its reason names the first such date, for example
+  `one_day_return_beyond_declared_bound_on_2025-12-05`. A split the book did
+  not apply shows up this way.
+
+Each registered run keeps its diagnostics with its outcome; see
+[strategy trials](strategy-trials.md).
 
 Prices are adjusted once with the actions known at `as_of`. That changes price
 levels in earlier history, not the returns a strategy sees. Membership is the
@@ -253,6 +308,8 @@ historical clocks and one-ETF membership in a separate replay fixture. The
 original input and its acquisition clocks are not changed. The 520-session
 check is a real-price gate rejection exercise, not large-cap strategy coverage.
 Coverage and historical availability checks fail; no fixture earns incubation.
+Coverage is computed with `backtest.GateActions`: the input has no retained
+provider pages, so action coverage is incomplete.
 It shares the gate source, benchmark, candidate and trial code with
 `strategy-gate --action walk-forward`, but keeps its synthetic clocks.
 

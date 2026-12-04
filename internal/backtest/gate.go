@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -250,6 +251,10 @@ func EvaluateGate(ctx context.Context, store GateStore, id string) (strategygate
 	}
 	check("evidence_class", out.EvidenceClass == "historical_market_unqualified", "operational_gate_requires_historical_market_trials")
 	check("source_coverage", d.Coverage, "reviewed_universe_and_price_coverage_required")
+	if m := d.Measurement; m != nil {
+		check("source_actions", m.Actions.Complete, "every_split_and_cash_dividend_in_the_calendar_must_come_from_complete_retained_provider_pages")
+		check("benchmark_self_check", m.Benchmark.Passed, "buy_and_hold_benchmark_must_track_its_reference_within_costs")
+	}
 	for _, v := range d.Candidates {
 		var plan TradeabilityPlan
 		if e = json.Unmarshal(v.Minimum, &plan); e != nil {
@@ -356,6 +361,14 @@ func EvaluateGate(ctx context.Context, store GateStore, id string) (strategygate
 					dates = append(dates, day.Date)
 				}
 				check(code+"/dates", slices.Equal(dates, wantDates), "all_declared_sessions_must_be_retained")
+				if d.DailyReturnBound != "" {
+					date, within := WithinDailyBound(v.Returns, d.DailyReturnBound)
+					reason := "every_one_day_return_within_declared_bound"
+					if !within {
+						reason = "one_day_return_beyond_declared_bound_on_" + date
+					}
+					check(code+"/daily_return_bound", within, reason)
+				}
 				if role == "train" {
 					continue
 				}
@@ -406,4 +419,21 @@ func EvaluateGate(ctx context.Context, store GateStore, id string) (strategygate
 	}
 	check("neighbour_sensitivity", neighbours == len(folds)*(len(d.Candidates)-1) && positive*3 >= neighbours*2, "at_least_two_thirds_of_all_predeclared_neighbour_tests_must_beat_cash")
 	return store.RecordStrategyGate(ctx, out)
+}
+
+// WithinDailyBound reports whether every retained one-day return has a
+// magnitude at most bound. Otherwise it names the first session beyond it. An
+// unreadable return or bound counts as beyond it.
+func WithinDailyBound(returns []strategytrial.DailyReturn, bound string) (string, bool) {
+	limit, ok := decimal(bound)
+	if !ok || limit.Sign() <= 0 {
+		return "", false
+	}
+	for _, r := range returns {
+		x, ok := decimal(r.Return)
+		if !ok || new(big.Rat).Abs(x).Cmp(limit) > 0 {
+			return r.Date, false
+		}
+	}
+	return "", true
 }

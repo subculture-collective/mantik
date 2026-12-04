@@ -125,6 +125,12 @@ fractions would grow without bound over a long run. Results are rendered to
 inputs therefore give byte-identical JSON. An 11-year daily run of one asset
 with rebalancing every session takes about 45 seconds.
 
+`Result.Diagnostics` restates the run without changing it: the session count,
+worst daily return and its date, turnover (traded notional divided by mean
+closing equity), mean gross exposure at the close, closes with no position,
+unlevered buys reduced or skipped for lack of settled cash, and cost paid.
+`RunTrial` retains them with a completed outcome.
+
 Each day includes the effective account type, settled and unsettled cash,
 total overnight buying power, maintenance requirement, margin excess and
 maintenance shortfall. Buying power is total permitted exposure, not unused

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"regexp"
 	"time"
 
@@ -21,6 +22,7 @@ var (
 	strategyHash = regexp.MustCompile(`^strategy-[a-f0-9]{64}$`)
 	digest       = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	ruleID       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	bound        = regexp.MustCompile(`^(0|[1-9][0-9]{0,2})(\.[0-9]{1,12})?$`)
 )
 
 // Variant freezes one named strategy version before running the experiment.
@@ -60,6 +62,70 @@ type Declaration struct {
 	// bars' clocks, when one was applied. Empty keeps older hashes unchanged.
 	PublicationRule        string `json:",omitempty"`
 	Coverage, Availability bool
+	// DailyReturnBound, when set, fails any trial with a one-day return whose
+	// magnitude exceeds it. Measurement, when set, is the computed action
+	// coverage and benchmark self-check. Both are empty on older declarations,
+	// which keep their original bytes and decisions.
+	DailyReturnBound string       `json:",omitempty"`
+	Measurement      *Measurement `json:",omitempty"`
+}
+
+// Measurement is the computed source review that a walk-forward gate records
+// before declaring. A gate whose measurement fails is refused, not declared.
+type Measurement struct {
+	Actions   ActionCoverage    `json:"actions"`
+	Benchmark BenchmarkTracking `json:"benchmark"`
+}
+
+// ActionCoverage reports, per gate asset, the splits and cash dividends taken
+// from retained provider responses. Complete requires every asset's calendar
+// to be covered by complete retained pages and no refused action.
+type ActionCoverage struct {
+	Rule     string        `json:"rule"`
+	Complete bool          `json:"complete"`
+	Assets   []AssetAction `json:"assets"`
+}
+
+// AssetAction is one asset's action review. Duplicates counts repeated
+// provider records collapsed into one action. Uncovered lists the first
+// calendar sessions that no complete retained page covers. RuleClocks counts
+// actions whose knowledge clock came from the rule instead of their receipt.
+type AssetAction struct {
+	Asset      string           `json:"asset"`
+	Symbols    []string         `json:"symbols"`
+	Pages      int              `json:"pages"`
+	Splits     int              `json:"splits"`
+	Dividends  int              `json:"dividends"`
+	Duplicates int              `json:"duplicates"`
+	RuleClocks int              `json:"rule_clocks"`
+	Uncovered  []string         `json:"uncovered"`
+	Excluded   []ExcludedAction `json:"excluded"`
+	Refused    []ExcludedAction `json:"refused"`
+}
+
+// ExcludedAction names a provider record that was not applied and why.
+type ExcludedAction struct {
+	SourceID string `json:"source_id"`
+	Kind     string `json:"kind"`
+	ExDate   string `json:"ex_date"`
+	Reason   string `json:"reason"`
+}
+
+// BenchmarkTracking compares a buy-and-hold engine run of the benchmark asset
+// with the declared benchmark reference over the sessions after the first
+// close with a position. The gap may not exceed the run's cost as a share of
+// its starting equity plus Slack, which covers dividends that the engine pays
+// as cash on the pay date while the reference reinvests them.
+type BenchmarkTracking struct {
+	Asset           string `json:"asset"`
+	From            string `json:"from"`
+	To              string `json:"to"`
+	RunGrowth       string `json:"run_growth"`
+	ReferenceGrowth string `json:"reference_growth"`
+	Gap             string `json:"gap"`
+	CostShare       string `json:"cost_share"`
+	Slack           string `json:"slack"`
+	Passed          bool   `json:"passed"`
 }
 
 // Validate checks bounded declaration shape. The backtest evaluator also checks
@@ -67,6 +133,12 @@ type Declaration struct {
 func (d Declaration) Validate() error {
 	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidFamily(d.Family) || !strategyHash.MatchString(d.StrategyID) || !json.Valid(d.Spec) || len(d.Spec) > 64<<10 || !digest.MatchString(d.DataSHA256) || len(d.Candidates) > 32 || len(d.Calendar) > 20000 || !ValidPolicy(d.Policy) || (d.Benchmark != "cash" && d.Benchmark != "spy") || d.PublicationRule != "" && !ruleID.MatchString(d.PublicationRule) {
 		return ErrInvalid
+	}
+	if d.DailyReturnBound != "" {
+		b, ok := new(big.Rat).SetString(d.DailyReturnBound)
+		if !ok || !bound.MatchString(d.DailyReturnBound) || b.Sign() <= 0 {
+			return ErrInvalid
+		}
 	}
 	raw, e := json.Marshal(d)
 	if e != nil || len(raw) > 2<<20 {

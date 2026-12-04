@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpacarecord"
 	"git.subcult.tv/subculture-collective/mantik/internal/backtest"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -30,13 +32,14 @@ func runStrategyGate(ctx context.Context, args []string, out, errOut io.Writer) 
 	action := fs.String("action", "show", "declare, walk-forward, evaluate or show")
 	input := fs.String("input", "", "predeclared experiment JSON for declare or walk-forward")
 	barsDB := fs.String("bars-database-env", "", "walk-forward only: environment variable holding the retained backfill PostgreSQL URL (default: database-env)")
+	actionsJournal := fs.String("actions-journal", "", "walk-forward only: existing Alpaca journal holding the retained corporate-action pages")
 	if e := fs.Parse(args); e != nil {
 		if errors.Is(e, flag.ErrHelp) {
 			return nil
 		}
 		return e
 	}
-	if fs.NArg() != 0 || os.Getenv(*db) == "" || *barsDB != "" && (*action != "walk-forward" || os.Getenv(*barsDB) == "") {
+	if fs.NArg() != 0 || os.Getenv(*db) == "" || *barsDB != "" && (*action != "walk-forward" || os.Getenv(*barsDB) == "") || (*actionsJournal != "") != (*action == "walk-forward") {
 		return errors.New("strategy-gate requires an explicit database environment and flags only")
 	}
 	s, e := storage.OpenPostgres(ctx, os.Getenv(*db))
@@ -63,7 +66,16 @@ func runStrategyGate(ctx context.Context, args []string, out, errOut io.Writer) 
 			defer b.Close()
 			bars = b
 		}
-		report, runErr := gateWalkForward(ctx, s, bars, g)
+		journal, e := alpaca.OpenExistingJournal(*actionsJournal)
+		if e != nil {
+			return e
+		}
+		defer func() { _ = journal.Close() }()
+		pages, e := journal.CorporateActionSnapshots(g.AsOf)
+		if e != nil {
+			return e
+		}
+		report, runErr := gateWalkForward(ctx, s, bars, pages, g)
 		if report.Gate.Declaration.ID == "" {
 			return runErr
 		}
@@ -99,11 +111,12 @@ type walkForwardReport struct {
 	Failed   []string
 }
 
-// gateWalkForward reads the retained bars as of the declared clock, refuses
-// unless computed coverage and availability pass, then declares the gate and
+// gateWalkForward reads the retained bars and corporate-action pages as of the
+// declared clock, refuses unless computed coverage, availability and the
+// benchmark self-check pass, then declares the gate and
 // registers every walk-forward attempt. It refuses an experiment that already
 // has registered attempts, because a rerun would add starts to the family.
-func gateWalkForward(ctx context.Context, store backtest.GateStore, bars marketdata.BarReader, g backtest.WalkForwardGate) (walkForwardReport, error) {
+func gateWalkForward(ctx context.Context, store backtest.GateStore, bars marketdata.BarReader, pages []alpacarecord.CorporateActionSnapshot, g backtest.WalkForwardGate) (walkForwardReport, error) {
 	var out walkForwardReport
 	retained := map[string][]storage.DailyBar{}
 	for _, asset := range g.GateAssets() {
@@ -113,7 +126,7 @@ func gateWalkForward(ctx context.Context, store backtest.GateStore, bars marketd
 		}
 		retained[asset] = b
 	}
-	p, e := backtest.PrepareWalkForwardGate(g, retained)
+	p, e := backtest.PrepareWalkForwardGate(ctx, g, retained, pages)
 	if e != nil {
 		return out, e
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpacarecord"
 	"git.subcult.tv/subculture-collective/mantik/internal/backtest"
 	"git.subcult.tv/subculture-collective/mantik/internal/engine"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
@@ -19,12 +20,31 @@ import (
 
 const walkForwardAsset = "b28f4066-752a-432f-804f-32f42e9c2b7f"
 
+func receipt() time.Time { return time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC) }
+
+// actionPages returns complete synthetic SPY corporate-action pages, one per
+// calendar month, received at the given clock. Records go on the first page.
+func actionPages(calendar []string, at time.Time, records []alpacarecord.CorporateActionRecord) []alpacarecord.CorporateActionSnapshot {
+	out := []alpacarecord.CorporateActionSnapshot{}
+	empty := ""
+	for _, d := range calendar {
+		month := d[:7]
+		if len(out) > 0 && out[len(out)-1].Start[:7] == month {
+			continue
+		}
+		start, _ := time.Parse(time.DateOnly, month+"-01")
+		out = append(out, alpacarecord.CorporateActionSnapshot{CaptureID: "synthetic-" + month, Revision: 1, EvidenceClass: "synthetic_unqualified", Contract: alpacarecord.CorporateActionContract, Symbols: []string{"SPY"}, Start: start.Format(time.DateOnly), End: start.AddDate(0, 1, -1).Format(time.DateOnly), AvailableAt: at, Records: []alpacarecord.CorporateActionRecord{}, NextPageToken: &empty, PageState: "terminal_page_only"})
+	}
+	out[0].Records = records
+	return out
+}
+
 // walkForwardFixture retains synthetic backfill bars, received in one later
 // chunk as the real backfill does, and a three-candidate long/flat declaration.
 // The calendar crosses the March 2025 daylight-saving change.
 func walkForwardFixture(t *testing.T, price func(int) int, skip string) (*storage.Memory, backtest.WalkForwardGate) {
 	t.Helper()
-	receipt := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
+	receipt := receipt()
 	calendar := []string{}
 	bars := []storage.DailyBar{}
 	for day := time.Date(2025, 1, 6, 0, 0, 0, 0, time.UTC); len(calendar) < 70; day = day.AddDate(0, 0, 1) {
@@ -43,7 +63,7 @@ func walkForwardFixture(t *testing.T, price func(int) int, skip string) (*storag
 	if _, e := s.RecordDailyBars(context.Background(), bars); e != nil {
 		t.Fatal(e)
 	}
-	g := backtest.WalkForwardGate{ID: "spy-long-flat", Family: "spy-long-flat", ExperimentID: "spy-long-flat-wf", BaseCandidate: "base", Account: "cash", Balance: "2000", Benchmark: "cash", BenchmarkAsset: walkForwardAsset, Unlevered: true, Assets: []string{walkForwardAsset}, AsOf: receipt.Add(time.Hour), PublicationRule: marketdata.AlpacaSIPDaily2015NY, Calendar: calendar, Train: 20, Test: 20, Purge: 2, Embargo: 2, BaseCost: engine.CostModel{Version: "base", FeeBps: "0", SlippageBps: "0"}, StressCost: engine.CostModel{Version: "stress", FeeBps: "1", SlippageBps: "5"}}
+	g := backtest.WalkForwardGate{ID: "spy-long-flat", Family: "spy-long-flat", ExperimentID: "spy-long-flat-wf", BaseCandidate: "base", Account: "cash", Balance: "2000", Benchmark: "cash", BenchmarkAsset: walkForwardAsset, Unlevered: true, Assets: []string{walkForwardAsset}, AsOf: receipt.Add(time.Hour), PublicationRule: marketdata.AlpacaSIPDaily2015NY, Calendar: calendar, DailyReturnBound: "0.25", Train: 20, Test: 20, Purge: 2, Embargo: 2, BaseCost: engine.CostModel{Version: "base", FeeBps: "0", SlippageBps: "0"}, StressCost: engine.CostModel{Version: "stress", FeeBps: "1", SlippageBps: "5"}}
 	for i, gross := range []float64{.2, .3, .4} {
 		name := []string{"base", "neighbour1", "neighbour2"}[i]
 		def := strategyspec.Definition{Name: "long-flat", Score: &strategyspec.Expr{Op: "const", Value: 1}, Gross: gross, LongOnly: true}
@@ -58,7 +78,7 @@ func TestStrategyGateWalkForwardRegistersTrialsForEvaluate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			s, g := walkForwardFixture(t, price, "")
-			report, e := gateWalkForward(ctx, s, s, g)
+			report, e := gateWalkForward(ctx, s, s, actionPages(g.Calendar, receipt(), nil), g)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -70,7 +90,7 @@ func TestStrategyGateWalkForwardRegistersTrialsForEvaluate(t *testing.T) {
 			if e != nil || !retained[0].AvailableAt.Equal(time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)) {
 				t.Fatal("retained receipt changed", retained[0], e)
 			}
-			if _, e = gateWalkForward(ctx, s, s, g); e == nil || !strings.Contains(e.Error(), "already has registered attempts") {
+			if _, e = gateWalkForward(ctx, s, s, actionPages(g.Calendar, receipt(), nil), g); e == nil || !strings.Contains(e.Error(), "already has registered attempts") {
 				t.Fatal("rerun added family starts", e)
 			}
 			r, e := backtest.EvaluateGate(ctx, s, g.ID)
@@ -114,7 +134,7 @@ func TestStrategyGateWalkForwardRefusesUncoveredOrEarlyBarsBeforeDeclaring(t *te
 			if mutate != nil {
 				mutate(s, &g)
 			}
-			if _, e := gateWalkForward(ctx, s, s, g); e == nil || !strings.Contains(e.Error(), reasons[name]) {
+			if _, e := gateWalkForward(ctx, s, s, actionPages(g.Calendar, receipt(), nil), g); e == nil || !strings.Contains(e.Error(), reasons[name]) {
 				t.Fatal("unchecked source accepted", e)
 			}
 			if _, e := s.StrategyGate(ctx, g.ID); !errors.Is(e, strategygate.ErrNotFound) {
@@ -134,7 +154,7 @@ func TestStrategyGateWalkForwardPolicy(t *testing.T) {
 	for policy, want := range map[string]string{"": "backtest-gate-v1", "backtest-gate-v2": "backtest-gate-v2", "backtest-gate-v9": ""} {
 		s, g := walkForwardFixture(t, func(i int) int { return 100 + i }, "")
 		g.Policy = policy
-		report, e := gateWalkForward(ctx, s, s, g)
+		report, e := gateWalkForward(ctx, s, s, actionPages(g.Calendar, receipt(), nil), g)
 		if want == "" {
 			if e == nil {
 				t.Fatal("unknown policy accepted")
@@ -165,8 +185,108 @@ func TestStrategyGateWalkForwardAcceptsGrossOneAndScheduledExpressions(t *testin
 	for i := range defs {
 		g.Candidates[i].Expression = &defs[i]
 	}
-	report, e := gateWalkForward(context.Background(), s, s, g)
+	report, e := gateWalkForward(context.Background(), s, s, actionPages(g.Calendar, receipt(), nil), g)
 	if e != nil || report.Runs != 2*3*3 || len(report.Failed) != 0 {
 		t.Fatal(report.Runs, report.Failed, e)
+	}
+}
+
+// Corporate actions come only from retained provider pages (#156). A split on
+// the pages reaches the bars and the book; one missing from them shows up as
+// a one-day loss that fails the declared bound, naming the date.
+func TestStrategyGateWalkForwardTakesActionsFromRetainedPages(t *testing.T) {
+	splitAt := 55 // inside fold 1's test sessions, after the runs have bought
+	split := func(i int) int {
+		if i < splitAt {
+			return 2 * (100 + i)
+		}
+		return 100 + i
+	}
+	record := func(kind, body string) alpacarecord.CorporateActionRecord {
+		return alpacarecord.CorporateActionRecord{Kind: kind, SourceID: kind + "-1", OriginalJSON: body}
+	}
+	for name, tc := range map[string]struct {
+		price   func(int) int
+		records func(ex string) []alpacarecord.CorporateActionRecord
+		pages   bool
+		refusal string
+	}{
+		"split on pages": {split, func(ex string) []alpacarecord.CorporateActionRecord {
+			r := record("forward_splits", `{"id":"s","symbol":"SPY","new_rate":2,"old_rate":1,"process_date":"`+ex+`","ex_date":"`+ex+`"}`)
+			return []alpacarecord.CorporateActionRecord{r, r}
+		}, true, ""},
+		"split missing": {split, nil, true, ""},
+		"dividend without pay date": {func(i int) int { return 100 + i }, func(ex string) []alpacarecord.CorporateActionRecord {
+			return []alpacarecord.CorporateActionRecord{record("cash_dividends", `{"id":"d","symbol":"SPY","rate":1,"ex_date":"`+ex+`"}`)}
+		}, true, "dividend_without_pay_date"},
+		"in-kind outside calendar": {func(i int) int { return 100 + i }, func(string) []alpacarecord.CorporateActionRecord {
+			return []alpacarecord.CorporateActionRecord{record("spin_offs", `{"id":"x","source_symbol":"SPY","new_symbol":"NEW","ex_date":"2024-12-02"}`)}
+		}, true, ""},
+		"no pages": {func(i int) int { return 100 + i }, nil, false, "no complete retained action page for 2025-01-06"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, g := walkForwardFixture(t, tc.price, "")
+			if name == "split missing" {
+				// The candidates hold 20-40% gross, so a halved price costs 10-20%.
+				g.DailyReturnBound = "0.05"
+			}
+			var records []alpacarecord.CorporateActionRecord
+			if tc.records != nil {
+				records = tc.records(g.Calendar[splitAt])
+			}
+			pages := actionPages(g.Calendar, receipt(), records)
+			if !tc.pages {
+				pages = pages[1:]
+			}
+			report, e := gateWalkForward(ctx, s, s, pages, g)
+			if tc.refusal != "" {
+				if e == nil || !strings.Contains(e.Error(), tc.refusal) {
+					t.Fatal("incomplete actions accepted", e)
+				}
+				if _, e := s.StrategyGate(ctx, g.ID); !errors.Is(e, strategygate.ErrNotFound) {
+					t.Fatal("refused source was declared", e)
+				}
+				return
+			}
+			if e != nil {
+				t.Fatal(e)
+			}
+			m := report.Gate.Declaration.Measurement
+			if m == nil || !m.Actions.Complete || !m.Benchmark.Passed || !report.Gate.Declaration.Coverage || report.Gate.Declaration.DailyReturnBound != g.DailyReturnBound {
+				t.Fatal("measurement", m)
+			}
+			a := m.Actions.Assets[0]
+			switch name {
+			case "split on pages":
+				if a.Splits != 1 || a.Duplicates != 1 || a.RuleClocks != 1 {
+					t.Fatalf("split review %+v", a)
+				}
+			case "in-kind outside calendar":
+				if len(a.Excluded) != 1 || a.Excluded[0].Reason != "in_kind_distribution" || len(a.Refused) != 0 {
+					t.Fatalf("exclusion %+v", a)
+				}
+			}
+			r, e := backtest.EvaluateGate(ctx, s, g.ID)
+			if e != nil || r.Decision == nil {
+				t.Fatal(r, e)
+			}
+			beyond := []string{}
+			for _, c := range r.Decision.Checks {
+				if (c.Code == "source_actions" || c.Code == "benchmark_self_check") && !c.Passed {
+					t.Fatal(c)
+				}
+				if strings.HasSuffix(c.Code, "/daily_return_bound") && !c.Passed {
+					beyond = append(beyond, c.Reason)
+				}
+			}
+			if name == "split missing" {
+				if len(beyond) == 0 || !strings.HasSuffix(beyond[0], g.Calendar[splitAt]) {
+					t.Fatal("unapplied split passed the integrity check", beyond)
+				}
+			} else if len(beyond) != 0 || r.Decision.Status != "passed" {
+				t.Fatal("decision", r.Decision.Status, beyond)
+			}
+		})
 	}
 }

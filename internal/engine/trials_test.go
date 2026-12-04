@@ -84,6 +84,10 @@ func TestRecordedEngineTrials(t *testing.T) {
 			if err != nil || r.Outcome == nil || r.Outcome.Status != status {
 				t.Fatal(r, err)
 			}
+			// Only a completed attempt retains its run diagnostics.
+			if status == "completed" && (r.Outcome.Diagnostics == nil || *r.Outcome.Diagnostics != result.Diagnostics) || status != "completed" && r.Outcome.Diagnostics != nil {
+				t.Fatal("diagnostics", r.Outcome)
+			}
 			expected := 1
 			if status == "completed" {
 				expected = 5

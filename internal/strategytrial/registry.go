@@ -82,14 +82,56 @@ func (d DailyReturn) Validate() error {
 
 // Outcome closes an attempt once. An attempt without an outcome is unfinished;
 // a recovery owner may append crashed or abandoned after it has stopped it.
+// Diagnostics, when present, explain a completed run. Attempts recorded before
+// they existed, and failed attempts, have none.
 type Outcome struct {
-	Status     string    `json:"status"`
-	FinishedAt time.Time `json:"finished_at"`
+	Status      string       `json:"status"`
+	FinishedAt  time.Time    `json:"finished_at"`
+	Diagnostics *Diagnostics `json:"diagnostics,omitempty"`
 }
 
-// Validate checks the terminal status and clock.
+// Diagnostics explain one completed run without judging it. WorstDate is the
+// session with the lowest daily return. Turnover is traded notional divided by
+// the mean closing equity. AverageGross is the mean of each close's position
+// value over its equity. CashDays counts closes with no position. ClippedBuys
+// counts buys an unlevered run reduced or skipped because settled cash could
+// not pay for them. CostPaid is fees plus slippage against the open, in USD.
+type Diagnostics struct {
+	Sessions     int    `json:"sessions"`
+	WorstDate    string `json:"worst_date,omitempty"`
+	WorstReturn  string `json:"worst_return"`
+	Turnover     string `json:"turnover"`
+	AverageGross string `json:"average_gross"`
+	CashDays     int    `json:"cash_days"`
+	ClippedBuys  int    `json:"clipped_buys"`
+	CostPaid     string `json:"cost_paid"`
+}
+
+// Validate checks the exact decimals and counts.
+func (d Diagnostics) Validate() error {
+	for _, v := range []string{d.WorstReturn, d.Turnover, d.AverageGross, d.CostPaid} {
+		if !number.MatchString(v) {
+			return ErrInvalid
+		}
+	}
+	if d.Sessions < 0 || d.CashDays < 0 || d.CashDays > d.Sessions || d.ClippedBuys < 0 || (d.Sessions > 0) != (d.WorstDate != "") {
+		return ErrInvalid
+	}
+	if d.WorstDate != "" {
+		if _, err := time.Parse(time.DateOnly, d.WorstDate); err != nil {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
+// Validate checks the terminal status, clock and any diagnostics. Only a
+// completed attempt carries diagnostics.
 func (o Outcome) Validate() error {
 	if !validTime(o.FinishedAt) {
+		return ErrInvalid
+	}
+	if o.Diagnostics != nil && (o.Status != "completed" || o.Diagnostics.Validate() != nil) {
 		return ErrInvalid
 	}
 	switch o.Status {
@@ -97,6 +139,14 @@ func (o Outcome) Validate() error {
 		return nil
 	}
 	return ErrInvalid
+}
+
+// Equal compares outcomes by value, including their diagnostics.
+func (o Outcome) Equal(p Outcome) bool {
+	if o.Status != p.Status || !o.FinishedAt.Equal(p.FinishedAt) || (o.Diagnostics == nil) != (p.Diagnostics == nil) {
+		return false
+	}
+	return o.Diagnostics == nil || *o.Diagnostics == *p.Diagnostics
 }
 
 // Record is a declaration followed by its retained daily returns and optional

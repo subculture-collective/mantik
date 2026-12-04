@@ -17,7 +17,39 @@ import (
 // names the ticker, such as a spin-off, merger or stock dividend, fails with
 // ErrUnsupportedAction rather than leaving prices silently unadjusted.
 func AlpacaActions(snapshots []alpacarecord.CorporateActionSnapshot, symbol string) ([]CorporateAction, error) {
+	reads, err := ReadAlpacaActions(snapshots, symbol)
+	if err != nil {
+		return nil, err
+	}
 	out := []CorporateAction{}
+	for _, r := range reads {
+		if r.Err != nil {
+			return nil, r.Err
+		}
+		out = append(out, r.Action)
+	}
+	return out, nil
+}
+
+// AlpacaRead is one retained record that names the ticker. Action holds the
+// split or cash dividend; when the record cannot be applied, Err says why and
+// Reason names it: dividend_without_pay_date, in_kind_distribution (a stock
+// dividend, spin-off, merger or other kind that pays something other than
+// cash or more of the same shares), or invalid_record. Action keeps the
+// record's source ID, ex-date and knowledge clock in every case.
+type AlpacaRead struct {
+	Action       CorporateAction
+	ProviderKind string
+	Reason       string
+	Err          error
+}
+
+// ReadAlpacaActions reads every record that names the ticker, in snapshot
+// order, without stopping at a record it cannot apply. Name changes are
+// skipped. It fails only on a snapshot without an availability time or a
+// record that is not a JSON object.
+func ReadAlpacaActions(snapshots []alpacarecord.CorporateActionSnapshot, symbol string) ([]AlpacaRead, error) {
+	out := []AlpacaRead{}
 	for _, s := range snapshots {
 		if s.AvailableAt.IsZero() {
 			return nil, fmt.Errorf("%w: snapshot %s has no availability time", ErrInvalidAction, s.CaptureID)
@@ -31,18 +63,26 @@ func AlpacaActions(snapshots []alpacarecord.CorporateActionSnapshot, symbol stri
 				continue
 			}
 			a := CorporateAction{SourceID: r.SourceID, ExDate: text(fields, "ex_date"), KnownAt: s.AvailableAt}
+			read := AlpacaRead{ProviderKind: r.Kind}
 			switch r.Kind {
 			case "cash_dividends":
 				a.Kind, a.Amount, a.PayDate = "cash_dividend", number(fields, "rate"), text(fields, "payable_date")
 			case "forward_splits", "reverse_splits":
 				a.Kind, a.From, a.To = "split", number(fields, "old_rate"), number(fields, "new_rate")
 			default:
-				return nil, fmt.Errorf("%w: %s %s for %s", ErrUnsupportedAction, r.Kind, r.SourceID, symbol)
+				a.Kind = r.Kind
+				read.Reason, read.Err = "in_kind_distribution", fmt.Errorf("%w: %s %s for %s", ErrUnsupportedAction, r.Kind, r.SourceID, symbol)
 			}
-			if _, err := parse(a); err != nil {
-				return nil, fmt.Errorf("record %s: %w", r.SourceID, err)
+			if read.Err == nil {
+				if _, err := parse(a); err != nil {
+					read.Reason, read.Err = "invalid_record", fmt.Errorf("record %s: %w", r.SourceID, err)
+					if a.Kind == "cash_dividend" && a.PayDate == "" {
+						read.Reason = "dividend_without_pay_date"
+					}
+				}
 			}
-			out = append(out, a)
+			read.Action = a
+			out = append(out, read)
 		}
 	}
 	return out, nil

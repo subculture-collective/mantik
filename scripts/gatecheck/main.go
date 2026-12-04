@@ -87,6 +87,12 @@ func run() (err error) {
 	if e != nil {
 		return e
 	}
+	// The input carries no retained provider pages, so action coverage is
+	// computed as incomplete rather than asserted.
+	_, actionCoverage, e := backtest.GateActions(dates, map[string][]string{in.AssetID: {"SPY"}}, nil, in.AsOf)
+	if e != nil {
+		return e
+	}
 	src := backtest.GateSource{Series: map[string][]marketdata.AdjustedBar{in.AssetID: bars}, Symbols: map[string]string{in.AssetID: "SPY"}, Members: []string{in.AssetID}, Reference: start.Add(-time.Hour)}
 	ctx := context.Background()
 	store, e := storage.OpenPostgres(ctx, os.Getenv(*database))
@@ -97,7 +103,7 @@ func run() (err error) {
 	reports := []strategygate.Record{}
 	families := map[string][]strategytrial.Record{}
 	for _, kind := range []string{library.Trend, library.Momentum, library.Reversal, library.LowVol} {
-		d := strategygate.Declaration{EngineVersion: engine.Version, Account: "cash", ID: *prefix + "-" + kind, Family: "base-" + kind, ExperimentID: *prefix + "-" + kind, BaseCandidate: "base", Balance: "2000", Policy: "backtest-gate-v1", Benchmark: "spy", Calendar: dates, Train: 300, Test: 100, Purge: 5, Embargo: 5, Cash: cash, SPY: spy, DataSHA256: digest, Coverage: false, Availability: false}
+		d := strategygate.Declaration{EngineVersion: engine.Version, Account: "cash", ID: *prefix + "-" + kind, Family: "base-" + kind, ExperimentID: *prefix + "-" + kind, BaseCandidate: "base", Balance: "2000", Policy: "backtest-gate-v1", Benchmark: "spy", Calendar: dates, Train: 300, Test: 100, Purge: 5, Embargo: 5, Cash: cash, SPY: spy, DataSHA256: digest, Coverage: actionCoverage.Complete, Availability: false}
 		d.Assets = []string{in.AssetID}
 		d.SettlementCalendar = "us-equity-t1-v1"
 		d.BaseCost = []byte(`{"version":"base-v1","fee_bps":"1","slippage_bps":"5"}`)

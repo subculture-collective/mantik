@@ -116,7 +116,12 @@ func runTrial(ctx context.Context, cfg Config, store strategytrial.Store, trial 
 		// if storage is down the unfinished start still counts and remains visible.
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		finishErr := store.FinishStrategyTrial(finishCtx, trial.ID, strategytrial.Outcome{Status: status, FinishedAt: now()})
+		outcome := strategytrial.Outcome{Status: status, FinishedAt: now()}
+		if status == "completed" {
+			diagnostics := out.Diagnostics
+			outcome.Diagnostics = &diagnostics
+		}
+		finishErr := store.FinishStrategyTrial(finishCtx, trial.ID, outcome)
 		if finishErr != nil {
 			err = errors.Join(err, fmt.Errorf("retain trial outcome: %w", finishErr))
 		}

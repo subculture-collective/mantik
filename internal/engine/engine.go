@@ -21,6 +21,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/executioncost"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 )
 
 // Scale is the number of decimal places results are rounded to when rendered.
@@ -156,6 +157,8 @@ type Result struct {
 	Account     account.Type      `json:"account"`
 	Unlevered   bool              `json:"unlevered"`
 	Refusals    []Refusal         `json:"refusals"`
+	// Diagnostics explain the run; they are retained with a completed trial.
+	Diagnostics strategytrial.Diagnostics `json:"diagnostics"`
 }
 
 type session struct {
@@ -268,6 +271,9 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 	var prior *time.Time
 	equity := new(big.Rat).Set(cash)
 	book := strategy.Book{}
+	// Diagnostic accumulators; they never change the run.
+	traded, costPaid, grossSum, equitySum := new(big.Rat), new(big.Rat), new(big.Rat), new(big.Rat)
+	var worst *big.Rat
 	for _, s := range sessions {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
@@ -389,9 +395,11 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 						out.Refusals = append(out.Refusals, Refusal{Date: s.date, DecidedOn: decidedOn, Asset: a, Shares: render(new(big.Rat).Sub(delta, max0(affordable))), Code: account.UnsettledFunds})
 					}
 					if affordable.Sign() <= 0 {
+						out.Diagnostics.ClippedBuys++
 						continue
 					}
 					if delta.Cmp(affordable) > 0 {
+						out.Diagnostics.ClippedBuys++
 						delta = affordable
 						target = new(big.Rat).Add(held, delta)
 						notional.Mul(delta, price)
@@ -418,6 +426,9 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 				}
 				cash = funds.Cash()
 				shares[a] = target
+				traded.Add(traded, new(big.Rat).Abs(notional))
+				slippage := new(big.Rat).Abs(new(big.Rat).Mul(delta, new(big.Rat).Sub(price, b.open)))
+				costPaid.Add(costPaid, slippage.Add(slippage, cost))
 				out.Fills = append(out.Fills, Fill{Date: s.date, DecidedOn: decidedOn, Asset: a, Shares: render(delta), Open: render(b.open), Price: render(price), Fee: render(cost)})
 				book.Fills = append(book.Fills, strategy.Fill{Asset: a, Time: openTime(s.day), Quantity: render(delta), Price: render(price)})
 			}
@@ -432,9 +443,12 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 		next := new(big.Rat).Set(cash)
 		next.Add(next, receivable)
 		positions := []Position{}
+		exposure := new(big.Rat)
 		for _, a := range assets {
 			if held := shares[a]; held != nil && held.Sign() != 0 {
-				next.Add(next, new(big.Rat).Mul(held, last[a]))
+				value := new(big.Rat).Mul(held, last[a])
+				next.Add(next, value)
+				exposure.Add(exposure, value.Abs(value))
 				positions = append(positions, Position{Asset: a, Shares: render(held)})
 			}
 		}
@@ -453,6 +467,17 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 		equity = next
 		twr := new(big.Rat).Sub(growth, big.NewRat(1, 1))
 		day := Day{Date: s.date, DecidedAt: s.at.UTC(), Cash: render(cash), Equity: render(equity), Deposited: render(deposited), Return: render(ret), TWR: render(twr), Positions: positions}
+		out.Diagnostics.Sessions++
+		if len(positions) == 0 {
+			out.Diagnostics.CashDays++
+		}
+		if worst == nil || ret.Cmp(worst) < 0 {
+			worst, out.Diagnostics.WorstDate = new(big.Rat).Set(ret), s.date
+		}
+		if equity.Sign() > 0 {
+			grossSum.Add(grossSum, exposure.Quo(exposure, equity))
+		}
+		equitySum.Add(equitySum, equity)
 		day.Receivable = render(receivable)
 		if receivable.Sign() < 0 {
 			funds.AddCash(receivable)
@@ -525,6 +550,16 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 	for _, a := range assets {
 		if w, ok := pending[a]; ok {
 			out.Pending = append(out.Pending, strategy.Target{Asset: a, Weight: render(w)})
+		}
+	}
+	out.Diagnostics.WorstReturn, out.Diagnostics.Turnover, out.Diagnostics.AverageGross = "0", "0", "0"
+	out.Diagnostics.CostPaid = render(costPaid)
+	if n := out.Diagnostics.Sessions; n > 0 {
+		out.Diagnostics.WorstReturn = render(worst)
+		out.Diagnostics.AverageGross = render(grossSum.Quo(grossSum, big.NewRat(int64(n), 1)))
+		if equitySum.Sign() > 0 {
+			mean := equitySum.Quo(equitySum, big.NewRat(int64(n), 1))
+			out.Diagnostics.Turnover = render(traded.Quo(traded, mean))
 		}
 	}
 	return out, nil

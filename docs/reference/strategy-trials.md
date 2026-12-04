@@ -21,7 +21,11 @@ input-manifest SHA-256 and an evidence class (`synthetic_fixture` or
   calendar identity;
 - lineage, input-manifest hash, evidence class and the start time;
 - each session's time-weighted return and marked equity;
-- one terminal outcome, when available.
+- one terminal outcome, when available. A completed outcome also keeps the
+  run's diagnostics (since #156): its worst day with date and return, turnover
+  (traded notional over mean closing equity), average gross exposure, days
+  fully in cash, buys clipped by unsettled cash and cost paid (fees plus
+  slippage against the open, in USD). Older and failed outcomes have none.
 
 A custom settlement callback must have a versioned `CalendarID`. The default
 calendar is recorded as `us-equity-t1-v1`. The input hash and evidence class

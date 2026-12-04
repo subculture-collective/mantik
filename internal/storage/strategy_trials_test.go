@@ -106,11 +106,45 @@ func strategyTrialContracts(t *testing.T, s strategytrial.Store) {
 			status = "completed"
 		}
 		o := strategytrial.Outcome{Status: status, FinishedAt: start.StartedAt.Add(time.Minute)}
+		if id == "complete" {
+			// Diagnostics belong only to completed attempts and are kept exactly.
+			o.Diagnostics = &strategytrial.Diagnostics{Sessions: 1, WorstDate: "2026-01-05", WorstReturn: "-0.012", Turnover: "1.5", AverageGross: "0.7", CashDays: 0, ClippedBuys: 1, CostPaid: "3.0015"}
+			bad := o
+			bad.Status = "failed"
+			if err := s.FinishStrategyTrial(ctx, id, bad); !errors.Is(err, strategytrial.ErrInvalid) {
+				t.Fatal("diagnostics on a failed attempt", err)
+			}
+		}
 		if err := s.FinishStrategyTrial(ctx, id, o); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.FinishStrategyTrial(ctx, id, o); err != nil {
 			t.Fatal(err)
+		}
+		if r, err := s.StrategyTrial(ctx, id); err != nil || r.Outcome == nil || !r.Outcome.Equal(o) {
+			t.Fatal("outcome changed in storage", r.Outcome, err)
+		}
+		if o.Diagnostics != nil {
+			changed := o
+			d := *o.Diagnostics
+			d.ClippedBuys = 2
+			changed.Diagnostics = &d
+			if err := s.FinishStrategyTrial(ctx, id, changed); !errors.Is(err, strategytrial.ErrConflict) {
+				t.Fatal("diagnostics rewritten", err)
+			}
+			reader, ok := s.(strategytrial.FamilyReader)
+			if !ok {
+				t.Fatal("store cannot read families")
+			}
+			family, err := reader.StrategyTrials(ctx, "trend")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range family {
+				if r.Start.ID == id && (r.Outcome == nil || r.Outcome.Diagnostics == nil || *r.Outcome.Diagnostics != *o.Diagnostics) {
+					t.Fatal("family read lost diagnostics", r.Outcome)
+				}
+			}
 		}
 		o.Status = "completed"
 		o.FinishedAt = o.FinishedAt.Add(time.Second)

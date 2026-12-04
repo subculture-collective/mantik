@@ -410,3 +410,8 @@ var CappedBookHistory string
 //
 //go:embed 0127_forward_assessment_plans.sql
 var ForwardAssessmentPlans string
+
+// StrategyTrialDiagnostics retains completed-run diagnostics with outcomes.
+//
+//go:embed 0128_strategy_trial_diagnostics.sql
+var StrategyTrialDiagnostics string

@@ -54,3 +54,20 @@ func TestAlpacaActionsRefusesUnsupportedKindsForTheTicker(t *testing.T) {
 		t.Fatal("snapshot without availability admitted", err)
 	}
 }
+
+func TestReadAlpacaActionsNamesWhyARecordCannotApply(t *testing.T) {
+	reads, err := ReadAlpacaActions([]alpacarecord.CorporateActionSnapshot{snapshot(at(2, 0, 0),
+		record("cash_dividends", "d", `{"id":"d","symbol":"SPY","rate":1.5,"ex_date":"2026-01-06"}`),
+		record("stock_dividends", "k", `{"id":"k","symbol":"SPY","rate":0.05,"ex_date":"2026-01-07"}`),
+		record("forward_splits", "s", `{"id":"s","symbol":"SPY","new_rate":2,"old_rate":1,"ex_date":"2026-01-08"}`),
+	)}, "SPY")
+	if err != nil || len(reads) != 3 {
+		t.Fatal(reads, err)
+	}
+	if reads[0].Reason != "dividend_without_pay_date" || reads[1].Reason != "in_kind_distribution" || reads[1].Action.ExDate != "2026-01-07" || reads[2].Err != nil || reads[2].Action.Kind != "split" {
+		t.Fatalf("%+v", reads)
+	}
+	if _, err := AlpacaActions([]alpacarecord.CorporateActionSnapshot{snapshot(at(2, 0, 0), record("cash_dividends", "d", `{"id":"d","symbol":"SPY","rate":1.5,"ex_date":"2026-01-06"}`))}, "SPY"); !errors.Is(err, ErrInvalidAction) {
+		t.Fatal("dividend without pay date admitted", err)
+	}
+}
