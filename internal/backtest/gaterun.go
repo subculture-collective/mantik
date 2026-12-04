@@ -300,8 +300,9 @@ func PrepareWalkForwardGate(g WalkForwardGate, retained map[string][]storage.Dai
 			cfg := *c.Library
 			newStrategy = func() (strategy.Strategy, error) { return library.New(cfg) }
 		} else {
-			def := *c.Expression
-			newStrategy = func() (strategy.Strategy, error) { return strategyspec.Compile(def) }
+			// The work budget follows the declared universe, not the maximum.
+			def, n := *c.Expression, len(g.Assets)
+			newStrategy = func() (strategy.Strategy, error) { return strategyspec.CompileFor(def, n) }
 		}
 		candidate, variant, err := GateCandidate(c.Name, newStrategy, c.Minimum)
 		if err != nil {

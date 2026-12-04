@@ -150,3 +150,23 @@ func TestStrategyGateWalkForwardPolicy(t *testing.T) {
 		}
 	}
 }
+
+// A gate declares fully invested unlevered candidates (gross 1.0), a monthly
+// cadence and fixed weights, and a 200-session moving average compiles for
+// its one-asset universe (#161). Every attempt completes under both costs.
+func TestStrategyGateWalkForwardAcceptsGrossOneAndScheduledExpressions(t *testing.T) {
+	s, g := walkForwardFixture(t, func(i int) int { return 100 + i%7 }, "")
+	above := &strategyspec.Expr{Op: "gt", Args: []*strategyspec.Expr{{Op: "field", Field: "close"}, {Op: "mean", Window: 200, Args: []*strategyspec.Expr{{Op: "field", Field: "close"}}}}}
+	defs := []strategyspec.Definition{
+		{Name: "long-flat", Score: &strategyspec.Expr{Op: "const", Value: 1}, Gross: 1, LongOnly: true},
+		{Name: "long-flat", Score: &strategyspec.Expr{Op: "const", Value: 1}, Gross: 1, LongOnly: true, Cadence: "monthly", FixedWeight: 1},
+		{Name: "trend", Score: &strategyspec.Expr{Op: "where", Args: []*strategyspec.Expr{above, {Op: "const", Value: 1}, {Op: "const", Value: 0}}}, Gross: 1, LongOnly: true, Cadence: "monthly", FixedWeight: .2},
+	}
+	for i := range defs {
+		g.Candidates[i].Expression = &defs[i]
+	}
+	report, e := gateWalkForward(context.Background(), s, s, g)
+	if e != nil || report.Runs != 2*3*3 || len(report.Failed) != 0 {
+		t.Fatal(report.Runs, report.Failed, e)
+	}
+}

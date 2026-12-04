@@ -129,7 +129,13 @@ func CompileIncubationStrategy(entry IncubationStrategyInput) (strategy.Strategy
 		s, e := library.New(*entry.Library)
 		return s, entry.Assets, e
 	case entry.Expression != nil:
-		s, e := strategyspec.Compile(*entry.Expression)
+		// A fixed asset list sets the work budget; a universe may hold up to
+		// the maximum number of assets.
+		n := strategy.MaxAssets
+		if !entry.Expression.Universe && len(entry.Assets) > 0 && len(entry.Assets) <= strategy.MaxAssets {
+			n = len(entry.Assets)
+		}
+		s, e := strategyspec.CompileFor(*entry.Expression, n)
 		return s, entry.Assets, e
 	}
 	s, e := probe.New(*entry.Probe)

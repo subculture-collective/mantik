@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,13 +41,31 @@ type Expr struct {
 // Definition is either an expression recipe or one reviewed library recipe.
 // Expression scores normalize to Gross absolute target weight; LongOnly clips
 // negative scores to zero. Ineligible/unavailable assets receive zero targets.
+//
+// The remaining fields are optional and omitted from the identity hash when
+// unset, so definitions written before them keep their strategy IDs.
+//
+//   - Cadence re-targets only on the first decision of each New York calendar
+//     week ("weekly") or month ("monthly"), and holds positions between
+//     them. Empty or "daily" re-targets on every decision.
+//   - Top holds the Top highest-scoring assets at score 1 each instead of
+//     using the scores as weights. RankBand, which needs Top, keeps an asset
+//     selected at the previous re-target while it still ranks within
+//     Top+RankBand; free places go to the best-ranked other assets.
+//   - FixedWeight sets each asset's target to its score times FixedWeight,
+//     without normalising across assets. The rest of Gross stays in cash. If
+//     the absolute targets would exceed Gross, all are scaled down to Gross.
 type Definition struct {
-	Name     string          `json:"name"`
-	Score    *Expr           `json:"score,omitempty"`
-	Library  *library.Config `json:"library,omitempty"`
-	Gross    float64         `json:"gross"`
-	LongOnly bool            `json:"long_only"`
-	Universe bool            `json:"universe"`
+	Name        string          `json:"name"`
+	Score       *Expr           `json:"score,omitempty"`
+	Library     *library.Config `json:"library,omitempty"`
+	Gross       float64         `json:"gross"`
+	LongOnly    bool            `json:"long_only"`
+	Universe    bool            `json:"universe"`
+	Cadence     string          `json:"cadence,omitempty"`
+	Top         int             `json:"top,omitempty"`
+	RankBand    int             `json:"rank_band,omitempty"`
+	FixedWeight float64         `json:"fixed_weight,omitempty"`
 }
 
 // Compiled holds a private copied tree and immutable identity metadata.
@@ -59,12 +78,39 @@ type Compiled struct {
 
 // Compile rejects invalid, cyclic, excessive or ill-typed trees with a reason.
 // A successful compilation owns a deep copy, so later caller edits have no effect.
+// The work budget assumes the largest view, strategy.MaxAssets assets; use
+// CompileFor when the run's asset count is known.
 func Compile(d Definition) (*Compiled, error) {
+	return CompileFor(d, strategy.MaxAssets)
+}
+
+// CompileFor compiles for views of at most assets assets: the per-asset work
+// budget is MaxWork divided by that count. The count is not part of the
+// strategy's identity; Decide still refuses a larger view.
+func CompileFor(d Definition, assets int) (*Compiled, error) {
+	if assets < 1 || assets > strategy.MaxAssets {
+		return nil, errors.New("asset count must be in [1,1000]")
+	}
 	if !finite(d.Gross) || d.Gross <= 0 || d.Gross > 1 {
 		return nil, errors.New("gross must be finite in (0,1]")
 	}
 	if (d.Score == nil) == (d.Library == nil) {
 		return nil, errors.New("choose exactly one expression or library recipe")
+	}
+	if d.Cadence == "daily" {
+		d.Cadence = ""
+	}
+	if d.Cadence != "" && d.Cadence != "weekly" && d.Cadence != "monthly" {
+		return nil, errors.New("cadence must be daily, weekly or monthly")
+	}
+	if d.Top < 0 || d.Top > strategy.MaxAssets || d.RankBand < 0 || d.RankBand > strategy.MaxAssets || d.RankBand > 0 && d.Top == 0 {
+		return nil, errors.New("top and rank band must be in [0,1000]; a rank band needs top")
+	}
+	if !finite(d.FixedWeight) || d.FixedWeight < 0 || d.FixedWeight > d.Gross {
+		return nil, errors.New("fixed weight must be finite in [0,gross]")
+	}
+	if d.Library != nil && (d.Cadence != "" || d.Top != 0 || d.FixedWeight != 0) {
+		return nil, errors.New("library recipe owns its cadence and weighting")
 	}
 	data := []string{strategy.KindDailyBars}
 	if d.Universe {
@@ -154,7 +200,7 @@ func Compile(d Definition) (*Compiled, error) {
 			look += n.Window - 1
 			work *= n.Window
 		}
-		if look > MaxLookback || work > MaxWork/strategy.MaxAssets {
+		if look > MaxLookback || work > MaxWork/assets {
 			return "", 0, 0, errors.New("expression exceeds lookback or work budget")
 		}
 		return kind, look, work, nil
@@ -241,6 +287,13 @@ func (c *Compiled) Decide(v strategy.View) (strategy.Decision, error) {
 	}
 	if len(assets)*c.cost > MaxWork {
 		return strategy.Decision{}, errors.New("view exceeds expression work budget")
+	}
+	prior, period, err := c.schedule(v, assets)
+	if err != nil {
+		return strategy.Decision{}, err
+	}
+	if c.def.Cadence != "" && prior.Period == period {
+		return strategy.Decision{KeepPositions: true, State: v.State()}, nil
 	}
 	bars := map[string][]bar{}
 	for _, a := range assets {
@@ -424,9 +477,11 @@ func (c *Compiled) Decide(v strategy.View) (strategy.Decision, error) {
 	}
 	scores := map[string]float64{}
 	gross := 0.0
+	raw := map[string]float64{}
 	for _, a := range assets {
 		x := eval(c.def.Score, a, 0)
 		if x.ok {
+			raw[a] = x.v
 			if c.def.LongOnly {
 				x.v = max(0, x.v)
 			}
@@ -437,8 +492,21 @@ func (c *Compiled) Decide(v strategy.View) (strategy.Decision, error) {
 	if steps > MaxWork {
 		return strategy.Decision{}, errors.New("expression work budget exhausted")
 	}
+	next := scheduleState{Period: period}
+	if c.def.Top > 0 {
+		next.Selected = c.selectTop(raw, prior.Selected)
+		scores, gross = map[string]float64{}, float64(len(next.Selected))
+		for _, a := range next.Selected {
+			scores[a] = 1
+		}
+		if c.def.RankBand == 0 {
+			next.Selected = nil
+		}
+	}
 	d := strategy.Decision{}
-	if gross > 0 && finite(gross) {
+	if c.def.FixedWeight > 0 {
+		d.Targets = c.fixedTargets(assets, scores)
+	} else if gross > 0 && finite(gross) {
 		for _, a := range assets {
 			w := math.Trunc(scores[a]/gross*c.def.Gross*1e12) / 1e12
 			if w != 0 {
@@ -446,10 +514,130 @@ func (c *Compiled) Decide(v strategy.View) (strategy.Decision, error) {
 			}
 		}
 	}
+	// Definitions without a cadence or rank band keep no state, as before.
+	if c.def.Cadence != "" || c.def.RankBand > 0 {
+		if d.State, err = json.Marshal(next); err != nil {
+			return strategy.Decision{}, err
+		}
+	}
 	return d, nil
 }
 
+// scheduleState is the decision state of a definition with a cadence or a
+// rank band: the period of the last re-target and the assets it selected.
+type scheduleState struct {
+	Period   string   `json:"period,omitempty"`
+	Selected []string `json:"selected,omitempty"`
+}
+
+// schedule reads the previous re-target's state and names the current
+// period. A held asset that has left the view forces a re-target, as it does
+// for library recipes, so the period is reported as new.
+func (c *Compiled) schedule(v strategy.View, assets []string) (scheduleState, string, error) {
+	var prior scheduleState
+	if c.def.Cadence == "" && c.def.RankBand == 0 {
+		return prior, "", nil
+	}
+	if state := v.State(); len(state) > 0 {
+		if err := json.Unmarshal(state, &prior); err != nil || len(prior.Selected) > strategy.MaxAssets {
+			return prior, "", errors.New("invalid expression schedule state")
+		}
+	}
+	period := ""
+	switch at := v.At().UTC(); c.def.Cadence {
+	case "monthly":
+		period = at.Format("2006-01")
+	case "weekly":
+		y, w := at.ISOWeek()
+		period = fmt.Sprintf("%04d-W%02d", y, w)
+	}
+	for _, p := range v.Positions() {
+		if q, err := strconv.ParseFloat(p.Quantity, 64); err != nil || q != 0 && !slices.Contains(assets, p.Asset) {
+			prior.Period = ""
+		}
+	}
+	return prior, period, nil
+}
+
+// selectTop keeps previously selected assets that still rank within
+// Top+RankBand, then fills the remaining places in rank order. Higher scores
+// rank first; ties go to the lower asset ID. Assets without a score are not
+// ranked.
+func (c *Compiled) selectTop(raw map[string]float64, previous []string) []string {
+	ranked := make([]string, 0, len(raw))
+	for a := range raw {
+		ranked = append(ranked, a)
+	}
+	slices.SortFunc(ranked, func(a, b string) int {
+		if raw[a] != raw[b] {
+			if raw[a] > raw[b] {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	selected := []string{}
+	for i, a := range ranked {
+		if i < c.def.Top+c.def.RankBand && slices.Contains(previous, a) && len(selected) < c.def.Top {
+			selected = append(selected, a)
+		}
+	}
+	for _, a := range ranked {
+		if len(selected) >= c.def.Top {
+			break
+		}
+		if !slices.Contains(selected, a) {
+			selected = append(selected, a)
+		}
+	}
+	slices.Sort(selected)
+	return selected
+}
+
+// fixedTargets gives each asset its score times FixedWeight, with no
+// normalisation. Only when the absolute targets exceed Gross are they scaled
+// down to it. Numbers are read at their shortest decimal form, so a declared
+// 0.3 is exactly 0.3; exact arithmetic and truncation keep the rendered sum
+// within Gross.
+func (c *Compiled) fixedTargets(assets []string, scores map[string]float64) []strategy.Target {
+	weight, limit := exact(c.def.FixedWeight), exact(c.def.Gross)
+	ws := map[string]*big.Rat{}
+	total := new(big.Rat)
+	for _, a := range assets {
+		if x := scores[a]; x != 0 {
+			ws[a] = new(big.Rat).Mul(exact(x), weight)
+			total.Add(total, new(big.Rat).Abs(ws[a]))
+		}
+	}
+	scale := big.NewRat(1, 1)
+	if total.Cmp(limit) > 0 {
+		scale.Quo(limit, total)
+	}
+	unit := big.NewInt(1_000_000_000_000)
+	out := []strategy.Target{}
+	for _, a := range assets {
+		w, ok := ws[a]
+		if !ok {
+			continue
+		}
+		w.Mul(w, scale)
+		n := new(big.Int).Mul(w.Num(), unit)
+		n.Quo(n, w.Denom()) // truncates toward zero
+		if n.Sign() != 0 {
+			out = append(out, strategy.Target{Asset: a, Weight: new(big.Rat).SetFrac(n, unit).FloatString(12)})
+		}
+	}
+	return out
+}
+
 type bar struct{ fields map[string]value }
+
+// exact reads a finite float at its shortest decimal representation.
+func exact(x float64) *big.Rat {
+	r, _ := new(big.Rat).SetString(strconv.FormatFloat(x, 'g', -1, 64))
+	return r
+}
 
 // Parse accepts only a bounded JSON definition with no unknown fields.
 func Parse(raw []byte) (*Compiled, error) {

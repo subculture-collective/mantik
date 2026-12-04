@@ -22,7 +22,7 @@ daily returns as the engine runs, and the final outcome, including failures.
 | `Cost` | The cost model. |
 | `Deposits` | Optional deposit schedule. The book opens at `Start`. |
 | `Account` | `cash` (the default) or `margin`; see [account rules](account-rules.md). |
-| `Unlevered` | Long-only gross at most one, with buys clipped to settled cash including costs, identically for cash and margin. |
+| `Unlevered` | Long-only gross at most one (1.0 is allowed), with buys clipped to settled cash including costs, identically for cash and margin. |
 | `SettlementDate` | Optional calendar override returning the later UTC settlement date for a trade date. |
 
 The engine reads each asset as of `End` to lay out sessions, raw prices and
@@ -55,6 +55,12 @@ and every fill happens after the decision it carries out.
    `Result.Refusals`; the strategy must decide again to retry. By default, orders are accepted or refused in full; a 100% cash target must
    leave room for costs. With `Unlevered`, buys are clipped to settled-cash
    affordability including costs, without borrowing on a margin account.
+   When unsettled sale proceeds, rather than costs or the whole balance, cut a
+   buy short, the engine records an `unsettled_funds` refusal for the unfilled
+   shares and keeps the target pending. It fills on a later session once the
+   cash settles, even if the strategy holds its positions in between; a new
+   decision replaces it. A buy cut short only by its costs is dropped as
+   before.
 5. **Mark.** Equity is cash plus shares at the close, or at the last close for
    an asset without a bar, plus earned unpaid dividends (negative for shorts). The daily return is time-weighted (see below).
 6. **Decision.** Once every asset has at least `Warmup` bars (at least one),
@@ -92,10 +98,13 @@ return is zero with or without one, and an overnight gap is not diluted by
 the deposit. Earned unpaid dividends enter both open/close valuation, so a
 flow between ex-date and payment cannot distort TWR. They remain unspendable
 until payment. Results and registered settings bind engine version
-`daily-equity-receivables-v3`. v3 has the same accounting rules as v2. It
-marks results from after 2026-12-03, when walk-forward gate runs began passing
-declared splits and dividends to the book (#152). Gate records bound to v2 kept
-their decisions; a v2 declaration can no longer be run.
+`daily-equity-receivables-v4`. v4 keeps an unlevered buy clipped by unsettled
+cash pending and records the clip as a refusal (#161). A strategy that
+re-targets every session fills as under v3; one that holds between scheduled
+re-targets now completes the clipped buy. v3 had the same accounting rules as
+v2 and marked results from after 2026-12-03, when walk-forward gate runs began
+passing declared splits and dividends to the book (#152). Gate records bound
+to v2 or v3 keep their decisions; their declarations can no longer be run.
 
 ## Costs
 

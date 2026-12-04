@@ -28,10 +28,11 @@ import (
 const Scale = 12
 
 // Version binds the accounting convention independently of strategy identity.
-// v3 changes no accounting rule. It marks results produced after walk-forward
-// gate runs began passing declared corporate actions to the book (#152), so
-// gate records from before and after that fix can be told apart.
-const Version = "daily-equity-receivables-v3"
+// v3 changed no accounting rule. It marked results produced after walk-forward
+// gate runs began passing declared corporate actions to the book (#152).
+// v4 keeps an unlevered buy that unsettled cash clipped pending until the cash
+// settles, and records each such clip as a refusal (#161).
+const Version = "daily-equity-receivables-v4"
 
 var (
 	ErrInvalidConfig = errors.New("invalid engine config")
@@ -128,7 +129,9 @@ type AccountStatus struct {
 }
 
 // Refusal is an attempted fill rejected by the account rules. The decision
-// is consumed, so a later attempt needs a new strategy decision.
+// is consumed, so a later attempt needs a new strategy decision. The exception
+// is code unsettled_funds on an unlevered run: Shares is the part of a buy
+// that only unsettled cash could fund, and the target stays pending.
 type Refusal struct {
 	Date      string       `json:"date"`
 	DecidedOn string       `json:"decided_on"`
@@ -363,6 +366,7 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 					continue
 				}
 				delete(pending, a)
+				retry := false
 				held := shares[a]
 				if held == nil {
 					held = new(big.Rat)
@@ -378,6 +382,12 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 					available := funds.Settled()
 					unitCost := new(big.Rat).Mul(price, new(big.Rat).Add(big.NewRat(1, 1), fee))
 					affordable := truncateShares(new(big.Rat).Quo(available, unitCost))
+					// A buy that unsettled cash, rather than costs or the whole
+					// balance, cuts short keeps its target for the next session.
+					if delta.Cmp(affordable) > 0 && truncateShares(new(big.Rat).Quo(funds.Cash(), unitCost)).Cmp(affordable) > 0 {
+						pending[a], retry = w, true
+						out.Refusals = append(out.Refusals, Refusal{Date: s.date, DecidedOn: decidedOn, Asset: a, Shares: render(new(big.Rat).Sub(delta, max0(affordable))), Code: account.UnsettledFunds})
+					}
 					if affordable.Sign() <= 0 {
 						continue
 					}
@@ -400,6 +410,9 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 					funds.AddCash(new(big.Rat).Neg(receivable))
 				}
 				if code != "" {
+					if retry {
+						delete(pending, a)
+					}
 					out.Refusals = append(out.Refusals, Refusal{Date: s.date, DecidedOn: decidedOn, Asset: a, Shares: render(delta), Code: code})
 					continue
 				}
@@ -515,6 +528,13 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 		}
 	}
 	return out, nil
+}
+
+func max0(r *big.Rat) *big.Rat {
+	if r.Sign() < 0 {
+		return new(big.Rat)
+	}
+	return r
 }
 
 func markedPositions(assets []string, shares, last map[string]*big.Rat, bars map[string]map[string]bar, date string) []account.Position {
