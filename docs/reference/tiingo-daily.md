@@ -1,7 +1,8 @@
 # Tiingo end-of-day history
 
 Since #160, Tiingo's end-of-day prices are the gate's bar and action source for
-the whole window from 2006. The owner decided this on 2026-12-05 after the
+the whole window from 2006, and since #189 from December 1998 for the sector
+ETFs of hypothesis 5. The owner decided this on 2026-12-05 after the
 [#159 source checks](../research/pre-2016-daily-history-source.md). Alpaca bars
 and actions stay as a cross-check, and Alpaca records that list a pay date
 supply each asset's pay lag. Alpaca's own backfill floor stays at 2016.
@@ -27,9 +28,10 @@ mise exec -- go run ./cmd/mantik bars-backfill --source tiingo \
   receipt, error or log.
 - `--assets` takes the same reviewed `symbol`/`asset_id` bindings as the Alpaca
   backfill, so Tiingo rows and Alpaca bars share asset IDs.
-- `--start` may be as early as 2006-01-01. `--end` is exclusive and may not be
-  later than the current New York date. `--journal`, `--credentials-file` and
-  `--actions-access-ref` are refused with `--source tiingo`.
+- `--start` may be as early as 1998-12-01, the month of the sector ETFs' first
+  rows. `--end` is exclusive and may not be later than the current New York
+  date. `--journal`, `--credentials-file` and `--actions-access-ref` are
+  refused with `--source tiingo`.
 
 Each asset's whole range is one GET to
 `/tiingo/daily/<ticker>/prices?startDate=…&endDate=…&format=json&resampleFreq=daily`.

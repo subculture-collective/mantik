@@ -231,7 +231,7 @@ GNU General Public License, version 3 only (`GPL-3.0-only`). See
 [LICENSE](LICENSE).
 
 Historical stock bars can be collected with [`bars-backfill`](docs/reference/daily-backfill.md), using a private resumable journal and an explicitly selected database.
-`bars-backfill --source tiingo` retains [Tiingo end-of-day rows](docs/reference/tiingo-daily.md) from 2006, and `bars-coverage` reports their coverage and cross-checks them against DoltHub and Alpaca.
+`bars-backfill --source tiingo` retains [Tiingo end-of-day rows](docs/reference/tiingo-daily.md) from December 1998, and `bars-coverage` reports their coverage and cross-checks them against DoltHub and Alpaca.
 [`rates-backfill`](docs/reference/cash-rates.md) retains FRED's 3-month T-bill rate with its raw response, hash and a reviewed availability rule.
 [`strategy-gate --action walk-forward`](docs/reference/portfolio-gates-and-risk.md#walk-forward-from-retained-backfill-bars) runs a declared gate's trials on those bars after computing bar and corporate-action coverage from retained provider pages, applying a reviewed publication rule and checking that a buy-and-hold of the benchmark tracks its reference.
 [`programme`](docs/reference/research-programme.md) shows the K = 8 research programme registry and runs one registered hypothesis once under `backtest-gate-v3`, recording the result; a second run is refused.

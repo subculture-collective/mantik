@@ -2,7 +2,7 @@
 
 `bars-backfill` collects raw daily SIP bars from 2016 onward using the free
 historical endpoint. With `--source tiingo` it instead retains Tiingo
-end-of-day rows from 2006; see [Tiingo end-of-day history](tiingo-daily.md).
+end-of-day rows from December 1998; see [Tiingo end-of-day history](tiingo-daily.md).
 The Alpaca floor stays at 2016. It takes a JSON array of reviewed symbol/asset bindings,
 `[{"symbol":"SPY","asset_id":"b28f4066-752a-432f-804f-32f42e9c2b7f"}]`,
 and these required flags:

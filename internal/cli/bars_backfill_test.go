@@ -29,9 +29,9 @@ func TestBarsBackfillValidatesBeforeOpeningStore(t *testing.T) {
 		{"bars-backfill"},
 		{"bars-backfill", "--help"},
 		{"bars-backfill", "--database-url", "invalid", "--journal", "/tmp/unused", "--credentials-file", "/tmp/unused", "--assets", assets, "--end", "2015-01-01"},
-		// Tiingo takes a token file and no Alpaca journal, and starts no earlier than 2006.
+		// Tiingo takes a token file and no Alpaca journal, and starts no earlier than December 1998.
 		{"bars-backfill", "--source", "tiingo", "--database-url", "invalid", "--journal", "/tmp/unused", "--token-file", "/tmp/unused", "--assets", assets, "--start", "2006-12-29", "--end", "2015-01-01"},
-		{"bars-backfill", "--source", "tiingo", "--database-url", "invalid", "--token-file", "/tmp/unused", "--assets", assets, "--start", "2005-12-30", "--end", "2015-01-01"},
+		{"bars-backfill", "--source", "tiingo", "--database-url", "invalid", "--token-file", "/tmp/unused", "--assets", assets, "--start", "1998-11-30", "--end", "2015-01-01"},
 		{"bars-backfill", "--source", "tiingo", "--database-url", "invalid", "--token-file", filepath.Join(t.TempDir(), "missing"), "--assets", assets, "--start", "2006-12-29", "--end", "2015-01-01"},
 		{"bars-backfill", "--source", "other", "--database-url", "invalid", "--journal", "/tmp/unused", "--credentials-file", "/tmp/unused", "--assets", assets, "--end", "2017-01-01"},
 	} {

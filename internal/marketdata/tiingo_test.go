@@ -135,8 +135,8 @@ func TestBackfillTiingoFromTheFloorReportsCountsOnly(t *testing.T) {
 	if err != nil || len(rows) != 2 || !rows[0].SingleSource || rows[1].SingleSource {
 		t.Fatal(rows, err)
 	}
-	// The Alpaca floor is unchanged; the Tiingo floor is 2006.
-	if ValidateBackfill(assets, start, end) == nil || ValidateTiingoBackfill(assets, time.Date(2005, 12, 30, 0, 0, 0, 0, time.UTC), end) == nil {
+	// The Alpaca floor is unchanged; the Tiingo floor is December 1998 (#189).
+	if ValidateBackfill(assets, start, end) == nil || ValidateTiingoBackfill(assets, time.Date(1998, 12, 1, 0, 0, 0, 0, time.UTC), end) != nil || ValidateTiingoBackfill(assets, time.Date(1998, 11, 30, 0, 0, 0, 0, time.UTC), end) == nil {
 		t.Fatal("floors changed")
 	}
 	if ValidateTiingoBackfill(assets, start, time.Now().AddDate(0, 0, 2)) == nil {

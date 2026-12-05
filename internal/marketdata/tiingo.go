@@ -24,9 +24,9 @@ import (
 const TiingoBase = "https://api.tiingo.com"
 
 // TiingoFloor is the earliest start the Tiingo backfill accepts. Hypothesis
-// 3's widest neighbour looks back to 2006-12-29; the owner chose Tiingo for
-// the whole window from 2006 (#160). Alpaca's own floor stays at 2016.
-var TiingoFloor = time.Date(2006, 1, 1, 0, 0, 0, 0, time.UTC)
+// 5's warm-up needs the nine sector ETFs from their first rows in December
+// 1998 (#189). Alpaca's own floor stays at 2016.
+var TiingoFloor = time.Date(1998, 12, 1, 0, 0, 0, 0, time.UTC)
 
 var (
 	ErrTiingo   = errors.New("Tiingo fetch refused")
@@ -178,7 +178,7 @@ func ValidateTiingoBackfill(assets []BackfillAsset, start, end time.Time) error 
 	ny := time.Now().In(newYork)
 	today := time.Date(ny.Year(), ny.Month(), ny.Day(), 0, 0, 0, 0, time.UTC)
 	if len(assets) < 1 || len(assets) > 100 || start.Before(TiingoFloor) || !end.After(start) || end.After(today) {
-		return errors.New("Tiingo backfill requires 1–100 assets, start since 2006-01-01, and an exclusive end no later than today in New York")
+		return errors.New("Tiingo backfill requires 1–100 assets, start since 1998-12-01, and an exclusive end no later than today in New York")
 	}
 	return validAssets(assets)
 }
