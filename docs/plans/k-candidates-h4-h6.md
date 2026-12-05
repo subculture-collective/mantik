@@ -2,12 +2,12 @@
 
 **Status: approved by the owner on 2026-12-05 ("register all three, go with
 your recommendations").** Candidates A, B and C become hypotheses 4, 5 and 6.
-Their design sections below are frozen. A and B were imported into the
-registry (`internal/programme/k8.json`) unchanged on 2026-12-05, as entries 4
-and 5, the way hypothesis 3 was; [Registration](#registration-2026-12-05)
-records what the registry adds. C is registered once the engine's calendar
-field exists. No bar was read to write this note, and none of the three has
-run.
+Their design sections below are frozen. All three were imported into the
+registry (`internal/programme/k8.json`) unchanged on 2026-12-05, as entries
+4, 5 and 6, the way hypothesis 3 was; [Registration](#registration-2026-12-05)
+records what the registry adds. C was registered after the engine's calendar
+field (#187) existed. No bar was read to write this note, and none of the
+three has run.
 
 ## Where the programme stands
 
@@ -158,10 +158,10 @@ These are owner decisions 18 to 20 in the
 
 ## Registration, 2026-12-05
 
-A and B are entries 4 and 5 of the
+A, B and C are entries 4, 5 and 6 of the
 [programme registry](../reference/research-programme.md). Their text comes
 from the design sections above and from this section, which records what those
-sections leave open. C has no entry yet.
+sections leave open.
 
 Both use `backtest-gate-v3` and the costs above, in a cash account, unlevered
 and long only. Each recipe re-targets with `cadence: monthly` (#172), on the
@@ -240,6 +240,65 @@ gives about six decisions. Under the new forward assessment (owner decision
 benchmark. That is a consistency check, not a significance test. Sizing must
 fit the incubation budget (J5 #166): three ETFs at one third of a $125 sleeve
 each may need fractional shares.
+
+### Hypothesis 6, `tom-spy`
+
+**Proposer:** agent (Claude, at the owner's request; approved by the owner on
+2026-12-05).
+
+**Citation date:** 1988-12-31. The journal issue is dated 1988; Oxford
+Academic lists volume 1, issue 4 as October 1988. The last day of 1988 is
+recorded, so the date is not earlier than publication. Ariel's 1987 paper is
+earlier still.
+
+| Name | Held sessions |
+| --- | --- |
+| `tom-spy` (base) | last day + first three days |
+| `tom-spy-last1-first2` | last day + first two days |
+| `tom-spy-last2-first3` | last two days + first three days |
+
+Expression, base: score `where(lt(next_session(trading_day_of_month_from_end),
+1.5), 1, where(lt(next_session(trading_day_of_month), 3.5), 1, 0))`, gross 1,
+long only, re-targeted daily. The neighbours replace 1.5 and 3.5 with their
+own counts plus one half. `next_session` (#187) is the session at whose open
+the decision fills, counted from either end of its month on the exchange
+calendar. SPY is held through the listed sessions, from the open of the
+first to the open of the session after the last (see Open), and the book is
+in T-bills otherwise. Benchmark: SPY alone at weight 1, bought and held.
+
+**Window `from-1993`:** Tiingo's SPY rows and DTB3 rates from 1993 are
+retained, with the bars before 2011 labelled single-source. The recipes need
+one session of warm-up, so scoring starts on 1993-03-01 and covers 8,497
+sessions. `backtest.DeclaredPower` on those sessions gives 0.2249 at an
+appraisal ratio of 0.3, 0.6575 at 0.5 and 0.9995 at 1.0. The power table
+above shows 23% at 0.3 because it rounds the window to 33.8 years.
+
+**Open:**
+
+- The engine fills at the open, so each window earns SPY's move from the open
+  of the month's last trading day to the open of the fourth trading day of the
+  next, not Lakonishok and Smidt's close of the second-to-last day to the
+  close of the third. Both cover the trading hours of the same four sessions
+  and the three nights between them; the engine leaves out the night before
+  the last day and adds the night after the third (#187).
+- The calendar counts an unscheduled closure only from its own date (#187).
+  In October 2012 (Hurricane Sandy) all three recipes miss the month's last
+  session, and the last-two-days neighbour also misses October 26; in April
+  1994 (President Nixon's funeral) that neighbour misses April 28.
+- Owner decision 16 accepts Tiingo alone for 2006-12-29 to 2010-12-31. The
+  same acceptance and single-source label are needed for SPY from 1993 before
+  this window runs.
+- "What to expect" above says about 24 round trips a year. A round trip is
+  one buy and one sell, so the rule makes about 12 round trips (24 trades) a
+  year. The design is unchanged.
+
+**Forward window plan:** The strategy holds SPY over four sessions at each
+turn of the month, so a 126-session window gives about six windows: about 24
+sessions in SPY and six round trips. Under the new forward assessment (owner
+decision 7), it would be scored on daily marked returns against an
+exposure-matched benchmark. That is a consistency check, not a significance
+test. Sizing must fit the incubation budget (J5 #166): a $125 sleeve fully in
+SPY needs fractional shares.
 
 ## What this does not claim
 

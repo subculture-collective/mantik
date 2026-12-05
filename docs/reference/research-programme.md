@@ -44,10 +44,10 @@ gate, family, policy, date and result, count toward K and never run again.
 | 3 | `trend5-sma210` | ran 2026-12-05, failed (alpha t 0.730 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7441307397)) | `backtest-gate-v3` |
 | 4 | `rp6-invvol63` | registered 2026-12-05, not run | `backtest-gate-v3` |
 | 5 | `lowvol-sector3` | registered 2026-12-05, not run | `backtest-gate-v3` |
-| 6 | `tom-spy` | approved 2026-12-05, not registered: awaits the engine's calendar field | — |
+| 6 | `tom-spy` | registered 2026-12-05, not run | `backtest-gate-v3` |
 
-Slots 7 and 8 are held in reserve. Budget from the registry file: 5
-registered, 3 unregistered, 2 spent before the registry; hypothesis 3's run is
+Slots 7 and 8 are held in reserve. Budget from the registry file: 6
+registered, 2 unregistered, 2 spent before the registry; hypothesis 3's run is
 recorded in the database, not the file.
 
 Hypothesis 3 is imported from
@@ -83,6 +83,28 @@ declared weight carries at most 12 places and the weights must sum to exactly
 1, so 1/6 and 1/9 are rounded, with the remainder on the first components.
 Hypothesis 5 needs the nine sectors' Tiingo history from December 1998: its
 253-session warm-up does not fit in 1999's 252 sessions.
+
+Hypothesis 6 is imported from the same note in the same way, after the
+engine gained the `next_session` calendar field (#187). Its recipes hold SPY
+at weight 1 when the session the decision fills in is one they name, and
+nothing otherwise, re-targeting daily. Its benchmark is SPY alone, bought and
+held. A test also checks, on a synthetic 2026 calendar, which sessions each
+recipe holds.
+
+| # | Recipe | Held sessions | Window | Warm-up | Power at 0.3 / 1.0 |
+| --- | --- | --- | --- | --- | --- |
+| 6 | `tom-spy` (base) | last + first three | `from-1993`: 1993-03-01 to 2026-11-30, 8,497 sessions | 1 | 0.2249 / 0.9995 |
+| | `tom-spy-last1-first2` | last + first two | same | | |
+| | `tom-spy-last2-first3` | last two + first three | same | | |
+
+Its citation is dated 1988-12-31, the end of the year of Lakonishok and
+Smidt's issue. The engine fills at the open, so each window earns SPY's move
+from the open of the month's last session to the open of the next month's
+fourth, not Lakonishok and Smidt's close of the second-to-last session to the
+close of the third; see
+[which returns a position earns](strategy-specs.md#which-returns-a-position-earns).
+Before it runs, SPY's Tiingo bars from 1993 need the single-source acceptance
+that owner decision 16 gives 2006–2010.
 
 ## Model and agent hypotheses
 
