@@ -131,6 +131,7 @@ Keep exploratory notes in `docs/research/` until they become stable references.
 
 - [Resumable daily stock backfills](daily-backfill.md)
 - [Dated cash rates](cash-rates.md) — FRED's DTB3 3-month T-bill rate, retained with its raw response and hash, read under a reviewed availability rule; the gate's cash reference and the engine's idle-cash interest.
+- [Research programme registry](research-programme.md) — the K = 8 hypothesis budget, frozen entries, and `programme --action run`, which runs each registered hypothesis once.
 - [Point-in-time stock universe](stock-universe.md)
 - [Indicative option data](option-data.md)
 - [Reviewed option recipes](option-library.md) — cash income and margin-only

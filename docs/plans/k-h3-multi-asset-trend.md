@@ -2,9 +2,9 @@
 
 **Status: approved by the owner on 2026-12-04 ("register it, use recommended
 options"), with the equal-weight five-asset benchmark, and run only after
-pre-2016 history lands. Not yet run.** The design below is frozen. Until the
-programme registry (#163) exists, this note is the registration record; #163
-must import it unchanged. This is
+pre-2016 history lands. Not yet run.** The design below is frozen. It is
+imported unchanged as entry 3, `trend5-sma210`, of the
+[programme registry](../reference/research-programme.md) (#163). This is
 the third of the K = 8 hypotheses in the discovery programme (Epic K #154).
 It would count toward #108 only through that programme: #108 stays blocked
 until a gate-passed strategy runs a forward window (owner decision 2,

@@ -420,3 +420,8 @@ var StrategyTrialDiagnostics string
 //
 //go:embed 0129_cash_rates.sql
 var CashRates string
+
+// ProgrammeRuns records the single run of each registered programme hypothesis.
+//
+//go:embed 0130_programme_runs.sql
+var ProgrammeRuns string

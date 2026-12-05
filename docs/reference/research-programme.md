@@ -1,0 +1,114 @@
+# Research programme registry
+
+A research programme is a fixed budget of hypotheses tested under one gate
+policy. The first programme, `k8-2026-12`, follows owner decisions 5 and 9 of
+2026-12-03: K = 8 hypotheses, counting the two already run, under
+`backtest-gate-v3`. Each test runs at 0.05/8.
+
+The registry is [`internal/programme/k8.json`](../../internal/programme/k8.json),
+built into the binary. It records nothing about returns. It does not say any
+hypothesis is profitable or will pass.
+
+## What the registry fixes
+
+When the programme is registered:
+
+- **Programme**: name, K, the single search family (`k8-2026-12`), the policy,
+  the Newey-West lag (5), the cash series (`DTB3`) and the daily return bound.
+  Every run uses this family. An entry cannot choose another one.
+
+For each hypothesis, before any of its data is read:
+
+- the statement, citation and the citation's date with its basis;
+- the proposer: `owner`, `agent` or `model`, with the model when known;
+- the universe rule and its symbols, the signal, weights, cadence and benchmark;
+- the neighbours, base first, and one expression recipe for each;
+- the policy, the test window text, the forward window plan and open questions;
+- one or more executable windows, each with its planned scored sessions and
+  the power computed from them with `backtest.DeclaredPower`.
+
+A test pins the SHA-256 of the programme header and of every entry. Changing
+a registered entry fails `make verify`. Adding a hypothesis adds a pin and
+raises the registry version. Each run records the registry version and the
+entry digest it used.
+
+Entries that ran before the registry existed are **spent**. They record their
+gate, family, policy, date and result, count toward K and never run again.
+
+## Current entries
+
+| # | Name | State | Policy |
+| --- | --- | --- | --- |
+| 1 | `j3-spy-tsmom` | spent 2026-12-01, failed | `backtest-gate-v1` |
+| 2 | `j3-sector-mom` | spent 2026-12-02, failed | `backtest-gate-v2` |
+| 3 | `trend5-sma210` | registered 2026-12-04, not run | `backtest-gate-v3` |
+
+Hypothesis 3 is imported from
+[its plan note](../plans/k-h3-multi-asset-trend.md); a test checks that its
+text fields appear in the note word for word. Its citation is the Spring 2007
+journal issue, recorded as 2007-06-30, the last day of that quarter. The SSRN
+posting date is still unchecked and stays an open question.
+
+Hypothesis 3 has two windows. `from-2008` scores from 2008-01-02 and needs
+pre-2016 history. `from-2016` applies only if K4 records that no usable free
+source exists. Both use a 252-session warm-up, the largest of the three
+neighbours, because the gate scores every neighbour on the same sessions. In
+the 2016 window that puts the first scored session at 2017-01-03 on the
+2,743-session calendar, not after the 210 sessions the note mentions.
+
+## Model and agent hypotheses
+
+Owner decision 9: a hypothesis proposed by an agent or a model may use
+historical data only when it cites a publication dated before the window's
+first scored session. `programme --action run` refuses it otherwise, before
+reading any bar. An owner's hypothesis needs no citation date.
+
+## Commands
+
+Show the registry, its budget and its digests. With a database, it also shows
+the runs recorded so far:
+
+```sh
+mise exec -- go run ./cmd/mantik programme --action show
+mise exec -- go run ./cmd/mantik programme --action show --hypothesis trend5-sma210 --database-env MANTIK_GATE_DATABASE_URL
+```
+
+Run one hypothesis once:
+
+```sh
+mise exec -- go run ./cmd/mantik programme --action run --input /path/to/run.json --database-env MANTIK_GATE_DATABASE_URL --bars-database-env MANTIK_BACKFILL_DATABASE_URL --actions-journal /path/to/alpaca-journal
+```
+
+The run input holds only data facts, never hypothesis settings:
+
+| Field | Meaning |
+| --- | --- |
+| `hypothesis`, `window` | The registered entry and one of its windows |
+| `as_of` | Read clock for retained bars, actions and cash rates |
+| `publication_rule` | The reviewed rule for the retained bars |
+| `calendar` | Exchange session dates covering the window and its warm-up |
+| `asset_ids` | Each registered symbol's retained asset ID |
+| `balance` | Gate capital |
+| `minimum` | Each candidate's minimum trade plan |
+
+The command:
+
+1. refuses a spent, unregistered or already-run hypothesis, and an agent or
+   model hypothesis without an earlier citation;
+2. reads the retained bars, checks each asset still carries its registered
+   symbol, and picks the window's sessions from the calendar;
+3. builds the `backtest-gate-v3` walk-forward input from the registry and runs
+   the computed source review of
+   [`strategy-gate --action walk-forward`](portfolio-gates-and-risk.md#walk-forward-from-retained-backfill-bars);
+4. claims the run in `mantik_programme_runs`, then declares the gate, runs
+   every attempt and evaluates it;
+5. records the decision status, or `error` with the reason.
+
+A refused source review records nothing, so the hypothesis can run after the
+data is fixed. Once claimed, the slot is spent: a second run of the same
+hypothesis is refused, whatever its window or input, and a failed run or
+evaluation stays recorded as `error`. Claims and outcomes cannot be changed or
+deleted.
+
+The gate and experiment ID is `<programme>-<hypothesis>`, for example
+`k8-2026-12-trend5-sma210`.

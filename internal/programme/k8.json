@@ -1,0 +1,368 @@
+{
+  "programme": "k8-2026-12",
+  "version": 1,
+  "decided": "2026-12-03",
+  "k": 8,
+  "family": "k8-2026-12",
+  "policy": "backtest-gate-v3",
+  "lag": 5,
+  "cash_series": "DTB3",
+  "daily_return_bound": "0.25",
+  "hypotheses": [
+    {
+      "number": 1,
+      "name": "j3-spy-tsmom",
+      "registered": "2026-12-01",
+      "source": "docs/plans/first-forward-window.md (plan A1) and the #108 gate record of 2026-12-01",
+      "statement": "Holding SPY while its trailing 210-session return is positive, and holding cash otherwise, beats cash after costs.",
+      "citation": {
+        "text": "None recorded. Plan A1 named a 200-day moving-average trend filter; it exceeded the expression work budget, so 210-session return momentum was declared instead."
+      },
+      "proposer": {
+        "kind": "unrecorded",
+        "note": "The owner approved plan A1 on 2026-12-01. Who proposed the strategy, and with which model, was not recorded."
+      },
+      "universe": {
+        "rule": "SPY only",
+        "symbols": [
+          "SPY"
+        ]
+      },
+      "signal": "Long SPY at gross 0.7 when the trailing 210-session return is positive, else flat.",
+      "cadence": "Every session: expressions had no rebalance cadence then.",
+      "benchmark": "cash, at a zero rate under backtest-gate-v1",
+      "neighbours": [
+        {
+          "name": "ret210",
+          "change": "base: 210-session return"
+        },
+        {
+          "name": "ret168",
+          "change": "168-session return"
+        },
+        {
+          "name": "ret252",
+          "change": "252-session return"
+        }
+      ],
+      "policy": "backtest-gate-v1",
+      "test_window": "Walk-forward over 2016-01-04 to 2026-11-30 (2,743 sessions): train 504, test 504, purge 5, embargo 5, giving 4 folds.",
+      "forward_plan": "The plan A1 forward window under #108. Not reached.",
+      "spent": {
+        "gate_id": "j3-spy-tsmom-20261201",
+        "family": "j3-spy-tsmom",
+        "policy": "backtest-gate-v1",
+        "ran": "2026-12-01",
+        "result": "failed: the deflated Sharpe ratio was below 0.95 in all four test folds (0.405, 0.752, 0.667, 0.791)",
+        "record": "#108 comment of 2026-12-01; evidence private and hashed"
+      }
+    },
+    {
+      "number": 2,
+      "name": "j3-sector-mom",
+      "registered": "2026-12-02",
+      "source": "docs/plans/j3b-sector-momentum.md",
+      "statement": "US sector returns show intermediate-horizon momentum: sectors with the highest 12-month return, skipping the latest month, tend to keep outperforming over the following months (industry momentum; Moskowitz and Grinblatt, 1999). A long-only portfolio of the strongest sectors should beat SPY after costs.",
+      "citation": {
+        "text": "Moskowitz and Grinblatt, 1999 (industry momentum)"
+      },
+      "proposer": {
+        "kind": "agent",
+        "note": "Drafted by an agent in #151 and approved by the owner on 2026-12-02. The model was not recorded."
+      },
+      "universe": {
+        "rule": "The 9 original Select Sector SPDR ETFs: XLB, XLE, XLF, XLI, XLK, XLP, XLU, XLV, XLY. All traded through the whole window, so the set has no survivorship gap. XLRE (2015) and XLC (2018) are excluded because they lack full coverage.",
+        "symbols": [
+          "XLB",
+          "XLE",
+          "XLF",
+          "XLI",
+          "XLK",
+          "XLP",
+          "XLU",
+          "XLV",
+          "XLY"
+        ]
+      },
+      "signal": "The signal is the cross-sectional rank of the 12-1 or 9-1 month return, and the portfolio holds the top-ranked sectors equally.",
+      "cadence": "Every session: the plan names monthly 12-1 momentum, but expressions re-ranked every day (decision engine evaluation, finding 3).",
+      "benchmark": "SPY",
+      "neighbours": [
+        {
+          "name": "sector-mom-12-1-top3",
+          "change": "base: 12-1 month return, top 3"
+        },
+        {
+          "name": "sector-mom-9-1-top3",
+          "change": "9-1 month return, top 3"
+        },
+        {
+          "name": "sector-mom-12-1-top4",
+          "change": "12-1 month return, top 4"
+        }
+      ],
+      "policy": "backtest-gate-v2",
+      "test_window": "Expanding walk-forward, train 504, test 1,100, purge 5, embargo 5. This gives exactly 2 folds: test 2018-01-10 to 2022-05-23 and 2022-06-01 to 2026-10-19.",
+      "forward_plan": "Decision 4 (the forward window) is needed only after a pass. Not reached.",
+      "spent": {
+        "gate_id": "j3-sector-mom-20261202",
+        "family": "j3-spy-tsmom",
+        "policy": "backtest-gate-v2",
+        "ran": "2026-12-02",
+        "result": "failed: the deflated Sharpe ratio in both folds and the SPY excess in both test and stress folds",
+        "record": "#108 comment of 2026-12-02 and its correction (fold 1 split defect, fixed in #152); evidence private and hashed"
+      }
+    },
+    {
+      "number": 3,
+      "name": "trend5-sma210",
+      "registered": "2026-12-04",
+      "source": "docs/plans/k-h3-multi-asset-trend.md",
+      "statement": "Holding each asset class only while its price is above its 10-month moving average, and holding T-bills otherwise, earns positive alpha over an equal-weight buy-and-hold of the same asset classes, after costs.",
+      "citation": {
+        "text": "Mebane T. Faber, \"A Quantitative Approach to Tactical Asset Allocation\", *The Journal of Wealth Management*, Spring 2007 (SSRN working paper 962461).",
+        "date": "2007-06-30",
+        "date_basis": "The journal issue is dated Spring 2007. The last day of that quarter is recorded, so the date is not earlier than publication. The SSRN posting date is unchecked."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Claude",
+        "note": "agent (Claude, at the owner's request of 2026-12-04)"
+      },
+      "universe": {
+        "rule": "Faber's five classes, as ETFs: SPY (US stocks), EFA (developed ex-US stocks), IEF (7–10 year Treasuries), VNQ (US REITs), DBC (commodities). All five have traded since February 2006 or earlier and still trade, so the set has no survivorship gap in the window. K7 (#162) must include them.",
+        "symbols": [
+          "SPY",
+          "EFA",
+          "IEF",
+          "VNQ",
+          "DBC"
+        ]
+      },
+      "signal": "For each asset, at each monthly re-target: in if the close is above the mean of the last 210 closes (about 10 months), out otherwise.",
+      "weights": "1/5 of equity per \"in\" asset. An \"out\" asset's fifth stays in cash at the T-bill rate. Weights are **not** renormalised across the \"in\" assets.",
+      "cadence": "`cadence: monthly` (#172): re-target on the first session of each calendar month, using the bars available at that decision, and hold in between. Faber used the month-end close, one session earlier. This was settled on 2026-12-04, after K6 defined the cadence and before any bar for these assets was read.",
+      "benchmark": "Equal-weight buy-and-hold of the five ETFs, rebalanced monthly, total return (owner decision, 2026-12-04).",
+      "neighbours": [
+        {
+          "name": "trend5-sma210",
+          "change": "210 sessions (10 months)"
+        },
+        {
+          "name": "trend5-sma168",
+          "change": "168 sessions (8 months)"
+        },
+        {
+          "name": "trend5-sma252",
+          "change": "252 sessions (12 months, the engine's window cap)"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "From 2008-01-02, once pre-2016 history lands (K4 #159, K5 #160). Only if K4 finds no usable free source: the first monthly re-target after the 210-session warm-up from 2016-01-04. Both end 2026-11-30.",
+      "forward_plan": "The strategy trades monthly, so a 126-session window gives about six decisions. Under the new forward assessment (owner decision 7), it would be scored on daily marked returns against an exposure-matched benchmark. That is a consistency check, not a significance test. Sizing must fit the incubation budget (J5 #166): five ETFs at one fifth of a $125 sleeve needs fractional shares.",
+      "open": [
+        "The exact SSRN posting date must be checked before registration; the test window below starts after the journal date either way.",
+        "The executable windows use a 252-session warm-up, the largest of the three neighbours, because backtest-gate-v3 scores every neighbour on the same sessions. In the 2016 window this puts the first scored session at the first month start after 252 sessions (2017-01-03 on the 2,743-session calendar), not after 210."
+      ],
+      "gate": {
+        "account": "cash",
+        "unlevered": true,
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "5"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "10"
+        },
+        "benchmark": {
+          "name": "trend5-equal-weight",
+          "components": [
+            {
+              "asset": "SPY",
+              "weight": "0.2"
+            },
+            {
+              "asset": "EFA",
+              "weight": "0.2"
+            },
+            {
+              "asset": "IEF",
+              "weight": "0.2"
+            },
+            {
+              "asset": "VNQ",
+              "weight": "0.2"
+            },
+            {
+              "asset": "DBC",
+              "weight": "0.2"
+            }
+          ],
+          "rebalance": "monthly"
+        },
+        "candidates": [
+          {
+            "name": "trend5-sma210",
+            "expression": {
+              "name": "trend5-sma210",
+              "score": {
+                "op": "where",
+                "args": [
+                  {
+                    "op": "gt",
+                    "args": [
+                      {
+                        "op": "field",
+                        "field": "close"
+                      },
+                      {
+                        "op": "mean",
+                        "window": 210,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "const",
+                    "value": 1
+                  },
+                  {
+                    "op": "const"
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "fixed_weight": 0.2
+            }
+          },
+          {
+            "name": "trend5-sma168",
+            "expression": {
+              "name": "trend5-sma168",
+              "score": {
+                "op": "where",
+                "args": [
+                  {
+                    "op": "gt",
+                    "args": [
+                      {
+                        "op": "field",
+                        "field": "close"
+                      },
+                      {
+                        "op": "mean",
+                        "window": 168,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "const",
+                    "value": 1
+                  },
+                  {
+                    "op": "const"
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "fixed_weight": 0.2
+            }
+          },
+          {
+            "name": "trend5-sma252",
+            "expression": {
+              "name": "trend5-sma252",
+              "score": {
+                "op": "where",
+                "args": [
+                  {
+                    "op": "gt",
+                    "args": [
+                      {
+                        "op": "field",
+                        "field": "close"
+                      },
+                      {
+                        "op": "mean",
+                        "window": 252,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "const",
+                    "value": 1
+                  },
+                  {
+                    "op": "const"
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "fixed_weight": 0.2
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-2008",
+            "condition": "Pre-2016 history has landed (K4 #159, K5 #160). The owner chose this window on 2026-12-04.",
+            "scored_from": "2008-01-02",
+            "to": "2026-11-30",
+            "planned_sessions": 4758,
+            "power": {
+              "sessions": 4758,
+              "level": "0.00625",
+              "critical_t": "2.4977",
+              "appraisal_0_3": "0.1162",
+              "appraisal_1_0": "0.9677"
+            }
+          },
+          {
+            "name": "from-2016",
+            "condition": "Only if K4 records that no usable free source exists.",
+            "history_from": "2016-01-04",
+            "scored_from": "2016-01-04",
+            "to": "2026-11-30",
+            "planned_sessions": 2491,
+            "power": {
+              "sessions": 2491,
+              "level": "0.00625",
+              "critical_t": "2.4977",
+              "appraisal_0_3": "0.0600",
+              "appraisal_1_0": "0.7410"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
