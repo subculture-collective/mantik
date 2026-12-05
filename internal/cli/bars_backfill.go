@@ -17,7 +17,7 @@ func runBarsBackfill(ctx context.Context, args []string, out, errOut io.Writer) 
 	fs := flag.NewFlagSet("bars-backfill", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	var source, database, journal, credentials, tokenFile, assetsPath, startText, endText, actionsRef string
-	fs.StringVar(&source, "source", "alpaca", "alpaca (SIP bars from 2016) or tiingo (end-of-day rows from 2006)")
+	fs.StringVar(&source, "source", "alpaca", "alpaca (SIP bars from 2016) or tiingo (end-of-day rows from 1993)")
 	fs.StringVar(&database, "database-url", "", "explicit isolated PostgreSQL URL (required)")
 	fs.StringVar(&journal, "journal", "", "alpaca: dedicated absolute private history journal")
 	fs.StringVar(&credentials, "credentials-file", "", "alpaca: mode-0600 key/secret or oauth_token JSON")

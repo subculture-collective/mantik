@@ -130,7 +130,7 @@ Keep exploratory notes in `docs/research/` until they become stable references.
 - [Daily engine](engine.md) — steps sessions, fills each decision at the next open with a versioned cost model, applies splits, dividends and scheduled deposits, and reports time-weighted returns with byte-identical results.
 
 - [Resumable daily stock backfills](daily-backfill.md)
-- [Tiingo end-of-day history](tiingo-daily.md) — the gate's bar and action source from 2006, its publication rule, single-source labels and the `bars-coverage` cross-check against DoltHub and Alpaca.
+- [Tiingo end-of-day history](tiingo-daily.md) — the gate's bar and action source, retained from 1993, its publication rule, single-source labels and the `bars-coverage` cross-check against DoltHub and Alpaca.
 - [Dated cash rates](cash-rates.md) — FRED's DTB3 3-month T-bill rate, retained with its raw response and hash, read under a reviewed availability rule; the gate's cash reference and the engine's idle-cash interest.
 - [Research programme registry](research-programme.md) — the K = 8 hypothesis budget, frozen entries, and `programme --action run`, which runs each registered hypothesis once.
 - [Point-in-time stock universe](stock-universe.md)

@@ -1,8 +1,9 @@
 # Tiingo end-of-day history
 
 Since #160, Tiingo's end-of-day prices are the gate's bar and action source for
-the whole window from 2006, and since #189 from December 1998 for the sector
-ETFs of hypothesis 5. The owner decided this on 2026-12-05 after the
+the whole window from 2006, since #189 from December 1998 for the sector ETFs
+of hypothesis 5, and since #192 from 1993 for SPY in hypothesis 6. The owner
+decided on Tiingo on 2026-12-05 after the
 [#159 source checks](../research/pre-2016-daily-history-source.md). Alpaca bars
 and actions stay as a cross-check, and Alpaca records that list a pay date
 supply each asset's pay lag. Alpaca's own backfill floor stays at 2016.
@@ -28,9 +29,9 @@ mise exec -- go run ./cmd/mantik bars-backfill --source tiingo \
   receipt, error or log.
 - `--assets` takes the same reviewed `symbol`/`asset_id` bindings as the Alpaca
   backfill, so Tiingo rows and Alpaca bars share asset IDs.
-- `--start` may be as early as 1998-12-01, the month of the sector ETFs' first
-  rows. `--end` is exclusive and may not be later than the current New York
-  date. `--journal`, `--credentials-file` and `--actions-access-ref` are
+- `--start` may be as early as 1993-01-01, the year of SPY's first row
+  (1993-01-29). `--end` is exclusive and may not be later than the current New
+  York date. `--journal`, `--credentials-file` and `--actions-access-ref` are
   refused with `--source tiingo`.
 
 Each asset's whole range is one GET to
@@ -60,7 +61,10 @@ earlier clock keeps its answer. Triggers refuse updates and deletes.
 **Single-source label.** No free second source has closes before 2011: DoltHub's
 prices start on 2011-01-03. Every row dated before 2011-01-03 has
 `single_source = true`, enforced by a check constraint. The owner accepted
-Tiingo alone for 2006-12-29 to 2010-12-31.
+Tiingo alone for 2006-12-29 to 2010-12-31, and on 2026-12-05 approved the
+[hypothesis 5 and 6 data work](../plans/k-candidates-h4-h6.md), Tiingo
+backfills of the sector ETFs from 1998 and of SPY from 1993, whose rows before
+2011 carry the same label.
 
 ## Publication rule `tiingo-eod-daily-2015-ny-v1`
 
