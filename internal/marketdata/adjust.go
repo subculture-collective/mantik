@@ -287,6 +287,14 @@ func known(actions []CorporateAction, asOf time.Time) ([]action, error) {
 	return out, nil
 }
 
+// CheckAction reports whether the action could be applied: a valid split, or
+// a cash dividend with a positive amount and a pay date on or after its
+// ex-date.
+func CheckAction(c CorporateAction) error {
+	_, err := parse(c)
+	return err
+}
+
 func parse(c CorporateAction) (action, error) {
 	a := action{CorporateAction: c}
 	a.KnownAt = c.KnownAt.UTC()

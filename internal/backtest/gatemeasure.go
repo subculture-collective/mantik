@@ -25,6 +25,16 @@ import (
 // does. It is an assumption, like the bar publication rule.
 const ActionRuleExDateOpen = "alpaca-action-ex-date-open-v1"
 
+// PayDateRuleMedianLag gives a cash dividend that the provider lists without a
+// pay date the pay date ex-date plus the asset's median lag, in exchange
+// sessions, between ex-date and pay date. The median comes from the asset's
+// retained cash dividends that list both dates, read at the gate's read clock;
+// with an even count it takes the longer of the two middle lags, so the
+// assumed cash never arrives earlier than the middle of the record. An asset
+// without such a record gets no assumed date. It is an assumption, like the
+// action clock; it changes when the cash arrives, never the amount.
+const PayDateRuleMedianLag = "ex-date-median-pay-lag-v1"
+
 // BenchmarkSlack is the tracking allowance beyond costs; see
 // strategygate.BenchmarkTracking.
 const BenchmarkSlack = "0.005"
@@ -41,8 +51,11 @@ const maxUncovered = 10
 // earliest receipt. When a source ID has several versions, the latest received
 // one is applied and earlier ones are excluded.
 //
-// A record that cannot be applied (a dividend without a pay date, an in-kind
-// distribution or an invalid record) is refused when its ex-date falls inside
+// A cash dividend without a pay date gets one from PayDateRuleMedianLag when
+// the asset has records that list both dates; it is applied and listed as
+// assumed. A record that cannot be applied (such a dividend for an asset
+// without those records, an in-kind distribution or an invalid record) is
+// refused when its ex-date falls inside
 // the calendar, or its ex-date is unreadable, and is otherwise excluded. Either
 // way its reason is recorded. Coverage is complete only when every asset has
 // no uncovered session and no refused record.
@@ -123,6 +136,8 @@ func GateActions(calendar []string, symbols map[string][]string, pages []alpacar
 			}
 		}
 		slices.Sort(order)
+		latest := make([]version, 0, len(order))
+		lags := []int{}
 		for _, id := range order {
 			versions := bySource[id]
 			slices.SortStableFunc(versions, func(a, b version) int { return a.action.KnownAt.Compare(b.action.KnownAt) })
@@ -130,7 +145,31 @@ func GateActions(calendar []string, symbols map[string][]string, pages []alpacar
 				review.Excluded = append(review.Excluded, excluded(v.action, "superseded_by_later_receipt"))
 			}
 			v := versions[len(versions)-1]
+			latest = append(latest, v)
+			if v.read.Err == nil && v.action.Kind == "cash_dividend" {
+				ex, _ := time.Parse(time.DateOnly, v.action.ExDate)
+				pay, _ := time.Parse(time.DateOnly, v.action.PayDate)
+				lags = append(lags, sessionsAfter(ex, pay))
+			}
+		}
+		lag := -1
+		if len(lags) > 0 {
+			slices.Sort(lags)
+			lag = lags[len(lags)/2]
+		}
+		for _, v := range latest {
 			inCalendar := v.action.ExDate >= first && v.action.ExDate <= last
+			if v.read.Reason == "dividend_without_pay_date" && lag >= 0 {
+				if ex, err := time.Parse(time.DateOnly, v.action.ExDate); err == nil {
+					a := v.action
+					a.PayDate = addSessions(ex, lag).Format(time.DateOnly)
+					if marketdata.CheckAction(a) == nil {
+						v.action, v.read.Err = a, nil
+						review.PayLag = &strategygate.PayLag{Rule: PayDateRuleMedianLag, Sessions: lag, Records: len(lags)}
+						review.Assumed = append(review.Assumed, strategygate.AssumedPayDate{SourceID: a.SourceID, ExDate: a.ExDate, PayDate: a.PayDate})
+					}
+				}
+			}
 			if v.read.Err != nil {
 				if _, err := time.Parse(time.DateOnly, v.action.ExDate); err != nil || inCalendar {
 					review.Refused = append(review.Refused, excluded(v.action, v.read.Reason))

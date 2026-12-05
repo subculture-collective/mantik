@@ -143,12 +143,13 @@ The command reads each asset's bars as they were stored at `as_of`, then:
    provider record on several pages becomes one action at its earliest
    receipt; when a source ID has several versions, the latest received one
    applies and the others are listed as `superseded_by_later_receipt`. A
-   dividend without a pay date (`dividend_without_pay_date`), an in-kind
-   distribution such as a stock dividend, spin-off or merger
-   (`in_kind_distribution`) or an unreadable record (`invalid_record`) refuses
-   the gate when its ex-date is inside the calendar or unreadable, and is
-   listed as excluded otherwise. Any uncovered session or refused record
-   refuses the gate.
+   cash dividend without a pay date gets an assumed one (see the pay-date
+   rule below). A dividend without a pay date for an asset that has no record
+   to assume one from (`dividend_without_pay_date`), an in-kind distribution
+   such as a stock dividend, spin-off or merger (`in_kind_distribution`) or
+   an unreadable record (`invalid_record`) refuses the gate when its ex-date
+   is inside the calendar or unreadable, and is listed as excluded otherwise.
+   Any uncovered session or refused record refuses the gate.
 4. **Action clock** (`alpaca-action-ex-date-open-v1`). An action received
    after its ex-date counts as known at 09:30 New York on the ex-date; an
    earlier receipt keeps its own clock. Without the rule, an action captured
@@ -157,6 +158,22 @@ The command reads each asset's bars as they were stored at `as_of`, then:
    fact. The owner accepted it on 2026-12-04. Pages are queried by process date, which is not the ex-date, so a
    covered calendar is the strongest claim the retained pages support; it does
    not prove the provider listed every action.
+
+   **Pay-date rule** (`ex-date-median-pay-lag-v1`, owner decision of
+   2026-12-05, #182). Alpaca lists some cash dividends, such as many from
+   2016–2019, without a pay date. Such a dividend is paid on its ex-date plus
+   the asset's median lag between ex-date and pay date, counted in NYSE
+   sessions (weekdays without exchange holidays or the unscheduled closures
+   since 2001). The median comes from the asset's retained cash dividends
+   that list both dates, read at `as_of`, wherever their ex-dates fall. With
+   an even count it takes the longer of the two middle lags, so the assumed
+   cash never arrives before the middle of the record. The rule changes only
+   when the cash arrives, never the amount. The review lists each such
+   dividend under `assumed_pay_date` with its assumed date, and the lag used
+   under `pay_lag` (rule, sessions and the number of records it came from).
+   Both fields are absent when nothing was assumed, so a gate without such a
+   dividend keeps the same measurement bytes and data digest. Like the action
+   clock, it is an assumption, not a measured fact.
 5. **Benchmark self-check** (`backtest.TrackBenchmark`). The engine holds the
    benchmark asset at full weight on an unlevered book with the declared
    balance, account and base cost. From the first close with a position to the
@@ -172,7 +189,8 @@ attempt enters the family. Otherwise the declaration records the computed
 `Coverage` (every bar and every action covered), `Availability: true`,
 `PublicationRule`, `DailyReturnBound` and `Measurement`: the action review
 per asset (pages, splits and dividends in the calendar, duplicates, rule
-clocks, excluded and refused records) and the benchmark tracking result. Its
+clocks, excluded and refused records, assumed pay dates and the lag used)
+and the benchmark tracking result. Its
 `DataSHA256` hashes the rule, read clock, calendar, original stored bars and
 the derived actions and the dated cash rates with their clocks. The cash
 reference is the dated T-bill accrual, which the engine also pays on idle

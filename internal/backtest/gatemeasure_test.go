@@ -2,6 +2,9 @@ package backtest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/engine"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 )
 
@@ -123,5 +127,78 @@ func TestWithinDailyBoundNamesTheFirstDate(t *testing.T) {
 		if (d.Validate() == nil) != valid {
 			t.Fatal("bound", bound, valid)
 		}
+	}
+}
+
+func cash(id, ex, pay string) alpacarecord.CorporateActionRecord {
+	payable := ""
+	if pay != "" {
+		payable = `,"payable_date":"` + pay + `"`
+	}
+	return alpacarecord.CorporateActionRecord{Kind: "cash_dividends", SourceID: id, OriginalJSON: `{"id":"` + id + `","symbol":"XYZ","rate":0.5,"ex_date":"` + ex + `"` + payable + `}`}
+}
+
+func TestGateActionsAssumesPayDatesFromTheMedianLag(t *testing.T) {
+	calendar := []string{"2016-03-23", "2016-03-24", "2016-03-28"}
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	symbols := map[string][]string{"a": {"XYZ"}}
+	none := ""
+	// Lags of 2, 3, 5 and 7 sessions: the even count takes the longer middle, 5.
+	dated := []alpacarecord.CorporateActionRecord{
+		cash("p1", "2020-03-02", "2020-03-04"), cash("p2", "2020-06-01", "2020-06-04"),
+		cash("p3", "2020-09-01", "2020-09-09"), cash("p4", "2020-12-01", "2020-12-10"),
+	}
+	records := append([]alpacarecord.CorporateActionRecord{cash("m", "2016-03-24", "")}, dated...)
+	pages := []alpacarecord.CorporateActionSnapshot{page("2016-01-01", "2020-12-31", "", &none, at, records...)}
+	actions, c, err := GateActions(calendar, symbols, pages, at.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := c.Assets[0]
+	// 2016-03-24 plus five sessions skips Good Friday: 2016-04-01.
+	if !c.Complete || len(a.Refused) != 0 || a.PayLag == nil || *a.PayLag != (strategygate.PayLag{Rule: PayDateRuleMedianLag, Sessions: 5, Records: 4}) {
+		t.Fatalf("coverage %+v", a)
+	}
+	if len(a.Assumed) != 1 || a.Assumed[0] != (strategygate.AssumedPayDate{SourceID: "m", ExDate: "2016-03-24", PayDate: "2016-04-01"}) {
+		t.Fatalf("assumed %+v", a.Assumed)
+	}
+	applied := map[string]string{}
+	for _, x := range actions["a"] {
+		applied[x.SourceID] = x.PayDate
+	}
+	if len(applied) != 5 || applied["m"] != "2016-04-01" || applied["p2"] != "2020-06-04" || a.Dividends != 1 {
+		t.Fatalf("applied %+v", applied)
+	}
+	// An asset with no record that lists both dates still refuses.
+	_, c, _ = GateActions(calendar, symbols, []alpacarecord.CorporateActionSnapshot{page("2016-01-01", "2020-12-31", "", &none, at, records[0])}, at.Add(time.Hour))
+	if c.Complete || len(c.Assets[0].Refused) != 1 || c.Assets[0].Refused[0].Reason != "dividend_without_pay_date" || c.Assets[0].PayLag != nil {
+		t.Fatalf("no lag records %+v", c)
+	}
+	// Records read after the read clock give no lag.
+	late := page("2016-01-01", "2020-12-31", "", &none, at.Add(2*time.Hour), dated...)
+	_, c, _ = GateActions(calendar, symbols, []alpacarecord.CorporateActionSnapshot{pages[0], late}, at.Add(time.Hour))
+	if c.Assets[0].PayLag.Records != 4 {
+		t.Fatalf("late records %+v", c.Assets[0].PayLag)
+	}
+}
+
+// Without a dividend missing its pay date, the review and the applied actions
+// keep the bytes they had before the pay-lag rule. The digest was computed by
+// the code before #182.
+func TestGateActionsWithoutMissingPayDatesKeepTheirBytes(t *testing.T) {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	none := ""
+	pages := []alpacarecord.CorporateActionSnapshot{page("2016-01-01", "2020-12-31", "", &none, at, cash("p1", "2016-03-24", "2016-03-31"), split("s", "2016-03-28"))}
+	actions, c, err := GateActions([]string{"2016-03-23", "2016-03-24", "2016-03-28"}, map[string][]string{"a": {"XYZ"}}, pages, at.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(struct {
+		A any
+		C any
+	}{actions, c})
+	sum := sha256.Sum256(raw)
+	if got := hex.EncodeToString(sum[:]); got != "7cbe418fe3862b0d503ba47b29c6d066159820e41e3db7f393efab9e75323a83" {
+		t.Fatalf("digest %s\n%s", got, raw)
 	}
 }

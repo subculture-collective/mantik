@@ -146,6 +146,9 @@ type ActionCoverage struct {
 // provider records collapsed into one action. Uncovered lists the first
 // calendar sessions that no complete retained page covers. RuleClocks counts
 // actions whose knowledge clock came from the rule instead of their receipt.
+// PayLag and Assumed are set only when a cash dividend without a pay date was
+// given one by the pay-lag rule; they are empty otherwise, so earlier
+// measurements keep their bytes.
 type AssetAction struct {
 	Asset      string           `json:"asset"`
 	Symbols    []string         `json:"symbols"`
@@ -157,6 +160,24 @@ type AssetAction struct {
 	Uncovered  []string         `json:"uncovered"`
 	Excluded   []ExcludedAction `json:"excluded"`
 	Refused    []ExcludedAction `json:"refused"`
+	PayLag     *PayLag          `json:"pay_lag,omitempty"`
+	Assumed    []AssumedPayDate `json:"assumed_pay_date,omitempty"`
+}
+
+// PayLag is the asset's median ex-date to pay-date lag in exchange sessions,
+// taken from Records cash dividends that list both dates.
+type PayLag struct {
+	Rule     string `json:"rule"`
+	Sessions int    `json:"sessions"`
+	Records  int    `json:"records"`
+}
+
+// AssumedPayDate is a cash dividend listed without a pay date that the
+// pay-lag rule paid on PayDate. It is an assumption, not a provider fact.
+type AssumedPayDate struct {
+	SourceID string `json:"source_id"`
+	ExDate   string `json:"ex_date"`
+	PayDate  string `json:"pay_date"`
 }
 
 // ExcludedAction names a provider record that was not applied and why.
