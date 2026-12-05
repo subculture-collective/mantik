@@ -41,7 +41,7 @@ gate, family, policy, date and result, count toward K and never run again.
 | --- | --- | --- | --- |
 | 1 | `j3-spy-tsmom` | spent 2026-12-01, failed | `backtest-gate-v1` |
 | 2 | `j3-sector-mom` | spent 2026-12-02, failed | `backtest-gate-v2` |
-| 3 | `trend5-sma210` | registered 2026-12-04, not run | `backtest-gate-v3` |
+| 3 | `trend5-sma210` | ran 2026-12-05, failed (alpha t 0.730 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7441307397)) | `backtest-gate-v3` |
 
 Hypothesis 3 is imported from
 [its plan note](../plans/k-h3-multi-asset-trend.md); a test checks that its

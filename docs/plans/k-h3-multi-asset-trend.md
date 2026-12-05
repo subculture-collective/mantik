@@ -2,7 +2,8 @@
 
 **Status: approved by the owner on 2026-12-04 ("register it, use recommended
 options"), with the equal-weight five-asset benchmark, and run only after
-pre-2016 history lands. Not yet run.** The design below is frozen. It is
+pre-2016 history lands. Ran once on 2026-12-05 from 2008-01-02 and failed
+`pooled_alpha` (alpha t 0.730 against 2.4977); the result is on #164.** The design below is frozen. It is
 imported unchanged as entry 3, `trend5-sma210`, of the
 [programme registry](../reference/research-programme.md) (#163). This is
 the third of the K = 8 hypotheses in the discovery programme (Epic K #154).
