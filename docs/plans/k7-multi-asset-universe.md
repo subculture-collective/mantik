@@ -95,24 +95,27 @@ one for every session of Alpaca's calendar from 2016-01-04 to 2026-12-03.
 2026-12-03 without a break, and all 129 page chains terminate. They hold 242
 records, all cash dividends.
 
-**Action coverage: incomplete from 2016.** `backtest.GateActions` refuses a
-calendar that starts in 2016: 88 dividends with ex-dates from 2016-02-01 to
-2019-12-23 have no payable date.
+**Action coverage: complete from 2016, with assumed pay dates.** Alpaca lists
+88 dividends with ex-dates from 2016-02-01 to 2019-12-23 without a payable
+date. On those records the process date equals the ex-date; on all 154 later
+records it equals the payable date, days or weeks after the ex-date, so the
+process date cannot stand in for it. Before #182, `backtest.GateActions`
+refused any calendar starting before 2019-12-24. Re-checked on 2026-12-05 with
+the owner-approved pay-date rule `ex-date-median-pay-lag-v1` (#182), the action
+review is complete for 2016-01-04 to 2026-11-30 (2,743 sessions) for all six
+symbols, with no refused record and no uncovered session.
 
-| Symbol | Applied, 2016-01-04 to 2026-11-30 | Refused (`dividend_without_pay_date`) |
-| --- | --- | --- |
-| SPY | 27 | 14 |
-| EFA | 14 | 8 |
-| IEF | 82 | 47 |
-| VNQ | 27 | 16 |
-| DBC | 4 | 3 |
-| GLD | 0 | 0 |
+| Symbol | Dividends in calendar | Assumed pay dates | Ex-dates assumed | Median lag (sessions) | From records |
+| --- | --- | --- | --- | --- | --- |
+| SPY | 41 | 14 | 2016-06-17 to 2019-12-20 | 29 | 27 |
+| EFA | 22 | 8 | 2016-06-22 to 2019-12-16 | 4 | 14 |
+| IEF | 129 | 47 | 2016-02-01 to 2019-12-19 | 4 | 82 |
+| VNQ | 43 | 16 | 2016-03-21 to 2019-12-18 | 3 | 27 |
+| DBC | 7 | 3 | 2018-12-24 to 2019-12-23 | 4 | 4 |
+| GLD | 0 | 0 | none | none | 0 |
 
-The gate reports complete action coverage only for a calendar starting on or
-after 2019-12-24; 2019-12-24 to 2026-11-30 is 1,742 sessions. On the refused
-records the process date equals the ex-date. On all 154 later records it equals
-the payable date and falls days or weeks after the ex-date. The process date
-therefore cannot stand in for the missing payable date.
+The assumed dates set only when the cash arrives in a run, never the amount.
+They are an assumption, not provider facts.
 
 **Gaps the gate does not detect.** Complete page chains do not show that the
 provider listed every action. Judged from each fund's payment pattern:
@@ -124,7 +127,9 @@ provider listed every action. Judged from each fund's payment pattern:
   so a dividend paid after the last window is missing even when its ex-date is
   earlier. Use these pages for calendars ending by 2026-11-30.
 
-These pages do not support either window of hypothesis 3. Its 2016 fallback
-needs complete actions from 2016, and its 2008 window needs earlier data as
-well. Dividends before 2020 need another source (#159, #160) or an
-owner-reviewed rule. This note chooses neither.
+Tiingo's pre-2016 backfill (#160) will cross-check these dividends; the three
+suspected gaps above are listed there.
+
+With the pay-date rule, these pages pass action coverage for hypothesis 3's
+2016 fallback window. Its 2008 window still needs data from before 2016 (#159,
+#160). Passing coverage says nothing about any strategy's results.
