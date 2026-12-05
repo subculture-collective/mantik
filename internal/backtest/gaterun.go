@@ -250,7 +250,30 @@ type GateEvidence struct {
 	CashRule        string                   `json:"cash_rule"`
 	CashRates       int                      `json:"cash_rates"`
 	CashRuleClocks  int                      `json:"cash_rule_clocks"`
+	// BarSource and ActionSource name where the bars and corporate actions
+	// came from, and PayDateRule the rule for dividends without a pay date.
+	BarSource    string `json:"bar_source"`
+	ActionSource string `json:"action_source"`
+	PayDateRule  string `json:"pay_date_rule"`
+	// SingleSource counts the gate's bars that no second close source
+	// covers, with their first and last dates. Set for Tiingo bars only.
+	SingleSource *SingleSource `json:"single_source,omitempty"`
 }
+
+// SingleSource labels bars that only one source supplies.
+type SingleSource struct {
+	Bars   int    `json:"bars"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Before string `json:"before"`
+}
+
+// Gate bar and action sources recorded in the evidence.
+const (
+	BarSourceAlpaca    = "alpaca-sip-daily"
+	BarSourceTiingo    = "tiingo-eod-daily"
+	ActionSourceAlpaca = "alpaca-corporate-actions"
+)
 
 // PreparedGate is ready for DeclareGate and RunGateTrials.
 type PreparedGate struct {
@@ -296,7 +319,13 @@ const cashLead = 31
 // declaration. It refuses rather than declaring when any computed check fails,
 // so nothing is registered. The retained rows are not changed; the rules
 // produce labeled derived views.
-func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate) (PreparedGate, error) {
+//
+// When the publication rule is marketdata.TiingoEODDaily2015NY, the bars and
+// actions come from tiingo, the retained Tiingo rows read at AsOf, instead of
+// retained and the Alpaca action pages (TiingoGateActions); the pages then
+// supply only each asset's pay lag. Otherwise tiingo is ignored, and the data
+// digest is computed exactly as before.
+func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate, tiingo map[string][]storage.TiingoDaily) (PreparedGate, error) {
 	var out PreparedGate
 	pooled := walkForwardPolicy(g.Policy) == strategygate.PolicyV3
 	if pooled != (g.Pooled != nil) || pooled && (g.BenchmarkAsset != "" || g.Benchmark != "declared") {
@@ -331,6 +360,13 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		return out, err
 	}
 	out.Cash = cash
+	useTiingo := g.PublicationRule == marketdata.TiingoEODDaily2015NY
+	if useTiingo {
+		retained = map[string][]storage.DailyBar{}
+		for _, asset := range g.GateAssets() {
+			retained[asset] = marketdata.TiingoBars(tiingo[asset])
+		}
+	}
 	inRange := map[string][]storage.DailyBar{}
 	for _, asset := range g.GateAssets() {
 		bars := []storage.DailyBar{}
@@ -353,27 +389,68 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 			}
 		}
 	}
-	actions, actionCoverage, err := GateActions(g.Calendar, symbols, pages, g.AsOf)
+	var actions map[string][]marketdata.CorporateAction
+	var actionCoverage strategygate.ActionCoverage
+	if useTiingo {
+		window := map[string][]storage.TiingoDaily{}
+		for _, asset := range g.GateAssets() {
+			window[asset] = tiingo[asset]
+		}
+		actions, actionCoverage, err = TiingoGateActions(g.Calendar, window, symbols, pages, g.AsOf)
+	} else {
+		actions, actionCoverage, err = GateActions(g.Calendar, symbols, pages, g.AsOf)
+	}
 	if err != nil {
 		return out, err
 	}
 	if !actionCoverage.Complete {
 		return out, actionCoverageError(actionCoverage)
 	}
-	raw, err := json.Marshal(struct {
-		Rule     string
-		AsOf     time.Time
-		Calendar []string
-		Bars     map[string][]storage.DailyBar
-		Actions  map[string][]marketdata.CorporateAction
-		Cash     marketdata.CashRates
-	}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash})
+	var raw []byte
+	if useTiingo {
+		// The source is part of the data identity. Single-source labels
+		// follow from the dates, which the bars already carry.
+		raw, err = json.Marshal(struct {
+			Source   string
+			Rule     string
+			AsOf     time.Time
+			Calendar []string
+			Bars     map[string][]storage.DailyBar
+			Actions  map[string][]marketdata.CorporateAction
+			Cash     marketdata.CashRates
+		}{BarSourceTiingo, g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash})
+	} else {
+		raw, err = json.Marshal(struct {
+			Rule     string
+			AsOf     time.Time
+			Calendar []string
+			Bars     map[string][]storage.DailyBar
+			Actions  map[string][]marketdata.CorporateAction
+			Cash     marketdata.CashRates
+		}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash})
+	}
 	if err != nil {
 		return out, err
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
-	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}, CashSeries: g.CashSeries, CashRule: cashRule, CashRates: len(out.Cash.Rates), CashRuleClocks: cashFromRule}
+	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}, CashSeries: g.CashSeries, CashRule: cashRule, CashRates: len(out.Cash.Rates), CashRuleClocks: cashFromRule,
+		BarSource: BarSourceAlpaca, ActionSource: ActionSourceAlpaca, PayDateRule: PayDateRuleMedianLag}
+	if useTiingo {
+		out.Evidence.BarSource, out.Evidence.ActionSource = BarSourceTiingo, ActionSourceTiingo
+		single := &SingleSource{Before: storage.TiingoSecondSourceFrom}
+		for _, d := range g.Calendar {
+			if d >= storage.TiingoSecondSourceFrom {
+				break
+			}
+			if single.From == "" {
+				single.From = d
+			}
+			single.To = d
+			single.Bars += len(g.GateAssets())
+		}
+		out.Evidence.SingleSource = single
+	}
 	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour)}
 	for asset, bars := range inRange {
 		derived, rewritten, err := marketdata.ApplyPublicationRule(g.PublicationRule, bars)

@@ -116,10 +116,24 @@ type walkForwardReport struct {
 	Failed   []string
 }
 
-// gateData is the retained backfill store: daily bars and cash rates.
+// gateData is the retained backfill store: daily bars, Tiingo rows and cash
+// rates.
 type gateData interface {
 	marketdata.BarReader
 	CashRatesAsOf(context.Context, string, time.Time) ([]storage.CashRate, error)
+	TiingoDailyAsOf(context.Context, string, time.Time) ([]storage.TiingoDaily, error)
+}
+
+// gateBars reads one asset's retained bars at asOf from the source the
+// publication rule names: Tiingo rows for marketdata.TiingoEODDaily2015NY,
+// Alpaca bars otherwise. Tiingo rows are returned too, for their actions.
+func gateBars(ctx context.Context, bars gateData, rule, asset string, asOf time.Time) ([]storage.DailyBar, []storage.TiingoDaily, error) {
+	if rule != marketdata.TiingoEODDaily2015NY {
+		b, e := bars.DailyBarsAsOf(ctx, asset, asOf)
+		return b, nil, e
+	}
+	rows, e := bars.TiingoDailyAsOf(ctx, asset, asOf)
+	return marketdata.TiingoBars(rows), rows, e
 }
 
 // gateWalkForward reads the retained bars, corporate-action pages and cash
@@ -137,12 +151,13 @@ func gateWalkForward(ctx context.Context, store backtest.GateStore, bars gateDat
 func gateWalkForwardClaimed(ctx context.Context, store backtest.GateStore, bars gateData, pages []alpacarecord.CorporateActionSnapshot, g backtest.WalkForwardGate, claim func() error) (walkForwardReport, error) {
 	var out walkForwardReport
 	retained := map[string][]storage.DailyBar{}
+	tiingo := map[string][]storage.TiingoDaily{}
 	for _, asset := range g.GateAssets() {
-		b, e := bars.DailyBarsAsOf(ctx, asset, g.AsOf)
+		b, rows, e := gateBars(ctx, bars, g.PublicationRule, asset, g.AsOf)
 		if e != nil {
 			return out, e
 		}
-		retained[asset] = b
+		retained[asset], tiingo[asset] = b, rows
 	}
 	rates := []storage.CashRate{}
 	if g.CashSeries != "" {
@@ -151,7 +166,7 @@ func gateWalkForwardClaimed(ctx context.Context, store backtest.GateStore, bars 
 			return out, e
 		}
 	}
-	p, e := backtest.PrepareWalkForwardGate(ctx, g, retained, pages, rates)
+	p, e := backtest.PrepareWalkForwardGate(ctx, g, retained, pages, rates, tiingo)
 	if e != nil {
 		return out, e
 	}

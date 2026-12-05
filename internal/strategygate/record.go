@@ -136,8 +136,13 @@ type Measurement struct {
 // ActionCoverage reports, per gate asset, the splits and cash dividends taken
 // from retained provider responses. Complete requires every asset's calendar
 // to be covered by complete retained pages and no refused action.
+//
+// Source names where the actions came from when it is not the retained Alpaca
+// corporate-action pages; it is empty for those, so earlier measurements keep
+// their bytes.
 type ActionCoverage struct {
 	Rule     string        `json:"rule"`
+	Source   string        `json:"source,omitempty"`
 	Complete bool          `json:"complete"`
 	Assets   []AssetAction `json:"assets"`
 }

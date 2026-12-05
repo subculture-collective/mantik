@@ -183,7 +183,7 @@ func programmeRun(ctx context.Context, store programmeStore, bars gateData, page
 		if id == "" {
 			return out, errors.New("run input must map every registered symbol to a retained asset ID")
 		}
-		if retained[id], e = bars.DailyBarsAsOf(ctx, id, in.AsOf); e != nil {
+		if retained[id], _, e = gateBars(ctx, bars, in.PublicationRule, id, in.AsOf); e != nil {
 			return out, e
 		}
 	}

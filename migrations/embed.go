@@ -425,3 +425,8 @@ var CashRates string
 //
 //go:embed 0130_programme_runs.sql
 var ProgrammeRuns string
+
+// TiingoDaily retains Tiingo end-of-day responses and their raw rows.
+//
+//go:embed 0131_tiingo_daily.sql
+var TiingoDaily string

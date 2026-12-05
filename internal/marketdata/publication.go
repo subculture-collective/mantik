@@ -15,11 +15,19 @@ import (
 // available at 20:15 America/New_York on D, half-day sessions included.
 const AlpacaSIPDaily2015NY = "alpaca-sip-daily-2015-ny-v1"
 
+// TiingoEODDaily2015NY is the owner-accepted publication rule for Tiingo
+// end-of-day rows (#160): the same 20:15 America/New_York clock on the
+// session date, after Tiingo's documented 20:00 end of corrections, so the
+// clock does not change where Tiingo and Alpaca meet. Only raw fields are
+// used. A gate declaring it reads Tiingo bars and Tiingo actions; see
+// backtest.TiingoGateActions.
+const TiingoEODDaily2015NY = "tiingo-eod-daily-2015-ny-v1"
+
 var ErrPublicationRule = errors.New("publication rule refused")
 
 // PublicationClock returns the rule's availability clock for one session date.
 func PublicationClock(rule, date string) (time.Time, error) {
-	if rule != AlpacaSIPDaily2015NY {
+	if rule != AlpacaSIPDaily2015NY && rule != TiingoEODDaily2015NY {
 		return time.Time{}, fmt.Errorf("%w: unknown rule %q", ErrPublicationRule, rule)
 	}
 	day, err := time.Parse(time.DateOnly, date)

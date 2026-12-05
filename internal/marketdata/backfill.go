@@ -33,6 +33,11 @@ func ValidateBackfill(assets []BackfillAsset, start, end time.Time) error {
 	if len(assets) < 1 || len(assets) > 100 || start.Before(time.Date(2016, 1, 1, 0, 0, 0, 0, time.UTC)) || !end.After(start) || end.After(time.Now().UTC().Add(-alpaca.RecentSIPDelay)) {
 		return errors.New("backfill requires 1–100 assets, start since 2016, and a fixed end at least 15 minutes old")
 	}
+	return validAssets(assets)
+}
+
+// validAssets requires distinct valid symbols and asset IDs.
+func validAssets(assets []BackfillAsset) error {
 	symbols, ids := map[string]bool{}, map[string]bool{}
 	for _, a := range assets {
 		if !regexp.MustCompile(`^[A-Z][A-Z0-9.]{0,15}$`).MatchString(a.Symbol) || !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$`).MatchString(a.AssetID) || symbols[a.Symbol] || ids[a.AssetID] {

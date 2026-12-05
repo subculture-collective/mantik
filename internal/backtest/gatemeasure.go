@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/alpacarecord"
 	"git.subcult.tv/subculture-collective/mantik/internal/engine"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 )
@@ -102,61 +104,13 @@ func GateActions(calendar []string, symbols map[string][]string, pages []alpacar
 				review.Uncovered = append(review.Uncovered, d)
 			}
 		}
-		// Read every record, then keep one action per source ID: its latest
-		// received version, at the earliest receipt of that exact version.
-		type version struct {
-			action marketdata.CorporateAction
-			read   marketdata.AlpacaRead
+		latest, duplicates, superseded, err := latestAlpacaActions(mine, tickers)
+		if err != nil {
+			return actions, out, err
 		}
-		bySource := map[string][]version{}
-		order := []string{}
-		for _, ticker := range tickers {
-			reads, err := marketdata.ReadAlpacaActions(mine, ticker)
-			if err != nil {
-				return actions, out, err
-			}
-			for _, r := range reads {
-				key := r.Action.SourceID
-				if _, ok := bySource[key]; !ok {
-					order = append(order, key)
-				}
-				same := slices.IndexFunc(bySource[key], func(v version) bool {
-					a, b := v.action, r.Action
-					a.KnownAt, b.KnownAt = time.Time{}, time.Time{}
-					return a == b && v.read.Reason == r.Reason
-				})
-				if same >= 0 {
-					review.Duplicates++
-					if r.Action.KnownAt.Before(bySource[key][same].action.KnownAt) {
-						bySource[key][same].action.KnownAt = r.Action.KnownAt
-					}
-					continue
-				}
-				bySource[key] = append(bySource[key], version{r.Action, r})
-			}
-		}
-		slices.Sort(order)
-		latest := make([]version, 0, len(order))
-		lags := []int{}
-		for _, id := range order {
-			versions := bySource[id]
-			slices.SortStableFunc(versions, func(a, b version) int { return a.action.KnownAt.Compare(b.action.KnownAt) })
-			for _, v := range versions[:len(versions)-1] {
-				review.Excluded = append(review.Excluded, excluded(v.action, "superseded_by_later_receipt"))
-			}
-			v := versions[len(versions)-1]
-			latest = append(latest, v)
-			if v.read.Err == nil && v.action.Kind == "cash_dividend" {
-				ex, _ := time.Parse(time.DateOnly, v.action.ExDate)
-				pay, _ := time.Parse(time.DateOnly, v.action.PayDate)
-				lags = append(lags, sessionsAfter(ex, pay))
-			}
-		}
-		lag := -1
-		if len(lags) > 0 {
-			slices.Sort(lags)
-			lag = lags[len(lags)/2]
-		}
+		review.Duplicates = duplicates
+		review.Excluded = append(review.Excluded, superseded...)
+		lag, records := medianPayLag(latest)
 		for _, v := range latest {
 			inCalendar := v.action.ExDate >= first && v.action.ExDate <= last
 			if v.read.Reason == "dividend_without_pay_date" && lag >= 0 {
@@ -165,7 +119,7 @@ func GateActions(calendar []string, symbols map[string][]string, pages []alpacar
 					a.PayDate = addSessions(ex, lag).Format(time.DateOnly)
 					if marketdata.CheckAction(a) == nil {
 						v.action, v.read.Err = a, nil
-						review.PayLag = &strategygate.PayLag{Rule: PayDateRuleMedianLag, Sessions: lag, Records: len(lags)}
+						review.PayLag = &strategygate.PayLag{Rule: PayDateRuleMedianLag, Sessions: lag, Records: records}
 						review.Assumed = append(review.Assumed, strategygate.AssumedPayDate{SourceID: a.SourceID, ExDate: a.ExDate, PayDate: a.PayDate})
 					}
 				}
@@ -199,6 +153,178 @@ func GateActions(calendar []string, symbols map[string][]string, pages []alpacar
 		out.Assets = append(out.Assets, review)
 	}
 	return actions, out, nil
+}
+
+// ActionSourceTiingo names Tiingo end-of-day rows as an action source.
+const ActionSourceTiingo = "tiingo-eod-daily"
+
+// TiingoGateActions takes every split and cash dividend for each gate asset
+// from its retained Tiingo rows (divCash and splitFactor on the ex-date) under
+// marketdata.TiingoEODDaily2015NY. Rows must already be read at asOf.
+//
+// A calendar session is covered when the asset has a Tiingo row for it, so
+// the actions come from the same rows as the bars. Tiingo gives no pay dates:
+// every cash dividend is paid by PayDateRuleMedianLag, with the asset's lag
+// taken from its retained Alpaca records that list both dates, read at asOf
+// (symbols lists each asset's tickers for that lookup). A dividend for an
+// asset without such records is refused when its ex-date falls inside the
+// calendar and excluded otherwise. A known-at clock later than 09:30 New York
+// on the ex-date takes that clock. Coverage is complete only when every asset
+// has no uncovered session and no refused record.
+func TiingoGateActions(calendar []string, rows map[string][]storage.TiingoDaily, symbols map[string][]string, pages []alpacarecord.CorporateActionSnapshot, asOf time.Time) (map[string][]marketdata.CorporateAction, strategygate.ActionCoverage, error) {
+	out := strategygate.ActionCoverage{Rule: marketdata.TiingoEODDaily2015NY, Source: ActionSourceTiingo, Complete: true, Assets: []strategygate.AssetAction{}}
+	actions := map[string][]marketdata.CorporateAction{}
+	if len(calendar) == 0 || asOf.IsZero() {
+		return actions, out, errors.New("action coverage requires a calendar and read clock")
+	}
+	first, last := calendar[0], calendar[len(calendar)-1]
+	visible := []alpacarecord.CorporateActionSnapshot{}
+	for _, p := range pages {
+		if !p.AvailableAt.IsZero() && !p.AvailableAt.After(asOf) {
+			visible = append(visible, p)
+		}
+	}
+	for _, asset := range slices.Sorted(maps.Keys(rows)) {
+		tickers := slices.Compact(slices.Sorted(slices.Values(symbols[asset])))
+		review := strategygate.AssetAction{Asset: asset, Symbols: tickers, Uncovered: []string{}, Excluded: []strategygate.ExcludedAction{}, Refused: []strategygate.ExcludedAction{}}
+		have := map[string]bool{}
+		for _, r := range rows[asset] {
+			if r.AssetID != asset || r.ReceivedAt.After(asOf) {
+				return actions, out, fmt.Errorf("Tiingo rows for %s must be that asset's, read at the gate clock", asset)
+			}
+			have[r.Date] = true
+		}
+		for _, d := range calendar {
+			if !have[d] && len(review.Uncovered) < maxUncovered {
+				review.Uncovered = append(review.Uncovered, d)
+			}
+		}
+		mine := []alpacarecord.CorporateActionSnapshot{}
+		for _, p := range visible {
+			if slices.ContainsFunc(tickers, func(t string) bool { return slices.Contains(p.Symbols, t) }) {
+				mine = append(mine, p)
+			}
+		}
+		latest, _, _, err := latestAlpacaActions(mine, tickers)
+		if err != nil {
+			return actions, out, err
+		}
+		lag, records := medianPayLag(latest)
+		for _, a := range marketdata.TiingoActions(rows[asset]) {
+			inCalendar := a.ExDate >= first && a.ExDate <= last
+			ex, _ := time.Parse(time.DateOnly, a.ExDate)
+			if a.Kind == "cash_dividend" {
+				if lag < 0 {
+					if inCalendar {
+						review.Refused = append(review.Refused, excluded(a, "dividend_without_pay_lag_records"))
+					} else {
+						review.Excluded = append(review.Excluded, excluded(a, "dividend_without_pay_lag_records"))
+					}
+					continue
+				}
+				a.PayDate = addSessions(ex, lag).Format(time.DateOnly)
+				review.PayLag = &strategygate.PayLag{Rule: PayDateRuleMedianLag, Sessions: lag, Records: records}
+				review.Assumed = append(review.Assumed, strategygate.AssumedPayDate{SourceID: a.SourceID, ExDate: a.ExDate, PayDate: a.PayDate})
+			}
+			if err := marketdata.CheckAction(a); err != nil {
+				if inCalendar {
+					review.Refused = append(review.Refused, excluded(a, "invalid_action"))
+				} else {
+					review.Excluded = append(review.Excluded, excluded(a, "invalid_action"))
+				}
+				continue
+			}
+			if rule := time.Date(ex.Year(), ex.Month(), ex.Day(), 9, 30, 0, 0, gateZone).UTC(); a.KnownAt.After(rule) {
+				a.KnownAt = rule
+				review.RuleClocks++
+			}
+			if inCalendar {
+				if a.Kind == "split" {
+					review.Splits++
+				} else {
+					review.Dividends++
+				}
+			}
+			actions[asset] = append(actions[asset], a)
+		}
+		if len(review.Uncovered) > 0 || len(review.Refused) > 0 {
+			out.Complete = false
+		}
+		out.Assets = append(out.Assets, review)
+	}
+	return actions, out, nil
+}
+
+// alpacaVersion is one distinct version of a provider record.
+type alpacaVersion struct {
+	action marketdata.CorporateAction
+	read   marketdata.AlpacaRead
+}
+
+// latestAlpacaActions reads every record on the pages for the tickers, then
+// keeps one action per source ID: its latest received version, at the
+// earliest receipt of that exact version. It returns them in source ID order
+// with the count of collapsed repeats and the superseded versions.
+func latestAlpacaActions(pages []alpacarecord.CorporateActionSnapshot, tickers []string) ([]alpacaVersion, int, []strategygate.ExcludedAction, error) {
+	duplicates := 0
+	superseded := []strategygate.ExcludedAction{}
+	bySource := map[string][]alpacaVersion{}
+	order := []string{}
+	for _, ticker := range tickers {
+		reads, err := marketdata.ReadAlpacaActions(pages, ticker)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		for _, r := range reads {
+			key := r.Action.SourceID
+			if _, ok := bySource[key]; !ok {
+				order = append(order, key)
+			}
+			same := slices.IndexFunc(bySource[key], func(v alpacaVersion) bool {
+				a, b := v.action, r.Action
+				a.KnownAt, b.KnownAt = time.Time{}, time.Time{}
+				return a == b && v.read.Reason == r.Reason
+			})
+			if same >= 0 {
+				duplicates++
+				if r.Action.KnownAt.Before(bySource[key][same].action.KnownAt) {
+					bySource[key][same].action.KnownAt = r.Action.KnownAt
+				}
+				continue
+			}
+			bySource[key] = append(bySource[key], alpacaVersion{r.Action, r})
+		}
+	}
+	slices.Sort(order)
+	latest := make([]alpacaVersion, 0, len(order))
+	for _, id := range order {
+		versions := bySource[id]
+		slices.SortStableFunc(versions, func(a, b alpacaVersion) int { return a.action.KnownAt.Compare(b.action.KnownAt) })
+		for _, v := range versions[:len(versions)-1] {
+			superseded = append(superseded, excluded(v.action, "superseded_by_later_receipt"))
+		}
+		latest = append(latest, versions[len(versions)-1])
+	}
+	return latest, duplicates, superseded, nil
+}
+
+// medianPayLag returns PayDateRuleMedianLag's lag in exchange sessions over
+// the valid cash dividends that list both dates, and how many there were; -1
+// when there are none. With an even count it takes the longer middle lag.
+func medianPayLag(latest []alpacaVersion) (int, int) {
+	lags := []int{}
+	for _, v := range latest {
+		if v.read.Err == nil && v.action.Kind == "cash_dividend" {
+			ex, _ := time.Parse(time.DateOnly, v.action.ExDate)
+			pay, _ := time.Parse(time.DateOnly, v.action.PayDate)
+			lags = append(lags, sessionsAfter(ex, pay))
+		}
+	}
+	if len(lags) == 0 {
+		return -1, 0
+	}
+	slices.Sort(lags)
+	return lags[len(lags)/2], len(lags)
 }
 
 func excluded(a marketdata.CorporateAction, reason string) strategygate.ExcludedAction {

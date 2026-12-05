@@ -16,10 +16,12 @@ import (
 func runBarsBackfill(ctx context.Context, args []string, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet("bars-backfill", flag.ContinueOnError)
 	fs.SetOutput(errOut)
-	var database, journal, credentials, assetsPath, startText, endText, actionsRef string
+	var source, database, journal, credentials, tokenFile, assetsPath, startText, endText, actionsRef string
+	fs.StringVar(&source, "source", "alpaca", "alpaca (SIP bars from 2016) or tiingo (end-of-day rows from 2006)")
 	fs.StringVar(&database, "database-url", "", "explicit isolated PostgreSQL URL (required)")
-	fs.StringVar(&journal, "journal", "", "dedicated absolute private history journal")
-	fs.StringVar(&credentials, "credentials-file", "", "mode-0600 key/secret or oauth_token JSON")
+	fs.StringVar(&journal, "journal", "", "alpaca: dedicated absolute private history journal")
+	fs.StringVar(&credentials, "credentials-file", "", "alpaca: mode-0600 key/secret or oauth_token JSON")
+	fs.StringVar(&tokenFile, "token-file", "", "tiingo: mode-0600 file holding the API token")
 	fs.StringVar(&assetsPath, "assets", "", "JSON array of reviewed symbol/asset_id bindings")
 	fs.StringVar(&startText, "start", "2016-01-01", "inclusive UTC date")
 	fs.StringVar(&endText, "end", "", "fixed exclusive UTC date (required)")
@@ -30,7 +32,13 @@ func runBarsBackfill(ctx context.Context, args []string, out, errOut io.Writer) 
 		}
 		return err
 	}
-	if fs.NArg() != 0 || database == "" || journal == "" || credentials == "" || assetsPath == "" {
+	if source == "tiingo" {
+		if fs.NArg() != 0 || database == "" || tokenFile == "" || assetsPath == "" || journal != "" || credentials != "" || actionsRef != "" {
+			return errors.New("bars-backfill --source tiingo requires database-url, token-file, assets and end, and takes no journal, credentials-file or actions-access-ref")
+		}
+		return tiingoBackfill(ctx, database, tokenFile, assetsPath, startText, endText, out)
+	}
+	if source != "alpaca" || fs.NArg() != 0 || database == "" || journal == "" || credentials == "" || assetsPath == "" || tokenFile != "" {
 		return errors.New("bars-backfill requires database-url, journal, credentials-file, assets and end")
 	}
 	start, e1 := time.Parse(time.DateOnly, startText)
@@ -77,4 +85,31 @@ func runBarsBackfill(ctx context.Context, args []string, out, errOut io.Writer) 
 	}
 	slices.Sort(symbols)
 	return j.BackfillCorporateActions(ctx, client, symbols, actionsRef, start, end, out)
+}
+
+// tiingoBackfill retains Tiingo end-of-day rows. The token is read from its
+// private file only after the job is validated and is never printed.
+func tiingoBackfill(ctx context.Context, database, tokenFile, assetsPath, startText, endText string, out io.Writer) error {
+	start, e1 := time.Parse(time.DateOnly, startText)
+	end, e2 := time.Parse(time.DateOnly, endText)
+	if e1 != nil || e2 != nil {
+		return errors.New("backfill dates must be YYYY-MM-DD")
+	}
+	var assets []marketdata.BackfillAsset
+	if err := readPaperJSON(assetsPath, &assets, false); err != nil {
+		return err
+	}
+	if err := marketdata.ValidateTiingoBackfill(assets, start, end); err != nil {
+		return err
+	}
+	token, err := marketdata.ReadTiingoToken(tokenFile)
+	if err != nil {
+		return err
+	}
+	store, err := storage.OpenPostgres(ctx, database)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return marketdata.BackfillTiingo(ctx, store, marketdata.Tiingo{Token: token}.Daily, assets, start, end, out)
 }
