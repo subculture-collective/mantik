@@ -1,15 +1,22 @@
 package programme
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/big"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/backtest"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
+	strategyspec "git.subcult.tv/subculture-collective/mantik/internal/strategy/spec"
 )
 
 // frozen pins the registry header and every registered entry. An entry is
@@ -19,10 +26,12 @@ var frozen = struct {
 	Version int
 	Header  string
 	Entries map[string]string
-}{1, "7c34a2e1088a83a0ec84480278ae8c1dcfba308089ccf8740f2c425fddc47546", map[string]string{
-	"j3-spy-tsmom":  "5c685334fcc890277c445472a1ca709e4e1109c68046218a0c1d06e887e39773",
-	"j3-sector-mom": "7d349350924b521d946aca87038c07b4527cbb5b5cbf9a6c62ef4b7ff06f759d",
-	"trend5-sma210": "06eeb95f3a707a7c22db0b8e9e4ce4bb337c9f4f158fb3a64c6d9dcd836cf026",
+}{2, "7c34a2e1088a83a0ec84480278ae8c1dcfba308089ccf8740f2c425fddc47546", map[string]string{
+	"j3-spy-tsmom":   "5c685334fcc890277c445472a1ca709e4e1109c68046218a0c1d06e887e39773",
+	"j3-sector-mom":  "7d349350924b521d946aca87038c07b4527cbb5b5cbf9a6c62ef4b7ff06f759d",
+	"trend5-sma210":  "06eeb95f3a707a7c22db0b8e9e4ce4bb337c9f4f158fb3a64c6d9dcd836cf026",
+	"rp6-invvol63":   "ad946e383957706fb0f42d4ccccab868d600ac3f6b4df2cdaae718256d45fae4",
+	"lowvol-sector3": "9ebbb4eb9b259c534532d8d9f5701919d304f0e5017701cdbe8388158faa94c6",
 }}
 
 func load(t *testing.T) Registry {
@@ -57,10 +66,10 @@ func TestProgrammeCountsSpentHypothesesTowardK(t *testing.T) {
 	for _, h := range r.Hypotheses {
 		names = append(names, h.Name)
 	}
-	if strings.Join(names, ",") != "j3-spy-tsmom,j3-sector-mom,trend5-sma210" || r.Hypotheses[0].Spent == nil || r.Hypotheses[1].Spent == nil || r.Hypotheses[2].Gate == nil {
+	if strings.Join(names, ",") != "j3-spy-tsmom,j3-sector-mom,trend5-sma210,rp6-invvol63,lowvol-sector3" || r.Hypotheses[0].Spent == nil || r.Hypotheses[1].Spent == nil || r.Hypotheses[2].Gate == nil || r.Hypotheses[3].Gate == nil || r.Hypotheses[4].Gate == nil {
 		t.Fatal("entries", names)
 	}
-	if b := r.Budget(nil); b != (Budget{K: 8, Registered: 3, Unregistered: 5, Spent: 2, Ran: 0, Open: 6}) {
+	if b := r.Budget(nil); b != (Budget{K: 8, Registered: 5, Unregistered: 3, Spent: 2, Ran: 0, Open: 6}) {
 		t.Fatal("budget", b)
 	}
 	if b := r.Budget([]string{"trend5-sma210"}); b.Ran != 1 || b.Open != 5 {
@@ -103,6 +112,180 @@ func TestHypothesisThreeMatchesItsPlanNote(t *testing.T) {
 	}
 	if w, _ := h.Gate.warmup(5); w != 252 {
 		t.Fatal("warm-up", w)
+	}
+}
+
+// Hypotheses 4 and 5 are imported from the candidates note unchanged: every
+// text field appears in its design sections or its registration section word
+// for word, and the recipes, benchmark and power are the ones it states.
+func TestHypothesesFourAndFiveMatchTheirNote(t *testing.T) {
+	r := load(t)
+	for _, c := range []struct {
+		name, op, window, symbols string
+		sign, top, warmup         int
+		vols                      []int
+		power                     [2]string
+		half                      float64 // the note's power at appraisal ratio 0.5, in percent
+	}{
+		{"rp6-invvol63", "div", "from-2008", "SPY,EFA,IEF,VNQ,DBC,GLD", 1, 0, 127, []int{63, 42, 126}, [2]string{"0.1162", "0.9677"}, 37},
+		{"lowvol-sector3", "mul", "from-2000", "XLB,XLE,XLF,XLI,XLK,XLP,XLU,XLV,XLY", -1, 3, 253, []int{252, 126, 189}, [2]string{"0.1728", "0.9964"}, 54},
+	} {
+		h, err := r.Hypothesis(c.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile("../../" + h.Source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		note := plain(string(raw))
+		fields := map[string]string{"statement": h.Statement, "citation": h.Citation.Text, "citation date basis": h.Citation.DateBasis, "proposer": h.Proposer.Note, "universe": h.Universe.Rule, "signal": h.Signal, "cadence": h.Cadence, "benchmark": h.Benchmark, "test window": h.TestWindow, "forward plan": h.ForwardPlan}
+		for i, o := range h.Open {
+			fields[fmt.Sprint("open ", i)] = o
+		}
+		for _, w := range h.Gate.Windows {
+			fields["window "+w.Name] = w.Condition
+		}
+		for field, text := range fields {
+			if !strings.Contains(note, plain(text)) {
+				t.Errorf("%s: %s differs from the note", c.name, field)
+			}
+		}
+		if !strings.Contains(note, "Citation date: "+h.Citation.Date+".") || h.Proposer.Kind != ProposerAgent || h.Proposer.Model != "Claude" || h.Registered != "2026-12-05" || h.Weights != "" {
+			t.Error(c.name, "citation date, proposer or registration")
+		}
+		if strings.Join(h.Universe.Symbols, ",") != c.symbols || h.Neighbours[0].Name != h.Name {
+			t.Error(c.name, "universe or base", h.Universe.Symbols)
+		}
+		for i, n := range h.Neighbours {
+			want := fmt.Sprintf(`{"op":%q,"args":[{"op":"const","value":%d},{"op":"std","window":%d,"args":[{"op":"return","window":1,"args":[{"op":"field","field":"close"}]}]}]}`, c.op, c.sign, c.vols[i])
+			e := h.Gate.Candidates[i].Expression
+			got, _ := json.Marshal(e.Score)
+			if string(got) != want || e.Name != n.Name || e.Gross != 1 || !e.LongOnly || !e.Universe || e.Cadence != "monthly" || e.Top != c.top || e.RankBand != 0 || e.FixedWeight != 0 || n.Change != fmt.Sprintf("%d sessions", c.vols[i]) || !strings.Contains(note, fmt.Sprintf("`%s`", n.Name)) {
+				t.Errorf("%s: neighbour %d %s", c.name, i, got)
+			}
+		}
+		if w, err := h.Gate.warmup(len(h.Universe.Symbols)); err != nil || w != c.warmup {
+			t.Error(c.name, "warm-up", w, err)
+		}
+		// Equal weight, to the 12 places a declared weight may carry, summing
+		// to exactly 1, on the universe's own symbols.
+		b := h.Gate.Benchmark
+		sum, n := new(big.Rat), int64(len(h.Universe.Symbols))
+		for i, comp := range b.Components {
+			w, ok := new(big.Rat).SetString(comp.Weight)
+			off := new(big.Rat).Sub(w, big.NewRat(1, n))
+			if !ok || comp.Asset != h.Universe.Symbols[i] || len(comp.Weight) != 14 || off.Abs(off).Cmp(big.NewRat(1, 1_000_000_000_000)) > 0 {
+				t.Error(c.name, "benchmark component", comp)
+			}
+			sum.Add(sum, w)
+		}
+		if sum.Cmp(big.NewRat(1, 1)) != 0 || len(b.Components) != int(n) || b.Rebalance != "monthly" || h.Gate.Account != "cash" || !h.Gate.Unlevered || h.Gate.BaseCost != r.Hypotheses[2].Gate.BaseCost || h.Gate.StressCost != r.Hypotheses[2].Gate.StressCost {
+			t.Error(c.name, "benchmark or costs", b)
+		}
+		// The note's power table: 0.3, 0.5 and 1.0 for the window.
+		w, err := h.Gate.Window(c.window)
+		if err != nil || len(h.Gate.Windows) != 1 || w.HistoryFrom != "" || !strings.Contains(h.TestWindow, w.ScoredFrom+" to "+w.To) || w.Power.Appraisal0_3 != c.power[0] || w.Power.Appraisal1_0 != c.power[1] || math.Round(backtest.GatePower(.5, w.PlannedSessions, r.K)*100) != c.half {
+			t.Error(c.name, "window", w, err)
+		}
+		if HistoricalTest(h, w) != nil {
+			t.Error(c.name, "must be testable on its window")
+		}
+	}
+}
+
+// swings is a synthetic source: each asset alternates between two closes,
+// so its daily returns have a fixed, asset-specific spread. Every asset is in
+// the universe.
+type swings struct {
+	amplitude map[string]float64
+	days      []string
+}
+
+func (s swings) close(a string, i int) float64 { return 100 * (1 + s.amplitude[a]*float64(i%2)) }
+
+func (s swings) AdjustedBars(_ context.Context, a string, at time.Time) (marketdata.Series, error) {
+	out := marketdata.Series{AssetID: a, AsOf: at}
+	for i, d := range s.days {
+		p := strconv.FormatFloat(s.close(a, i), 'f', -1, 64)
+		day, _ := time.Parse(time.DateOnly, d)
+		out.Bars = append(out.Bars, marketdata.AdjustedBar{Date: d, Open: p, High: p, Low: p, Close: p, Volume: "1000", Raw: storage.DailyBar{AssetID: a, Symbol: a, Date: d, Open: p, Close: p, AvailableAt: day.Add(20 * time.Hour)}})
+	}
+	return out, nil
+}
+
+func (s swings) StockUniverse(_ context.Context, at time.Time) (marketdata.UniverseReport, error) {
+	u := marketdata.UniverseReport{AsOf: at, ReferenceObservedAt: at, Members: []marketdata.UniverseMember{}}
+	for a := range s.amplitude {
+		u.Members = append(u.Members, marketdata.UniverseMember{AssetID: a, Symbol: a, LastSession: s.days[len(s.days)-1], Close: "100", Sessions: len(s.days)})
+	}
+	return u, nil
+}
+
+// volatility is the population standard deviation of the last n one-session
+// returns, computed independently of the expression engine.
+func (s swings) volatility(a string, n int) float64 {
+	rs := []float64{}
+	for i := len(s.days) - n; i < len(s.days); i++ {
+		rs = append(rs, s.close(a, i)/s.close(a, i-1)-1)
+	}
+	mean, v := 0.0, 0.0
+	for _, r := range rs {
+		mean += r / float64(n)
+	}
+	for _, r := range rs {
+		v += (r - mean) * (r - mean) / float64(n)
+	}
+	return math.Sqrt(v)
+}
+
+// On synthetic bars, each registered base recipe weights as its note says:
+// hypothesis 4 by inverse volatility normalised to gross 1.0, hypothesis 5
+// the three least volatile assets at one third each.
+func TestRegisteredRecipesWeightAsTheirNoteStates(t *testing.T) {
+	r := load(t)
+	decide := func(h Hypothesis, src swings) map[string]float64 {
+		t.Helper()
+		c, err := strategyspec.CompileFor(h.Gate.Candidates[0].Expression, len(h.Universe.Symbols))
+		if err != nil {
+			t.Fatal(err)
+		}
+		last, _ := time.Parse(time.DateOnly, src.days[len(src.days)-1])
+		v, err := strategy.Build(context.Background(), c.Spec(), src, last.Add(36*time.Hour), h.Universe.Symbols, strategy.Book{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := strategy.Decide(c, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]float64{}
+		for _, target := range d.Targets {
+			out[target.Asset], _ = strconv.ParseFloat(target.Weight, 64)
+		}
+		return out
+	}
+	days := weekdays("2025-01-01", 300)
+
+	h, _ := r.Hypothesis("rp6-invvol63")
+	src := swings{amplitude: map[string]float64{}, days: days}
+	inverse := 0.0
+	for i, s := range h.Universe.Symbols {
+		src.amplitude[s] = .01 * float64(i+1)
+		inverse += 1 / src.volatility(s, 63)
+	}
+	got := decide(h, src)
+	for _, s := range h.Universe.Symbols {
+		if want := 1 / src.volatility(s, 63) / inverse; math.Abs(got[s]-want) > 1e-9 {
+			t.Error("inverse volatility weight", s, got[s], want)
+		}
+	}
+
+	h, _ = r.Hypothesis("lowvol-sector3")
+	src = swings{amplitude: map[string]float64{"XLB": .05, "XLE": .09, "XLF": .02, "XLI": .07, "XLK": .08, "XLP": .01, "XLU": .03, "XLV": .06, "XLY": .04}, days: days}
+	got = decide(h, src)
+	if len(got) != 3 || got["XLP"] != 0.333333333333 || got["XLF"] != 0.333333333333 || got["XLU"] != 0.333333333333 {
+		t.Error("three least volatile", got)
 	}
 }
 

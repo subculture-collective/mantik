@@ -42,6 +42,13 @@ gate, family, policy, date and result, count toward K and never run again.
 | 1 | `j3-spy-tsmom` | spent 2026-12-01, failed | `backtest-gate-v1` |
 | 2 | `j3-sector-mom` | spent 2026-12-02, failed | `backtest-gate-v2` |
 | 3 | `trend5-sma210` | ran 2026-12-05, failed (alpha t 0.730 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7441307397)) | `backtest-gate-v3` |
+| 4 | `rp6-invvol63` | registered 2026-12-05, not run | `backtest-gate-v3` |
+| 5 | `lowvol-sector3` | registered 2026-12-05, not run | `backtest-gate-v3` |
+| 6 | `tom-spy` | approved 2026-12-05, not registered: awaits the engine's calendar field | — |
+
+Slots 7 and 8 are held in reserve. Budget from the registry file: 5
+registered, 3 unregistered, 2 spent before the registry; hypothesis 3's run is
+recorded in the database, not the file.
 
 Hypothesis 3 is imported from
 [its plan note](../plans/k-h3-multi-asset-trend.md); a test checks that its
@@ -55,6 +62,27 @@ source exists. Both use a 252-session warm-up, the largest of the three
 neighbours, because the gate scores every neighbour on the same sessions. In
 the 2016 window that puts the first scored session at 2017-01-03 on the
 2,743-session calendar, not after the 210 sessions the note mentions.
+
+Hypotheses 4 and 5 are imported from
+[the candidates note](../plans/k-candidates-h4-h6.md). Its design sections
+hold the owner-approved designs; its registration section records the
+proposer, citation dates, neighbour names, window conditions, benchmark
+weights and forward plans. A test checks every text field against the note
+word for word, checks each recipe's expression and weights on synthetic bars,
+and recomputes the note's power table.
+
+| # | Recipe (base) | Window | Warm-up | Power at 0.3 / 1.0 |
+| --- | --- | --- | --- | --- |
+| 4 | `div(1, std(return(close, 1), 63))`, normalised to gross 1.0, monthly, six assets | `from-2008`: 2008-01-02 to 2026-11-30, 4,758 sessions | 127 | 0.1162 / 0.9677 |
+| 5 | `mul(−1, std(return(close, 1), 252))`, `top: 3`, monthly, nine sectors | `from-2000`: 2000-01-03 to 2026-11-30, 6,768 sessions | 253 | 0.1728 / 0.9964 |
+
+Hypothesis 4's citation is dated 2005-09-30 (the September 2005 white paper)
+and hypothesis 5's 1991-06-30 (the Spring 1991 journal issue); both precede
+their windows. Both benchmarks are equal weight to 12 decimal places: a
+declared weight carries at most 12 places and the weights must sum to exactly
+1, so 1/6 and 1/9 are rounded, with the remainder on the first components.
+Hypothesis 5 needs the nine sectors' Tiingo history from December 1998: its
+253-session warm-up does not fit in 1999's 252 sessions.
 
 ## Model and agent hypotheses
 

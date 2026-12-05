@@ -2,9 +2,12 @@
 
 **Status: approved by the owner on 2026-12-05 ("register all three, go with
 your recommendations").** Candidates A, B and C become hypotheses 4, 5 and 6.
-Their design sections below are frozen and are imported into the registry
-(`internal/programme/k8.json`) unchanged, as hypothesis 3 was. No bar was read
-to write this note, and none of the three has run.
+Their design sections below are frozen. A and B were imported into the
+registry (`internal/programme/k8.json`) unchanged on 2026-12-05, as entries 4
+and 5, the way hypothesis 3 was; [Registration](#registration-2026-12-05)
+records what the registry adds. C is registered once the engine's calendar
+field exists. No bar was read to write this note, and none of the three has
+run.
 
 ## Where the programme stands
 
@@ -149,6 +152,94 @@ long.
 3. **C, calendar field:** approved as engine work under Epic K. C is
    registered once the field exists, before any SPY bar from before 2006 is
    read.
+
+These are owner decisions 18 to 20 in the
+[decision engine evaluation](decision-engine-evaluation.md#owner-decisions-2026-12-03).
+
+## Registration, 2026-12-05
+
+A and B are entries 4 and 5 of the
+[programme registry](../reference/research-programme.md). Their text comes
+from the design sections above and from this section, which records what those
+sections leave open. C has no entry yet.
+
+Both use `backtest-gate-v3` and the costs above, in a cash account, unlevered
+and long only. Each recipe re-targets with `cadence: monthly` (#172), on the
+first session of each calendar month, and holds in between. The registered
+expressions compile for six and nine assets within the lookback and work
+budgets.
+
+### Hypothesis 4, `rp6-invvol63`
+
+**Proposer:** agent (Claude, at the owner's request; approved by the owner on
+2026-12-05).
+
+**Citation date:** 2005-09-30. The white paper is dated September 2005. The
+last day of that month is recorded, so the date is not earlier than
+publication. The 2006 journal paper is also dated before the window.
+
+| Name | Volatility window |
+| --- | --- |
+| `rp6-invvol63` (base) | 63 sessions |
+| `rp6-invvol42` | 42 sessions |
+| `rp6-invvol126` | 126 sessions |
+
+Expression: score `div(1, std(return(close, 1), 63))`, gross 1, long only.
+
+**Window `from-2008`:** The six ETFs' Tiingo history from 2006 is retained (K5
+#160, K7 #162). The largest neighbour needs 127 sessions of warm-up. Scoring
+covers 4,758 sessions.
+
+**Benchmark weights:** equal weight across six has no exact decimal form, and
+declared weights must sum to exactly 1 with at most 12 places. SPY, EFA, IEF
+and VNQ carry 0.166666666667, and DBC and GLD carry 0.166666666666.
+
+**Forward window plan:** The strategy trades monthly, so a 126-session window
+gives about six decisions. Under the new forward assessment (owner decision
+7), it would be scored on daily marked returns against an exposure-matched
+benchmark. That is a consistency check, not a significance test. Sizing must
+fit the incubation budget (J5 #166): six ETFs at unequal weights in a $125
+sleeve may need fractional shares.
+
+### Hypothesis 5, `lowvol-sector3`
+
+**Proposer:** agent (Claude, at the owner's request; approved by the owner on
+2026-12-05).
+
+**Citation date:** 1991-06-30. The journal issue is dated Spring 1991. The
+last day of that quarter is recorded, so the date is not earlier than
+publication. The later support (Fall 2007) is dated after the window starts
+and does not date the hypothesis.
+
+| Name | Volatility window |
+| --- | --- |
+| `lowvol-sector3` (base) | 252 sessions |
+| `lowvol-sector3-vol126` | 126 sessions |
+| `lowvol-sector3-vol189` | 189 sessions |
+
+Expression: score `mul(−1, std(return(close, 1), 252))`, `top: 3`, gross 1,
+long only. Ranking uses the raw score, so the three least volatile sectors are
+held at one third each.
+
+**Window `from-2000`:** The nine sector ETFs' Tiingo history from 1998 is
+retained, with Alpaca action records for their pay-date lags. XLF's 2016 XLRE
+distribution counts as the cash dividend Tiingo records (owner decision 19).
+Scoring covers 6,768 sessions.
+
+**Open:** The volatility of 252 one-session returns needs 253 closes, so the
+warm-up is 253 sessions. 1999 has 252 sessions, so at least one retained
+session from December 1998 is needed. Without it the run refuses instead of
+moving the first scored session.
+
+**Benchmark weights:** XLB carries 0.111111111112 and the other eight carry
+0.111111111111, for the same reason as hypothesis 4.
+
+**Forward window plan:** The strategy trades monthly, so a 126-session window
+gives about six decisions. Under the new forward assessment (owner decision
+7), it would be scored on daily marked returns against an exposure-matched
+benchmark. That is a consistency check, not a significance test. Sizing must
+fit the incubation budget (J5 #166): three ETFs at one third of a $125 sleeve
+each may need fractional shares.
 
 ## What this does not claim
 

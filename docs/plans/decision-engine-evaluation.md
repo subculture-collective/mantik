@@ -272,6 +272,9 @@ one.
 | 15 | Gate source (2026-12-05) | Tiingo for everything: Tiingo end-of-day rows (raw close, `divCash`, `splitFactor`) are the gate's bar and action source for the whole window from 2006 (#160). Alpaca bars and actions stay as a cross-check, and Alpaca records that list a pay date supply each asset's lag for `ex-date-median-pay-lag-v1`. Alpaca's backfill floor is unchanged. |
 | 16 | Single source before 2011 (2026-12-05) | Tiingo alone is accepted for 2006-12-29 to 2010-12-31; those bars are labelled single-source in the data and in every run report. From 2011 DoltHub, and from 2016 Alpaca, is the second source, with disagreements retained. |
 | 17 | Tiingo publication rule (2026-12-05) | Accepted: `tiingo-eod-daily-2015-ny-v1`. A bar is available at 20:15 New York on its session date; raw fields only. |
+| 18 | Hypotheses 4–6 (2026-12-05) | Approved from [the candidates note](k-candidates-h4-h6.md): `rp6-invvol63` (4), `lowvol-sector3` (5) and `tom-spy` (6). Two slots stay in reserve. |
+| 19 | XLF spin-off (2026-12-05) | XLF's September 2016 distribution of XLRE shares is treated as the cash dividend Tiingo records, at Tiingo's amount, for hypothesis 5. |
+| 20 | Calendar field (2026-12-05) | Approved as engine work under Epic K: the trading day of the month, counted from each end. Hypothesis 6 is registered once it exists, before any SPY bar from before 2006 is read. |
 
 The work is tracked in Epic K #154 (discovery programme, #156–#164), Epic J #57
 (forward path, #165–#169) and Epic L #155 (every trade type). #108 is blocked

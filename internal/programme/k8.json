@@ -1,6 +1,6 @@
 {
   "programme": "k8-2026-12",
-  "version": 1,
+  "version": 2,
   "decided": "2026-12-03",
   "k": 8,
   "family": "k8-2026-12",
@@ -359,6 +359,457 @@
               "critical_t": "2.4977",
               "appraisal_0_3": "0.0600",
               "appraisal_1_0": "0.7410"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "number": 4,
+      "name": "rp6-invvol63",
+      "registered": "2026-12-05",
+      "source": "docs/plans/k-candidates-h4-h6.md",
+      "statement": "Weighting six asset classes by the inverse of their recent volatility earns positive alpha over an equal-weight mix of the same assets.",
+      "citation": {
+        "text": "Edward Qian, \"Risk Parity Portfolios: Efficient Portfolios Through True Diversification\", PanAgora Asset Management, September 2005; and \"On the Financial Interpretation of Risk Contribution: Risk Budgets Do Add Up\", *Journal of Investment Management* 4(4), 2006.",
+        "date": "2005-09-30",
+        "date_basis": "The white paper is dated September 2005. The last day of that month is recorded, so the date is not earlier than publication. The 2006 journal paper is also dated before the window."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Claude",
+        "note": "agent (Claude, at the owner's request; approved by the owner on 2026-12-05)"
+      },
+      "universe": {
+        "rule": "SPY, EFA, IEF, VNQ, DBC, GLD (the K7 universe, all retained from 2006)",
+        "symbols": [
+          "SPY",
+          "EFA",
+          "IEF",
+          "VNQ",
+          "DBC",
+          "GLD"
+        ]
+      },
+      "signal": "Score = 1 / std(daily return, 63 sessions); weights are the scores normalised to gross 1.0",
+      "cadence": "monthly",
+      "benchmark": "Equal-weight six ETFs, rebalanced monthly",
+      "neighbours": [
+        {
+          "name": "rp6-invvol63",
+          "change": "63 sessions"
+        },
+        {
+          "name": "rp6-invvol42",
+          "change": "42 sessions"
+        },
+        {
+          "name": "rp6-invvol126",
+          "change": "126 sessions"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "2008-01-02 to 2026-11-30 (DBC's history sets the start)",
+      "forward_plan": "The strategy trades monthly, so a 126-session window gives about six decisions. Under the new forward assessment (owner decision 7), it would be scored on daily marked returns against an exposure-matched benchmark. That is a consistency check, not a significance test. Sizing must fit the incubation budget (J5 #166): six ETFs at unequal weights in a $125 sleeve may need fractional shares.",
+      "gate": {
+        "account": "cash",
+        "unlevered": true,
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "5"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "10"
+        },
+        "benchmark": {
+          "name": "rp6-equal-weight",
+          "components": [
+            {
+              "asset": "SPY",
+              "weight": "0.166666666667"
+            },
+            {
+              "asset": "EFA",
+              "weight": "0.166666666667"
+            },
+            {
+              "asset": "IEF",
+              "weight": "0.166666666667"
+            },
+            {
+              "asset": "VNQ",
+              "weight": "0.166666666667"
+            },
+            {
+              "asset": "DBC",
+              "weight": "0.166666666666"
+            },
+            {
+              "asset": "GLD",
+              "weight": "0.166666666666"
+            }
+          ],
+          "rebalance": "monthly"
+        },
+        "candidates": [
+          {
+            "name": "rp6-invvol63",
+            "expression": {
+              "name": "rp6-invvol63",
+              "score": {
+                "op": "div",
+                "args": [
+                  {
+                    "op": "const",
+                    "value": 1
+                  },
+                  {
+                    "op": "std",
+                    "window": 63,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 1,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly"
+            }
+          },
+          {
+            "name": "rp6-invvol42",
+            "expression": {
+              "name": "rp6-invvol42",
+              "score": {
+                "op": "div",
+                "args": [
+                  {
+                    "op": "const",
+                    "value": 1
+                  },
+                  {
+                    "op": "std",
+                    "window": 42,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 1,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly"
+            }
+          },
+          {
+            "name": "rp6-invvol126",
+            "expression": {
+              "name": "rp6-invvol126",
+              "score": {
+                "op": "div",
+                "args": [
+                  {
+                    "op": "const",
+                    "value": 1
+                  },
+                  {
+                    "op": "std",
+                    "window": 126,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 1,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly"
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-2008",
+            "condition": "The six ETFs' Tiingo history from 2006 is retained (K5 #160, K7 #162).",
+            "scored_from": "2008-01-02",
+            "to": "2026-11-30",
+            "planned_sessions": 4758,
+            "power": {
+              "sessions": 4758,
+              "level": "0.00625",
+              "critical_t": "2.4977",
+              "appraisal_0_3": "0.1162",
+              "appraisal_1_0": "0.9677"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "number": 5,
+      "name": "lowvol-sector3",
+      "registered": "2026-12-05",
+      "source": "docs/plans/k-candidates-h4-h6.md",
+      "statement": "Holding the three least volatile of the nine original sector ETFs earns positive alpha over an equal-weight mix of all nine.",
+      "citation": {
+        "text": "Robert A. Haugen and Nardin L. Baker, \"The Efficient Market Inefficiency of Capitalization-Weighted Stock Portfolios\", *Journal of Portfolio Management* 17(3), Spring 1991. Later support: David C. Blitz and Pim van Vliet, \"The Volatility Effect: Lower Risk Without Lower Return\", *Journal of Portfolio Management* 34(1), Fall 2007.",
+        "date": "1991-06-30",
+        "date_basis": "The journal issue is dated Spring 1991. The last day of that quarter is recorded, so the date is not earlier than publication. The later support (Fall 2007) is dated after the window starts and does not date the hypothesis."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Claude",
+        "note": "agent (Claude, at the owner's request; approved by the owner on 2026-12-05)"
+      },
+      "universe": {
+        "rule": "XLB, XLE, XLF, XLI, XLK, XLP, XLU, XLV, XLY (all launched December 1998, all still trading)",
+        "symbols": [
+          "XLB",
+          "XLE",
+          "XLF",
+          "XLI",
+          "XLK",
+          "XLP",
+          "XLU",
+          "XLV",
+          "XLY"
+        ]
+      },
+      "signal": "Score = −std(daily return, 252 sessions); `top: 3`, equal weight",
+      "cadence": "monthly",
+      "benchmark": "Equal-weight nine sector ETFs, rebalanced monthly",
+      "neighbours": [
+        {
+          "name": "lowvol-sector3",
+          "change": "252 sessions"
+        },
+        {
+          "name": "lowvol-sector3-vol126",
+          "change": "126 sessions"
+        },
+        {
+          "name": "lowvol-sector3-vol189",
+          "change": "189 sessions"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "2000-01-03 to 2026-11-30, the first month after a 252-session warm-up from Tiingo's first rows",
+      "forward_plan": "The strategy trades monthly, so a 126-session window gives about six decisions. Under the new forward assessment (owner decision 7), it would be scored on daily marked returns against an exposure-matched benchmark. That is a consistency check, not a significance test. Sizing must fit the incubation budget (J5 #166): three ETFs at one third of a $125 sleeve each may need fractional shares.",
+      "open": [
+        "The volatility of 252 one-session returns needs 253 closes, so the warm-up is 253 sessions. 1999 has 252 sessions, so at least one retained session from December 1998 is needed. Without it the run refuses instead of moving the first scored session."
+      ],
+      "gate": {
+        "account": "cash",
+        "unlevered": true,
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "5"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "10"
+        },
+        "benchmark": {
+          "name": "sector9-equal-weight",
+          "components": [
+            {
+              "asset": "XLB",
+              "weight": "0.111111111112"
+            },
+            {
+              "asset": "XLE",
+              "weight": "0.111111111111"
+            },
+            {
+              "asset": "XLF",
+              "weight": "0.111111111111"
+            },
+            {
+              "asset": "XLI",
+              "weight": "0.111111111111"
+            },
+            {
+              "asset": "XLK",
+              "weight": "0.111111111111"
+            },
+            {
+              "asset": "XLP",
+              "weight": "0.111111111111"
+            },
+            {
+              "asset": "XLU",
+              "weight": "0.111111111111"
+            },
+            {
+              "asset": "XLV",
+              "weight": "0.111111111111"
+            },
+            {
+              "asset": "XLY",
+              "weight": "0.111111111111"
+            }
+          ],
+          "rebalance": "monthly"
+        },
+        "candidates": [
+          {
+            "name": "lowvol-sector3",
+            "expression": {
+              "name": "lowvol-sector3",
+              "score": {
+                "op": "mul",
+                "args": [
+                  {
+                    "op": "const",
+                    "value": -1
+                  },
+                  {
+                    "op": "std",
+                    "window": 252,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 1,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 3
+            }
+          },
+          {
+            "name": "lowvol-sector3-vol126",
+            "expression": {
+              "name": "lowvol-sector3-vol126",
+              "score": {
+                "op": "mul",
+                "args": [
+                  {
+                    "op": "const",
+                    "value": -1
+                  },
+                  {
+                    "op": "std",
+                    "window": 126,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 1,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 3
+            }
+          },
+          {
+            "name": "lowvol-sector3-vol189",
+            "expression": {
+              "name": "lowvol-sector3-vol189",
+              "score": {
+                "op": "mul",
+                "args": [
+                  {
+                    "op": "const",
+                    "value": -1
+                  },
+                  {
+                    "op": "std",
+                    "window": 189,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 1,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 3
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-2000",
+            "condition": "The nine sector ETFs' Tiingo history from 1998 is retained, with Alpaca action records for their pay-date lags.",
+            "scored_from": "2000-01-03",
+            "to": "2026-11-30",
+            "planned_sessions": 6768,
+            "power": {
+              "sessions": 6768,
+              "level": "0.00625",
+              "critical_t": "2.4977",
+              "appraisal_0_3": "0.1728",
+              "appraisal_1_0": "0.9964"
             }
           }
         ]
