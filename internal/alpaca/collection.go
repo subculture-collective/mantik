@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const MaxCollections = 128
+const MaxCollections = 256
 
 var ErrCollectionIncomplete = errors.New("collection has no terminal receipt; inspect retained attempts, do not repeat this collection identity")
 var ErrCollectionFailed = errors.New("collection failed; inspect retained collection status and attempt artifacts")

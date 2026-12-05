@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"time"
 )
@@ -68,4 +70,62 @@ func (j *Journal) BackfillDailyBars(ctx context.Context, c *Client, symbol strin
 	return c.readDailyBars(ctx, []string{symbol}, start, end, time.Now, func(ctx context.Context, q Query) (Response, error) {
 		return j.RetainedRead(ctx, c, q)
 	})
+}
+
+// BackfillCorporateActions retains every corporate-action page for symbols with
+// a process date in [start, end). It queries windows of 31 dates and follows each
+// window's continuation tokens to a terminal page. Retained pages are reused
+// without a request. A failed or interrupted collection stays as evidence; a
+// later run requests that page under the next identity, at most three per page.
+func (j *Journal) BackfillCorporateActions(ctx context.Context, c *Client, symbols []string, accessRef string, start, end time.Time, progress io.Writer) error {
+	for from := start; from.Before(end); from = from.AddDate(0, 0, 31) {
+		last := from.AddDate(0, 0, 30)
+		if !last.Before(end) {
+			last = end.AddDate(0, 0, -1)
+		}
+		spec := CollectionSpec{Capability: "corporate_actions", Feed: c.feed, Symbols: symbols, Start: from.Format(time.DateOnly), End: last.Format(time.DateOnly), AccessRef: accessRef, MaxQuoteAgeSeconds: 60}
+		pages, records := 0, 0
+		for {
+			if pages == MaxCorporateActionChainPages {
+				return fmt.Errorf("corporate actions %s: page bound reached", spec.Start)
+			}
+			page, err := j.backfillActionPage(ctx, c, spec, fmt.Sprintf("ca-%s-%s-p%02d", from.Format("20060102"), last.Format("20060102"), pages+1))
+			if err != nil {
+				return fmt.Errorf("corporate actions %s: %w", spec.Start, err)
+			}
+			pages++
+			records += len(page.Records)
+			if page.NextPageToken == nil || *page.NextPageToken == "" {
+				break
+			}
+			spec.PageToken = *page.NextPageToken
+		}
+		if _, err := fmt.Fprintf(progress, "corporate_actions start=%s end=%s pages=%d records=%d\n", spec.Start, spec.End, pages, records); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (j *Journal) backfillActionPage(ctx context.Context, c *Client, spec CollectionSpec, identity string) (*CorporateActionSnapshot, error) {
+	for attempt := 1; attempt <= 3; attempt++ {
+		spec.ID = fmt.Sprintf("%s-a%d", identity, attempt)
+		old, err := j.Collection(spec.ID)
+		if err == nil && old.State != "retained" {
+			continue
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		// Collect also refuses a retained identity whose query differs.
+		if _, err := j.Collect(ctx, c, spec); err != nil {
+			return nil, err
+		}
+		source, err := j.CorporateActionAcquiredSource(spec.ID)
+		if err != nil {
+			return nil, err
+		}
+		return corporateActions(source.Recording)
+	}
+	return nil, errors.New("page failed or was interrupted three times; inspect the retained attempts")
 }

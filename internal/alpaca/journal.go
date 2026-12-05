@@ -21,7 +21,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 )
 
-const MaxCaptures = 128
+const MaxCaptures = 256
 const maxJournalFile = 8 << 20
 
 var ErrRestorePending = errors.New("journal restore is incomplete or unverified; inspect isolated restore evidence")

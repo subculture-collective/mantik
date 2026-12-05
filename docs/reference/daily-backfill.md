@@ -17,6 +17,8 @@ and these required flags:
   and a process lock. Use a dedicated directory for the historical acquisition.
 - `--end`: fixed exclusive UTC date, at least 15 minutes old. `--start` defaults
   to `2016-01-01`. Reuse the same dates when resuming.
+- `--actions-access-ref` (optional): also retain corporate-action pages for the
+  same symbols and dates; see [Corporate-action pages](#corporate-action-pages).
 
 The command sorts symbols and fetches calendar-year chunks, following all pages.
 Every successful page is written atomically with its original bytes, digest and
@@ -35,6 +37,26 @@ The existing client paces every bar request, including retries, at 320 ms or
 slower (187.5/minute), follows bounded pagination, respects rate-limit reset
 headers and interrupts waits on cancellation. This is one foreground collector;
 it does not coordinate the account's quota with other processes.
+
+## Corporate-action pages
+
+With `--actions-access-ref`, the command then collects
+[corporate-action snapshots](alpaca-corporate-action-snapshots.md) for all the
+listed symbols, at most 10, into the same journal. The value is recorded as each
+page's access attribution. Process dates from `--start` up to, but not
+including, `--end` are queried in consecutive windows of 31 dates, and every
+window follows its continuation tokens to a terminal page. Progress prints each
+window's page and record counts.
+
+Retained pages are reused without a request. A failed or interrupted page keeps
+its attempts, and a later run requests it under the next identity, at most three
+times. Pass the journal to `strategy-gate --action walk-forward
+--actions-journal`. A range from 2016 to December 2026 takes 129 windows; a
+journal holds 256 captures. The windows are by process date, so an action
+processed on or after `--end` is not listed even if its ex-date is earlier.
+
+The multi-asset set for #162 is declared in the
+[universe rule](../plans/k7-multi-asset-universe.md).
 
 ## Evidence limits
 

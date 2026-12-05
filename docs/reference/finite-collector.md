@@ -241,7 +241,7 @@ consecutive failed runs end the process with an error. Each run's status is
 printed as JSON.
 
 With `--archive-root`, the loop rolls the journal over before a run that would
-not fit in its 128 captures. A rollover exports the journal to a new
+not fit in its 256 captures. A rollover exports the journal to a new
 `JOURNAL_ID-NNNNNN` directory, verifies the export, records it in a hash-chained
 `rollover-NNNNNN.json` kept in the journal, and removes the exported working
 files. It refuses while any input is unacknowledged. A crash partway through

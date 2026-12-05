@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"slices"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
@@ -15,13 +16,14 @@ import (
 func runBarsBackfill(ctx context.Context, args []string, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet("bars-backfill", flag.ContinueOnError)
 	fs.SetOutput(errOut)
-	var database, journal, credentials, assetsPath, startText, endText string
+	var database, journal, credentials, assetsPath, startText, endText, actionsRef string
 	fs.StringVar(&database, "database-url", "", "explicit isolated PostgreSQL URL (required)")
 	fs.StringVar(&journal, "journal", "", "dedicated absolute private history journal")
 	fs.StringVar(&credentials, "credentials-file", "", "mode-0600 key/secret or oauth_token JSON")
 	fs.StringVar(&assetsPath, "assets", "", "JSON array of reviewed symbol/asset_id bindings")
 	fs.StringVar(&startText, "start", "2016-01-01", "inclusive UTC date")
 	fs.StringVar(&endText, "end", "", "fixed exclusive UTC date (required)")
+	fs.StringVar(&actionsRef, "actions-access-ref", "", "also retain corporate-action pages in the journal, attributed to this access reference (at most 10 assets)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -43,6 +45,13 @@ func runBarsBackfill(ctx context.Context, args []string, out, errOut io.Writer) 
 	if err := marketdata.ValidateBackfill(assets, start, end); err != nil {
 		return err
 	}
+	symbols := make([]string, len(assets))
+	for n, a := range assets {
+		symbols[n] = a.Symbol
+	}
+	if actionsRef != "" && len(symbols) > 10 {
+		return errors.New("corporate-action backfill takes at most 10 assets")
+	}
 	var creds alpaca.PaperCredentials
 	if err := readPaperJSON(credentials, &creds, true); err != nil {
 		return err
@@ -61,7 +70,11 @@ func runBarsBackfill(ctx context.Context, args []string, out, errOut io.Writer) 
 		return err
 	}
 	defer store.Close()
-	return marketdata.BackfillDaily(ctx, store, func(ctx context.Context, symbol string, start, end time.Time) (alpaca.DailyBars, error) {
+	if err := marketdata.BackfillDaily(ctx, store, func(ctx context.Context, symbol string, start, end time.Time) (alpaca.DailyBars, error) {
 		return j.BackfillDailyBars(ctx, client, symbol, start, end)
-	}, assets, start, end, out)
+	}, assets, start, end, out); err != nil || actionsRef == "" {
+		return err
+	}
+	slices.Sort(symbols)
+	return j.BackfillCorporateActions(ctx, client, symbols, actionsRef, start, end, out)
 }

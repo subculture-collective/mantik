@@ -30,11 +30,12 @@ contains the raw bytes. Validation detects corruption and normalization drift
 before delivery. Inputs already submitted with a different raw reference cannot
 be silently adopted; retention should precede their first submission.
 
-Limits are 128 captures, 128 collection intents, 8 MiB per journal artifact,
+Limits are 256 captures, 256 collection intents, 8 MiB per journal artifact,
 and 20,000 directory entries,
 including attempts and interrupted temporary files. Capacity failure preserves
 existing evidence and pending work. No automatic deletion or pruning is added.
-The service's separate 4,096 routing-input bound remains in force.
+The service's separate 4,096 routing-input bound remains in force. Both capture
+limits were 128 before #162; an older binary refuses a journal holding more.
 
 ## Local commands
 
