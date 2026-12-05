@@ -128,6 +128,13 @@ type gateData interface {
 // registers every walk-forward attempt. It refuses an experiment that already
 // has registered attempts, because a rerun would add starts to the family.
 func gateWalkForward(ctx context.Context, store backtest.GateStore, bars gateData, pages []alpacarecord.CorporateActionSnapshot, g backtest.WalkForwardGate) (walkForwardReport, error) {
+	return gateWalkForwardClaimed(ctx, store, bars, pages, g, nil)
+}
+
+// gateWalkForwardClaimed is gateWalkForward with a claim that runs after the
+// computed source review and rerun checks pass and before the gate is
+// declared. A claim error stops the run with nothing declared.
+func gateWalkForwardClaimed(ctx context.Context, store backtest.GateStore, bars gateData, pages []alpacarecord.CorporateActionSnapshot, g backtest.WalkForwardGate, claim func() error) (walkForwardReport, error) {
 	var out walkForwardReport
 	retained := map[string][]storage.DailyBar{}
 	for _, asset := range g.GateAssets() {
@@ -160,6 +167,11 @@ func gateWalkForward(ctx context.Context, store backtest.GateStore, bars gateDat
 	for _, t := range family {
 		if strings.HasPrefix(t.Start.ID, g.ExperimentID+"-") {
 			return out, errors.New("experiment already has registered attempts; evaluate it instead of rerunning")
+		}
+	}
+	if claim != nil {
+		if e = claim(); e != nil {
+			return out, e
 		}
 	}
 	if out.Gate, e = backtest.DeclareGate(ctx, store, p.Declaration); e != nil {

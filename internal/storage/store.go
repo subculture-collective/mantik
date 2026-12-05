@@ -63,6 +63,7 @@ type Memory struct {
 	dailyBars                  map[string]map[string][]DailyBar
 	cashRates                  map[string]map[string][]CashRate
 	cashRateResponses          map[string]CashRateResponse
+	programmeRuns              map[string]ProgrammeRun
 	paperRecordScopes          map[string]paperRecordScope
 	paperRecordEpochs          map[string]PaperRecordEpoch
 	paperRecordRetiredEpochs   map[string]int64

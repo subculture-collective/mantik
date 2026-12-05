@@ -49,6 +49,9 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) > 0 && args[0] == "strategy-gate" {
 		return runStrategyGate(ctx, args[1:], out, errOut)
 	}
+	if len(args) > 0 && args[0] == "programme" {
+		return runProgramme(ctx, args[1:], out, errOut)
+	}
 	if len(args) > 0 && args[0] == "capped-risk" {
 		return runCappedRisk(ctx, args[1:], out, errOut)
 	}
