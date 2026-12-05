@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -207,9 +208,11 @@ type DoltHub struct {
 	Client *http.Client
 }
 
-// DoltHubCloseQuery selects one symbol's raw closes for an inclusive range.
-func DoltHubCloseQuery(symbol, from, to string) string {
-	return fmt.Sprintf("SELECT date, close FROM ohlcv WHERE act_symbol='%s' AND date BETWEEN '%s' AND '%s' ORDER BY date", symbol, from, to)
+// DoltHubCloseQuery selects the symbols' raw closes for an inclusive range.
+// The public API stops a query after a deadline: a month of a few symbols
+// answers in about a second, a quarter takes most of the deadline.
+func DoltHubCloseQuery(symbols []string, from, to string) string {
+	return fmt.Sprintf("SELECT date, act_symbol, close FROM ohlcv WHERE act_symbol IN ('%s') AND date BETWEEN '%s' AND '%s' ORDER BY date, act_symbol", strings.Join(symbols, "','"), from, to)
 }
 
 // DoltHubDividendQuery selects one symbol's cash dividends for an inclusive range.
@@ -278,6 +281,41 @@ func ParseDoltHub(body []byte, dateKey, valueKey string) (map[string]string, err
 			return nil, fmt.Errorf("DoltHub repeats %s", d)
 		}
 		out[d] = v
+	}
+	return out, nil
+}
+
+// ParseDoltHubCloses reads a DoltHubCloseQuery response as symbol to date to
+// close.
+func ParseDoltHubCloses(body []byte) (map[string]map[string]string, error) {
+	if _, err := ParseDoltHub(body, "", ""); err != nil {
+		return nil, err
+	}
+	var r struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := json.Unmarshal(body, &r); err != nil {
+		return nil, err
+	}
+	out := map[string]map[string]string{}
+	for _, row := range r.Rows {
+		s, _ := row["act_symbol"].(string)
+		d, _ := row["date"].(string)
+		v, _ := row["close"].(string)
+		if !doltHubSymbol.MatchString(s) || len(d) < 10 || !plainDecimal.MatchString(v) {
+			return nil, errors.New("DoltHub close row is invalid")
+		}
+		d = d[:10]
+		if _, err := time.Parse(time.DateOnly, d); err != nil {
+			return nil, fmt.Errorf("DoltHub close row %s is invalid", d)
+		}
+		if out[s] == nil {
+			out[s] = map[string]string{}
+		}
+		if _, dup := out[s][d]; dup {
+			return nil, fmt.Errorf("DoltHub repeats %s %s", s, d)
+		}
+		out[s][d] = v
 	}
 	return out, nil
 }

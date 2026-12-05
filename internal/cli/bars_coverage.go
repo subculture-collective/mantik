@@ -11,7 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
@@ -190,6 +190,38 @@ func barsCoverage(ctx context.Context, store coverageStore, dolt doltQuery, asse
 		}
 	}
 	doltFrom := max(report.First, storage.TiingoSecondSourceFrom)
+	doltCloses := map[string]map[string]string{}
+	if doltFrom <= report.Last {
+		tickers := []string{}
+		for _, a := range assets {
+			if !marketdata.ValidDoltHubSymbol(a.Symbol) {
+				return report, errors.New("invalid DoltHub symbol")
+			}
+			tickers = append(tickers, a.Symbol)
+		}
+		slices.Sort(tickers)
+		start, _ := time.Parse(time.DateOnly, doltFrom[:7]+"-01")
+		for month := start; month.Format(time.DateOnly) <= report.Last; month = month.AddDate(0, 1, 0) {
+			from := max(doltFrom, month.Format(time.DateOnly))
+			to := min(report.Last, month.AddDate(0, 1, -1).Format(time.DateOnly))
+			body, err := dolt(ctx, "close-"+month.Format("2006-01"), marketdata.DoltHubCloseQuery(tickers, from, to))
+			if err != nil {
+				return report, err
+			}
+			got, err := marketdata.ParseDoltHubCloses(body)
+			if err != nil {
+				return report, err
+			}
+			for s, closes := range got {
+				if doltCloses[s] == nil {
+					doltCloses[s] = map[string]string{}
+				}
+				for d, c := range closes {
+					doltCloses[s][d] = c
+				}
+			}
+		}
+	}
 	for _, a := range assets {
 		entry := coverageAsset{Symbol: a.Symbol, AssetID: a.AssetID}
 		for _, x := range actions.Assets {
@@ -231,27 +263,7 @@ func barsCoverage(ctx context.Context, store coverageStore, dolt doltQuery, asse
 			}
 		}
 		if doltFrom <= report.Last {
-			if !marketdata.ValidDoltHubSymbol(a.Symbol) {
-				return report, errors.New("invalid DoltHub symbol")
-			}
-			closes := map[string]string{}
-			first, _ := strconv.Atoi(doltFrom[:4])
-			last, _ := strconv.Atoi(report.Last[:4])
-			for y := first; y <= last; y++ {
-				year := strconv.Itoa(y)
-				from, to := max(doltFrom, year+"-01-01"), min(report.Last, year+"-12-31")
-				body, err := dolt(ctx, "close-"+a.Symbol+"-"+year, marketdata.DoltHubCloseQuery(a.Symbol, from, to))
-				if err != nil {
-					return report, err
-				}
-				got, err := marketdata.ParseDoltHub(body, "date", "close")
-				if err != nil {
-					return report, err
-				}
-				for d, c := range got {
-					closes[d] = c
-				}
-			}
+			closes := doltCloses[a.Symbol]
 			body, err := dolt(ctx, "dividend-"+a.Symbol+"-"+doltFrom+"-"+report.Last, marketdata.DoltHubDividendQuery(a.Symbol, doltFrom, report.Last))
 			if err != nil {
 				return report, err
@@ -357,7 +369,21 @@ func (c *doltHubCache) query(ctx context.Context, name, sql string) ([]byte, err
 		}
 	}
 	c.fetched++
-	body, err := c.client.Query(ctx, sql)
+	var body []byte
+	var err error
+	// The API sometimes stops a query at its deadline; try three times.
+	for attempt := range 3 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(5 * time.Second):
+			}
+		}
+		if body, err = c.client.Query(ctx, sql); err == nil {
+			break
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("DoltHub %s: %w", name, err)
 	}

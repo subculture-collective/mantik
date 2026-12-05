@@ -44,7 +44,7 @@ func TestCompareTiingoCountsAndRetainsDisagreements(t *testing.T) {
 }
 
 func TestDoltHubQueryChecksTheResponse(t *testing.T) {
-	ok := `{"query_execution_status":"Success","rows":[{"date":"2011-01-03","close":"10.10"},{"date":"2011-01-04 00:00:00","close":"10.2"}]}`
+	ok := `{"query_execution_status":"Success","rows":[{"date":"2011-01-03","act_symbol":"AAA","close":"10.10"},{"date":"2011-01-04 00:00:00","act_symbol":"AAA","close":"10.2"},{"date":"2011-01-04","act_symbol":"BBB","close":"3"}]}`
 	srv := httptest.NewServer(loopbacktest.GoClientOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method != http.MethodGet:
@@ -57,15 +57,19 @@ func TestDoltHubQueryChecksTheResponse(t *testing.T) {
 	})))
 	defer srv.Close()
 	d := DoltHub{Base: srv.URL, Client: srv.Client()}
-	body, err := d.Query(context.Background(), DoltHubCloseQuery("AAA", "2011-01-03", "2011-12-31"))
+	q := DoltHubCloseQuery([]string{"AAA", "BBB"}, "2011-01-03", "2011-01-31")
+	if !strings.Contains(q, "IN ('AAA','BBB')") {
+		t.Fatal(q)
+	}
+	body, err := d.Query(context.Background(), q)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := ParseDoltHub(body, "date", "close")
-	if err != nil || len(got) != 2 || got["2011-01-04"] != "10.2" {
+	got, err := ParseDoltHubCloses(body)
+	if err != nil || len(got["AAA"]) != 2 || got["AAA"]["2011-01-04"] != "10.2" || got["BBB"]["2011-01-04"] != "3" {
 		t.Fatal(got, err)
 	}
-	if _, err := d.Query(context.Background(), DoltHubCloseQuery("LIM", "2011-01-03", "2011-12-31")); err == nil {
+	if _, err := d.Query(context.Background(), DoltHubCloseQuery([]string{"LIM"}, "2011-01-03", "2011-01-31")); err == nil {
 		t.Fatal("row-limited response accepted")
 	}
 	if _, err := ParseDoltHub([]byte(`{"query_execution_status":"Success","rows":[{"date":"2011-01-03","close":"1"},{"date":"2011-01-03","close":"1"}]}`), "date", "close"); err == nil {

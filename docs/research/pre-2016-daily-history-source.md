@@ -1,7 +1,10 @@
 # Pre-2016 daily history source (K4, #159)
 
 **Status: decided. Use Tiingo's free tier as the one pre-2016 source for #160.
-The publication rule below is proposed and is reviewed with #160.** Observed
+On 2026-12-05 the owner widened this: Tiingo is the gate's source for the whole
+window from 2006, and the publication rule below was accepted (owner decisions
+15–17 in [the evaluation plan](../plans/decision-engine-evaluation.md)). The
+implementation is described in [Tiingo end-of-day history](../reference/tiingo-daily.md).** Observed
 2026-12-04 (New York). No return, trend, moving average or strategy statistic
 was computed, and no gate or backtest was run.
 

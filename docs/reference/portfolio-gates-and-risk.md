@@ -126,7 +126,10 @@ The command reads each asset's bars as they were stored at `as_of`, then:
    bar dated inside the calendar's range on a date the calendar omits fails the
    check. Bars outside the
    calendar's first and last session are not used.
-2. **Publication rule.** Only `alpaca-sip-daily-2015-ny-v1` exists: the bar for
+2. **Publication rule.** `alpaca-sip-daily-2015-ny-v1` reads Alpaca bars, and
+   `tiingo-eod-daily-2015-ny-v1` (#160) reads Tiingo end-of-day rows and takes
+   the actions from them too; see [Tiingo end-of-day history](tiingo-daily.md).
+   Both use the same clock. Under the Alpaca rule the bar for
    session D counts as available at 20:15 America/New_York on D, half days
    included. A bar whose retained receipt is later takes the rule clock as its
    publication, observation and availability time. An earlier receipt stays,
@@ -135,7 +138,9 @@ The command reads each asset's bars as they were stored at `as_of`, then:
    later) is refused, because its publication time is unknown. The result is
    never earlier than the session close.
 
-3. **Action coverage** (`backtest.GateActions`). Splits and cash dividends
+3. **Action coverage** (`backtest.GateActions`; under the Tiingo rule
+   `backtest.TiingoGateActions`, described in
+   [Tiingo end-of-day history](tiingo-daily.md#gates-on-tiingo-bars)). Splits and cash dividends
    come only from the retained provider pages received by `as_of`, read for
    every ticker the asset's bars carry. A calendar session is covered when it
    lies in the process-date window of a complete page chain: a first page
@@ -196,7 +201,9 @@ the derived actions and the dated cash rates with their clocks. The cash
 reference is the dated T-bill accrual, which the engine also pays on idle
 cash; gates declared before #157 used a zero-rate cash scenario. The output also lists the coverage counts, how many bars
 took the rule clock or kept their receipt, the measurement and any failed
-attempt. The command refuses to run again once the experiment has registered
+attempt. Since #160 it also names the `bar_source`, `action_source` and
+`pay_date_rule`, and for Tiingo bars counts the `single_source` bars before
+2011-01-03. The command refuses to run again once the experiment has registered
 attempts; evaluate it instead.
 
 ### Evaluation checks added in #156

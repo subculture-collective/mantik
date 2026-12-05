@@ -269,6 +269,9 @@ one.
 | 12 | Action clock (2026-12-04) | Accepted: `alpaca-action-ex-date-open-v1` (#156). An action received after its ex-date counts as known at 09:30 New York on the ex-date. |
 | 13 | Dividend pay dates (2026-12-05) | Assumed when missing: `ex-date-median-pay-lag-v1` (#182). A cash dividend listed without a pay date is paid on its ex-date plus the asset's median ex-to-pay lag in exchange sessions, from its retained records that list both dates; an asset without such records still refuses the gate. |
 | 14 | Tiingo storage (2026-12-05) | The owner read Tiingo's terms: storing free-tier data for private research is allowed. |
+| 15 | Gate source (2026-12-05) | Tiingo for everything: Tiingo end-of-day rows (raw close, `divCash`, `splitFactor`) are the gate's bar and action source for the whole window from 2006 (#160). Alpaca bars and actions stay as a cross-check, and Alpaca records that list a pay date supply each asset's lag for `ex-date-median-pay-lag-v1`. Alpaca's backfill floor is unchanged. |
+| 16 | Single source before 2011 (2026-12-05) | Tiingo alone is accepted for 2006-12-29 to 2010-12-31; those bars are labelled single-source in the data and in every run report. From 2011 DoltHub, and from 2016 Alpaca, is the second source, with disagreements retained. |
+| 17 | Tiingo publication rule (2026-12-05) | Accepted: `tiingo-eod-daily-2015-ny-v1`. A bar is available at 20:15 New York on its session date; raw fields only. |
 
 The work is tracked in Epic K #154 (discovery programme, #156–#164), Epic J #57
 (forward path, #165–#169) and Epic L #155 (every trade type). #108 is blocked

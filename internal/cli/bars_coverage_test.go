@@ -48,11 +48,11 @@ func TestBarsCoverageCountsEachSource(t *testing.T) {
 		if strings.HasPrefix(name, "dividend-") {
 			return []byte(`{"query_execution_status":"Success","rows":[{"ex_date":"2016-01-04","amount":"0.50000"}]}`), nil
 		}
-		if strings.HasSuffix(name, "-2011") {
-			return []byte(`{"query_execution_status":"Success","rows":[{"date":"2011-01-03","close":"12.00"}]}`), nil
+		if name == "close-2011-01" {
+			return []byte(`{"query_execution_status":"Success","rows":[{"date":"2011-01-03","act_symbol":"AAA","close":"12.00"}]}`), nil
 		}
-		if strings.HasSuffix(name, "-2016") {
-			return []byte(`{"query_execution_status":"Success","rows":[{"date":"2016-01-04","close":"13.02"},{"date":"2016-01-05","close":"14"}]}`), nil
+		if name == "close-2016-01" {
+			return []byte(`{"query_execution_status":"Success","rows":[{"date":"2016-01-04","act_symbol":"AAA","close":"13.02"},{"date":"2016-01-05","act_symbol":"AAA","close":"14"}]}`), nil
 		}
 		return []byte(`{"query_execution_status":"Success","rows":[]}`), nil
 	}
@@ -60,7 +60,8 @@ func TestBarsCoverageCountsEachSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(queries) != 7 || queries[0] != "close-AAA-2011" || queries[6] != "dividend-AAA-2011-01-03-2016-01-05" {
+	// One close query per month from 2011-01 to 2016-01, then one dividend query.
+	if len(queries) != 62 || queries[0] != "close-2011-01" || queries[60] != "close-2016-01" || queries[61] != "dividend-AAA-2011-01-03-2016-01-05" {
 		t.Fatal(queries)
 	}
 	a := r.Assets[0]
