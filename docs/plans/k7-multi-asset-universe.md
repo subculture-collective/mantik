@@ -81,3 +81,50 @@ symbols are retained privately, outside Git, through
 [`bars-backfill`](../reference/daily-backfill.md). Retaining them is not
 evidence of coverage before 2016, of historical publication time or of any
 strategy's performance. Pre-2016 history is #159 and #160.
+
+## Retained coverage, observed 2026-12-04
+
+Added after the rule above and after the backfill. Counts and dates only; no
+strategy, gate, backtest or signal ran on these bars, and no return, trend or
+average was computed from them. The report and the data are private.
+
+**Bars: complete.** Each of the six symbols has 2,746 first-revision daily bars,
+one for every session of Alpaca's calendar from 2016-01-04 to 2026-12-03.
+
+**Action pages: retained.** 129 process-date windows cover 2016-01-01 to
+2026-12-03 without a break, and all 129 page chains terminate. They hold 242
+records, all cash dividends.
+
+**Action coverage: incomplete from 2016.** `backtest.GateActions` refuses a
+calendar that starts in 2016: 88 dividends with ex-dates from 2016-02-01 to
+2019-12-23 have no payable date.
+
+| Symbol | Applied, 2016-01-04 to 2026-11-30 | Refused (`dividend_without_pay_date`) |
+| --- | --- | --- |
+| SPY | 27 | 14 |
+| EFA | 14 | 8 |
+| IEF | 82 | 47 |
+| VNQ | 27 | 16 |
+| DBC | 4 | 3 |
+| GLD | 0 | 0 |
+
+The gate reports complete action coverage only for a calendar starting on or
+after 2019-12-24; 2019-12-24 to 2026-11-30 is 1,742 sessions. On the refused
+records the process date equals the ex-date. On all 154 later records it equals
+the payable date and falls days or weeks after the ex-date. The process date
+therefore cannot stand in for the missing payable date.
+
+**Gaps the gate does not detect.** Complete page chains do not show that the
+provider listed every action. Judged from each fund's payment pattern:
+
+- SPY has no record for March 2016 or June 2018, and IEF none for August 2016.
+- DBC has records on both 2018-12-24 and 2018-12-26 with the same rate, which
+  looks like one distribution listed twice.
+- IEF has no record for early December 2026. Pages are queried by process date,
+  so a dividend paid after the last window is missing even when its ex-date is
+  earlier. Use these pages for calendars ending by 2026-11-30.
+
+These pages do not support either window of hypothesis 3. Its 2016 fallback
+needs complete actions from 2016, and its 2008 window needs earlier data as
+well. Dividends before 2020 need another source (#159, #160) or an
+owner-reviewed rule. This note chooses neither.
