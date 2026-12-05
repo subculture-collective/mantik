@@ -103,8 +103,12 @@ from the open of the month's last session to the open of the next month's
 fourth, not Lakonishok and Smidt's close of the second-to-last session to the
 close of the third; see
 [which returns a position earns](strategy-specs.md#which-returns-a-position-earns).
-Before it runs, SPY's Tiingo bars from 1993 need the single-source acceptance
-that owner decision 16 gives 2006–2010.
+SPY's Tiingo rows from 1993 and the cash rates are retained
+([#192](https://github.com/subculture-collective/mantik/issues/192)). The
+owner's approval of candidate C on 2026-12-05 covered that download with
+single-source labelling, so the bars before 2011 carry the label as the
+2006–2010 bars do under owner decision 16. Its run must check SPY's
+buy-and-hold tracking before it claims the slot.
 
 ## Model and agent hypotheses
 
