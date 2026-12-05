@@ -1,9 +1,10 @@
 # Programme candidates for hypotheses 4–6
 
-**Status: draft for the owner, 2026-12-05. Nothing here is registered.** No
-bar was read to write this note. Once the owner approves a candidate, its
-section becomes the frozen registration record and is imported into the
-registry (`internal/programme/k8.json`) unchanged, as hypothesis 3 was.
+**Status: approved by the owner on 2026-12-05 ("register all three, go with
+your recommendations").** Candidates A, B and C become hypotheses 4, 5 and 6.
+Their design sections below are frozen and are imported into the registry
+(`internal/programme/k8.json`) unchanged, as hypothesis 3 was. No bar was read
+to write this note, and none of the three has run.
 
 ## Where the programme stands
 
@@ -136,13 +137,18 @@ long.
 - **Anything needing non-price data** (valuations, yields, earnings). Mantik
   has no such source yet.
 
-## Decisions for the owner
+## Owner decisions, 2026-12-05
 
-1. Which candidates to register (recommended: A, B and C), and whether to
-   keep two slots in reserve (recommended).
-2. For B: whether to treat XLF's 2016 spin-off as a cash dividend, as Tiingo
-   records it, or as a refused action that excludes XLF around that date.
-3. For C: approve the calendar field as engine work under Epic K.
+1. **Registered:** A as hypothesis 4 (`rp6-invvol63`), B as hypothesis 5
+   (`lowvol-sector3`) and C as hypothesis 6 (`tom-spy`). Two slots stay in
+   reserve.
+2. **B, XLF's 2016 spin-off:** XLF's September 2016 distribution of XLRE
+   shares is treated as the cash dividend Tiingo records, at Tiingo's amount.
+   A holder could sell the XLRE shares, so treating their value as cash keeps
+   XLF's total return right, and the benchmark holds XLF too.
+3. **C, calendar field:** approved as engine work under Epic K. C is
+   registered once the field exists, before any SPY bar from before 2006 is
+   read.
 
 ## What this does not claim
 
