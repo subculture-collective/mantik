@@ -15,7 +15,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
 )
@@ -28,8 +30,9 @@ const (
 )
 
 // Expr is a typed-by-validation tree. Each node has only its operator's fields:
-// const uses Value, field uses Field, lag/mean/std/return use Window, and all
-// compound operators use Args. No symbol strings can name runtime functions.
+// const uses Value, field and next_session use Field, lag/mean/std/return use
+// Window, and all compound operators use Args. No symbol strings can name
+// runtime functions.
 type Expr struct {
 	Op     string  `json:"op"`
 	Value  float64 `json:"value,omitempty"`
@@ -116,6 +119,7 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 	if d.Universe {
 		data = append(data, strategy.KindStockUniverse)
 	}
+	calendar := false
 	count := 0
 	path := map[*Expr]bool{}
 	warm, cost := 0, 1
@@ -144,6 +148,11 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 			}
 		case "option_iv", "option_delta":
 			data = append(data, strategy.KindOptionChains)
+		case "next_session":
+			if n.Field != "trading_day_of_month" && n.Field != "trading_day_of_month_from_end" {
+				return "", 0, 0, errors.New("unknown calendar field")
+			}
+			calendar = true
 		case "lag":
 			arity = 1
 			window = true
@@ -174,7 +183,7 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 		default:
 			return "", 0, 0, fmt.Errorf("unknown operator %q", n.Op)
 		}
-		if len(n.Args) != arity || n.Op != "const" && n.Value != 0 || n.Op != "field" && n.Field != "" || !window && n.Window != 0 || window && n.Window > 252 {
+		if len(n.Args) != arity || n.Op != "const" && n.Value != 0 || n.Op != "field" && n.Op != "next_session" && n.Field != "" || !window && n.Window != 0 || window && n.Window > 252 {
 			return "", 0, 0, fmt.Errorf("invalid fields/arity/window for %s", n.Op)
 		}
 		look, work := 0, 1
@@ -249,6 +258,10 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 	if block != nil {
 		version += "-" + library.Version
 	}
+	// A definition that reads the exchange calendar binds its rules.
+	if calendar {
+		version += "-" + exchangecalendar.Version
+	}
 	s := strategy.Spec{Name: d.Name, Version: version, Params: map[string]string{"definition_sha256": hex.EncodeToString(sum[:])}, Data: data, Warmup: warm}
 	if e := s.Validate(); e != nil {
 		return nil, e
@@ -311,6 +324,7 @@ func (c *Compiled) Decide(v strategy.View) (strategy.Decision, error) {
 		}
 	}
 	memo := map[key]value{}
+	sessions := &calendarSessions{at: v.At()}
 	steps := 0
 	var eval func(*Expr, string, int) value
 	eval = func(n *Expr, a string, offset int) value {
@@ -355,6 +369,8 @@ func (c *Compiled) Decide(v strategy.View) (strategy.Decision, error) {
 			if count > 0 {
 				out = value{sum / float64(count), true}
 			}
+		case "next_session":
+			out = sessions.value(n.Field, offset)
 		case "lag":
 			out = eval(n.Args[0], a, offset+n.Window)
 		case "mean", "std":
@@ -632,6 +648,43 @@ func (c *Compiled) fixedTargets(assets []string, scores map[string]float64) []st
 }
 
 type bar struct{ fields map[string]value }
+
+// calendarSessions serves next_session values. Offset 0 is the session at
+// whose open the decision fills: the first exchange session whose 09:30 New
+// York open is after the decision time. Offset k is the k-th session before
+// it. Every value comes from the exchange calendar as it stood at the
+// decision time, so it is the same for every asset and reads no bar.
+type calendarSessions struct {
+	at   time.Time
+	days []time.Time
+	done bool
+}
+
+func (c *calendarSessions) value(field string, offset int) value {
+	known := exchangecalendar.At(c.at)
+	for len(c.days) <= offset && !c.done {
+		var d time.Time
+		var ok bool
+		if len(c.days) == 0 {
+			d, ok = exchangecalendar.NextOpen(c.at)
+		} else {
+			d, ok = known.Previous(c.days[len(c.days)-1])
+		}
+		if !ok {
+			c.done = true
+			break
+		}
+		c.days = append(c.days, d)
+	}
+	if offset >= len(c.days) {
+		return value{}
+	}
+	start, end := known.InMonth(c.days[offset])
+	if field == "trading_day_of_month_from_end" {
+		start = end
+	}
+	return value{float64(start), start > 0}
+}
 
 // exact reads a finite float at its shortest decimal representation.
 func exact(x float64) *big.Rat {

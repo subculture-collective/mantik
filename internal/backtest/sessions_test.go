@@ -5,20 +5,16 @@ import (
 	"time"
 )
 
-// Published NYSE session counts, including the 2018-12-05 and 2025-01-09
-// closures and Juneteenth from 2022.
-func TestExchangeSessionsMatchPublishedYearCounts(t *testing.T) {
-	want := map[int]int{2012: 250, 2016: 252, 2017: 251, 2018: 251, 2019: 252, 2020: 253, 2021: 252, 2022: 251, 2023: 250, 2024: 252, 2025: 250}
-	for y, n := range want {
-		if got := sessionsAfter(utcDate(y-1, time.December, 31), utcDate(y, time.December, 31)); got != n {
-			t.Errorf("%d: %d sessions, want %d", y, got, n)
-		}
+func TestPayLagCountsExchangeSessions(t *testing.T) {
+	day := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
+	if got := sessionsAfter(day(2017, time.December, 31), day(2018, time.December, 31)); got != 251 {
+		t.Fatalf("2018 has %d sessions", got)
 	}
 	// Thursday 2016-03-24 plus two sessions skips Good Friday and the weekend.
-	if got := addSessions(utcDate(2016, time.March, 24), 2).Format(time.DateOnly); got != "2016-03-29" {
+	if got := addSessions(day(2016, time.March, 24), 2).Format(time.DateOnly); got != "2016-03-29" {
 		t.Fatalf("addSessions %s", got)
 	}
-	if got := addSessions(utcDate(2016, time.March, 24), 0).Format(time.DateOnly); got != "2016-03-24" {
+	if got := addSessions(day(2016, time.March, 24), 0).Format(time.DateOnly); got != "2016-03-24" {
 		t.Fatalf("zero lag %s", got)
 	}
 }

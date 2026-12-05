@@ -16,6 +16,7 @@ import (
 var AllowedImports = []string{
 	"cmp", "errors", "fmt", "math", "math/big", "slices", "sort", "strconv", "strings", "time",
 	"crypto/sha256", "encoding/hex", "encoding/json", "io",
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar",
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata",
 	"git.subcult.tv/subculture-collective/mantik/internal/indicators",
 	"git.subcult.tv/subculture-collective/mantik/internal/options",

@@ -81,6 +81,7 @@ metadata, preventing caller edits from changing the executable definition.
 | `gt`, `lt` | two numeric arguments | Boolean comparison. |
 | `where` | boolean condition, two numeric branches | Only the selected branch is evaluated. |
 | `option_iv`, `option_delta` | no arguments | Mean of available estimates in that underlying's declared indicative chain. |
+| `next_session` | `field`: `trading_day_of_month` or `trading_day_of_month_from_end` | The trading day of its calendar month of the session the decision fills in, counted from the start or from the end (1 is the first or the last session). From the exchange calendar; see [trading calendar](#trading-calendar). |
 
 The root must be numeric. Option terms read the current snapshot only; applying
 history offsets to them produces unavailable values, not a fabricated historical
@@ -93,6 +94,99 @@ features. Semantics and scope are explicit Mantik choices; arbitrary qlib string
 Python execution and the full Alpha158 feature set are not accepted.
 Reference: [`microsoft/qlib`, MIT, commit `54355232463878d2eebb91fe0ee5fa7fa1f5976c`,
 `qlib/data/ops.py`](https://github.com/microsoft/qlib/blob/54355232463878d2eebb91fe0ee5fa7fa1f5976c/qlib/data/ops.py).
+
+## Trading calendar
+
+`next_session` reads the NYSE calendar in
+[`internal/exchangecalendar`](../../internal/exchangecalendar/calendar.go), not
+the bars. Its session is the first exchange session whose 09:30 New York open
+is after the decision time. That is the session at whose open the engine fills
+the decision: for the engine's 16:30 decision on session D, the next session.
+A history offset counts exchange sessions back from it, so
+`lag(next_session, 1)` is session D itself. Values are the same for every
+asset.
+
+| Field | Value |
+| --- | --- |
+| `trading_day_of_month` | 1 on the month's first session, 2 on its second, and so on |
+| `trading_day_of_month_from_end` | 1 on the month's last session, 2 on the one before, and so on |
+
+**Why this is not lookahead.** The exchange publishes its holiday schedule
+years ahead, so on any session it is already known whether the next session
+is the month's last or the next month's first. No field reads a price, a
+volume or whether a bar exists. A decision sees the same values whatever its
+bars say, including under the 20:15 publication rule, where a 16:30 decision
+on D sees bars only through D-1.
+
+**Unscheduled closures.** Closures for a national day of mourning, a storm or
+September 2001 were not known years ahead. The calendar counts each one only
+from its own date, though most were announced one to six days earlier. A
+decision before that date describes the session the calendar then expected;
+the engine fills it at the next session that opens. From 1993 this matters
+twice for a turn-of-month rule:
+
+- On 2012-10-25 and 26 the calendar expected October 29 and 30 to open.
+  Hurricane Sandy closed the exchange on both days, which made October 26 the
+  month's second-to-last session and October 31 its last. A rule holding the
+  last session missed October 31; one holding the last two also missed
+  October 26.
+- On 1994-04-26 the calendar expected the 27th, then the month's third session
+  from the end. The exchange closed that day for President Nixon's funeral, as
+  announced a few days before. A rule holding the last two sessions missed
+  April 28. A rule holding only the last session did not, because it decided
+  again on the 28th, once the closure had happened.
+
+For rules holding the last one or two sessions and the first two or three,
+no other decision from 1993 to 2026 differs from one made with the closures
+known in advance.
+
+The calendar is checked from 1993-01-01 against published yearly session
+counts and SPY's 8,521 sessions from 1993-01-29 to 2026-12-04. Earlier dates
+are unavailable. A definition that uses `next_session` binds the calendar's
+version (`nyse-sessions-v1`) into its strategy version, so a corrected
+calendar gives a new strategy ID. Definitions without it keep their IDs.
+
+### Which returns a position earns
+
+The engine decides at 16:30 New York on session D and fills at the next
+session's open. A target therefore first earns that next session's
+open-to-open return: from its open to its close, then overnight to the
+following open, where the next decision fills. A rule that wants to hold a
+session's trading hours selects it with `next_session`.
+
+Example: hold the asset on the last trading day of the month and the first
+three of the next, and nothing otherwise (Lakonishok and Smidt's
+turn-of-month window, days −1 to +3):
+
+```json
+{
+  "name": "turn-of-month",
+  "gross": 1,
+  "long_only": true,
+  "score": {"op": "where", "args": [
+    {"op": "lt", "args": [
+      {"op": "next_session", "field": "trading_day_of_month_from_end"},
+      {"op": "const", "value": 1.5}]},
+    {"op": "const", "value": 1},
+    {"op": "where", "args": [
+      {"op": "lt", "args": [
+        {"op": "next_session", "field": "trading_day_of_month"},
+        {"op": "const", "value": 3.5}]},
+      {"op": "const", "value": 1},
+      {"op": "const", "value": 0}]}]}
+}
+```
+
+It buys on the second-to-last session's decision, filling at the open of day
+−1, and sells on day +3's decision, filling at the open of day +4. It earns
+SPY's move from the open of day −1 to the open of day +4. Lakonishok and Smidt
+measured close to close: from the close of day −2 to the close of day +3. Both
+cover the trading hours of the same four sessions and the three nights
+between them. The engine's window leaves out the night before day −1 and adds
+the night after day +3. The engine cannot fill at a close, so this one-night
+shift is the closest it gets. The tests in
+[`calendar_test.go`](../../internal/strategy/spec/calendar_test.go) check the
+held sessions, the fills and the open-to-open return on synthetic bars.
 
 ## Bounds and missing data
 

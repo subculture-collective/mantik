@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/alpacarecord"
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
@@ -126,7 +127,7 @@ func TestTiingoGateLabelsSingleSourceBars(t *testing.T) {
 	start := time.Date(2010, 6, 1, 0, 0, 0, 0, time.UTC)
 	calendar := []string{}
 	for d := start; len(calendar) < len(g.Calendar); d = d.AddDate(0, 0, 1) {
-		if exchangeSession(d) {
+		if exchangecalendar.Session(d) {
 			calendar = append(calendar, d.Format(time.DateOnly))
 		}
 	}

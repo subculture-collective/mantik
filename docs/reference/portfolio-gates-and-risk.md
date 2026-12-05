@@ -168,8 +168,9 @@ The command reads each asset's bars as they were stored at `as_of`, then:
    2026-12-05, #182). Alpaca lists some cash dividends, such as many from
    2016–2019, without a pay date. Such a dividend is paid on its ex-date plus
    the asset's median lag between ex-date and pay date, counted in NYSE
-   sessions (weekdays without exchange holidays or the unscheduled closures
-   since 2001). The median comes from the asset's retained cash dividends
+   sessions (weekdays without exchange holidays or the unscheduled closures;
+   see [`internal/exchangecalendar`](../../internal/exchangecalendar/calendar.go),
+   checked from 1993). The median comes from the asset's retained cash dividends
    that list both dates, read at `as_of`, wherever their ex-dates fall. With
    an even count it takes the longer of the two middle lags, so the assumed
    cash never arrives before the middle of the record. The rule changes only

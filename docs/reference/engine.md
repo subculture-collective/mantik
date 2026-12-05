@@ -68,7 +68,9 @@ and every fill happens after the decision it carries out.
    it leaves out are sold.
 
 Fills happen at 09:30 New York on their session, which is the time the
-strategy sees them in its book.
+strategy sees them in its book. A target decided on session D therefore first
+earns the next session's open-to-open return; see
+[which returns a position earns](strategy-specs.md#which-returns-a-position-earns).
 
 ## Deposits
 
