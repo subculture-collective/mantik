@@ -57,8 +57,8 @@ func TestDoltHubQueryChecksTheResponse(t *testing.T) {
 	})))
 	defer srv.Close()
 	d := DoltHub{Base: srv.URL, Client: srv.Client()}
-	q := DoltHubCloseQuery([]string{"AAA", "BBB"}, "2011-01-03", "2011-01-31")
-	if !strings.Contains(q, "IN ('AAA','BBB')") {
+	q := DoltHubCloseQuery([]string{"AAA", "BBB"}, []string{"2011-01-03", "2011-01-04"})
+	if !strings.Contains(q, "act_symbol IN ('AAA','BBB')") || !strings.Contains(q, "date IN ('2011-01-03','2011-01-04')") {
 		t.Fatal(q)
 	}
 	body, err := d.Query(context.Background(), q)
@@ -69,7 +69,7 @@ func TestDoltHubQueryChecksTheResponse(t *testing.T) {
 	if err != nil || len(got["AAA"]) != 2 || got["AAA"]["2011-01-04"] != "10.2" || got["BBB"]["2011-01-04"] != "3" {
 		t.Fatal(got, err)
 	}
-	if _, err := d.Query(context.Background(), DoltHubCloseQuery([]string{"LIM"}, "2011-01-03", "2011-01-31")); err == nil {
+	if _, err := d.Query(context.Background(), DoltHubCloseQuery([]string{"LIM"}, []string{"2011-01-03"})); err == nil {
 		t.Fatal("row-limited response accepted")
 	}
 	if _, err := ParseDoltHub([]byte(`{"query_execution_status":"Success","rows":[{"date":"2011-01-03","close":"1"},{"date":"2011-01-03","close":"1"}]}`), "date", "close"); err == nil {

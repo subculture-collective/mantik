@@ -200,11 +200,17 @@ func barsCoverage(ctx context.Context, store coverageStore, dolt doltQuery, asse
 			tickers = append(tickers, a.Symbol)
 		}
 		slices.Sort(tickers)
-		start, _ := time.Parse(time.DateOnly, doltFrom[:7]+"-01")
-		for month := start; month.Format(time.DateOnly) <= report.Last; month = month.AddDate(0, 1, 0) {
-			from := max(doltFrom, month.Format(time.DateOnly))
-			to := min(report.Last, month.AddDate(0, 1, -1).Format(time.DateOnly))
-			body, err := dolt(ctx, "close-"+month.Format("2006-01"), marketdata.DoltHubCloseQuery(tickers, from, to))
+		// Every weekday, not only calendar sessions, so a DoltHub row on a
+		// day the market was closed is found too.
+		weekdays := []string{}
+		start, _ := time.Parse(time.DateOnly, doltFrom)
+		for d := start; d.Format(time.DateOnly) <= report.Last; d = d.AddDate(0, 0, 1) {
+			if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
+				weekdays = append(weekdays, d.Format(time.DateOnly))
+			}
+		}
+		for chunk := range slices.Chunk(weekdays, 20) {
+			body, err := dolt(ctx, "close-"+chunk[0]+"-"+chunk[len(chunk)-1], marketdata.DoltHubCloseQuery(tickers, chunk))
 			if err != nil {
 				return report, err
 			}

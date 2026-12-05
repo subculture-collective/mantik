@@ -208,11 +208,12 @@ type DoltHub struct {
 	Client *http.Client
 }
 
-// DoltHubCloseQuery selects the symbols' raw closes for an inclusive range.
-// The public API stops a query after a deadline: a month of a few symbols
-// answers in about a second, a quarter takes most of the deadline.
-func DoltHubCloseQuery(symbols []string, from, to string) string {
-	return fmt.Sprintf("SELECT date, act_symbol, close FROM ohlcv WHERE act_symbol IN ('%s') AND date BETWEEN '%s' AND '%s' ORDER BY date, act_symbol", strings.Join(symbols, "','"), from, to)
+// DoltHubCloseQuery selects the symbols' raw closes on the listed dates. The
+// public API stops a query after about 50 seconds, and a date range scans
+// every symbol, so even one month can run out of time; a list of dates is a
+// set of point lookups and answers in seconds. Dates must be YYYY-MM-DD.
+func DoltHubCloseQuery(symbols, dates []string) string {
+	return fmt.Sprintf("SELECT date, act_symbol, close FROM ohlcv WHERE date IN ('%s') AND act_symbol IN ('%s')", strings.Join(dates, "','"), strings.Join(symbols, "','"))
 }
 
 // DoltHubDividendQuery selects one symbol's cash dividends for an inclusive range.

@@ -134,8 +134,9 @@ return. It reports, per asset and source:
   and split rows, and the action review above (complete or not, pay lag,
   assumed pay dates).
 - **DoltHub,** from 2011-01-03: keyless GETs to the public SQL API of
-  `post-no-preference/stocks`, one per month for all the symbols' closes (a
-  wider range runs into the API's query deadline) and one per symbol for
+  `post-no-preference/stocks`, one per 20 weekdays for all the symbols' closes, listing the dates (a date
+  range scans every symbol and runs into the API's query deadline; listing
+  every weekday also finds DoltHub rows on days the market was closed) and one per symbol for
   dividends. A failed query is tried three times. Each response is kept in `--dolthub-dir` (mode 0700)
   with a receipt, and a retained response is reused instead of fetched again.
 - **Alpaca,** from the first calendar session in 2016: raw closes from the
