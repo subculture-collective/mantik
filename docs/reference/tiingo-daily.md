@@ -28,8 +28,8 @@ mise exec -- go run ./cmd/mantik bars-backfill --source tiingo \
 - `--assets` takes the same reviewed `symbol`/`asset_id` bindings as the Alpaca
   backfill, so Tiingo rows and Alpaca bars share asset IDs.
 - `--start` may be as early as 2006-01-01. `--end` is exclusive and may not be
-  later than the current New York date. `--journal` and `--credentials-file`
-  are refused with `--source tiingo`.
+  later than the current New York date. `--journal`, `--credentials-file` and
+  `--actions-access-ref` are refused with `--source tiingo`.
 
 Each asset's whole range is one GET to
 `/tiingo/daily/<ticker>/prices?startDate=…&endDate=…&format=json&resampleFreq=daily`.
