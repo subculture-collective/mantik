@@ -32,6 +32,8 @@ and maps literature and implementations to candidate library work. Original
 papers, reports and operational data remain outside Mantik Git. Recovery and
 source inspection do not establish reproduction or performance.
 
+- [Pre-2016 daily history source](pre-2016-daily-history-source.md) — draft
+  comparison of free sources for #159; the choice awaits the owner.
 - [News acceptance audit](news-acceptance.md) — recorded, local and Switchyard
   extraction interfaces, retained rehearsals and remaining real-news limits.
 - [Recorded research contract audit](research-contract-acceptance.md) — review,
