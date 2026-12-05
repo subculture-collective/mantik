@@ -154,7 +154,7 @@ The command reads each asset's bars as they were stored at `as_of`, then:
    earlier receipt keeps its own clock. Without the rule, an action captured
    in 2026 would be invisible to a 2019 run and the book would not split its
    shares. Like the publication rule, it is an assumption, not a measured
-   fact. Pages are queried by process date, which is not the ex-date, so a
+   fact. The owner accepted it on 2026-12-04. Pages are queried by process date, which is not the ex-date, so a
    covered calendar is the strongest claim the retained pages support; it does
    not prove the provider listed every action.
 5. **Benchmark self-check** (`backtest.TrackBenchmark`). The engine holds the

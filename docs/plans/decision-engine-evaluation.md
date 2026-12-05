@@ -266,6 +266,7 @@ one.
 | 9 | Model-proposed hypotheses | May use pre-cutoff history if they cite a publication dated before the test window, run once in code, count in K and record the proposer. |
 | 10 | Bars-only analyst | Paused: no new analyst windows until it has richer inputs or a qualification path. |
 | 11 | Labelling #152 | Engine version bumped to `daily-equity-receivables-v3`. |
+| 12 | Action clock (2026-12-04) | Accepted: `alpaca-action-ex-date-open-v1` (#156). An action received after its ex-date counts as known at 09:30 New York on the ex-date. |
 
 The work is tracked in Epic K #154 (discovery programme, #156–#164), Epic J #57
 (forward path, #165–#169) and Epic L #155 (every trade type). #108 is blocked
