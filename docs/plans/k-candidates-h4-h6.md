@@ -1,0 +1,150 @@
+# Programme candidates for hypotheses 4–6
+
+**Status: draft for the owner, 2026-12-05. Nothing here is registered.** No
+bar was read to write this note. Once the owner approves a candidate, its
+section becomes the frozen registration record and is imported into the
+registry (`internal/programme/k8.json`) unchanged, as hypothesis 3 was.
+
+## Where the programme stands
+
+Three of the K = 8 slots are spent, and all three failed:
+
+| # | Hypothesis | Kind | Alpha t |
+| --- | --- | --- | --- |
+| 1 | `j3-spy-tsmom` | trend timing on SPY | +0.35 (after T-bills) |
+| 2 | `j3-sector-mom` | cross-sectional momentum on sectors | −0.19 |
+| 3 | `trend5-sma210` | trend timing on five asset classes | +0.73 |
+
+All three were trend or momentum rules. Hypothesis 3 mostly lowered market
+exposure, which the gate does not reward. The candidates below test three
+different ideas instead: risk balance, low volatility and a calendar effect.
+
+I propose registering three now and keeping two slots in reserve, so a later
+idea with better data or a better citation still has room.
+
+## How a pass is judged
+
+Every candidate uses `backtest-gate-v3`: one pooled record, total return over
+the dated T-bill rate, and an alpha t-test against a benchmark made of the same
+assets, at 5% across K = 8 (critical t 2.4977). Costs are the registered base
+of 1 bps fee + 5 bps slippage, with a stress test at 2 + 10 bps. Bars and
+actions come from Tiingo under `tiingo-eod-daily-2015-ny-v1`, with pay dates
+from `ex-date-median-pay-lag-v1`. A citation must be dated before the test
+window (owner decision 9); each candidate's window starts after its citation,
+and a longer window raises its power.
+
+Chance of passing for a given true appraisal ratio (annual alpha divided by
+residual volatility), assuming normal returns:
+
+| Window | Years | 0.3 | 0.5 | 1.0 |
+| --- | --- | --- | --- | --- |
+| from 2008 | 18.9 | 12% | 37% | 97% |
+| from 2000 | 26.9 | 17% | 54% | about 100% |
+| from 1993 | 33.8 | 23% | 66% | about 100% |
+
+## Candidate A: risk parity across six asset classes (`rp6-invvol63`)
+
+**Hypothesis.** Weighting six asset classes by the inverse of their recent
+volatility earns positive alpha over an equal-weight mix of the same assets.
+
+**Citation.** Edward Qian, "Risk Parity Portfolios: Efficient Portfolios
+Through True Diversification", PanAgora Asset Management, September 2005; and
+"On the Financial Interpretation of Risk Contribution: Risk Budgets Do Add Up",
+*Journal of Investment Management* 4(4), 2006.
+
+| Field | Proposal |
+| --- | --- |
+| Universe | SPY, EFA, IEF, VNQ, DBC, GLD (the K7 universe, all retained from 2006) |
+| Signal | Score = 1 / std(daily return, 63 sessions); weights are the scores normalised to gross 1.0 |
+| Cadence | monthly |
+| Benchmark | Equal-weight six ETFs, rebalanced monthly |
+| Window | 2008-01-02 to 2026-11-30 (DBC's history sets the start) |
+| Neighbours | 42- and 126-session volatility windows |
+| Engine work | None: `div`, `std` and `return` exist |
+| Data work | None |
+
+**What to expect.** It will hold mostly IEF, so its beta to the benchmark will
+be low. Bonds did well from 2008 to 2020 and badly in 2022; that is widely
+known, so choosing this rule is partly informed by hindsight. A pass would
+largely be a bet on the bond–equity mix rather than on timing skill. I'd put
+its chance of passing at about the 0.3–0.5 rows above.
+
+## Candidate B: low-volatility sectors (`lowvol-sector3`)
+
+**Hypothesis.** Holding the three least volatile of the nine original sector
+ETFs earns positive alpha over an equal-weight mix of all nine.
+
+**Citation.** Robert A. Haugen and Nardin L. Baker, "The Efficient Market
+Inefficiency of Capitalization-Weighted Stock Portfolios", *Journal of
+Portfolio Management* 17(3), Spring 1991. Later support: David C. Blitz and
+Pim van Vliet, "The Volatility Effect: Lower Risk Without Lower Return",
+*Journal of Portfolio Management* 34(1), Fall 2007.
+
+| Field | Proposal |
+| --- | --- |
+| Universe | XLB, XLE, XLF, XLI, XLK, XLP, XLU, XLV, XLY (all launched December 1998, all still trading) |
+| Signal | Score = −std(daily return, 252 sessions); `top: 3`, equal weight |
+| Cadence | monthly |
+| Benchmark | Equal-weight nine sector ETFs, rebalanced monthly |
+| Window | 2000-01-03 to 2026-11-30, the first month after a 252-session warm-up from Tiingo's first rows |
+| Neighbours | 126- and 189-session volatility windows |
+| Engine work | None |
+| Data work | Tiingo backfill of the nine sectors from 1998 (about 9 requests). Alpaca action backfill for their pay-date lags. Decide how to treat XLF's 2016 real-estate spin-off, which Tiingo records as a cash dividend |
+
+**What to expect.** This is the only candidate unrelated to the market's
+direction. The low-volatility effect is well documented, but at sector level
+it is weaker than among single stocks, and the strong run of technology after
+2010 worked against it. The 2000 start gives it the second-best power. The
+sector momentum test (hypothesis 2) used the same sectors from 2016, so the
+owner and I have seen some of this data.
+
+## Candidate C: turn of the month on SPY (`tom-spy`)
+
+**Hypothesis.** Holding SPY only from the last trading day of each month
+through the third trading day of the next, and T-bills otherwise, earns
+positive alpha over holding SPY.
+
+**Citation.** Josef Lakonishok and Seymour Smidt, "Are Seasonal Anomalies
+Real? A Ninety-Year Perspective", *Review of Financial Studies* 1(4), 1988.
+Earlier: Robert A. Ariel, "A Monthly Effect in Stock Returns", *Journal of
+Financial Economics* 18(1), 1987.
+
+| Field | Proposal |
+| --- | --- |
+| Universe | SPY |
+| Signal | In on the last trading day of the month and the first three trading days of the next (Lakonishok and Smidt's window); out otherwise |
+| Cadence | daily |
+| Benchmark | SPY total return |
+| Window | 1993-03-01 to 2026-11-30, from Tiingo's first SPY month |
+| Neighbours | Windows of last day + first two days, and last two days + first three days |
+| Engine work | A calendar field: trading day of the month, counted from each end. It is the same for every asset, so it works for all stocks |
+| Data work | Tiingo SPY from 1993; DTB3 rates from 1993; a decision on how 1993–2010 single-source bars are labelled (already supported) |
+
+**What to expect.** In the market about a fifth of the time, so beta is about
+0.2. It trades about 24 round trips a year, so the cost stress test matters.
+The effect is well known and later studies found it weaker after publication.
+It has the best power here because its citation is old and SPY's history is
+long.
+
+## Not proposed, and why
+
+- **Cross-asset relative momentum (top 2 of 6 by 12-month return).** A fourth
+  trend rule after three failures; the citations that fit are mostly after
+  2008.
+- **Weekly short-term reversal on sectors.** Turnover would eat most of any
+  edge at ETF level.
+- **Anything needing non-price data** (valuations, yields, earnings). Mantik
+  has no such source yet.
+
+## Decisions for the owner
+
+1. Which candidates to register (recommended: A, B and C), and whether to
+   keep two slots in reserve (recommended).
+2. For B: whether to treat XLF's 2016 spin-off as a cash dividend, as Tiingo
+   records it, or as a refused action that excludes XLF around that date.
+3. For C: approve the calendar field as engine work under Epic K.
+
+## What this does not claim
+
+This is a design, not evidence. Nothing here says any strategy is profitable
+or will pass.
