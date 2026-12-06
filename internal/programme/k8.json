@@ -1,6 +1,6 @@
 {
   "programme": "k8-2026-12",
-  "version": 3,
+  "version": 4,
   "decided": "2026-12-03",
   "k": 8,
   "family": "k8-2026-12",
@@ -1068,6 +1068,258 @@
               "critical_t": "2.4977",
               "appraisal_0_3": "0.2249",
               "appraisal_1_0": "0.9995"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "number": 7,
+      "name": "cpi-filter-spy",
+      "registered": "2026-12-06",
+      "source": "docs/plans/k-candidates-h7-h8.md",
+      "statement": "Holding T-bills while 12-month CPI inflation is above its level 12 months earlier, and SPY otherwise, earns positive alpha over holding SPY.",
+      "citation": {
+        "text": "Eugene F. Fama and G. William Schwert, \"Asset returns and inflation\", *Journal of Financial Economics* 5(2), 115–146, November 1977.",
+        "date": "1977-11-30",
+        "date_basis": "The journal issue is dated November 1977. The last day of that month is recorded, so the date is not earlier than publication."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Claude",
+        "note": "agent (Claude, at the owner's request; approved by the owner on 2026-12-06)"
+      },
+      "universe": {
+        "rule": "SPY",
+        "symbols": [
+          "SPY"
+        ]
+      },
+      "signal": "Inflation = `PCPI` 12-month change in the vintage known at the decision. Score 0 if it is above its value 12 months earlier in the same vintage, else 1",
+      "cadence": "monthly",
+      "benchmark": "SPY total return",
+      "neighbours": [
+        {
+          "name": "cpi-filter-spy",
+          "change": "12 months earlier"
+        },
+        {
+          "name": "cpi-filter-spy-lag6",
+          "change": "6 months earlier"
+        },
+        {
+          "name": "cpi-filter-spy-lag18",
+          "change": "18 months earlier"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "1998-12-01 to 2026-11-30; the first `PCPI` vintage, 1998:M11, is known on 1998-12-01",
+      "forward_plan": "The strategy can change position only at a monthly re-target, so a 126-session window gives about six decisions and may hold SPY or T-bills throughout. Under the new forward assessment (owner decision 7), it would be scored on daily marked returns against an exposure-matched benchmark. That is a consistency check, not a significance test. The paper runtime cannot read RTDSM vintages yet (#200), so a forward window needs that work first. Sizing must fit the incubation budget (J5 #166): a $125 sleeve fully in SPY needs fractional shares.",
+      "open": [
+        "A re-target at 16:30 New York on a month's first session reads the vintage dated the month before, which the rule makes known at 09:30 that day. That vintage normally holds CPI through two months before the decision month: the December re-target sees October's CPI, released in mid-November.",
+        "BLS published no CPI for October 2025: it collected no prices from October 1 to November 12, 2025, during the federal shutdown. If the RTDSM vintages leave that month blank, the `macro` op reads it as missing, a comparison that needs it has no score, and the recipe holds T-bills until the next re-target. On the usual release timing, only `cpi-filter-spy-lag6` needs October 2025 inside the window, at its June 2026 re-target. Whether RTDSM leaves the month blank is unchecked, because no workbook is read before registration.",
+        "While the October 2025 gap was checked on 2026-12-06, a search summary showed the headline 12-month CPI rate for November 2025. No other CPI value or vintage was read before registration."
+      ],
+      "gate": {
+        "account": "cash",
+        "unlevered": true,
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "5"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "10"
+        },
+        "benchmark": {
+          "name": "spy-total-return",
+          "components": [
+            {
+              "asset": "SPY",
+              "weight": "1"
+            }
+          ],
+          "rebalance": "none"
+        },
+        "candidates": [
+          {
+            "name": "cpi-filter-spy",
+            "expression": {
+              "name": "cpi-filter-spy",
+              "score": {
+                "op": "where",
+                "args": [
+                  {
+                    "op": "gt",
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 12,
+                        "args": [
+                          {
+                            "op": "macro",
+                            "field": "PCPI"
+                          }
+                        ]
+                      },
+                      {
+                        "op": "lag",
+                        "window": 12,
+                        "args": [
+                          {
+                            "op": "return",
+                            "window": 12,
+                            "args": [
+                              {
+                                "op": "macro",
+                                "field": "PCPI"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "const"
+                  },
+                  {
+                    "op": "const",
+                    "value": 1
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "fixed_weight": 1
+            }
+          },
+          {
+            "name": "cpi-filter-spy-lag6",
+            "expression": {
+              "name": "cpi-filter-spy-lag6",
+              "score": {
+                "op": "where",
+                "args": [
+                  {
+                    "op": "gt",
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 12,
+                        "args": [
+                          {
+                            "op": "macro",
+                            "field": "PCPI"
+                          }
+                        ]
+                      },
+                      {
+                        "op": "lag",
+                        "window": 6,
+                        "args": [
+                          {
+                            "op": "return",
+                            "window": 12,
+                            "args": [
+                              {
+                                "op": "macro",
+                                "field": "PCPI"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "const"
+                  },
+                  {
+                    "op": "const",
+                    "value": 1
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "fixed_weight": 1
+            }
+          },
+          {
+            "name": "cpi-filter-spy-lag18",
+            "expression": {
+              "name": "cpi-filter-spy-lag18",
+              "score": {
+                "op": "where",
+                "args": [
+                  {
+                    "op": "gt",
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 12,
+                        "args": [
+                          {
+                            "op": "macro",
+                            "field": "PCPI"
+                          }
+                        ]
+                      },
+                      {
+                        "op": "lag",
+                        "window": 18,
+                        "args": [
+                          {
+                            "op": "return",
+                            "window": 12,
+                            "args": [
+                              {
+                                "op": "macro",
+                                "field": "PCPI"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "const"
+                  },
+                  {
+                    "op": "const",
+                    "value": 1
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "fixed_weight": 1
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-1998",
+            "condition": "The `PCPI` workbook is retained under `philly-rtdsm-monthly-vintage-next-month-0930-ny-v1` with every vintage from 1998:M11, and SPY's Tiingo rows and the cash rates cover the window.",
+            "scored_from": "1998-12-01",
+            "to": "2026-11-30",
+            "planned_sessions": 7042,
+            "power": {
+              "sessions": 7042,
+              "level": "0.00625",
+              "critical_t": "2.4977",
+              "appraisal_0_3": "0.1809",
+              "appraisal_1_0": "0.9974"
             }
           }
         ]

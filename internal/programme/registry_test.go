@@ -26,13 +26,14 @@ var frozen = struct {
 	Version int
 	Header  string
 	Entries map[string]string
-}{3, "7c34a2e1088a83a0ec84480278ae8c1dcfba308089ccf8740f2c425fddc47546", map[string]string{
+}{4, "7c34a2e1088a83a0ec84480278ae8c1dcfba308089ccf8740f2c425fddc47546", map[string]string{
 	"j3-spy-tsmom":   "5c685334fcc890277c445472a1ca709e4e1109c68046218a0c1d06e887e39773",
 	"j3-sector-mom":  "7d349350924b521d946aca87038c07b4527cbb5b5cbf9a6c62ef4b7ff06f759d",
 	"trend5-sma210":  "06eeb95f3a707a7c22db0b8e9e4ce4bb337c9f4f158fb3a64c6d9dcd836cf026",
 	"rp6-invvol63":   "ad946e383957706fb0f42d4ccccab868d600ac3f6b4df2cdaae718256d45fae4",
 	"lowvol-sector3": "9ebbb4eb9b259c534532d8d9f5701919d304f0e5017701cdbe8388158faa94c6",
 	"tom-spy":        "7553cf61145bf0bf5376b5e71423a07de2874788a55392984a6dc6c87134df11",
+	"cpi-filter-spy": "6c97c97679439e23123a2bd391160c273abcf0d9aaa5da8fe15f0940d5f216db",
 }}
 
 func load(t *testing.T) Registry {
@@ -67,10 +68,10 @@ func TestProgrammeCountsSpentHypothesesTowardK(t *testing.T) {
 	for _, h := range r.Hypotheses {
 		names = append(names, h.Name)
 	}
-	if strings.Join(names, ",") != "j3-spy-tsmom,j3-sector-mom,trend5-sma210,rp6-invvol63,lowvol-sector3,tom-spy" || r.Hypotheses[0].Spent == nil || r.Hypotheses[1].Spent == nil || r.Hypotheses[2].Gate == nil || r.Hypotheses[3].Gate == nil || r.Hypotheses[4].Gate == nil || r.Hypotheses[5].Gate == nil {
+	if strings.Join(names, ",") != "j3-spy-tsmom,j3-sector-mom,trend5-sma210,rp6-invvol63,lowvol-sector3,tom-spy,cpi-filter-spy" || r.Hypotheses[0].Spent == nil || r.Hypotheses[1].Spent == nil || r.Hypotheses[2].Gate == nil || r.Hypotheses[3].Gate == nil || r.Hypotheses[4].Gate == nil || r.Hypotheses[5].Gate == nil || r.Hypotheses[6].Gate == nil {
 		t.Fatal("entries", names)
 	}
-	if b := r.Budget(nil); b != (Budget{K: 8, Registered: 6, Unregistered: 2, Spent: 2, Ran: 0, Open: 6}) {
+	if b := r.Budget(nil); b != (Budget{K: 8, Registered: 7, Unregistered: 1, Spent: 2, Ran: 0, Open: 6}) {
 		t.Fatal("budget", b)
 	}
 	if b := r.Budget([]string{"trend5-sma210"}); b.Ran != 1 || b.Open != 5 {

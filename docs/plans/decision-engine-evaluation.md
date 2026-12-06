@@ -278,6 +278,8 @@ one.
 | 21 | Slots 7 and 8 (2026-12-06) | Held for hypotheses that use information beyond prices, such as economic, valuation or earnings data. They stay unregistered until a free source of that data is chosen (#195) and retained under its own publication rule. Until then K is not spent, so decision 5b does not apply and #108 stays blocked. |
 | 22 | Non-price source (2026-12-06) | Accepted: the Philadelphia Fed's Real-Time Data Set for Macroeconomists (RTDSM), under its terms for research use ([note](../research/non-price-data-source.md), #195). Monthly-vintage series only: `EMPLOY`, `IPT` and `PCPI`. |
 | 23 | RTDSM publication rule (2026-12-06) | Accepted: `philly-rtdsm-monthly-vintage-next-month-0930-ny-v1`. A monthly vintage counts as known at 09:30 New York on the first NYSE session of the next month. |
+| 24 | Hypotheses 7 and 8 (2026-12-06) | Approved from [the candidates note](k-candidates-h7-h8.md): `cpi-filter-spy` (7) and `tbill-filter-spy` (8). Hypothesis 8 is registered once strategies can read the cash-rate series (#205) and the gate takes that series from the Board (decision 25), before any of the Board's T-bill rates is read. |
+| 25 | T-bill source (2026-12-06) | Option 3 of #198: the gate's 3-month T-bill rate comes from the Federal Reserve Board's H.15 release, through its Data Download Program, under `frb-h15-tb3-second-weekday-1700-ny-v1`, which keeps the FRED rule's clock. No new FRED fetches. Retained DTB3 rows and past runs stay as recorded; deleting the stored DTB3 copies is a separate decision. |
 
 The work is tracked in Epic K #154 (discovery programme, #156–#164), Epic J #57
 (forward path, #165–#169) and Epic L #155 (every trade type). #108 is blocked

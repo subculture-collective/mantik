@@ -45,12 +45,17 @@ gate, family, policy, date and result, count toward K and never run again.
 | 4 | `rp6-invvol63` | ran 2026-12-06, failed (alpha t 1.157 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
 | 5 | `lowvol-sector3` | ran 2026-12-06, failed (alpha t 1.171 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
 | 6 | `tom-spy` | ran 2026-12-06, failed (alpha t −0.173 against 2.4977; also `cost_stress` and `neighbour_sensitivity`; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
+| 7 | `cpi-filter-spy` | registered 2026-12-06, not run | `backtest-gate-v3` |
 
-Slots 7 and 8 are held for hypotheses that use information beyond prices
-(owner decision 21, 2026-12-06). They stay unregistered until
-[#195](https://github.com/subculture-collective/mantik/issues/195) chooses a
-data source. Budget from the registry file: 6 registered, 2 unregistered, 2
-spent before the registry; the runs of hypotheses 3 to 6 are recorded in the
+Slots 7 and 8 hold hypotheses that use information beyond prices (owner
+decision 21). The owner approved `cpi-filter-spy` (7) and `tbill-filter-spy`
+(8) on 2026-12-06 (decision 24). Hypothesis 8 is registered once strategies can
+read the cash-rate series
+([#205](https://github.com/subculture-collective/mantik/issues/205)) and the
+gate takes that series from the Federal Reserve Board's H.15
+([#198](https://github.com/subculture-collective/mantik/issues/198), decision
+25). Budget from the registry file: 7 registered, 1 unregistered, 2 spent
+before the registry; the runs of hypotheses 3 to 6 are recorded in the
 database, not the file.
 
 Hypothesis 3 is imported from
@@ -112,6 +117,27 @@ owner's approval of candidate C on 2026-12-05 covered that download with
 single-source labelling, so the bars before 2011 carry the label as the
 2006–2010 bars do under owner decision 16. Its run must check SPY's
 buy-and-hold tracking before it claims the slot.
+
+Hypothesis 7 is imported from
+[the candidates note for slots 7 and 8](../plans/k-candidates-h7-h8.md) in the
+same way. It reads CPI (`PCPI`) from the Philadelphia Fed's real-time data set
+through the `macro` op (#200), in the one vintage known at each decision under
+`philly-rtdsm-monthly-vintage-next-month-0930-ny-v1`. It holds SPY at weight 1
+unless 12-month inflation is above its value 12 months earlier (6 or 18 for
+the neighbours), and re-targets monthly. Its benchmark is SPY alone, bought and held. A test also
+checks, on synthetic vintages that lack one month, when each recipe holds SPY.
+
+| # | Recipe | Inflation compared with | Window | Warm-up | Power at 0.3 / 1.0 |
+| --- | --- | --- | --- | --- | --- |
+| 7 | `cpi-filter-spy` (base) | 12 months earlier | `from-1998`: 1998-12-01 to 2026-11-30, 7,042 sessions | 1 | 0.1809 / 0.9974 |
+| | `cpi-filter-spy-lag6` | 6 months earlier | same | | |
+| | `cpi-filter-spy-lag18` | 18 months earlier | same | | |
+
+Its citation is dated 1977-11-30, the end of the month of Fama and Schwert's
+issue. A macro-only expression adds no bar warm-up. The first scored decision,
+on 1998-12-01, reads the first `PCPI` vintage, 1998:M11. The `PCPI` workbook
+is retained only after registration, under #199's `rtdsm-fetch`. BLS published
+no CPI for October 2025; the note records how a missing month is handled.
 
 ## Model and agent hypotheses
 

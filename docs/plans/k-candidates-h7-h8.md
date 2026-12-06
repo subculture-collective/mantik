@@ -1,9 +1,9 @@
 # Programme candidates for hypotheses 7 and 8
 
-**Status: proposed 2026-12-06, awaiting the owner (#201).** No RTDSM data, cash
-rate or bar was read to write this note. RTDSM retention (#199) and the
-`macro` field (#200) merged on 2026-12-06; nothing is registered until the
-owner approves.
+**Status: approved 2026-12-06 (#201).** D is registered as hypothesis 7; E
+will be registered as hypothesis 8 once #205 and #198 have merged
+([Registration](#registration-2026-12-06)). No RTDSM data, cash rate or bar
+was read to write this note.
 
 ## Where the programme stands
 
@@ -112,13 +112,13 @@ over holding SPY.
 | --- | --- |
 | Universe | SPY |
 | Signal | The gate's 3-month T-bill series as known at the decision. Score 0 if the latest rate is above its 252-observation mean, else 1 |
-| Expression | `where(gt(rate, mean(rate, 252)), 0, 1)`, `fixed_weight` 1, where `rate` reads the cash-rate series |
+| Expression | `where(gt(R, mean(R, 252)), 0, 1)` with `R` = `{"op": "cash_rate"}`, `fixed_weight` 1 |
 | Cadence | monthly |
 | Benchmark | SPY total return |
 | Window | 1994-01-03 to 2026-11-30, after a year of rates from 1993 |
 | Neighbours | 126- and 189-observation means |
-| Engine work | #200 extended so a definition can read the cash-rate series, not only RTDSM |
-| Data work | None beyond the DTB3 question in #198: the rule should read whichever T-bill series the gate uses after that decision |
+| Engine work | An op that reads the gate's cash-rate series as known at the decision (#205) |
+| Data work | The gate's cash rate moves from FRED's DTB3 to the Federal Reserve Board's H.15 (#198, owner decision 25), and E reads that series |
 
 **What to expect.** It follows the paper with the clearest published switching
 result, and its window is the longest available. It uses the 3-month rate,
@@ -148,8 +148,86 @@ than one pre-registered test.
 If the owner prefers not to spend the engine work on E, register D alone. Slot
 8 could then close unused under decision 5b.
 
-## Owner decisions needed
+## Owner decisions, 2026-12-06
 
-1. Approve D as hypothesis 7 and E as hypothesis 8, or D alone.
-2. If E is approved: extend #200 to read the cash-rate series, and decide #198
-   (which T-bill source the gate and E use) before E is registered.
+1. **Approved:** D as hypothesis 7 (`cpi-filter-spy`) and E as hypothesis 8
+   (`tbill-filter-spy`).
+2. **E, engine work:** an op that reads the gate's cash-rate series (#205).
+3. **T-bill source (#198):** the gate's 3-month T-bill rate moves from FRED's
+   DTB3 to the Federal Reserve Board's H.15 release, under
+   `frb-h15-tb3-second-weekday-1700-ny-v1`, which keeps the FRED rule's clock.
+   E reads that series. No new FRED fetches; retained DTB3 rows and past runs
+   stay as recorded.
+
+These are owner decisions 24 and 25 in the
+[decision engine evaluation](decision-engine-evaluation.md#owner-decisions-2026-12-03).
+
+## Registration, 2026-12-06
+
+D is entry 7 of the [programme registry](../reference/research-programme.md).
+Its text comes from the design section above and from this section, which
+records what that section leaves open. E is registered the same way once #205
+and #198 have merged, before any of the Board's T-bill rates is read.
+
+D uses `backtest-gate-v3` and the costs above, in a cash account, unlevered and
+long only. It re-targets with `cadence: monthly` (#172) at the first decision
+of each calendar month, 16:30 New York on the month's first session, fills at
+the next session's open and holds in between.
+
+### Hypothesis 7, `cpi-filter-spy`
+
+**Proposer:** agent (Claude, at the owner's request; approved by the owner on
+2026-12-06).
+
+**Citation date:** 1977-11-30. The journal issue is dated November 1977. The
+last day of that month is recorded, so the date is not earlier than
+publication.
+
+| Name | Inflation compared with |
+| --- | --- |
+| `cpi-filter-spy` (base) | 12 months earlier |
+| `cpi-filter-spy-lag6` | 6 months earlier |
+| `cpi-filter-spy-lag18` | 18 months earlier |
+
+Expression, base: score `where(gt(return(M, 12), lag(return(M, 12), 12)), 0,
+1)` with `M` = `{"op": "macro", "field": "PCPI"}`, `fixed_weight` 1, gross 1,
+long only. The neighbours replace the outer lag of 12 with 6 or 18.
+`return(M, 12)` is the CPI level over its level 12 months earlier, minus one,
+both read from the one vintage known at the decision (#200). SPY is held at
+weight 1 when the score is 1, and the book is in T-bills otherwise.
+Benchmark: SPY alone at weight 1, bought and held.
+
+**Window `from-1998`:** The `PCPI` workbook is retained under
+`philly-rtdsm-monthly-vintage-next-month-0930-ny-v1` with every vintage from
+1998:M11, and SPY's Tiingo rows and the cash rates cover the window. A
+macro-only expression adds no bar warm-up, so the recipes need one session,
+scoring starts on 1998-12-01 and covers 7,042 sessions.
+`backtest.DeclaredPower` on those sessions gives 0.1809 at an appraisal ratio
+of 0.3, 0.5578 at 0.5 and 0.9974 at 1.0.
+
+**Open:**
+
+- A re-target at 16:30 New York on a month's first session reads the vintage
+  dated the month before, which the rule makes known at 09:30 that day. That
+  vintage normally holds CPI through two months before the decision month:
+  the December re-target sees October's CPI, released in mid-November.
+- BLS published no CPI for October 2025: it collected no prices from October 1
+  to November 12, 2025, during the federal shutdown. If the RTDSM vintages
+  leave that month blank, the `macro` op reads it as missing, a comparison
+  that needs it has no score, and the recipe holds T-bills until the next
+  re-target. On the usual release timing, only `cpi-filter-spy-lag6` needs
+  October 2025 inside the window, at its June 2026 re-target. Whether RTDSM
+  leaves the month blank is unchecked, because no workbook is read before
+  registration.
+- While the October 2025 gap was checked on 2026-12-06, a search summary
+  showed the headline 12-month CPI rate for November 2025. No other CPI value
+  or vintage was read before registration.
+
+**Forward window plan:** The strategy can change position only at a monthly
+re-target, so a 126-session window gives about six decisions and may hold SPY
+or T-bills throughout. Under the new forward assessment (owner decision 7), it
+would be scored on daily marked returns against an exposure-matched
+benchmark. That is a consistency check, not a significance test. The paper
+runtime cannot read RTDSM vintages yet (#200), so a forward window needs that
+work first. Sizing must fit the incubation budget (J5 #166): a $125 sleeve
+fully in SPY needs fractional shares.
