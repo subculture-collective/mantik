@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
 )
@@ -30,9 +31,14 @@ const (
 )
 
 // Expr is a typed-by-validation tree. Each node has only its operator's fields:
-// const uses Value, field and next_session use Field, lag/mean/std/return use
-// Window, and all compound operators use Args. No symbol strings can name
+// const uses Value, field, next_session and macro use Field, lag/mean/std/return
+// use Window, and all compound operators use Args. No symbol strings can name
 // runtime functions.
+//
+// A macro node reads one accepted RTDSM series (EMPLOY, IPT or PCPI) from the
+// vintage known at the decision time. Its offsets count months within that
+// one vintage, so windows over a macro-only subtree count months and do not
+// add to the bar warm-up.
 type Expr struct {
 	Op     string  `json:"op"`
 	Value  float64 `json:"value,omitempty"`
@@ -119,57 +125,66 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 	if d.Universe {
 		data = append(data, strategy.KindStockUniverse)
 	}
-	calendar := false
+	calendar, macro := false, false
 	count := 0
 	path := map[*Expr]bool{}
 	warm, cost := 0, 1
-	var validate func(*Expr, int) (string, int, int, error)
-	validate = func(n *Expr, depth int) (string, int, int, error) {
+	var validate func(*Expr, int) (shape, error)
+	validate = func(n *Expr, depth int) (shape, error) {
 		if n == nil {
-			return "", 0, 0, errors.New("nil expression")
+			return shape{}, errors.New("nil expression")
 		}
 		count++
 		if depth > MaxDepth || count > MaxNodes || path[n] {
-			return "", 0, 0, errors.New("expression exceeds depth/node limit or contains a cycle")
+			return shape{}, errors.New("expression exceeds depth/node limit or contains a cycle")
 		}
 		path[n] = true
 		defer delete(path, n)
 		arity := 0
-		kind := "number"
+		out := shape{kind: "number", work: 1, reads: readsOther}
 		window := false
 		switch n.Op {
 		case "const":
+			out.reads = readsNothing
 			if !finite(n.Value) || math.Abs(n.Value) > 1e6 {
-				return "", 0, 0, errors.New("constant must be finite and bounded")
+				return shape{}, errors.New("constant must be finite and bounded")
 			}
 		case "field":
 			if !slices.Contains([]string{"open", "high", "low", "close", "volume"}, n.Field) {
-				return "", 0, 0, errors.New("unknown price field")
+				return shape{}, errors.New("unknown price field")
 			}
+		case "macro":
+			kind, ok := strategy.KindRTDSM(n.Field)
+			if !ok {
+				return shape{}, errors.New("unknown macro series")
+			}
+			data = append(data, kind)
+			macro = true
+			out.reads, out.macro = readsMacro, true
 		case "option_iv", "option_delta":
 			data = append(data, strategy.KindOptionChains)
 		case "next_session":
 			if n.Field != "trading_day_of_month" && n.Field != "trading_day_of_month_from_end" {
-				return "", 0, 0, errors.New("unknown calendar field")
+				return shape{}, errors.New("unknown calendar field")
 			}
 			calendar = true
 		case "lag":
 			arity = 1
 			window = true
 			if n.Window < 1 {
-				return "", 0, 0, errors.New("lag must be positive; forward reads are forbidden")
+				return shape{}, errors.New("lag must be positive; forward reads are forbidden")
 			}
 		case "return":
 			arity = 1
 			window = true
 			if n.Window < 1 {
-				return "", 0, 0, errors.New("return window must be positive")
+				return shape{}, errors.New("return window must be positive")
 			}
 		case "mean", "std":
 			arity = 1
 			window = true
 			if n.Window < 2 {
-				return "", 0, 0, errors.New("rolling window must be at least 2")
+				return shape{}, errors.New("rolling window must be at least 2")
 			}
 		case "rank", "sign", "abs":
 			arity = 1
@@ -177,53 +192,76 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 			arity = 2
 		case "gt", "lt":
 			arity = 2
-			kind = "bool"
+			out.kind = "bool"
 		case "where":
 			arity = 3
 		default:
-			return "", 0, 0, fmt.Errorf("unknown operator %q", n.Op)
+			return shape{}, fmt.Errorf("unknown operator %q", n.Op)
 		}
-		if len(n.Args) != arity || n.Op != "const" && n.Value != 0 || n.Op != "field" && n.Op != "next_session" && n.Field != "" || !window && n.Window != 0 || window && n.Window > 252 {
-			return "", 0, 0, fmt.Errorf("invalid fields/arity/window for %s", n.Op)
+		if len(n.Args) != arity || n.Op != "const" && n.Value != 0 || n.Op != "field" && n.Op != "next_session" && n.Op != "macro" && n.Field != "" || !window && n.Window != 0 || window && n.Window > 252 {
+			return shape{}, fmt.Errorf("invalid fields/arity/window for %s", n.Op)
 		}
-		look, work := 0, 1
+		if arity > 0 {
+			out.reads = readsNothing
+		}
+		args := make([]shape, len(n.Args))
 		for i, a := range n.Args {
-			k, l, w, e := validate(a, depth+1)
+			sh, e := validate(a, depth+1)
 			if e != nil {
-				return "", 0, 0, e
+				return shape{}, e
 			}
 			want := "number"
 			if n.Op == "where" && i == 0 {
 				want = "bool"
 			}
-			if k != want {
-				return "", 0, 0, fmt.Errorf("%s argument %d requires %s", n.Op, i, want)
+			if sh.kind != want {
+				return shape{}, fmt.Errorf("%s argument %d requires %s", n.Op, i, want)
 			}
-			look = max(look, l)
-			work += w
+			args[i] = sh
+			out.reads = max(out.reads, sh.reads)
+			out.macro = out.macro || sh.macro
+			out.work += sh.work
 		}
+		// Bar lookback ignores macro-only arguments, and a macro-only node
+		// adds none: its offsets count months, not sessions. Month lookback
+		// follows only arguments that read a macro series.
+		for _, sh := range args {
+			if sh.reads != readsMacro {
+				out.look = max(out.look, sh.look)
+			}
+			if sh.macro {
+				out.months = max(out.months, sh.months)
+			}
+		}
+		span := 0
 		switch n.Op {
 		case "lag", "return":
-			look += n.Window
+			span = n.Window
 		case "mean", "std":
-			look += n.Window - 1
-			work *= n.Window
+			span = n.Window - 1
+			out.work *= n.Window
 		}
-		if look > MaxLookback || work > MaxWork/assets {
-			return "", 0, 0, errors.New("expression exceeds lookback or work budget")
+		if out.reads != readsMacro {
+			out.look += span
 		}
-		return kind, look, work, nil
+		if out.macro {
+			out.months += span
+		}
+		if out.look > MaxLookback || out.months > MaxLookback || out.work > MaxWork/assets {
+			return shape{}, errors.New("expression exceeds lookback or work budget")
+		}
+		return out, nil
 	}
 	if d.Score != nil {
-		k, l, w, e := validate(d.Score, 1)
+		sh, e := validate(d.Score, 1)
 		if e != nil {
 			return nil, e
 		}
-		if k != "number" {
+		if sh.kind != "number" {
 			return nil, errors.New("root score must be numeric")
 		}
-		warm = l + 1
-		cost = w
+		warm = sh.look + 1
+		cost = sh.work
 	}
 	var block *library.Stock
 	if d.Library != nil {
@@ -262,7 +300,14 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 	if calendar {
 		version += "-" + exchangecalendar.Version
 	}
-	s := strategy.Spec{Name: d.Name, Version: version, Params: map[string]string{"definition_sha256": hex.EncodeToString(sum[:])}, Data: data, Warmup: warm}
+	params := map[string]string{"definition_sha256": hex.EncodeToString(sum[:])}
+	// A definition that reads RTDSM vintages binds their publication rule. The
+	// rule ID is longer than a version may be, so it binds as a parameter,
+	// which the strategy ID hashes as it hashes the version.
+	if macro {
+		params[RTDSMRuleParam] = marketdata.RTDSMMonthlyVintage
+	}
+	s := strategy.Spec{Name: d.Name, Version: version, Params: params, Data: data, Warmup: warm}
 	if e := s.Validate(); e != nil {
 		return nil, e
 	}
@@ -273,9 +318,36 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 func (c *Compiled) Spec() strategy.Spec {
 	s := c.metadata
 	s.Data = slices.Clone(s.Data)
-	s.Params = map[string]string{"definition_sha256": c.metadata.Params["definition_sha256"]}
+	s.Params = map[string]string{}
+	for k, v := range c.metadata.Params {
+		s.Params[k] = v
+	}
 	return s
 }
+
+// RTDSMRuleParam is the strategy parameter that binds the RTDSM publication
+// rule into a definition that reads a macro series.
+const RTDSMRuleParam = "rtdsm_rule"
+
+// reads orders what a subtree reads: nothing (constants), only macro series,
+// or bars, calendar or option data.
+const (
+	readsNothing = iota
+	readsMacro
+	readsOther
+)
+
+// shape is a validated subtree: its type, its lookback in bar sessions and
+// in macro months, its work and what it reads. macro is set when it reads any
+// macro series.
+type shape struct {
+	kind         string
+	look, months int
+	work         int
+	reads        int
+	macro        bool
+}
+
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 type value struct {
@@ -325,6 +397,7 @@ func (c *Compiled) Decide(v strategy.View) (strategy.Decision, error) {
 	}
 	memo := map[key]value{}
 	sessions := &calendarSessions{at: v.At()}
+	macros := map[string]*macroSeries{}
 	steps := 0
 	var eval func(*Expr, string, int) value
 	eval = func(n *Expr, a string, offset int) value {
@@ -371,6 +444,13 @@ func (c *Compiled) Decide(v strategy.View) (strategy.Decision, error) {
 			}
 		case "next_session":
 			out = sessions.value(n.Field, offset)
+		case "macro":
+			m, ok := macros[n.Field]
+			if !ok {
+				m = readMacro(v, n.Field)
+				macros[n.Field] = m
+			}
+			out = m.value(offset)
 		case "lag":
 			out = eval(n.Args[0], a, offset+n.Window)
 		case "mean", "std":
@@ -684,6 +764,41 @@ func (c *calendarSessions) value(field string, offset int) value {
 		start = end
 	}
 	return value{float64(start), start > 0}
+}
+
+// macroSeries serves macro values from the one vintage of a series known at
+// the decision time. Offset 0 is the vintage's latest observation; offset k is
+// the observation k months before it in the same vintage. A month the vintage
+// does not hold, or a series without a vintage, is missing. Every asset reads
+// the same value.
+type macroSeries struct {
+	latest time.Time
+	values map[string]value
+}
+
+func readMacro(v strategy.View, series string) *macroSeries {
+	m := &macroSeries{values: map[string]value{}}
+	vintage, ok := v.MacroVintage(series)
+	if !ok || len(vintage.Observations) == 0 {
+		return m
+	}
+	last, err := time.Parse("2006-01", vintage.Observations[len(vintage.Observations)-1].Month)
+	if err != nil {
+		return m
+	}
+	m.latest = last
+	for _, o := range vintage.Observations {
+		x, err := strconv.ParseFloat(o.Value, 64)
+		m.values[o.Month] = value{x, err == nil && finite(x) && x > 0}
+	}
+	return m
+}
+
+func (m *macroSeries) value(offset int) value {
+	if m.latest.IsZero() {
+		return value{}
+	}
+	return m.values[m.latest.AddDate(0, -offset, 0).Format("2006-01")]
 }
 
 // exact reads a finite float at its shortest decimal representation.

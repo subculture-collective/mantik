@@ -82,6 +82,7 @@ metadata, preventing caller edits from changing the executable definition.
 | `where` | boolean condition, two numeric branches | Only the selected branch is evaluated. |
 | `option_iv`, `option_delta` | no arguments | Mean of available estimates in that underlying's declared indicative chain. |
 | `next_session` | `field`: `trading_day_of_month` or `trading_day_of_month_from_end` | The trading day of its calendar month of the session the decision fills in, counted from the start or from the end (1 is the first or the last session). From the exchange calendar; see [trading calendar](#trading-calendar). |
+| `macro` | `field`: `EMPLOY`, `IPT` or `PCPI` | The series' latest observation in the RTDSM vintage known at the decision time. History offsets count months within that one vintage. See [economic data](#economic-data-rtdsm-vintages). |
 
 The root must be numeric. Option terms read the current snapshot only; applying
 history offsets to them produces unavailable values, not a fabricated historical
@@ -187,6 +188,77 @@ the night after day +3. The engine cannot fill at a close, so this one-night
 shift is the closest it gets. The tests in
 [`calendar_test.go`](../../internal/strategy/spec/calendar_test.go) check the
 held sessions, the fills and the open-to-open return on synthetic bars.
+
+## Economic data (RTDSM vintages)
+
+`macro` reads one of the [RTDSM](rtdsm.md) series accepted by owner decision
+22, as retained by `rtdsm-fetch`:
+
+```json
+{"op": "macro", "field": "PCPI"}
+```
+
+At each decision the view holds, for each series the definition reads, the one
+vintage known at the decision time under
+`philly-rtdsm-monthly-vintage-next-month-0930-ny-v1`: a vintage dated month M
+is known from 09:30 New York on the first NYSE session of month M+1. So the
+engine's 16:30 decision on that session sees vintage M, and every decision
+before it sees vintage M−1.
+
+- Offset 0 is the vintage's latest observation, normally month M−1.
+- Offset k is the observation k months earlier in the same vintage. `lag`,
+  `return`, `mean` and `std` over a `macro` node therefore count months, and
+  growth such as `return(macro PCPI, 12)` is computed within one vintage. A
+  revision changes a past month's value only from its own vintage's clock.
+- A month the vintage does not hold is unavailable, and so is every value of a
+  series before the rule knows its first vintage. As with bars, an
+  unavailable score gives no target.
+- The value is the same for every asset.
+
+A subtree that reads only `macro` series and constants adds nothing to the bar
+warm-up, because its windows count months. A subtree that mixes bars and
+`macro` keeps the bar lookback of its bar arguments: in `lag(div(macro PCPI,
+close), 2)` the offset 2 reads the close two sessions back and the PCPI
+observation two months back. Month lookback has the same 504 limit as bar
+lookback, and the same 252 window limit applies.
+
+A definition that reads `macro` declares the data kind
+`rtdsm_vintage_employ`, `rtdsm_vintage_ipt` or `rtdsm_vintage_pcpi` for each
+series it reads. The source must implement `strategy.MacroSource`; see
+[strategy interface](strategy-interface.md#the-view). The definition binds the
+rule ID into its strategy as the parameter `rtdsm_rule`, so a changed rule
+gives a new strategy ID. The rule ID is longer than the 64 characters a
+version may hold, so it is bound as a parameter, which the ID hashes in the
+same way. Definitions without `macro` keep their IDs.
+
+Example, the programme's inflation-regime rule: hold SPY in full unless
+PCPI's 12-month growth is above its value 12 months earlier, re-targeted
+monthly:
+
+```json
+{
+  "name": "inflation-regime",
+  "gross": 1,
+  "long_only": false,
+  "universe": false,
+  "cadence": "monthly",
+  "fixed_weight": 1,
+  "score": {"op": "where", "args": [
+    {"op": "gt", "args": [
+      {"op": "return", "window": 12, "args": [{"op": "macro", "field": "PCPI"}]},
+      {"op": "lag", "window": 12, "args": [
+        {"op": "return", "window": 12, "args": [{"op": "macro", "field": "PCPI"}]}]}]},
+    {"op": "const", "value": 0},
+    {"op": "const", "value": 1}]}
+}
+```
+
+Its warm-up is one bar. It reads PCPI observations 0 to 24 months back in
+the vintage. The tests in
+[`macro_test.go`](../../internal/strategy/spec/macro_test.go) use synthetic
+vintages only. They check that a value is unseen before its vintage's clock
+and seen from it, that offsets count months in one vintage, that mixed bar
+and `macro` expressions evaluate, and that this example runs in the engine.
 
 ## Bounds and missing data
 

@@ -77,7 +77,7 @@ func TestTiingoGateActionsUseRowsAndTheAlpacaPayLag(t *testing.T) {
 // it had before #160. Both were computed by the code on main before #160.
 func TestAlpacaGateDigestIsUnchanged(t *testing.T) {
 	g, retained, pages, rates := pooledFixture(t, 300, .003)
-	p, err := PrepareWalkForwardGate(context.Background(), g, retained, pages, rates, map[string][]storage.TiingoDaily{pooledA: tiingoRows(pooledA, "AAA", time.Now())})
+	p, err := PrepareWalkForwardGate(context.Background(), g, retained, pages, rates, map[string][]storage.TiingoDaily{pooledA: tiingoRows(pooledA, "AAA", time.Now())}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestPooledGateOnTiingoRows(t *testing.T) {
 	g.PublicationRule = marketdata.TiingoEODDaily2015NY
 	ctx := context.Background()
 	// The Alpaca bars are not read: an empty map still prepares.
-	p, err := PrepareWalkForwardGate(ctx, g, nil, pages, rates, tiingo)
+	p, err := PrepareWalkForwardGate(ctx, g, nil, pages, rates, tiingo, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestPooledGateOnTiingoRows(t *testing.T) {
 	}
 	// Missing Tiingo rows refuse the gate.
 	tiingo[pooledA] = tiingo[pooledA][1:]
-	if _, err := PrepareWalkForwardGate(ctx, g, retained, pages, rates, tiingo); err == nil || !strings.Contains(err.Error(), "missing") {
+	if _, err := PrepareWalkForwardGate(ctx, g, retained, pages, rates, tiingo, nil); err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatal("gate prepared with a missing Tiingo row", err)
 	}
 }
@@ -141,7 +141,7 @@ func TestTiingoGateLabelsSingleSourceBars(t *testing.T) {
 			rates = append(rates, storage.CashRate{Series: "DTB3", Date: d.Format(time.DateOnly), Percent: "0.1", Revision: 1, ReceivedAt: receipt})
 		}
 	}
-	p, err := PrepareWalkForwardGate(context.Background(), g, nil, pages, rates, tiingo)
+	p, err := PrepareWalkForwardGate(context.Background(), g, nil, pages, rates, tiingo, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

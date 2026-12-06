@@ -85,7 +85,7 @@ func pooledFixture(t *testing.T, sessions int, drift float64) (WalkForwardGate, 
 func runPooledGate(t *testing.T, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate) (*storage.Memory, PreparedGate, strategygate.Decision) {
 	t.Helper()
 	ctx := context.Background()
-	p, err := PrepareWalkForwardGate(ctx, g, retained, pages, rates, nil)
+	p, err := PrepareWalkForwardGate(ctx, g, retained, pages, rates, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestPooledGateScoresOneRecordAgainstTheDeclaredBenchmark(t *testing.T) {
 func TestPooledGateRefusals(t *testing.T) {
 	ctx := context.Background()
 	g, retained, pages, rates := pooledFixture(t, 300, .003)
-	p, err := PrepareWalkForwardGate(ctx, g, retained, pages, rates, nil)
+	p, err := PrepareWalkForwardGate(ctx, g, retained, pages, rates, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestPooledGateRefusals(t *testing.T) {
 		pooled.Benchmark.Components = slices.Clone(pooled.Benchmark.Components)
 		g2.Pooled = &pooled
 		mutate(&g2)
-		if _, err := PrepareWalkForwardGate(ctx, g2, retained, pages, rates, nil); err == nil {
+		if _, err := PrepareWalkForwardGate(ctx, g2, retained, pages, rates, nil, nil); err == nil {
 			t.Fatal(name, "accepted")
 		}
 	}
@@ -238,7 +238,7 @@ func TestPooledGateRefusals(t *testing.T) {
 func TestPooledGateWithoutRunsFails(t *testing.T) {
 	ctx := context.Background()
 	g, retained, pages, rates := pooledFixture(t, 300, .003)
-	p, err := PrepareWalkForwardGate(ctx, g, retained, pages, rates, nil)
+	p, err := PrepareWalkForwardGate(ctx, g, retained, pages, rates, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

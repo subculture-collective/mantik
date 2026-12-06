@@ -131,6 +131,23 @@ type Measurement struct {
 	Actions    ActionCoverage      `json:"actions"`
 	Benchmark  BenchmarkTracking   `json:"benchmark"`
 	Components []BenchmarkTracking `json:"components,omitempty"`
+	// Macro names, per declared RTDSM series, the vintages the runs could
+	// read and the retained workbook responses they came from. It is empty
+	// when no candidate reads a macro series, so earlier measurements keep
+	// their bytes.
+	Macro []MacroVintages `json:"macro,omitempty"`
+}
+
+// MacroVintages is one RTDSM series' vintages as a gate read them: every
+// vintage known at a decision clock from the first decision session to the
+// last, under Rule, from the retained workbooks named by their SHA-256.
+type MacroVintages struct {
+	Series    string   `json:"series"`
+	Rule      string   `json:"rule"`
+	From      string   `json:"from"`
+	To        string   `json:"to"`
+	Vintages  int      `json:"vintages"`
+	Responses []string `json:"responses"`
 }
 
 // ActionCoverage reports, per gate asset, the splits and cash dividends taken

@@ -21,7 +21,7 @@ type Strategy interface {
 | `Name` | Lower-case name, for example `equal-weight`. |
 | `Version` | The strategy code's version. Bump it whenever the code's behaviour changes. |
 | `Params` | Parameters as text, keyed by lower-case names. |
-| `Data` | Declared reads: `daily_bars_adjusted`, `option_chains_indicative`, and `stock_universe`. |
+| `Data` | Declared reads: `daily_bars_adjusted`, `option_chains_indicative`, `stock_universe`, and `rtdsm_vintage_employ`, `rtdsm_vintage_ipt` or `rtdsm_vintage_pcpi` (`strategy.KindRTDSM(series)`). |
 | `Warmup` | Bars needed before the first decision. The engine (#65) waits for them. |
 
 `Spec.ID()` is `strategy-` followed by the SHA-256 of the name, version,
@@ -47,6 +47,16 @@ kinds always give the same ID. Any change to one of them gives a new ID.
   cite a prior session. The engine's configured set bounds data and holdings,
   while membership can change per decision. A late current reference is refused,
   even if the raw screening helper labels its survivorship limitation.
+- **RTDSM vintages:** for each declared RTDSM kind, the source must also
+  implement `MacroSource`. `MacroVintage(ctx, series, at)` returns the
+  series' latest vintage known at `at` under
+  `philly-rtdsm-monthly-vintage-next-month-0930-ny-v1`, as
+  [`marketdata.ReadRTDSMVintage`](rtdsm.md#read-api) reads it, and refuses
+  rather than serving an older one. Build checks that the vintage is the one
+  the rule knows at `at`, that its clock is not after `at`, and that its
+  observations are ordered and before the vintage month.
+  `View.MacroVintage(series)` returns a copy. Before the rule knows a series'
+  first vintage, Build loads none and the strategy sees missing values.
 
 Build fails with `ErrFutureData` when the source returns a bar available after
 `at`, a corporate action known after `at`, or a series read for another clock,

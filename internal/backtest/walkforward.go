@@ -137,6 +137,13 @@ func (s sessionSource) StockUniverse(ctx context.Context, at time.Time) (marketd
 	}
 	return u.StockUniverse(ctx, at)
 }
+func (s sessionSource) MacroVintage(ctx context.Context, series string, at time.Time) (marketdata.RTDSMVintage, error) {
+	m, ok := s.BarSource.(strategy.MacroSource)
+	if !ok {
+		return marketdata.RTDSMVintage{}, errors.New("RTDSM vintages unavailable")
+	}
+	return m.MacroVintage(ctx, series, at)
+}
 func (s sessionSource) OptionChain(ctx context.Context, a string, at time.Time) (options.Chain, error) {
 	c, ok := s.BarSource.(strategy.ChainSource)
 	if !ok {

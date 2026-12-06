@@ -9,13 +9,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/options"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategyidentity"
 )
 
@@ -28,6 +31,17 @@ const KindOptionChains = "option_chains_indicative"
 
 // KindStockUniverse supplies screened membership known at the decision time.
 const KindStockUniverse = "stock_universe"
+
+// KindRTDSM returns the data kind that supplies one accepted RTDSM series
+// (storage.RTDSMSeries): the series' latest monthly vintage known at the
+// decision time under marketdata.RTDSMMonthlyVintage. It reports false for any
+// other series.
+func KindRTDSM(series string) (string, bool) {
+	if _, ok := storage.RTDSMSeries[series]; !ok {
+		return "", false
+	}
+	return "rtdsm_vintage_" + strings.ToLower(series), true
+}
 
 const (
 	// MaxStateBytes bounds the state a strategy carries between decisions.
@@ -84,6 +98,7 @@ type View struct {
 	assets         []string
 	bars           map[string][]marketdata.AdjustedBar
 	chains         map[string]options.Chain
+	macro          map[string]marketdata.RTDSMVintage
 	universe       []string
 	universeReport *marketdata.UniverseReport
 	positions      []Position
@@ -134,6 +149,15 @@ func (v View) OptionChain(asset string) (options.Chain, bool) {
 	return c, ok
 }
 
+// MacroVintage returns a declared RTDSM series' vintage known at the decision
+// time and whether one was loaded. None is loaded when the series is not
+// declared or the rule knows no vintage of it yet. Observations are copied.
+func (v View) MacroVintage(series string) (marketdata.RTDSMVintage, bool) {
+	m, ok := v.macro[series]
+	m.Observations = slices.Clone(m.Observations)
+	return m, ok
+}
+
 func (v View) Positions() []Position { return slices.Clone(v.positions) }
 func (v View) Fills() []Fill         { return slices.Clone(v.fills) }
 
@@ -151,6 +175,15 @@ type BarSource interface {
 // symbols and calls options.Read with explicit same-session spot and assumptions.
 type ChainSource interface {
 	OptionChain(ctx context.Context, assetID string, asOf time.Time) (options.Chain, error)
+}
+
+// MacroSource is the additional capability a source must implement when a
+// spec declares an RTDSM kind (KindRTDSM). It returns the series' latest
+// vintage known at the decision time under marketdata.RTDSMMonthlyVintage, as
+// marketdata.ReadRTDSMVintage reads it from what was retained by the run's read
+// clock, and refuses rather than falling back to an older vintage.
+type MacroSource interface {
+	MacroVintage(ctx context.Context, series string, at time.Time) (marketdata.RTDSMVintage, error)
 }
 
 // UniverseSource supplies the screened universe at the decision clock. Sources
@@ -177,7 +210,7 @@ func Build(ctx context.Context, spec Spec, src BarSource, at time.Time, assets [
 	if len(book.State) > MaxStateBytes {
 		return View{}, errors.New("strategy state is too large")
 	}
-	v := View{at: at.UTC(), assets: assets, bars: map[string][]marketdata.AdjustedBar{}, chains: map[string]options.Chain{}, state: slices.Clone(book.State)}
+	v := View{at: at.UTC(), assets: assets, bars: map[string][]marketdata.AdjustedBar{}, chains: map[string]options.Chain{}, macro: map[string]marketdata.RTDSMVintage{}, state: slices.Clone(book.State)}
 	for _, f := range book.Fills {
 		if f.Time.After(at) {
 			return View{}, fmt.Errorf("%w: fill at %s", ErrFutureData, f.Time.Format(time.RFC3339Nano))
@@ -257,7 +290,52 @@ func Build(ctx context.Context, spec Spec, src BarSource, at time.Time, assets [
 			v.chains[asset] = c
 		}
 	}
+	if err := v.loadMacro(ctx, spec, src); err != nil {
+		return View{}, err
+	}
 	return v, nil
+}
+
+// loadMacro reads, for each declared RTDSM series, the one vintage known at
+// the decision time. Before the rule knows any vintage of a series the view
+// holds none, so the strategy sees missing values, as it does before a bar.
+func (v *View) loadMacro(ctx context.Context, spec Spec, src BarSource) error {
+	for _, series := range slices.Sorted(maps.Keys(storage.RTDSMSeries)) {
+		kind, _ := KindRTDSM(series)
+		if !slices.Contains(spec.Data, kind) {
+			continue
+		}
+		want, err := marketdata.RTDSMVintageKnownAt(v.at)
+		if err != nil || want < storage.RTDSMSeries[series] {
+			continue
+		}
+		macro, ok := src.(MacroSource)
+		if !ok {
+			return errors.New("RTDSM vintages require a macro-capable source")
+		}
+		m, err := macro.MacroVintage(ctx, series, v.at)
+		if err != nil {
+			return fmt.Errorf("%s vintage: %w", series, err)
+		}
+		clock, err := marketdata.RTDSMVintageClock(want)
+		if err != nil {
+			return err
+		}
+		if m.KnownAt.After(v.at) {
+			return fmt.Errorf("%w: %s vintage %s", ErrFutureData, series, m.Vintage)
+		}
+		if m.Series != series || m.Rule != marketdata.RTDSMMonthlyVintage || m.Vintage != want || !m.KnownAt.Equal(clock) || m.ResponseSHA256 == "" {
+			return fmt.Errorf("%s vintage is not the one known at the decision time", series)
+		}
+		for i, o := range m.Observations {
+			if o.Month >= m.Vintage || i > 0 && o.Month <= m.Observations[i-1].Month {
+				return fmt.Errorf("%s vintage %s is not one ordered vintage", series, m.Vintage)
+			}
+		}
+		m.Observations = slices.Clone(m.Observations)
+		v.macro[series] = m
+	}
+	return nil
 }
 
 // Target is the weight of the strategy's sleeve to hold in one asset, as exact

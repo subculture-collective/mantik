@@ -116,12 +116,13 @@ type walkForwardReport struct {
 	Failed   []string
 }
 
-// gateData is the retained backfill store: daily bars, Tiingo rows and cash
-// rates.
+// gateData is the retained backfill store: daily bars, Tiingo rows, cash
+// rates and RTDSM vintages.
 type gateData interface {
 	marketdata.BarReader
 	CashRatesAsOf(context.Context, string, time.Time) ([]storage.CashRate, error)
 	TiingoDailyAsOf(context.Context, string, time.Time) ([]storage.TiingoDaily, error)
+	backtest.RTDSMReader
 }
 
 // gateBars reads one asset's retained bars at asOf from the source the
@@ -166,7 +167,7 @@ func gateWalkForwardClaimed(ctx context.Context, store backtest.GateStore, bars 
 			return out, e
 		}
 	}
-	p, e := backtest.PrepareWalkForwardGate(ctx, g, retained, pages, rates, tiingo)
+	p, e := backtest.PrepareWalkForwardGate(ctx, g, retained, pages, rates, tiingo, bars)
 	if e != nil {
 		return out, e
 	}

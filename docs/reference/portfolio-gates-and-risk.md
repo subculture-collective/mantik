@@ -207,6 +207,19 @@ attempt. Since #160 it also names the `bar_source`, `action_source` and
 2011-01-03. The command refuses to run again once the experiment has registered
 attempts; evaluate it instead.
 
+When a candidate reads an [RTDSM series](strategy-specs.md#economic-data-rtdsm-vintages),
+the command reads from the backfill store, at the declared read clock, every
+vintage of that series known at a decision clock from the first decision
+session to the last session. The first decision session is `Calendar[0]`, or
+`Calendar[warmup]` under backtest-gate-v3. It refuses the gate when that first
+decision comes before the rule knows any vintage of the series (PCPI's first
+vintage, 1998-11, is known from 1998-12-01), and when any needed vintage was
+not retained by the read clock. The vintages join `DataSHA256`, and
+`Measurement.Macro` records, per series, the rule, the first and last vintage,
+the vintage count and the SHA-256 of each retained workbook response they came
+from. Gates whose candidates read no RTDSM series keep their digest and
+measurement bytes.
+
 ### Evaluation checks added in #156
 
 Evaluation adds these checks only for a declaration that carries the new

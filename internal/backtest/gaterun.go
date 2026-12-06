@@ -37,6 +37,98 @@ type GateSource struct {
 	Symbols   map[string]string
 	Members   []string
 	Reference time.Time
+	// Macro holds each declared RTDSM series' vintages in vintage order, as
+	// read at the declaration clock under marketdata.RTDSMMonthlyVintage.
+	Macro map[string][]marketdata.RTDSMVintage
+}
+
+// MacroVintage returns the series' vintage known at the decision time under
+// marketdata.RTDSMMonthlyVintage. It refuses when the gate did not read that
+// vintage; it never serves an older one.
+func (s GateSource) MacroVintage(_ context.Context, series string, at time.Time) (marketdata.RTDSMVintage, error) {
+	want, err := marketdata.RTDSMVintageKnownAt(at)
+	if err != nil {
+		return marketdata.RTDSMVintage{}, err
+	}
+	for _, v := range s.Macro[series] {
+		if v.Vintage == want {
+			v.Observations = slices.Clone(v.Observations)
+			return v, nil
+		}
+	}
+	return marketdata.RTDSMVintage{}, fmt.Errorf("gate source has no %s vintage %s", series, want)
+}
+
+// RTDSMReader reads one retained RTDSM vintage as of a clock, such as the
+// retained backfill store.
+type RTDSMReader interface {
+	RTDSMVintage(ctx context.Context, series, vintage string, asOf time.Time) ([]storage.RTDSMValue, error)
+}
+
+// gateMacroSeries lists the RTDSM series any candidate declares, sorted.
+func gateMacroSeries(g WalkForwardGate) ([]string, error) {
+	out := []string{}
+	for _, c := range g.Candidates {
+		if c.Expression == nil {
+			continue
+		}
+		compiled, err := strategyspec.CompileFor(*c.Expression, max(1, len(g.Assets)))
+		if err != nil {
+			return nil, fmt.Errorf("candidate %s: %w", c.Name, err)
+		}
+		for series := range storage.RTDSMSeries {
+			if kind, _ := strategy.KindRTDSM(series); slices.Contains(compiled.Spec().Data, kind) && !slices.Contains(out, series) {
+				out = append(out, series)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// gateVintages reads, for each series, every vintage known at a decision
+// clock from the first decision session to the last calendar session, as
+// retained at asOf. It refuses a window whose first decision comes before the
+// rule knows any vintage of a series, and any vintage not retained by asOf.
+func gateVintages(ctx context.Context, rtdsm RTDSMReader, series []string, first, last string, asOf time.Time) (map[string][]marketdata.RTDSMVintage, []strategygate.MacroVintages, error) {
+	if len(series) == 0 {
+		return nil, nil, nil
+	}
+	if rtdsm == nil {
+		return nil, nil, errors.New("candidates read RTDSM vintages, but the gate has no retained vintages")
+	}
+	from, errFrom := marketdata.RTDSMVintageKnownAt(engine.DecisionClock(first))
+	to, errTo := marketdata.RTDSMVintageKnownAt(engine.DecisionClock(last))
+	if err := errors.Join(errFrom, errTo); err != nil {
+		return nil, nil, err
+	}
+	vintages := map[string][]marketdata.RTDSMVintage{}
+	record := []strategygate.MacroVintages{}
+	for _, s := range series {
+		if from < storage.RTDSMSeries[s] {
+			return nil, nil, fmt.Errorf("gate window starts on %s, before %s has a vintage known under %s", first, s, marketdata.RTDSMMonthlyVintage)
+		}
+		r := strategygate.MacroVintages{Series: s, Rule: marketdata.RTDSMMonthlyVintage, From: from, To: to, Responses: []string{}}
+		month, _ := time.Parse("2006-01", from)
+		for ; month.Format("2006-01") <= to; month = month.AddDate(0, 1, 0) {
+			clock, err := marketdata.RTDSMVintageClock(month.Format("2006-01"))
+			if err != nil {
+				return nil, nil, err
+			}
+			v, err := marketdata.ReadRTDSMVintage(ctx, rtdsm, s, clock, asOf)
+			if err != nil {
+				return nil, nil, err
+			}
+			vintages[s] = append(vintages[s], v)
+			if !slices.Contains(r.Responses, v.ResponseSHA256) {
+				r.Responses = append(r.Responses, v.ResponseSHA256)
+			}
+		}
+		r.Vintages = len(vintages[s])
+		slices.Sort(r.Responses)
+		record = append(record, r)
+	}
+	return vintages, record, nil
 }
 
 func (s GateSource) AdjustedBars(_ context.Context, asset string, at time.Time) (marketdata.Series, error) {
@@ -325,7 +417,12 @@ const cashLead = 31
 // retained and the Alpaca action pages (TiingoGateActions); the pages then
 // supply only each asset's pay lag. Otherwise tiingo is ignored, and the data
 // digest is computed exactly as before.
-func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate, tiingo map[string][]storage.TiingoDaily) (PreparedGate, error) {
+//
+// When a candidate reads a macro series, the vintages its decisions can see
+// come from rtdsm read at AsOf (gateVintages), join the data digest and are
+// named in the measurement. Otherwise rtdsm may be nil and the digest is
+// unchanged.
+func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate, tiingo map[string][]storage.TiingoDaily, rtdsm RTDSMReader) (PreparedGate, error) {
 	var out PreparedGate
 	pooled := walkForwardPolicy(g.Policy) == strategygate.PolicyV3
 	if pooled != (g.Pooled != nil) || pooled && (g.BenchmarkAsset != "" || g.Benchmark != "declared") {
@@ -347,6 +444,18 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		return out, errors.New("walk-forward gate requires a retained cash-rate series with a reviewed rule")
 	}
 	first, last := g.Calendar[0], g.Calendar[len(g.Calendar)-1]
+	series, err := gateMacroSeries(g)
+	if err != nil {
+		return out, err
+	}
+	decideFrom := first
+	if pooled && g.Pooled.Warmup > 0 && g.Pooled.Warmup < len(g.Calendar) {
+		decideFrom = g.Calendar[g.Pooled.Warmup]
+	}
+	vintages, macroRecord, err := gateVintages(ctx, rtdsm, series, decideFrom, last, g.AsOf)
+	if err != nil {
+		return out, err
+	}
 	start, _ := time.Parse(time.DateOnly, first)
 	lead := start.AddDate(0, 0, -cashLead).Format(time.DateOnly)
 	window := []storage.CashRate{}
@@ -418,7 +527,8 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 			Bars     map[string][]storage.DailyBar
 			Actions  map[string][]marketdata.CorporateAction
 			Cash     marketdata.CashRates
-		}{BarSourceTiingo, g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash})
+			Macro    map[string][]marketdata.RTDSMVintage `json:",omitempty"`
+		}{BarSourceTiingo, g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages})
 	} else {
 		raw, err = json.Marshal(struct {
 			Rule     string
@@ -427,7 +537,8 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 			Bars     map[string][]storage.DailyBar
 			Actions  map[string][]marketdata.CorporateAction
 			Cash     marketdata.CashRates
-		}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash})
+			Macro    map[string][]marketdata.RTDSMVintage `json:",omitempty"`
+		}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages})
 	}
 	if err != nil {
 		return out, err
@@ -451,7 +562,10 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		}
 		out.Evidence.SingleSource = single
 	}
-	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour)}
+	if len(macroRecord) > 0 {
+		out.Evidence.Measurement.Macro = macroRecord
+	}
+	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour), Macro: vintages}
 	for asset, bars := range inRange {
 		derived, rewritten, err := marketdata.ApplyPublicationRule(g.PublicationRule, bars)
 		if err != nil {
