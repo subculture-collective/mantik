@@ -35,9 +35,10 @@ source inspection do not establish reproduction or performance.
 - [Pre-2016 daily history source](pre-2016-daily-history-source.md) — #159
   chooses Tiingo's free tier; source checks, known issues and a proposed
   publication rule.
-- [Non-price data source](non-price-data-source.md) — #195 compares FRED/ALFRED,
-  SEC EDGAR and Shiller's file; licence blockers, owner decisions and a proposed
-  publication rule.
+- [Non-price data source](non-price-data-source.md) — #195 recommends the
+  Philadelphia Fed's real-time data set over FRED/ALFRED, SEC EDGAR and
+  Shiller's file; licence checks, owner decisions and a proposed publication
+  rule.
 - [News acceptance audit](news-acceptance.md) — recorded, local and Switchyard
   extraction interfaces, retained rehearsals and remaining real-news limits.
 - [Recorded research contract audit](research-contract-acceptance.md) — review,
