@@ -73,5 +73,43 @@ class OwnerReplayProofTests(unittest.TestCase):
                 replay(container, source, database)
 
 
+class TestContainerCleanupTests(unittest.TestCase):
+    def test_labels_name_the_ci_run_and_job(self):
+        from unittest import mock
+        env = {'GITHUB_REPOSITORY': 'subculture-collective/mantik', 'GITHUB_RUN_ID': '24152',
+               'GITHUB_RUN_ATTEMPT': '2', 'GITHUB_JOB': 'integration_storage_a'}
+        with mock.patch.dict('os.environ', env, clear=True):
+            self.assertEqual(MODULE['ci_labels'](), {'mantik.test': 'integration',
+                                                     'mantik.ci.run': 'subculture-collective/mantik#24152.2',
+                                                     'mantik.ci.job': 'integration_storage_a'})
+        with mock.patch.dict('os.environ', {}, clear=True):
+            self.assertEqual(MODULE['ci_labels']()['mantik.ci.run'], 'local')
+
+    def test_only_old_harness_containers_are_stale(self):
+        from datetime import datetime, timezone
+        pick = MODULE['pick_test_containers']
+        now = datetime(2026, 12, 6, 21, 0, tzinfo=timezone.utc)
+        inspected = '\n'.join([
+            'a1 /mantik-test-d23f0348fe3b 2026-12-06T18:54:23.123456789Z',
+            'a2 /mantik-test-d23f0348fe3b-go 2026-12-06T18:54:26Z',
+            'a3 /mantik-test-0123456789ab-replay-owner 2026-12-06T19:00:00.5Z',
+            'a4 /mantik-test-0123456789ab-reject-owner 2026-12-06T20:30:00Z',
+            'a5 /mantik-test-0123456789ab 2026-12-06T20:00:00Z',
+            'a6 /mantik-test-production 2026-12-01T00:00:00Z',
+            'a7 /mantik-test-0123456789ab-backup 2026-12-01T00:00:00Z',
+            ''])
+        self.assertEqual(pick(inspected, now, 65), [('a1', 'mantik-test-d23f0348fe3b'),
+                                                    ('a2', 'mantik-test-d23f0348fe3b-go'),
+                                                    ('a3', 'mantik-test-0123456789ab-replay-owner')])
+        self.assertEqual([i for i, _ in pick(inspected, now)], ['a1', 'a2', 'a3', 'a4', 'a5'])
+
+    def test_cleanup_takes_no_test_scope(self):
+        for argv in (['--remove-job-containers', '--package', 'storage'],
+                     ['--remove-stale-containers', '65', '--shard', '0'],
+                     ['--remove-job-containers', '--remove-stale-containers', '65']):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                MODULE['main'](argv)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -10,6 +10,8 @@ on:
     paths-ignore:
       - '**.md'
       - LICENSE
+  # Manual runs, for example on a branch to check the container cleanup below.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -69,35 +71,75 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Remove stale test containers
+        # A cancelled job leaves its sibling containers on the Docker host.
+        # Anything older than the 60-minute job timeout (plus 5 minutes for the
+        # runner to stop it) belongs to a job that no longer runs.
+        run: python3 scripts/test-integration.py --remove-stale-containers 65
       - run: python3 scripts/test-integration.py --package storage --shard 0
+      - name: Remove this job's test containers
+        if: always()
+        run: python3 scripts/test-integration.py --remove-job-containers
 
   integration_storage_b:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Remove stale test containers
+        # A cancelled job leaves its sibling containers on the Docker host.
+        # Anything older than the 60-minute job timeout (plus 5 minutes for the
+        # runner to stop it) belongs to a job that no longer runs.
+        run: python3 scripts/test-integration.py --remove-stale-containers 65
       - run: python3 scripts/test-integration.py --package storage --shard 1
+      - name: Remove this job's test containers
+        if: always()
+        run: python3 scripts/test-integration.py --remove-job-containers
 
   integration_storage_capacity:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Remove stale test containers
+        # A cancelled job leaves its sibling containers on the Docker host.
+        # Anything older than the 60-minute job timeout (plus 5 minutes for the
+        # runner to stop it) belongs to a job that no longer runs.
+        run: python3 scripts/test-integration.py --remove-stale-containers 65
       - run: python3 scripts/test-integration.py --package storage --shard 2
+      - name: Remove this job's test containers
+        if: always()
+        run: python3 scripts/test-integration.py --remove-job-containers
 
   integration_cli_a:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Remove stale test containers
+        # A cancelled job leaves its sibling containers on the Docker host.
+        # Anything older than the 60-minute job timeout (plus 5 minutes for the
+        # runner to stop it) belongs to a job that no longer runs.
+        run: python3 scripts/test-integration.py --remove-stale-containers 65
       - run: python3 scripts/test-integration.py --package cli --shard 0
+      - name: Remove this job's test containers
+        if: always()
+        run: python3 scripts/test-integration.py --remove-job-containers
 
   integration_cli_b:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Remove stale test containers
+        # A cancelled job leaves its sibling containers on the Docker host.
+        # Anything older than the 60-minute job timeout (plus 5 minutes for the
+        # runner to stop it) belongs to a job that no longer runs.
+        run: python3 scripts/test-integration.py --remove-stale-containers 65
       - run: python3 scripts/test-integration.py --package cli --shard 1
+      - name: Remove this job's test containers
+        if: always()
+        run: python3 scripts/test-integration.py --remove-job-containers
 
   images:
     timeout-minutes: 60

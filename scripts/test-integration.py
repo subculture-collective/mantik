@@ -2,6 +2,7 @@
 """Run contracts on a uniquely named, disposable PostgreSQL container."""
 import subprocess
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -13,9 +14,73 @@ import uuid
 
 from recovery_contract import recovery_contract
 
+# A cancelled CI job is killed together with its job container, so the finally
+# blocks below never run and these sibling containers would keep running on
+# the Docker host. Each one is labelled with its CI run and job; the workflow
+# removes the job's own containers in an always() step and, at the start of
+# each job, any test container older than the job timeout.
+TEST_CONTAINER = re.compile(r"mantik-test-[0-9a-f]{12}(?:-go|-replay-owner|-reject-owner)?")
+
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, **kwargs)
+
+
+def ci_labels():
+    """Name the CI run and job that own a test container ("local" outside CI)."""
+    run_id = os.environ.get("GITHUB_RUN_ID")
+    if not run_id:
+        return {"mantik.test": "integration", "mantik.ci.run": "local", "mantik.ci.job": "local"}
+    return {"mantik.test": "integration",
+            "mantik.ci.run": "{}#{}.{}".format(os.environ.get("GITHUB_REPOSITORY", ""), run_id,
+                                               os.environ.get("GITHUB_RUN_ATTEMPT", "1")),
+            "mantik.ci.job": os.environ.get("GITHUB_JOB", "")}
+
+
+def label_args():
+    return [arg for key, value in ci_labels().items() for arg in ("--label", key + "=" + value)]
+
+
+def pick_test_containers(inspected, now, minutes=None):
+    """Pick this harness's containers, optionally only those older than `minutes`.
+
+    `inspected` holds one `ID /name created` line per container, as printed by
+    docker inspect. Returns (ID, name) pairs; other names are never picked.
+    """
+    chosen = []
+    for line in inspected.splitlines():
+        if not line.strip():
+            continue
+        ident, name, created = line.split()
+        name = name.lstrip("/")
+        stamp = datetime.fromisoformat(re.sub(r"\.\d+", "", created).replace("Z", "+00:00"))
+        if TEST_CONTAINER.fullmatch(name) and (minutes is None or (now - stamp).total_seconds() > minutes * 60):
+            chosen.append((ident, name))
+    return chosen
+
+
+def remove_test_containers(stale_minutes=None):
+    """Remove this CI job's test containers, or any older than `stale_minutes`."""
+    if stale_minutes is None:
+        filters = ["label=" + key + "=" + value for key, value in ci_labels().items()]
+    else:
+        # By name, not label, so containers from before the labels count too.
+        filters = ["name=mantik-test-"]
+    listing = ["docker", "ps", "-aq", "--no-trunc"] + [arg for f in filters for arg in ("--filter", f)]
+    chosen = []
+    ids = run(*listing, capture_output=True).stdout.split()
+    if ids:
+        # A --rm container can vanish between the listing and inspect.
+        inspected = subprocess.run(["docker", "inspect", "--format", "{{.Id}} {{.Name}} {{.Created}}", *ids],
+                                   text=True, capture_output=True).stdout
+        chosen = pick_test_containers(inspected, datetime.now(timezone.utc), stale_minutes)
+    for ident, name in chosen:
+        print("Removing " + name)
+        subprocess.run(["docker", "rm", "-f", ident], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    left = set(run(*listing, capture_output=True).stdout.split()) & {ident for ident, _ in chosen}
+    if left:
+        raise RuntimeError(str(len(left)) + " test container(s) could not be removed")
+    print("Removed " + str(len(chosen)) + " test container(s)")
 
 
 def require_runner_exit(output):
@@ -64,7 +129,7 @@ def replay_restored_owner(container, source_runner, database, expect_rejection=F
         root.mkdir(parents=True, exist_ok=True)
         receipt_path = root / (runner + "-" + str(time.time_ns()) + ".json")
     try:
-        run("docker", "create", "--name", runner, "--network", "container:" + container,
+        run("docker", "create", "--name", runner, *label_args(), "--network", "container:" + container,
             "-w", "/src", "-e", "MANTIK_TEST_DATABASE_URL=" +
             f"postgres://mantik:fixture-only@127.0.0.1:5432/{database}?sslmode=disable",
             "-e", "MANTIK_RECOVERY_REPLAY=1",
@@ -134,7 +199,19 @@ def test_scope(argv):
 
 
 def main(argv=None):
-    command, producer = test_scope(argv)
+    cleanup = argparse.ArgumentParser(add_help=False)
+    modes = cleanup.add_mutually_exclusive_group()
+    modes.add_argument("--remove-job-containers", action="store_true",
+                       help="remove the test containers this CI job started")
+    modes.add_argument("--remove-stale-containers", type=int, metavar="MINUTES",
+                       help="remove test containers created more than MINUTES ago")
+    mode, rest = cleanup.parse_known_args(argv)
+    if mode.remove_job_containers or mode.remove_stale_containers is not None:
+        if rest:
+            cleanup.error("cleanup takes no test scope")
+        remove_test_containers(mode.remove_stale_containers)
+        return
+    command, producer = test_scope(rest)
     suffix = uuid.uuid4().hex[:12]
     name = "mantik-test-" + suffix
     database = "mantik_test_" + suffix
@@ -142,7 +219,7 @@ def main(argv=None):
     runner_created = False
     runner = name + "-go"
     try:
-        run("docker", "run", "-d", "--rm", "--name", name,
+        run("docker", "run", "-d", "--rm", "--name", name, *label_args(),
             "-e", "POSTGRES_USER=mantik", "-e", "POSTGRES_PASSWORD=fixture-only",
             "-e", "POSTGRES_DB=" + database,
             "postgres:17", stdout=subprocess.DEVNULL)
@@ -162,7 +239,7 @@ def main(argv=None):
         # Each test binary/group runs sequentially against this owned database.
         # Splitting complete top-level cases bounds each 30-minute suite alarm;
         # individual request/transaction deadlines and race checks are unchanged.
-        run("docker", "create", "--name", runner, "--network", "container:" + name,
+        run("docker", "create", "--name", runner, *label_args(), "--network", "container:" + name,
             "-w", "/src", "-e", "MANTIK_TEST_DATABASE_URL=" +
             f"postgres://mantik:fixture-only@127.0.0.1:5432/{database}?sslmode=disable",
             "-e", "MANTIK_RECOVERY_SEED=" + ("1" if producer else "0"),
