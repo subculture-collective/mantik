@@ -49,15 +49,18 @@ gate, family, policy, date and result, count toward K and never run again.
 | 4 | `rp6-invvol63` | ran 2026-12-06, failed (alpha t 1.157 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
 | 5 | `lowvol-sector3` | ran 2026-12-06, failed (alpha t 1.171 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
 | 6 | `tom-spy` | ran 2026-12-06, failed (alpha t −0.173 against 2.4977; also `cost_stress` and `neighbour_sensitivity`; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
-| 7 | `cpi-filter-spy` | registered 2026-12-06, not run | `backtest-gate-v3` |
-| 8 | `tbill-filter-spy` | registered 2026-12-06, not run | `backtest-gate-v3` |
+| 7 | `cpi-filter-spy` | ran 2026-12-06, failed (alpha t 1.984 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7466181753)) | `backtest-gate-v3` |
+| 8 | `tbill-filter-spy` | ran 2026-12-06, failed (alpha t −0.889 against 2.4977; also `cost_stress` and `neighbour_sensitivity`; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7466181753)) | `backtest-gate-v3` |
 
 Slots 7 and 8 hold hypotheses that use information beyond prices (owner
 decision 21). The owner approved `cpi-filter-spy` (7) and `tbill-filter-spy`
-(8) on 2026-12-06 (decision 24). All eight slots are now registered. Budget
-from the registry file: 8 registered, 0 unregistered, 2 spent before the
-registry; the runs of hypotheses 3 to 6 are recorded in the database, not the
-file.
+(8) on 2026-12-06 (decision 24). All eight slots are registered. Budget from
+the registry file: 8 registered, 0 unregistered, 2 spent before the registry;
+the runs of hypotheses 3 to 8 are recorded in the database, not the file.
+
+**Programme result (2026-12-06): K = 8 is spent with no pass.** Every
+hypothesis ran once and failed. Under decision 5b, 1.0's natural window (#28)
+may run with nothing admitted, and that is reported.
 
 Hypothesis 3 is imported from
 [its plan note](../plans/k-h3-multi-asset-trend.md); a test checks that its

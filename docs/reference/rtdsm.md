@@ -7,11 +7,12 @@ decisions 22 and 23 (2026-12-06) accepted the source and the publication rule
 the terms are in the research note `docs/research/non-price-data-source.md`
 (#195).
 
-**No real workbook has been retained.** Following the hypothesis 6 precedent
-(decision 20), hypotheses 7 and 8 must be registered (K13) before their data is
-read. Do not run `rtdsm-fetch`, or open a real workbook, before then. The real
-download is a run step before #164 runs slots 7 and 8. All tests use synthetic
-workbooks built from the documented layout.
+Following the hypothesis 6 precedent (decision 20), hypothesis 7 was
+registered (K13) before its data was read. The `PCPI` workbook was retained on
+2026-12-06, after registration: one response, SHA-256
+`fb53489950fd362a4f23174d3ccd338c29552cf31f978608ed81997656032f79`, with 337
+vintages from 1998-11 to 2026-11. `EMPLOY` and `IPT` have not been retained.
+All tests use synthetic workbooks built from the documented layout.
 
 ## Series
 
@@ -158,11 +159,21 @@ When real data is retained, before #164 runs slots 7 and 8:
    run-step PR. Add the refused vintages to the code there, so that a read of a
    refused vintage fails, before any hypothesis reads the data.
 
+The check was done for `PCPI` on 2026-12-06, before hypothesis 7 ran, for the
+336 vintages it reads (1998-11 to 2026-10). Release dates came from the BLS CPI
+release archive (<https://www.bls.gov/bls/news-release/cpi.htm>); the dates
+for 1998-10 to 2008-07 came from a partial read of that page. Every CPI release
+for 1998-10 to 2026-10 came out in the month after its reference month, so no
+vintage was refused and no code was added. October 2025 CPI was never
+published: the 2025-11 vintage holds CPI through 2025-09, and no vintage holds
+2025-10.
+
 ## Not verified
 
-- The real workbook layout: header label, observation label format and missing
-  value encoding come from the documentation and the research note, not from a
-  real file.
+- The `EMPLOY` and `IPT` workbook layouts: header label, observation label
+  format and missing value encoding come from the documentation and the
+  research note. The real `PCPI` workbook parsed under that layout on
+  2026-12-06.
 - How the Philadelphia Fed dated monthly vintages when a release slipped past
   its month.
 - Whether the bank treats the compiled vintages as copyrighted; see the

@@ -280,6 +280,7 @@ one.
 | 23 | RTDSM publication rule (2026-12-06) | Accepted: `philly-rtdsm-monthly-vintage-next-month-0930-ny-v1`. A monthly vintage counts as known at 09:30 New York on the first NYSE session of the next month. |
 | 24 | Hypotheses 7 and 8 (2026-12-06) | Approved from [the candidates note](k-candidates-h7-h8.md): `cpi-filter-spy` (7) and `tbill-filter-spy` (8). Hypothesis 8 is registered once strategies can read the cash-rate series (#205) and the gate takes that series from the Board (decision 25), before any of the Board's T-bill rates is read. |
 | 25 | T-bill source (2026-12-06) | Option 3 of #198: the gate's 3-month T-bill rate comes from the Federal Reserve Board's H.15 release, through its Data Download Program, under `frb-h15-tb3-second-weekday-1700-ny-v1`, which keeps the FRED rule's clock. No new FRED fetches. Retained DTB3 rows and past runs stay as recorded; deleting the stored DTB3 copies is a separate decision. |
+| 26 | Retained data (2026-12-06) | Mantik is a private internal tool, so nothing retained is deleted over a provider's terms. The stored `DTB3` copies stay. So does the Board's whole H.15 file, including the third-party series it carries to 2016 (Moody's, swap and eurodollar rates). Remove only things nothing uses. What may be published is unchanged: provider values such as Tiingo prices stay out of Git, issues and PRs. |
 
 The work is tracked in Epic K #154 (discovery programme, #156–#164), Epic J #57
 (forward path, #165–#169) and Epic L #155 (every trade type). #108 is blocked

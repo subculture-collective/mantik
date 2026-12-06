@@ -45,10 +45,12 @@ Mantik downloads the release's XML file, not a single series:
   observation was read.
 
 The retained file is the whole release. Besides the bill rate it holds the
-Treasury's constant maturities and the release's discontinued series; the
-schema's code lists include third-party rates such as Moody's corporate bond
-yields. Whether the Board's public-domain statement covers every one of those
-rows was not checked. Mantik parses only `RIFSGFSM03_N.B`.
+Treasury's constant maturities and the release's discontinued series. The
+file retained on 2026-12-06 held 263 series. Its third-party series all end
+in 2016: Moody's Aaa and Baa yields (`RIMLPAAAR_N`, `RIMLPBAAR_N`), swap
+rates (`RIFLDIY*`) and eurodollar deposit rates (`RILSPDEPM*`). The Board's
+public-domain statement may not cover them. The owner chose to keep the
+whole file anyway (decision 26). Mantik parses only `RIFSGFSM03_N.B`.
 
 No account or key is used. Requests send the generic User-Agent
 `Go-http-client/1.1 mantik-research/0.1` and no name or contact address. One
@@ -261,8 +263,9 @@ What stays:
 - The rule, the retained `DTB3` responses and rows, and every read path, so
   earlier gate runs can be read and checked again. `rates-backfill` refuses
   `--series DTB3`.
-- The programme registry names `DTB3` until hypothesis 8 is registered, when
-  it switches to `RIFSGFSM03_N.B`. After that the Board's history is retained
-  and compared with the stored `DTB3` rows, reporting only how many dates
-  match and differ.
-- Deleting the stored `DTB3` copies is a separate owner decision.
+- The programme registry named `DTB3` until hypothesis 8 was registered
+  (version 5), when it switched to `RIFSGFSM03_N.B`. The Board's history was
+  retained on 2026-12-06 and compared with the stored `DTB3` rows: every one
+  of the 8,483 `DTB3` dates (1993-01-04 to 2026-12-01) has an equal H.15
+  rate, and neither series has a date the other lacks in that range.
+- The stored `DTB3` copies stay (decision 26).

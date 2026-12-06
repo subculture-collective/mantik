@@ -2,7 +2,9 @@
 
 **Status: approved and registered 2026-12-06 (#201).** D is hypothesis 7 and E
 is hypothesis 8 ([Registration](#registration-2026-12-06)). No RTDSM data, cash
-rate or bar was read to write this note.
+rate or bar was read to write this note. Both ran once on 2026-12-06 and failed
+`pooled_alpha` (alpha t 1.984 and −0.889 against 2.4977); the results are on
+#164.
 
 ## Where the programme stands
 
