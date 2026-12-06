@@ -105,7 +105,7 @@ until payment.
 
 When a run is given a dated cash-rate series (`Config.CashRates`), positive
 settled cash earns it before each session's open: the rate known at the
-previous session's 16:30 decision time, converted from DTB3's discount basis
+previous session's 16:30 decision time, converted from the bill rate's discount basis
 to a money-market yield, simple ACT/360 over the calendar days
 since that session. The day records `cash_interest`; the result and trial
 settings record `cash_rate`. Margin debits are not charged. A run without a

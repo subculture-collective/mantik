@@ -6,43 +6,42 @@ import (
 	"errors"
 	"flag"
 	"io"
-	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
-// runRatesBackfill fetches one FRED series range with a keyless GET and
-// retains the exact response and its rates. No credential is read or sent.
+// runRatesBackfill fetches the Federal Reserve Board's H.15 release file with
+// one GET and retains the exact response and every rate of one series in it.
+// No credential is read or sent. FRED's DTB3 is no longer fetched (#198);
+// retained DTB3 rows stay readable.
 func runRatesBackfill(ctx context.Context, args []string, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet("rates-backfill", flag.ContinueOnError)
 	fs.SetOutput(errOut)
-	var database, series, start, end string
+	var database, series string
 	fs.StringVar(&database, "database-url", "", "explicit isolated PostgreSQL URL (required)")
-	fs.StringVar(&series, "series", "DTB3", "FRED series with a reviewed availability rule")
-	fs.StringVar(&start, "start", "2015-12-01", "inclusive observation date")
-	fs.StringVar(&end, "end", "", "inclusive observation date (required)")
+	fs.StringVar(&series, "series", marketdata.H15TB3, "Board H.15 series with a reviewed availability rule")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
-	if fs.NArg() != 0 || database == "" || end == "" {
-		return errors.New("rates-backfill requires database-url and end")
+	if fs.NArg() != 0 || database == "" {
+		return errors.New("rates-backfill requires database-url")
 	}
-	if _, ok := marketdata.FREDSeries[series]; !ok {
+	if series == "DTB3" {
+		return errors.New("rates-backfill no longer fetches FRED's DTB3 (#198); use the Board's " + marketdata.H15TB3)
+	}
+	if _, ok := marketdata.BoardSeries[series]; !ok {
 		return errors.New("rates-backfill series has no reviewed availability rule")
-	}
-	if day, err := time.Parse(time.DateOnly, end); err != nil || !day.Before(time.Now().UTC()) {
-		return errors.New("rates-backfill end must be a past YYYY-MM-DD date")
 	}
 	store, err := storage.OpenPostgres(ctx, database)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	receipt, err := marketdata.RetainFRED(ctx, store, marketdata.FRED{}, series, start, end)
+	receipt, err := marketdata.RetainBoard(ctx, store, marketdata.Board{}, series)
 	if err != nil {
 		return err
 	}

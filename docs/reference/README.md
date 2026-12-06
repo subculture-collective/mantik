@@ -131,7 +131,7 @@ Keep exploratory notes in `docs/research/` until they become stable references.
 
 - [Resumable daily stock backfills](daily-backfill.md)
 - [Tiingo end-of-day history](tiingo-daily.md) — the gate's bar and action source, retained from 1993, its publication rule, single-source labels and the `bars-coverage` cross-check against DoltHub and Alpaca.
-- [Dated cash rates](cash-rates.md) — FRED's DTB3 3-month T-bill rate, retained with its raw response and hash, read under a reviewed availability rule; the gate's cash reference and the engine's idle-cash interest.
+- [Dated cash rates](cash-rates.md) — the Board's H.15 3-month T-bill rate (`RIFSGFSM03_N.B`; FRED's `DTB3` before #198), retained with its raw response and hash, read under a reviewed availability rule; the gate's cash reference and the engine's idle-cash interest.
 - [RTDSM monthly vintages](rtdsm.md) — Philadelphia Fed payroll, industrial production and CPI vintages, retained with the raw workbook and hash and read under `philly-rtdsm-monthly-vintage-next-month-0930-ny-v1`.
 - [Research programme registry](research-programme.md) — the K = 8 hypothesis budget, frozen entries, and `programme --action run`, which runs each registered hypothesis once.
 - [Point-in-time stock universe](stock-universe.md)

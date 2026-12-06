@@ -385,8 +385,8 @@ type WalkForwardGate struct {
 	Policy string `json:"policy,omitempty"`
 	// Pooled holds the backtest-gate-v3 inputs.
 	Pooled *PooledInput `json:"pooled,omitempty"`
-	// CashSeries names the retained cash-rate series, such as DTB3, read at
-	// AsOf under its reviewed rule.
+	// CashSeries names the retained cash-rate series, such as the Board's
+	// RIFSGFSM03_N.B or the earlier DTB3, read at AsOf under its reviewed rule.
 	CashSeries string `json:"cash_series"`
 }
 
@@ -522,7 +522,7 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 	if _, err := marketdata.PublicationClock(g.PublicationRule, g.Calendar[0]); err != nil {
 		return out, err
 	}
-	cashRule, ok := marketdata.FREDSeries[g.CashSeries]
+	cashRule, ok := marketdata.CashSeriesRules[g.CashSeries]
 	if !ok {
 		return out, errors.New("walk-forward gate requires a retained cash-rate series with a reviewed rule")
 	}

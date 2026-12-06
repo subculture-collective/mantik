@@ -1,9 +1,11 @@
 package marketdata
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -13,16 +15,42 @@ import (
 // series (#157). The rate dated D counts as known at 17:00 America/New_York on
 // the second weekday after D.
 //
-// DTB3 is the Federal Reserve's H.15 3-month Treasury bill secondary-market
-// rate. H.15 is posted at 16:15 on business days with the previous business
-// day's rates, and FRED updates DTB3 shortly after. So the rate for D normally
-// appears on the next business day at about 16:15. The rule allows one extra
-// weekday so that a single Federal Reserve holiday after D, such as Columbus
-// Day or Veterans Day when stock markets trade, never makes a rate visible
-// before it was posted. It needs no holiday calendar. The cost is that the
-// rate a reader sees is one to four days older than the newest posted one,
-// which matters little for a rate that moves a few basis points a week.
+// DTB3 is FRED's copy of the Board's H.15 3-month Treasury bill
+// secondary-market rate. H.15 is posted at 16:15 on business days with the
+// previous business day's rates, and FRED updates DTB3 shortly after. So the
+// rate for D normally appears on the next business day at about 16:15. The
+// rule allows one extra weekday so that a single Federal Reserve holiday after
+// D, such as Columbus Day or Veterans Day when stock markets trade, never makes
+// a rate visible before it was posted. It needs no holiday calendar. The cost
+// is that the rate a reader sees is one to four days older than the newest
+// posted one, which matters little for a rate that moves a few basis points a
+// week.
+//
+// Mantik no longer fetches DTB3 (#198). The rule stays so that retained DTB3
+// rows and the gate runs that used them can still be read and checked.
 const FREDDTB3SecondWeekday = "fred-dtb3-second-weekday-1700-ny-v1"
+
+// FRBH15TB3SecondWeekday is the reviewed availability rule for the Board's
+// H.15 3-month Treasury bill rate, RIFSGFSM03_N.B (#198). It uses the same
+// clock and refusals as FREDDTB3SecondWeekday: the rate dated D counts as known
+// at 17:00 America/New_York on the second weekday after D.
+//
+// The clock is the same on purpose. FRED's DTB3 is a copy of this series, so
+// where the Board's values equal the retained DTB3 values, a gate's cash input
+// is unchanged and only its provenance moves from FRED to the Board.
+//
+// Known limit, shared with the FRED rule: two Board closures in a row after D,
+// such as a holiday next to another closure (December 24 and 25), can make a
+// rate count as known a day before it was posted.
+const FRBH15TB3SecondWeekday = "frb-h15-tb3-second-weekday-1700-ny-v1"
+
+// secondWeekdayRules are the reviewed rules that date a rate by the
+// second-weekday clock.
+var secondWeekdayRules = []string{FREDDTB3SecondWeekday, FRBH15TB3SecondWeekday}
+
+// CashSeriesRules maps each retained series that reads may use to its reviewed
+// rule. Only the Board's series is fetched (BoardSeries); DTB3 stays readable.
+var CashSeriesRules = map[string]string{"DTB3": FREDDTB3SecondWeekday, H15TB3: FRBH15TB3SecondWeekday}
 
 // MaxCashRateAge is the oldest a rate may be, in calendar days from its date
 // to the read clock, before a read refuses it. It bounds the gap a missing
@@ -34,7 +62,7 @@ var ErrCashRate = errors.New("cash rate refused")
 
 // CashRateClock returns the rule's availability clock for one rate date.
 func CashRateClock(rule, date string) (time.Time, error) {
-	if rule != FREDDTB3SecondWeekday {
+	if !slices.Contains(secondWeekdayRules, rule) {
 		return time.Time{}, fmt.Errorf("%w: unknown rule %q", ErrCashRate, rule)
 	}
 	day, err := time.Parse(time.DateOnly, date)
@@ -138,7 +166,7 @@ func (c CashRates) KnownAt(t time.Time) (CashRate, error) {
 	return r, nil
 }
 
-// BillDays is the term, in days, of the 3-month bill DTB3 quotes.
+// BillDays is the term, in days, of the 3-month bill the cash series quote.
 const BillDays = 91
 
 // MoneyMarketYield converts a bill discount rate d, in percent, to the
@@ -160,8 +188,9 @@ func MoneyMarketYield(discount *big.Rat) (*big.Rat, error) {
 
 // Accrual is the simple return idle cash earns from the close of session from
 // to the close of session to: the money-market yield of the rate known at
-// known (MoneyMarketYield), times the calendar days between, over 360. DTB3 is
-// quoted on a discount basis with a 360-day year; the discount rate itself
+// known (MoneyMarketYield), times the calendar days between, over 360. The
+// bill rate is quoted on a discount basis with a 360-day year; the discount
+// rate itself
 // understates the bill's return by about 10–15 basis points a year at 4–5%,
 // so it is converted first (#158).
 func (c CashRates) Accrual(from, to string, known time.Time) (*big.Rat, error) {
@@ -224,4 +253,20 @@ func (c CashRates) ExcessReturns(dates, returns []string, clock func(string) tim
 		out[i] = r.Sub(r, cash[i])
 	}
 	return out, nil
+}
+
+// ReadCashRates reads a retained series as of a fixed clock and applies its
+// reviewed rule.
+func ReadCashRates(ctx context.Context, store interface {
+	CashRatesAsOf(context.Context, string, time.Time) ([]storage.CashRate, error)
+}, series string, asOf time.Time) (CashRates, int, error) {
+	rule, ok := CashSeriesRules[series]
+	if !ok {
+		return CashRates{}, 0, fmt.Errorf("%w: series %q has no reviewed rule", ErrCashRate, series)
+	}
+	retained, err := store.CashRatesAsOf(ctx, series, asOf)
+	if err != nil {
+		return CashRates{}, 0, err
+	}
+	return ApplyCashRateRule(rule, series, retained)
 }
