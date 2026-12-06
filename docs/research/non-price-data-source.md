@@ -1,11 +1,12 @@
 # Non-price data source (#195)
 
-**Status: proposed, awaiting the owner. Observed 2026-12-06 (New York).** No
-signal was computed, no retained bar or database was read, and no value was
-compared with a return or price. Pages and documentation were read for terms
-and metadata; no data file was downloaded. A few FRED series pages showed their
-latest value in a fetch summary; none was used. No account or key was created,
-and no request carried a name or email.
+**Status: accepted 2026-12-06 (owner decisions 22 and 23): RTDSM and
+`philly-rtdsm-monthly-vintage-next-month-0930-ny-v1`. Observed 2026-12-06
+(New York).** No signal was computed, no retained bar or database was read,
+and no value was compared with a return or price. Pages and documentation were
+read for terms and metadata; no data file was downloaded. A few FRED series
+pages showed their latest value in a fetch summary; none was used. No account
+or key was created, and no request carried a name or email.
 
 ## Short answer
 
