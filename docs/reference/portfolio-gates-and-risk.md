@@ -99,7 +99,7 @@ supply the splits and dividends. The input JSON names `id`, `family`,
 `experiment_id`, `base_candidate`, `account`, `balance`, `benchmark` (`cash`
 or `spy`), `benchmark_asset`, `unlevered`, `assets` (stored asset IDs),
 `as_of`, `publication_rule`, `cash_series` (a retained cash-rate series such
-as `DTB3`; see [Dated cash rates](cash-rates.md)), `calendar`, `daily_return_bound`, `train`,
+as `RIFSGFSM03_N.B`, or `DTB3` for rows retained before #198; see [Dated cash rates](cash-rates.md)), `calendar`, `daily_return_bound`, `train`,
 `test`, `purge`, `embargo`, `base_cost`, `stress_cost` and at least three
 `candidates`. Since #156 the input has no `actions` field; inputs that still
 carry one are refused as unknown. Each candidate has a `name`, exactly one `library` or

@@ -436,3 +436,9 @@ var TiingoDaily string
 //
 //go:embed 0132_rtdsm_vintages.sql
 var RTDSMVintages string
+
+// CashRateBoardSeries admits the Board's dotted H.15 series identifiers and
+// its whole-release file as cash-rate responses.
+//
+//go:embed 0133_cash_rate_board_series.sql
+var CashRateBoardSeries string

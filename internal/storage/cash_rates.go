@@ -16,8 +16,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// MaxCashRateResponseBytes bounds one retained response body.
-const MaxCashRateResponseBytes = 4 << 20
+// MaxCashRateResponseBytes bounds one retained response body. The Board's
+// H.15 release file, which holds every H.15 series, was 4,291,867 bytes on
+// 2026-12-04 (#198).
+const MaxCashRateResponseBytes = 16 << 20
 
 // MaxCashRateWrite bounds the rates parsed from one response.
 const MaxCashRateWrite = 40000
@@ -31,7 +33,8 @@ var (
 	ErrCashRateConflict = errors.New("cash-rate response identity conflict")
 	ErrCashRateNotFound = errors.New("cash-rate response not retained")
 
-	cashRateSeries  = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,31}$`)
+	// Board series identifiers contain a dot, such as RIFSGFSM03_N.B.
+	cashRateSeries  = regexp.MustCompile(`^[A-Z][A-Z0-9_.]{0,31}$`)
 	cashRatePercent = regexp.MustCompile(`^-?(0|[1-9][0-9]?)(\.[0-9]{1,6})?$`)
 	cashRateDigest  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	// A request URL is retained and printed, so it must never carry a key.

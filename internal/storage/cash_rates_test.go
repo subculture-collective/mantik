@@ -23,6 +23,16 @@ func TestPostgresContractsCashRates(t *testing.T) {
 	if _, err := p.pool.Exec(ctx, "INSERT INTO mantik_cash_rate_responses(sha256,series,request_url,received_at,body) VALUES($1,'DTB3','https://example.test',now(),'x')", workerplan.Digest([]byte("y"))); err == nil {
 		t.Fatal("response with a wrong hash admitted")
 	}
+	// Migration 0133 widened the series and size checks and nothing else.
+	for name, insert := range map[string]struct {
+		series string
+		size   int
+	}{"series": {".B", 1}, "size": {"RIFSGFSM03_N.B", 16<<20 + 1}} {
+		body := make([]byte, insert.size)
+		if _, err := p.pool.Exec(ctx, "INSERT INTO mantik_cash_rate_responses(sha256,series,request_url,received_at,body) VALUES($1,$2,'https://example.test',now(),$3)", workerplan.Digest(body), insert.series, body); err == nil {
+			t.Fatal(name, "admitted")
+		}
+	}
 	// A direct insert cannot skip a revision.
 	var sha string
 	if err := p.pool.QueryRow(ctx, "SELECT sha256 FROM mantik_cash_rate_responses LIMIT 1").Scan(&sha); err != nil {
@@ -86,6 +96,20 @@ func cashRateContracts(t *testing.T, s CashRateStore) {
 	if _, err := s.CashRateResponse(ctx, workerplan.Digest([]byte("synthetic-3"))); !errors.Is(err, ErrCashRateNotFound) {
 		t.Fatal("refused response was retained", err)
 	}
+	// The Board's identifiers contain a dot, and its H.15 release file is
+	// larger than 4 MiB (#198).
+	board := make([]byte, 4_400_000)
+	copy(board, "synthetic-board")
+	boardResp := CashRateResponse{Series: "RIFSGFSM03_N.B", RequestURL: "https://example.test/releases/h15/data/FRB_h15_xml.zip", ReceivedAt: later, Body: board, SHA256: workerplan.Digest(board)}
+	if receipt, err := s.RetainCashRates(ctx, boardResp, []CashRate{{Series: "RIFSGFSM03_N.B", Date: "2025-01-02", Percent: "4.22"}}); err != nil || receipt.Inserted != 1 {
+		t.Fatal(receipt, err)
+	}
+	if got, err := s.CashRatesAsOf(ctx, "RIFSGFSM03_N.B", later); err != nil || len(got) != 1 || got[0].Percent != "4.22" {
+		t.Fatal(got, err)
+	}
+	if back, err := s.CashRateResponse(ctx, boardResp.SHA256); err != nil || len(back.Body) != len(board) || back.Series != "RIFSGFSM03_N.B" {
+		t.Fatal(len(back.Body), err)
+	}
 	for name, bad := range map[string]func() (CashRateResponse, []CashRate){
 		"hash": func() (CashRateResponse, []CashRate) {
 			r := cashRateResponse("x", later)
@@ -107,6 +131,17 @@ func cashRateContracts(t *testing.T, s CashRateStore) {
 			return cashRateResponse("x", later), []CashRate{{Series: "DTB3", Date: "2025-01-02", Percent: "1"}, {Series: "DTB3", Date: "2025-01-02", Percent: "1"}}
 		},
 		"received": func() (CashRateResponse, []CashRate) { return cashRateResponse("x", time.Time{}), nil },
+		"dot first": func() (CashRateResponse, []CashRate) {
+			r := cashRateResponse("x", later)
+			r.Series = ".B"
+			return r, nil
+		},
+		"size": func() (CashRateResponse, []CashRate) {
+			body := make([]byte, MaxCashRateResponseBytes+1)
+			r := cashRateResponse("x", later)
+			r.Body, r.SHA256 = body, workerplan.Digest(body)
+			return r, nil
+		},
 	} {
 		r, rs := bad()
 		if _, err := s.RetainCashRates(ctx, r, rs); !errors.Is(err, ErrInvalidCashRate) {
