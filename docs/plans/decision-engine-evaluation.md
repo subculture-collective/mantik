@@ -275,6 +275,7 @@ one.
 | 18 | Hypotheses 4–6 (2026-12-05) | Approved from [the candidates note](k-candidates-h4-h6.md): `rp6-invvol63` (4), `lowvol-sector3` (5) and `tom-spy` (6). Two slots stay in reserve. |
 | 19 | XLF spin-off (2026-12-05) | XLF's September 2016 distribution of XLRE shares is treated as the cash dividend Tiingo records, at Tiingo's amount, for hypothesis 5. |
 | 20 | Calendar field (2026-12-05) | Approved as engine work under Epic K: the trading day of the month, counted from each end. Hypothesis 6 is registered once it exists, before any SPY bar from before 2006 is read. |
+| 21 | Slots 7 and 8 (2026-12-06) | Held for hypotheses that use information beyond prices, such as economic, valuation or earnings data. They stay unregistered until a free source of that data is chosen (#195) and retained under its own publication rule. Until then K is not spent, so decision 5b does not apply and #108 stays blocked. |
 
 The work is tracked in Epic K #154 (discovery programme, #156–#164), Epic J #57
 (forward path, #165–#169) and Epic L #155 (every trade type). #108 is blocked

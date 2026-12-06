@@ -46,9 +46,12 @@ gate, family, policy, date and result, count toward K and never run again.
 | 5 | `lowvol-sector3` | ran 2026-12-06, failed (alpha t 1.171 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
 | 6 | `tom-spy` | ran 2026-12-06, failed (alpha t −0.173 against 2.4977; also `cost_stress` and `neighbour_sensitivity`; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
 
-Slots 7 and 8 are held in reserve. Budget from the registry file: 6
-registered, 2 unregistered, 2 spent before the registry; the runs of hypotheses
-3 to 6 are recorded in the database, not the file.
+Slots 7 and 8 are held for hypotheses that use information beyond prices
+(owner decision 21, 2026-12-06). They stay unregistered until
+[#195](https://github.com/subculture-collective/mantik/issues/195) chooses a
+data source. Budget from the registry file: 6 registered, 2 unregistered, 2
+spent before the registry; the runs of hypotheses 3 to 6 are recorded in the
+database, not the file.
 
 Hypothesis 3 is imported from
 [its plan note](../plans/k-h3-multi-asset-trend.md); a test checks that its
