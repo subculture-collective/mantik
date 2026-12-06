@@ -275,15 +275,16 @@ walk-forward gate's `cash_series`), and the definition reads whichever series
 and rule the run declares.
 
 - Offset 0 is the newest-dated rate whose availability clock is at or before
-  the decision time. Under DTB3's rule, `fred-dtb3-second-weekday-1700-ny-v1`,
-  the 16:30 decision on a Thursday reads the rate dated the Monday before at
-  offset 0.
+  the decision time. Under the second-weekday rule, which the Board's
+  `RIFSGFSM03_N.B` (`frb-h15-tb3-second-weekday-1700-ny-v1`) and the earlier
+  `DTB3` (`fred-dtb3-second-weekday-1700-ny-v1`) share, the 16:30 decision on a
+  Thursday reads the rate dated the Monday before at offset 0.
 - Offset k is the k-th earlier rate known at the decision. Offsets count
   observations, not sessions or days: a date without a rate, such as a Federal
   Reserve holiday on which stocks trade, is skipped. `mean(cash_rate, 252)`
   averages the latest 252 observations.
 - The value is the rate in percent per year as published and retained. For
-  DTB3 that is the discount rate, not the money-market yield the engine
+  both series that is the discount rate, not the money-market yield the engine
   accrues: a retained `4.25` reads as 4.25.
 - Every asset reads the same value.
 
