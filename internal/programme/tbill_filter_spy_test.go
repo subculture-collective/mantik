@@ -152,7 +152,11 @@ func secondWeekday17(date string) time.Time {
 func TestTbillFilterSpyFollowsTheRate(t *testing.T) {
 	r := load(t)
 	h, _ := r.Hypothesis("tbill-filter-spy")
-	series := marketdata.CashRates{Series: r.CashSeries, Rule: "frb-h15-tb3-second-weekday-1700-ny-v1"}
+	rule := marketdata.CashSeriesRules[r.CashSeries]
+	if rule != marketdata.FRBH15TB3SecondWeekday {
+		t.Fatalf("cash series %s has rule %q", r.CashSeries, rule)
+	}
+	series := marketdata.CashRates{Series: r.CashSeries, Rule: rule}
 	for d := time.Date(2004, 6, 1, 0, 0, 0, 0, time.UTC); d.Year() < 2008; d = d.AddDate(0, 0, 1) {
 		columbus := d.Month() == time.October && d.Weekday() == time.Monday && d.Day() > 7 && d.Day() <= 14
 		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday || columbus || d.Month() == time.November && d.Day() == 11 {
@@ -161,7 +165,11 @@ func TestTbillFilterSpyFollowsTheRate(t *testing.T) {
 		i := len(series.Rates)
 		percent := strconv.FormatFloat(math.Round(100*(3+2*math.Sin(2*math.Pi*float64(i)/400)+.3*math.Sin(float64(i))))/100, 'f', 2, 64)
 		date := d.Format(time.DateOnly)
-		series.Rates = append(series.Rates, marketdata.CashRate{Date: date, Percent: percent, KnownAt: secondWeekday17(date).UTC()})
+		clock, err := marketdata.CashRateClock(rule, date)
+		if err != nil || !clock.Equal(secondWeekday17(date)) {
+			t.Fatalf("rule clock for %s: %v %v", date, clock, err)
+		}
+		series.Rates = append(series.Rates, marketdata.CashRate{Date: date, Percent: percent, KnownAt: clock})
 	}
 	sessions := []string{}
 	for d := time.Date(2005, 4, 1, 0, 0, 0, 0, time.UTC); d.Year() < 2008; d = d.AddDate(0, 0, 1) {
