@@ -1,9 +1,8 @@
 # Programme candidates for hypotheses 7 and 8
 
-**Status: approved 2026-12-06 (#201).** D is registered as hypothesis 7; E
-will be registered as hypothesis 8 once #205 and #198 have merged
-([Registration](#registration-2026-12-06)). No RTDSM data, cash rate or bar
-was read to write this note.
+**Status: approved and registered 2026-12-06 (#201).** D is hypothesis 7 and E
+is hypothesis 8 ([Registration](#registration-2026-12-06)). No RTDSM data, cash
+rate or bar was read to write this note.
 
 ## Where the programme stands
 
@@ -115,7 +114,7 @@ over holding SPY.
 | Expression | `where(gt(R, mean(R, 252)), 0, 1)` with `R` = `{"op": "cash_rate"}`, `fixed_weight` 1 |
 | Cadence | monthly |
 | Benchmark | SPY total return |
-| Window | 1994-01-03 to 2026-11-30, after a year of rates from 1993 |
+| Window | 1994-01-03 to 2026-11-30; the gate reads rates from 1992, so that 252 are known at the first decision |
 | Neighbours | 126- and 189-observation means |
 | Engine work | An op that reads the gate's cash-rate series as known at the decision (#205) |
 | Data work | The gate's cash rate moves from FRED's DTB3 to the Federal Reserve Board's H.15 (#198, owner decision 25), and E reads that series |
@@ -231,3 +230,67 @@ benchmark. That is a consistency check, not a significance test. The paper
 runtime cannot read RTDSM vintages yet (#200), so a forward window needs that
 work first. Sizing must fit the incubation budget (J5 #166): a $125 sleeve
 fully in SPY needs fractional shares.
+
+### Hypothesis 8, `tbill-filter-spy`
+
+Registered after #205 (the `cash_rate` op) and #198 (the Board's H.15 as the
+cash source) merged, and before any of the Board's T-bill rates was retained.
+From registry version 5 the programme's cash series is the Board's
+`RIFSGFSM03_N.B` under `frb-h15-tb3-second-weekday-1700-ny-v1` (owner decision
+25), for hypotheses 7 and 8 alike. Hypotheses 3 to 6 ran with FRED's DTB3 and
+stay as recorded.
+
+**Proposer:** agent (Claude, at the owner's request; approved by the owner on
+2026-12-06).
+
+**Citation date:** 1989-12-31. The journal issue is dated December 1989. The
+last day of that month is recorded, so the date is not earlier than
+publication. Campbell's 1987 paper is earlier still.
+
+| Name | Mean over |
+| --- | --- |
+| `tbill-filter-spy` (base) | 252 observations |
+| `tbill-filter-spy-mean126` | 126 observations |
+| `tbill-filter-spy-mean189` | 189 observations |
+
+Expression, base: score `where(gt(R, mean(R, 252)), 0, 1)` with `R` =
+`{"op": "cash_rate"}`, `fixed_weight` 1, gross 1, long only, `cadence:
+monthly`. The neighbours replace 252 with 126 or 189. `cash_rate` (#205) is the
+run's cash series in percent per year as the Board publishes it, on a discount
+basis; offset 0 is the newest rate known at the decision, and a mean counts
+observations, so dates without a rate are skipped. SPY is held at weight 1
+when the score is 1, and the book is in T-bills otherwise. Benchmark: SPY
+alone at weight 1, bought and held.
+
+**Window `from-1994`:** The Board's 3-month bill rates (`RIFSGFSM03_N.B`) are
+retained under `frb-h15-tb3-second-weekday-1700-ny-v1` from 1992 or earlier, and SPY's
+Tiingo rows cover the window. A `cash_rate`-only expression adds no bar
+warm-up, so the recipes need one session, scoring starts on 1994-01-03 and
+covers 8,283 sessions. `backtest.DeclaredPower` on those sessions gives
+0.2184 at an appraisal ratio of 0.3, 0.6439 at 0.5 and 0.9994 at 1.0.
+
+**Open:**
+
+- The rule uses the 3-month secondary-market rate on a discount basis, as the
+  Board publishes it, not Breen, Glosten and Jagannathan's one-month rate, and
+  a trailing mean, not their regression forecast.
+- Under the rule, a re-target at 16:30 New York reads at offset 0 the newest
+  rate dated at least three weekdays before the decision session: a Thursday
+  re-target reads Monday's rate.
+- A `cash_rate` read the series cannot serve, such as after a gap of more than
+  10 days, stops the run instead of choosing a position (#205).
+- The gate has paid FRED's copy of this rate (DTB3) on idle cash since #157,
+  so DTB3 levels were inputs to the runs of hypotheses 3 to 6. Their reports
+  show no rate level, and no run computed this signal. Whether an agent looked
+  at DTB3 levels during #157 and #158 was not recorded. While H.15's release
+  timing was checked on 2026-12-06, the release page showed the rates for
+  2026-11-27 to 2026-12-03.
+
+**Forward window plan:** The strategy can change position only at a monthly
+re-target, so a 126-session window gives about six decisions and may hold SPY
+or T-bills throughout. Under the new forward assessment (owner decision 7), it
+would be scored on daily marked returns against an exposure-matched
+benchmark. That is a consistency check, not a significance test. The paper and
+incubation runtimes refuse a definition that reads `cash_rate` (#205), so a
+forward window needs that work first. Sizing must fit the incubation budget
+(J5 #166): a $125 sleeve fully in SPY needs fractional shares.

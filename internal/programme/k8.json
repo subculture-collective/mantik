@@ -1,12 +1,12 @@
 {
   "programme": "k8-2026-12",
-  "version": 4,
+  "version": 5,
   "decided": "2026-12-03",
   "k": 8,
   "family": "k8-2026-12",
   "policy": "backtest-gate-v3",
   "lag": 5,
-  "cash_series": "DTB3",
+  "cash_series": "RIFSGFSM03_N.B",
   "daily_return_bound": "0.25",
   "hypotheses": [
     {
@@ -1320,6 +1320,217 @@
               "critical_t": "2.4977",
               "appraisal_0_3": "0.1809",
               "appraisal_1_0": "0.9974"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "number": 8,
+      "name": "tbill-filter-spy",
+      "registered": "2026-12-06",
+      "source": "docs/plans/k-candidates-h7-h8.md",
+      "statement": "Holding T-bills while the 3-month T-bill rate is above its average over the last 252 observations, and SPY otherwise, earns positive alpha over holding SPY.",
+      "citation": {
+        "text": "William Breen, Lawrence R. Glosten and Ravi Jagannathan, \"Economic Significance of Predictable Variations in Stock Index Returns\", *Journal of Finance* 44(5), 1177–1189, December 1989. Also John Y. Campbell, \"Stock Returns and the Term Structure\", *Journal of Financial Economics* 18(2), 373–399, 1987.",
+        "date": "1989-12-31",
+        "date_basis": "The journal issue is dated December 1989. The last day of that month is recorded, so the date is not earlier than publication. Campbell's 1987 paper is earlier still."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Claude",
+        "note": "agent (Claude, at the owner's request; approved by the owner on 2026-12-06)"
+      },
+      "universe": {
+        "rule": "SPY",
+        "symbols": [
+          "SPY"
+        ]
+      },
+      "signal": "The gate's 3-month T-bill series as known at the decision. Score 0 if the latest rate is above its 252-observation mean, else 1",
+      "cadence": "monthly",
+      "benchmark": "SPY total return",
+      "neighbours": [
+        {
+          "name": "tbill-filter-spy",
+          "change": "252 observations"
+        },
+        {
+          "name": "tbill-filter-spy-mean126",
+          "change": "126 observations"
+        },
+        {
+          "name": "tbill-filter-spy-mean189",
+          "change": "189 observations"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "1994-01-03 to 2026-11-30; the gate reads rates from 1992, so that 252 are known at the first decision",
+      "forward_plan": "The strategy can change position only at a monthly re-target, so a 126-session window gives about six decisions and may hold SPY or T-bills throughout. Under the new forward assessment (owner decision 7), it would be scored on daily marked returns against an exposure-matched benchmark. That is a consistency check, not a significance test. The paper and incubation runtimes refuse a definition that reads `cash_rate` (#205), so a forward window needs that work first. Sizing must fit the incubation budget (J5 #166): a $125 sleeve fully in SPY needs fractional shares.",
+      "open": [
+        "The rule uses the 3-month secondary-market rate on a discount basis, as the Board publishes it, not Breen, Glosten and Jagannathan's one-month rate, and a trailing mean, not their regression forecast.",
+        "Under the rule, a re-target at 16:30 New York reads at offset 0 the newest rate dated at least three weekdays before the decision session: a Thursday re-target reads Monday's rate.",
+        "A `cash_rate` read the series cannot serve, such as after a gap of more than 10 days, stops the run instead of choosing a position (#205).",
+        "The gate has paid FRED's copy of this rate (DTB3) on idle cash since #157, so DTB3 levels were inputs to the runs of hypotheses 3 to 6. Their reports show no rate level, and no run computed this signal. Whether an agent looked at DTB3 levels during #157 and #158 was not recorded. While H.15's release timing was checked on 2026-12-06, the release page showed the rates for 2026-11-27 to 2026-12-03."
+      ],
+      "gate": {
+        "account": "cash",
+        "unlevered": true,
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "5"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "10"
+        },
+        "benchmark": {
+          "name": "spy-total-return",
+          "components": [
+            {
+              "asset": "SPY",
+              "weight": "1"
+            }
+          ],
+          "rebalance": "none"
+        },
+        "candidates": [
+          {
+            "name": "tbill-filter-spy",
+            "expression": {
+              "name": "tbill-filter-spy",
+              "score": {
+                "op": "where",
+                "args": [
+                  {
+                    "op": "gt",
+                    "args": [
+                      {
+                        "op": "cash_rate"
+                      },
+                      {
+                        "op": "mean",
+                        "window": 252,
+                        "args": [
+                          {
+                            "op": "cash_rate"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "const"
+                  },
+                  {
+                    "op": "const",
+                    "value": 1
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "fixed_weight": 1
+            }
+          },
+          {
+            "name": "tbill-filter-spy-mean126",
+            "expression": {
+              "name": "tbill-filter-spy-mean126",
+              "score": {
+                "op": "where",
+                "args": [
+                  {
+                    "op": "gt",
+                    "args": [
+                      {
+                        "op": "cash_rate"
+                      },
+                      {
+                        "op": "mean",
+                        "window": 126,
+                        "args": [
+                          {
+                            "op": "cash_rate"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "const"
+                  },
+                  {
+                    "op": "const",
+                    "value": 1
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "fixed_weight": 1
+            }
+          },
+          {
+            "name": "tbill-filter-spy-mean189",
+            "expression": {
+              "name": "tbill-filter-spy-mean189",
+              "score": {
+                "op": "where",
+                "args": [
+                  {
+                    "op": "gt",
+                    "args": [
+                      {
+                        "op": "cash_rate"
+                      },
+                      {
+                        "op": "mean",
+                        "window": 189,
+                        "args": [
+                          {
+                            "op": "cash_rate"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "const"
+                  },
+                  {
+                    "op": "const",
+                    "value": 1
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "fixed_weight": 1
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-1994",
+            "condition": "The Board's 3-month bill rates (`RIFSGFSM03_N.B`) are retained under `frb-h15-tb3-second-weekday-1700-ny-v1` from 1992 or earlier, and SPY's Tiingo rows cover the window.",
+            "scored_from": "1994-01-03",
+            "to": "2026-11-30",
+            "planned_sessions": 8283,
+            "power": {
+              "sessions": 8283,
+              "level": "0.00625",
+              "critical_t": "2.4977",
+              "appraisal_0_3": "0.2184",
+              "appraisal_1_0": "0.9994"
             }
           }
         ]

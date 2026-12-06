@@ -14,8 +14,12 @@ hypothesis is profitable or will pass.
 When the programme is registered:
 
 - **Programme**: name, K, the single search family (`k8-2026-12`), the policy,
-  the Newey-West lag (5), the cash series (`DTB3`) and the daily return bound.
-  Every run uses this family. An entry cannot choose another one.
+  the Newey-West lag (5), the cash series and the daily return bound. Every
+  run uses this family. An entry cannot choose another one. The cash series
+  was FRED's `DTB3` until registry version 5, which moved it to the Federal
+  Reserve Board's H.15 3-month bill rate, `RIFSGFSM03_N.B` (owner decision 25,
+  [#198](https://github.com/subculture-collective/mantik/issues/198)).
+  Hypotheses 3 to 6 ran with `DTB3` and stay as recorded.
 
 For each hypothesis, before any of its data is read:
 
@@ -46,17 +50,14 @@ gate, family, policy, date and result, count toward K and never run again.
 | 5 | `lowvol-sector3` | ran 2026-12-06, failed (alpha t 1.171 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
 | 6 | `tom-spy` | ran 2026-12-06, failed (alpha t −0.173 against 2.4977; also `cost_stress` and `neighbour_sensitivity`; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
 | 7 | `cpi-filter-spy` | registered 2026-12-06, not run | `backtest-gate-v3` |
+| 8 | `tbill-filter-spy` | registered 2026-12-06, not run | `backtest-gate-v3` |
 
 Slots 7 and 8 hold hypotheses that use information beyond prices (owner
 decision 21). The owner approved `cpi-filter-spy` (7) and `tbill-filter-spy`
-(8) on 2026-12-06 (decision 24). Hypothesis 8 is registered once strategies can
-read the cash-rate series
-([#205](https://github.com/subculture-collective/mantik/issues/205)) and the
-gate takes that series from the Federal Reserve Board's H.15
-([#198](https://github.com/subculture-collective/mantik/issues/198), decision
-25). Budget from the registry file: 7 registered, 1 unregistered, 2 spent
-before the registry; the runs of hypotheses 3 to 6 are recorded in the
-database, not the file.
+(8) on 2026-12-06 (decision 24). All eight slots are now registered. Budget
+from the registry file: 8 registered, 0 unregistered, 2 spent before the
+registry; the runs of hypotheses 3 to 6 are recorded in the database, not the
+file.
 
 Hypothesis 3 is imported from
 [its plan note](../plans/k-h3-multi-asset-trend.md); a test checks that its
@@ -138,6 +139,29 @@ issue. A macro-only expression adds no bar warm-up. The first scored decision,
 on 1998-12-01, reads the first `PCPI` vintage, 1998:M11. The `PCPI` workbook
 is retained only after registration, under #199's `rtdsm-fetch`. BLS published
 no CPI for October 2025; the note records how a missing month is handled.
+
+Hypothesis 8 is imported from the same note in the same way, after strategies
+could read the cash-rate series through the `cash_rate` op
+([#205](https://github.com/subculture-collective/mantik/issues/205)). Its
+registration also moved the programme's cash series to the Board's H.15
+(registry version 5), so the rule reads the series the gate pays on idle
+cash. It holds SPY at weight 1 unless the newest known 3-month bill rate is
+above its mean over the latest 252 observations (126 or 189 for the
+neighbours), and re-targets monthly. Its benchmark is SPY alone, bought and
+held. A test also checks, on a synthetic rate series with gaps, when each
+recipe holds SPY and that the base recipe refuses a decision before 252 rates
+are known.
+
+| # | Recipe | Mean over | Window | Warm-up | Power at 0.3 / 1.0 |
+| --- | --- | --- | --- | --- | --- |
+| 8 | `tbill-filter-spy` (base) | 252 observations | `from-1994`: 1994-01-03 to 2026-11-30, 8,283 sessions | 1 | 0.2184 / 0.9994 |
+| | `tbill-filter-spy-mean126` | 126 observations | same | | |
+| | `tbill-filter-spy-mean189` | 189 observations | same | | |
+
+Its citation is dated 1989-12-31, the end of the month of Breen, Glosten and
+Jagannathan's issue. A `cash_rate`-only expression adds no bar warm-up; the
+gate keeps enough rates before the first decision for the longest mean. The
+Board's rates are retained only after registration.
 
 ## Model and agent hypotheses
 
