@@ -42,13 +42,13 @@ gate, family, policy, date and result, count toward K and never run again.
 | 1 | `j3-spy-tsmom` | spent 2026-12-01, failed | `backtest-gate-v1` |
 | 2 | `j3-sector-mom` | spent 2026-12-02, failed | `backtest-gate-v2` |
 | 3 | `trend5-sma210` | ran 2026-12-05, failed (alpha t 0.730 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7441307397)) | `backtest-gate-v3` |
-| 4 | `rp6-invvol63` | registered 2026-12-05, not run | `backtest-gate-v3` |
-| 5 | `lowvol-sector3` | registered 2026-12-05, not run | `backtest-gate-v3` |
-| 6 | `tom-spy` | registered 2026-12-05, not run | `backtest-gate-v3` |
+| 4 | `rp6-invvol63` | ran 2026-12-06, failed (alpha t 1.157 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
+| 5 | `lowvol-sector3` | ran 2026-12-06, failed (alpha t 1.171 against 2.4977; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
+| 6 | `tom-spy` | ran 2026-12-06, failed (alpha t −0.173 against 2.4977; also `cost_stress` and `neighbour_sensitivity`; [#164](https://github.com/subculture-collective/mantik/issues/164#issuecomment-7452015206)) | `backtest-gate-v3` |
 
 Slots 7 and 8 are held in reserve. Budget from the registry file: 6
-registered, 2 unregistered, 2 spent before the registry; hypothesis 3's run is
-recorded in the database, not the file.
+registered, 2 unregistered, 2 spent before the registry; the runs of hypotheses
+3 to 6 are recorded in the database, not the file.
 
 Hypothesis 3 is imported from
 [its plan note](../plans/k-h3-multi-asset-trend.md); a test checks that its

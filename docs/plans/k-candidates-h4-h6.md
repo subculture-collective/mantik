@@ -6,8 +6,9 @@ Their design sections below are frozen. All three were imported into the
 registry (`internal/programme/k8.json`) unchanged on 2026-12-05, as entries
 4, 5 and 6, the way hypothesis 3 was; [Registration](#registration-2026-12-05)
 records what the registry adds. C was registered after the engine's calendar
-field (#187) existed. No bar was read to write this note, and none of the
-three has run.
+field (#187) existed. No bar was read to write this note. All three ran once
+on 2026-12-06 and failed `pooled_alpha` (alpha t 1.157, 1.171 and −0.173
+against 2.4977); the results are on #164.
 
 ## Where the programme stands
 
