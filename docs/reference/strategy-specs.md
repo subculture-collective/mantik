@@ -83,6 +83,7 @@ metadata, preventing caller edits from changing the executable definition.
 | `option_iv`, `option_delta` | no arguments | Mean of available estimates in that underlying's declared indicative chain. |
 | `next_session` | `field`: `trading_day_of_month` or `trading_day_of_month_from_end` | The trading day of its calendar month of the session the decision fills in, counted from the start or from the end (1 is the first or the last session). From the exchange calendar; see [trading calendar](#trading-calendar). |
 | `macro` | `field`: `EMPLOY`, `IPT` or `PCPI` | The series' latest observation in the RTDSM vintage known at the decision time. History offsets count months within that one vintage. See [economic data](#economic-data-rtdsm-vintages). |
+| `cash_rate` | no arguments or field | The newest rate of the run's cash-rate series known at the decision time, in percent per year as published. History offsets count observations. A read the series cannot serve refuses the decision. See [cash rate](#cash-rate). |
 
 The root must be numeric. Option terms read the current snapshot only; applying
 history offsets to them produces unavailable values, not a fabricated historical
@@ -260,6 +261,88 @@ vintages only. They check that a value is unseen before its vintage's clock
 and seen from it, that offsets count months in one vintage, that mixed bar
 and `macro` expressions evaluate, and that this example runs in the engine.
 
+## Cash rate
+
+`cash_rate` reads the run's [dated cash-rate series](cash-rates.md), the one
+the engine pays on idle cash:
+
+```json
+{"op": "cash_rate"}
+```
+
+It takes no field. The run declares the series and its availability rule (a
+walk-forward gate's `cash_series`), and the definition reads whichever series
+and rule the run declares.
+
+- Offset 0 is the newest-dated rate whose availability clock is at or before
+  the decision time. Under DTB3's rule, `fred-dtb3-second-weekday-1700-ny-v1`,
+  the 16:30 decision on a Thursday reads the rate dated the Monday before at
+  offset 0.
+- Offset k is the k-th earlier rate known at the decision. Offsets count
+  observations, not sessions or days: a date without a rate, such as a Federal
+  Reserve holiday on which stocks trade, is skipped. `mean(cash_rate, 252)`
+  averages the latest 252 observations.
+- The value is the rate in percent per year as published and retained. For
+  DTB3 that is the discount rate, not the money-market yield the engine
+  accrues: a retained `4.25` reads as 4.25.
+- Every asset reads the same value.
+
+A read refuses the decision, with an error that wraps
+`marketdata.ErrCashRate`, when the series has no rate known at the decision,
+when the newest known rate is more than 10 days older than the decision
+(`marketdata.MaxCashRateAge`), or when the expression reads further back
+than the known rates go. It never shortens a window or falls back to an older
+rate. A refused read fails the run, unlike missing bars, which give no target:
+for a rule whose one state is holding cash, no target would put it in that
+state because of a gap in the data. A `where` branch that is not selected is
+not read.
+
+A subtree that reads only `cash_rate` and constants adds nothing to the bar
+warm-up, because its windows count observations. Observation lookback has the
+same 504 limit as bar lookback, and the same 252 window limit applies.
+Outside a window `cash_rate` combines with other values, as in
+`where(gt(close, cash_rate), 1, 0)`. A window (`lag`, `return`, `mean` or
+`std`) over a subtree that reads `cash_rate` and any other data (bars, the
+calendar, option data or `macro`) is refused. Bar sessions and rate
+observations are both daily but follow different holiday calendars, so one
+offset would pair a session with a rate of a different date. Windows over
+bars and `macro` keep the rule above.
+
+A definition that reads `cash_rate` declares the data kind
+`cash_rates_dated`. The source must implement `strategy.CashRateSource`; see
+[strategy interface](strategy-interface.md#the-view). The definition binds no
+series or rule into its strategy ID: the run declares them, and a gate's
+`DataSHA256` covers every rate a decision can read (see
+[strategy gates](portfolio-gates-and-risk.md)). Definitions without
+`cash_rate` keep their IDs.
+
+Example, the shape of programme hypothesis 8 (#205): hold SPY in full unless
+the rate is above its mean over the latest 252 observations, and otherwise
+hold nothing, so the sleeve's cash earns the rate:
+
+```json
+{
+  "name": "tbill-filter",
+  "gross": 1,
+  "long_only": false,
+  "universe": false,
+  "fixed_weight": 1,
+  "score": {"op": "where", "args": [
+    {"op": "gt", "args": [
+      {"op": "cash_rate"},
+      {"op": "mean", "window": 252, "args": [{"op": "cash_rate"}]}]},
+    {"op": "const", "value": 0},
+    {"op": "const", "value": 1}]}
+}
+```
+
+Its warm-up is one bar, and each decision reads 252 observations
+(`Compiled.CashRateObservations`). The tests in
+[`cash_test.go`](../../internal/strategy/spec/cash_test.go) use synthetic
+rates with an invented series and rule. They check the decision clock, that
+offsets skip dates without a rate, that the value is the published percent,
+the refusals, and that this example runs in the engine.
+
 ## Bounds and missing data
 
 Maximums: 64 nodes, depth 12, window 252 sessions, total inferred lookback 504
@@ -281,7 +364,8 @@ repeated quadratic scans; the 200,000-step budget remains enforced.
 Warm-up is inferred from the expression. Evaluation copies only the required
 recent bars. The builder rejects future source observations, action clocks,
 universe references and chain clocks. Missing, invalid, zero-denominator or
-nonfinite intermediate values stay unavailable. Rankings exclude unavailable
+nonfinite intermediate values stay unavailable; only a `cash_rate` read that
+the series cannot serve refuses instead. Rankings exclude unavailable
 values. LongOnly clips negative scores to zero; otherwise scores can be signed.
 Without `top` or `fixed_weight`, finite scores normalize to the declared
 absolute gross, with weights truncated toward zero at 12 decimals. Fixed

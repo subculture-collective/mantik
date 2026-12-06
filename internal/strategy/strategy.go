@@ -32,6 +32,12 @@ const KindOptionChains = "option_chains_indicative"
 // KindStockUniverse supplies screened membership known at the decision time.
 const KindStockUniverse = "stock_universe"
 
+// KindCashRates supplies the run's dated cash-rate series as known at the
+// decision time: the series and availability rule the run declares, applied
+// by marketdata.ApplyCashRateRule, holding only rates whose clocks are not
+// after the decision.
+const KindCashRates = "cash_rates_dated"
+
 // KindRTDSM returns the data kind that supplies one accepted RTDSM series
 // (storage.RTDSMSeries): the series' latest monthly vintage known at the
 // decision time under marketdata.RTDSMMonthlyVintage. It reports false for any
@@ -99,6 +105,7 @@ type View struct {
 	bars           map[string][]marketdata.AdjustedBar
 	chains         map[string]options.Chain
 	macro          map[string]marketdata.RTDSMVintage
+	cash           *marketdata.CashRates
 	universe       []string
 	universeReport *marketdata.UniverseReport
 	positions      []Position
@@ -158,6 +165,18 @@ func (v View) MacroVintage(series string) (marketdata.RTDSMVintage, bool) {
 	return m, ok
 }
 
+// CashRates returns the run's cash-rate series as known at the decision time
+// and whether it was loaded. It is loaded only when the spec declares
+// KindCashRates. Rates are in date order and copied.
+func (v View) CashRates() (marketdata.CashRates, bool) {
+	if v.cash == nil {
+		return marketdata.CashRates{}, false
+	}
+	c := *v.cash
+	c.Rates = slices.Clone(c.Rates)
+	return c, true
+}
+
 func (v View) Positions() []Position { return slices.Clone(v.positions) }
 func (v View) Fills() []Fill         { return slices.Clone(v.fills) }
 
@@ -184,6 +203,15 @@ type ChainSource interface {
 // clock, and refuses rather than falling back to an older vintage.
 type MacroSource interface {
 	MacroVintage(ctx context.Context, series string, at time.Time) (marketdata.RTDSMVintage, error)
+}
+
+// CashRateSource is the additional capability a source must implement when a
+// spec declares KindCashRates. It returns the run's declared cash-rate
+// series, with its availability rule applied (marketdata.ApplyCashRateRule),
+// holding only the rates known at the decision time. It is the series the run
+// pays on idle cash.
+type CashRateSource interface {
+	CashRates(ctx context.Context, at time.Time) (marketdata.CashRates, error)
 }
 
 // UniverseSource supplies the screened universe at the decision clock. Sources
@@ -293,7 +321,41 @@ func Build(ctx context.Context, spec Spec, src BarSource, at time.Time, assets [
 	if err := v.loadMacro(ctx, spec, src); err != nil {
 		return View{}, err
 	}
+	if err := v.loadCash(ctx, spec, src); err != nil {
+		return View{}, err
+	}
 	return v, nil
+}
+
+// loadCash reads the run's cash-rate series when the spec declares
+// KindCashRates. It refuses a rate whose clock is after the decision time,
+// or one without a clock, and rates out of date order.
+func (v *View) loadCash(ctx context.Context, spec Spec, src BarSource) error {
+	if !slices.Contains(spec.Data, KindCashRates) {
+		return nil
+	}
+	cash, ok := src.(CashRateSource)
+	if !ok {
+		return errors.New("cash rates require a cash-rate-capable source")
+	}
+	c, err := cash.CashRates(ctx, v.at)
+	if err != nil {
+		return fmt.Errorf("cash rates: %w", err)
+	}
+	if c.Series == "" || c.Rule == "" {
+		return errors.New("cash rates name no series or rule")
+	}
+	for i, r := range c.Rates {
+		if r.KnownAt.IsZero() || r.KnownAt.After(v.at) {
+			return fmt.Errorf("%w: %s rate %s", ErrFutureData, c.Series, r.Date)
+		}
+		if i > 0 && r.Date <= c.Rates[i-1].Date {
+			return fmt.Errorf("%s rates are not in date order", c.Series)
+		}
+	}
+	c.Rates = slices.Clone(c.Rates)
+	v.cash = &c
+	return nil
 }
 
 // loadMacro reads, for each declared RTDSM series, the one vintage known at

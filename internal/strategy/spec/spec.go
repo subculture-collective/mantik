@@ -32,13 +32,19 @@ const (
 
 // Expr is a typed-by-validation tree. Each node has only its operator's fields:
 // const uses Value, field, next_session and macro use Field, lag/mean/std/return
-// use Window, and all compound operators use Args. No symbol strings can name
-// runtime functions.
+// use Window, and all compound operators use Args. cash_rate takes none. No
+// symbol strings can name runtime functions.
 //
 // A macro node reads one accepted RTDSM series (EMPLOY, IPT or PCPI) from the
 // vintage known at the decision time. Its offsets count months within that
 // one vintage, so windows over a macro-only subtree count months and do not
 // add to the bar warm-up.
+//
+// A cash_rate node reads the run's declared cash-rate series as known at the
+// decision time, in percent per year as published. Its offsets count
+// observations, so windows over a cash-only subtree count observations and do
+// not add to the bar warm-up. A window over a subtree that reads cash_rate
+// and any other data is refused.
 type Expr struct {
 	Op     string  `json:"op"`
 	Value  float64 `json:"value,omitempty"`
@@ -83,6 +89,7 @@ type Compiled struct {
 	metadata strategy.Spec
 	block    *library.Stock
 	cost     int
+	cashObs  int
 }
 
 // Compile rejects invalid, cyclic, excessive or ill-typed trees with a reason.
@@ -125,10 +132,10 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 	if d.Universe {
 		data = append(data, strategy.KindStockUniverse)
 	}
-	calendar, macro := false, false
+	calendar, macro, cash := false, false, false
 	count := 0
 	path := map[*Expr]bool{}
-	warm, cost := 0, 1
+	warm, cost, cashObs := 0, 1, 0
 	var validate func(*Expr, int) (shape, error)
 	validate = func(n *Expr, depth int) (shape, error) {
 		if n == nil {
@@ -145,7 +152,7 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 		window := false
 		switch n.Op {
 		case "const":
-			out.reads = readsNothing
+			out.reads = 0
 			if !finite(n.Value) || math.Abs(n.Value) > 1e6 {
 				return shape{}, errors.New("constant must be finite and bounded")
 			}
@@ -160,7 +167,11 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 			}
 			data = append(data, kind)
 			macro = true
-			out.reads, out.macro = readsMacro, true
+			out.reads = readsMacro
+		case "cash_rate":
+			data = append(data, strategy.KindCashRates)
+			cash = true
+			out.reads = readsCash
 		case "option_iv", "option_delta":
 			data = append(data, strategy.KindOptionChains)
 		case "next_session":
@@ -202,7 +213,7 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 			return shape{}, fmt.Errorf("invalid fields/arity/window for %s", n.Op)
 		}
 		if arity > 0 {
-			out.reads = readsNothing
+			out.reads = 0
 		}
 		args := make([]shape, len(n.Args))
 		for i, a := range n.Args {
@@ -218,19 +229,29 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 				return shape{}, fmt.Errorf("%s argument %d requires %s", n.Op, i, want)
 			}
 			args[i] = sh
-			out.reads = max(out.reads, sh.reads)
-			out.macro = out.macro || sh.macro
+			out.reads |= sh.reads
 			out.work += sh.work
 		}
-		// Bar lookback ignores macro-only arguments, and a macro-only node
-		// adds none: its offsets count months, not sessions. Month lookback
-		// follows only arguments that read a macro series.
+		// A window applies one offset to every leaf below it. Bar sessions
+		// and cash observations are both daily but follow different holiday
+		// calendars, so a window over cash_rate and other data would pair
+		// dates that do not match. It is refused.
+		if window && out.reads&readsCash != 0 && out.reads != readsCash {
+			return shape{}, fmt.Errorf("%s window mixes cash_rate with other data", n.Op)
+		}
+		// Bar lookback ignores arguments that read only macro or cash
+		// series, and such a node adds none: its offsets count months or
+		// observations, not sessions. Month and observation lookback follow
+		// only arguments that read a macro series or cash_rate.
 		for _, sh := range args {
-			if sh.reads != readsMacro {
+			if !seriesOnly(sh.reads) {
 				out.look = max(out.look, sh.look)
 			}
-			if sh.macro {
+			if sh.reads&readsMacro != 0 {
 				out.months = max(out.months, sh.months)
+			}
+			if sh.reads&readsCash != 0 {
+				out.obs = max(out.obs, sh.obs)
 			}
 		}
 		span := 0
@@ -241,13 +262,16 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 			span = n.Window - 1
 			out.work *= n.Window
 		}
-		if out.reads != readsMacro {
+		if !seriesOnly(out.reads) {
 			out.look += span
 		}
-		if out.macro {
+		if out.reads&readsMacro != 0 {
 			out.months += span
 		}
-		if out.look > MaxLookback || out.months > MaxLookback || out.work > MaxWork/assets {
+		if out.reads&readsCash != 0 {
+			out.obs += span
+		}
+		if out.look > MaxLookback || out.months > MaxLookback || out.obs > MaxLookback || out.work > MaxWork/assets {
 			return shape{}, errors.New("expression exceeds lookback or work budget")
 		}
 		return out, nil
@@ -262,6 +286,9 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 		}
 		warm = sh.look + 1
 		cost = sh.work
+		if cash {
+			cashObs = sh.obs + 1
+		}
 	}
 	var block *library.Stock
 	if d.Library != nil {
@@ -311,7 +338,7 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 	if e := s.Validate(); e != nil {
 		return nil, e
 	}
-	return &Compiled{def: owned, metadata: s, block: block, cost: cost}, nil
+	return &Compiled{def: owned, metadata: s, block: block, cost: cost, cashObs: cashObs}, nil
 }
 
 // Spec returns a metadata copy with a content hash of the complete definition.
@@ -325,27 +352,35 @@ func (c *Compiled) Spec() strategy.Spec {
 	return s
 }
 
+// CashRateObservations is the number of cash-rate observations one decision
+// may read: the newest known rate and the ones before it. It is zero when the
+// definition does not read cash_rate. A gate uses it to keep enough of the
+// series before its first decision.
+func (c *Compiled) CashRateObservations() int { return c.cashObs }
+
 // RTDSMRuleParam is the strategy parameter that binds the RTDSM publication
 // rule into a definition that reads a macro series.
 const RTDSMRuleParam = "rtdsm_rule"
 
-// reads orders what a subtree reads: nothing (constants), only macro series,
-// or bars, calendar or option data.
+// reads records, as bits, what a subtree reads: macro series, the cash-rate
+// series, or bars, calendar or option data. Constants read nothing.
 const (
-	readsNothing = iota
-	readsMacro
+	readsMacro = 1 << iota
+	readsCash
 	readsOther
 )
 
-// shape is a validated subtree: its type, its lookback in bar sessions and
-// in macro months, its work and what it reads. macro is set when it reads any
-// macro series.
+// seriesOnly reports whether a subtree reads only macro or cash series, whose
+// offsets do not count bar sessions.
+func seriesOnly(reads int) bool { return reads != 0 && reads&readsOther == 0 }
+
+// shape is a validated subtree: its type, its lookback in bar sessions, macro
+// months and cash observations, its work and what it reads.
 type shape struct {
-	kind         string
-	look, months int
-	work         int
-	reads        int
-	macro        bool
+	kind              string
+	look, months, obs int
+	work              int
+	reads             int
 }
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
@@ -398,11 +433,13 @@ func (c *Compiled) Decide(v strategy.View) (strategy.Decision, error) {
 	memo := map[key]value{}
 	sessions := &calendarSessions{at: v.At()}
 	macros := map[string]*macroSeries{}
+	var cash *cashSeries
+	var refused error
 	steps := 0
 	var eval func(*Expr, string, int) value
 	eval = func(n *Expr, a string, offset int) value {
 		steps++
-		if steps > MaxWork {
+		if steps > MaxWork || refused != nil {
 			return value{}
 		}
 		k := key{n, a, offset}
@@ -451,6 +488,11 @@ func (c *Compiled) Decide(v strategy.View) (strategy.Decision, error) {
 				macros[n.Field] = m
 			}
 			out = m.value(offset)
+		case "cash_rate":
+			if cash == nil {
+				cash = readCash(v)
+			}
+			out, refused = cash.value(offset)
 		case "lag":
 			out = eval(n.Args[0], a, offset+n.Window)
 		case "mean", "std":
@@ -584,6 +626,9 @@ func (c *Compiled) Decide(v strategy.View) (strategy.Decision, error) {
 			scores[a] = x.v
 			gross += math.Abs(x.v)
 		}
+	}
+	if refused != nil {
+		return strategy.Decision{}, refused
 	}
 	if steps > MaxWork {
 		return strategy.Decision{}, errors.New("expression work budget exhausted")
@@ -799,6 +844,45 @@ func (m *macroSeries) value(offset int) value {
 		return value{}
 	}
 	return m.values[m.latest.AddDate(0, -offset, 0).Format("2006-01")]
+}
+
+// cashSeries serves cash_rate values from the run's cash-rate series as known
+// at the decision time. Offset 0 is the newest-dated known rate, which
+// marketdata.CashRates.KnownAt refuses when none is known or it is older than
+// marketdata.MaxCashRateAge. Offset k is the k-th known rate before it.
+// Every asset reads the same value. A read the series cannot serve refuses
+// the decision rather than leaving a missing value: with no target, a
+// strategy that holds cash in one state would act on a gap.
+type cashSeries struct {
+	cash marketdata.CashRates
+	err  error
+}
+
+func readCash(v strategy.View) *cashSeries {
+	c, ok := v.CashRates()
+	if !ok {
+		return &cashSeries{err: fmt.Errorf("%w: cash_rate needs the run's cash-rate series", marketdata.ErrCashRate)}
+	}
+	if _, err := c.KnownAt(v.At()); err != nil {
+		return &cashSeries{err: err}
+	}
+	return &cashSeries{cash: c}
+}
+
+func (c *cashSeries) value(offset int) (value, error) {
+	if c.err != nil {
+		return value{}, c.err
+	}
+	i := len(c.cash.Rates) - 1 - offset
+	if i < 0 {
+		return value{}, fmt.Errorf("%w: %s has %d rates known at the decision; the expression reads %d", marketdata.ErrCashRate, c.cash.Series, len(c.cash.Rates), offset+1)
+	}
+	r := c.cash.Rates[i]
+	x, err := strconv.ParseFloat(r.Percent, 64)
+	if err != nil || !finite(x) {
+		return value{}, fmt.Errorf("%w: %s %s percent %q", marketdata.ErrCashRate, c.cash.Series, r.Date, r.Percent)
+	}
+	return value{x, true}, nil
 }
 
 // exact reads a finite float at its shortest decimal representation.

@@ -21,7 +21,7 @@ type Strategy interface {
 | `Name` | Lower-case name, for example `equal-weight`. |
 | `Version` | The strategy code's version. Bump it whenever the code's behaviour changes. |
 | `Params` | Parameters as text, keyed by lower-case names. |
-| `Data` | Declared reads: `daily_bars_adjusted`, `option_chains_indicative`, `stock_universe`, and `rtdsm_vintage_employ`, `rtdsm_vintage_ipt` or `rtdsm_vintage_pcpi` (`strategy.KindRTDSM(series)`). |
+| `Data` | Declared reads: `daily_bars_adjusted`, `option_chains_indicative`, `stock_universe`, `rtdsm_vintage_employ`, `rtdsm_vintage_ipt` or `rtdsm_vintage_pcpi` (`strategy.KindRTDSM(series)`), and `cash_rates_dated` (`strategy.KindCashRates`). |
 | `Warmup` | Bars needed before the first decision. The engine (#65) waits for them. |
 
 `Spec.ID()` is `strategy-` followed by the SHA-256 of the name, version,
@@ -57,11 +57,20 @@ kinds always give the same ID. Any change to one of them gives a new ID.
   observations are ordered and before the vintage month.
   `View.MacroVintage(series)` returns a copy. Before the rule knows a series'
   first vintage, Build loads none and the strategy sees missing values.
+- **Cash rates:** for declared `cash_rates_dated`, the source must also
+  implement `CashRateSource`. `CashRates(ctx, at)` returns the run's declared
+  [cash-rate series](cash-rates.md) with its rule applied, holding only the
+  rates known at `at`: the series the engine pays on idle cash. Build refuses a
+  rate whose clock is after `at` or missing, rates out of date order, and a
+  series without a name or rule. `View.CashRates()` returns a copy. The
+  walk-forward gate source implements it; the paper and incubation sources do
+  not, so Build refuses a definition that declares it there.
 
 Build fails with `ErrFutureData` when the source returns a bar available after
-`at`, a corporate action known after `at`, or a series read for another clock,
-and when the book holds a fill after `at`. A strategy therefore never sees data
-from after its decision time, even from a faulty source.
+`at`, a corporate action known after `at`, a cash rate known after `at`, or a
+series read for another clock, and when the book holds a fill after `at`. A
+strategy therefore never sees data from after its decision time, even from a
+faulty source.
 
 The view's fields are unexported and its methods return copies. `View.At()` is
 the decision time the view was built for, not the wall clock.

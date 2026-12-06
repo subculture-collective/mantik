@@ -220,6 +220,18 @@ the vintage count and the SHA-256 of each retained workbook response they came
 from. Gates whose candidates read no RTDSM series keep their digest and
 measurement bytes.
 
+When a candidate reads [`cash_rate`](strategy-specs.md#cash-rate), the
+strategies read the same rule-applied cash series the engine pays, served by
+each rate's clock. The command starts that series early enough that the first
+decision session already knows as many rates as the largest window reads (252
+for `mean(cash_rate, 252)`), instead of 31 days before the first session.
+Because the series is already part of `DataSHA256`, the digest covers every
+rate a decision can read, and `cash_rates` in the output counts the longer
+series. The command refuses the gate when the retained series holds too few
+rates before the first decision, and when the last session's decision knows no
+rate within 10 days. Gates whose candidates read no cash rate keep the 31-day lead and their
+digest.
+
 ### Evaluation checks added in #156
 
 Evaluation adds these checks only for a declaration that carries the new

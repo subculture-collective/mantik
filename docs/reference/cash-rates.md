@@ -214,6 +214,11 @@ their clocks are part of `DataSHA256`. Every attempt's engine pays the same
 rates. The output reports `cash_series`, `cash_rule`, `cash_rates` and
 `cash_rule_clocks`.
 
+Strategy definitions can read the same series with the expression op
+[`cash_rate`](strategy-specs.md#cash-rate) (#205). When a candidate does, the
+gate keeps enough of the series before the first session to serve its
+longest window, and those rates join `DataSHA256` like the rest.
+
 The synthetic accounting fixture in `scripts/gatecheck` keeps the zero-rate
 scenario.
 
