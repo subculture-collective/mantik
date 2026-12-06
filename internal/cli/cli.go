@@ -70,6 +70,9 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) > 0 && args[0] == "rates-backfill" {
 		return runRatesBackfill(ctx, args[1:], out, errOut)
 	}
+	if len(args) > 0 && args[0] == "rtdsm-fetch" {
+		return runRTDSMFetch(ctx, args[1:], out, errOut)
+	}
 	if len(args) > 0 && (args[0] == "kalshi-weather-predict" || args[0] == "kalshi-weather-settle" || args[0] == "kalshi-weather-calibration") {
 		return runKalshiWeather(ctx, args[0], args[1:], out, errOut)
 

@@ -65,6 +65,8 @@ type Memory struct {
 	cashRateResponses          map[string]CashRateResponse
 	tiingoDaily                map[string]map[string][]TiingoDaily
 	tiingoResponses            map[string]TiingoResponse
+	rtdsmResponses             map[string]RTDSMResponse
+	rtdsmValues                map[string]map[string][]RTDSMValue
 	programmeRuns              map[string]ProgrammeRun
 	paperRecordScopes          map[string]paperRecordScope
 	paperRecordEpochs          map[string]PaperRecordEpoch

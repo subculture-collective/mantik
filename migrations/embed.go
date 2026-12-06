@@ -430,3 +430,9 @@ var ProgrammeRuns string
 //
 //go:embed 0131_tiingo_daily.sql
 var TiingoDaily string
+
+// RTDSMVintages retains Philadelphia Fed RTDSM monthly-vintage workbooks and
+// their values.
+//
+//go:embed 0132_rtdsm_vintages.sql
+var RTDSMVintages string
