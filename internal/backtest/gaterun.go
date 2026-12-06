@@ -40,6 +40,24 @@ type GateSource struct {
 	// Macro holds each declared RTDSM series' vintages in vintage order, as
 	// read at the declaration clock under marketdata.RTDSMMonthlyVintage.
 	Macro map[string][]marketdata.RTDSMVintage
+	// Cash is the gate's cash-rate series with its rule applied: the one the
+	// engine pays on idle cash and the data digest covers.
+	Cash marketdata.CashRates
+}
+
+// CashRates returns the gate's cash-rate series holding only the rates known
+// at the decision time.
+func (s GateSource) CashRates(_ context.Context, at time.Time) (marketdata.CashRates, error) {
+	if s.Cash.Series == "" {
+		return marketdata.CashRates{}, errors.New("gate source has no cash-rate series")
+	}
+	out := marketdata.CashRates{Series: s.Cash.Series, Rule: s.Cash.Rule, Rates: []marketdata.CashRate{}}
+	for _, r := range s.Cash.Rates {
+		if !r.KnownAt.After(at) {
+			out.Rates = append(out.Rates, r)
+		}
+	}
+	return out, nil
 }
 
 // MacroVintage returns the series' vintage known at the decision time under
@@ -129,6 +147,67 @@ func gateVintages(ctx context.Context, rtdsm RTDSMReader, series []string, first
 		record = append(record, r)
 	}
 	return vintages, record, nil
+}
+
+// gateCashObservations is the most cash-rate observations any candidate's
+// decision reads, or zero when no candidate reads cash_rate.
+func gateCashObservations(g WalkForwardGate) (int, error) {
+	need := 0
+	for _, c := range g.Candidates {
+		if c.Expression == nil {
+			continue
+		}
+		compiled, err := strategyspec.CompileFor(*c.Expression, max(1, len(g.Assets)))
+		if err != nil {
+			return 0, fmt.Errorf("candidate %s: %w", c.Name, err)
+		}
+		need = max(need, compiled.CashRateObservations())
+	}
+	return need, nil
+}
+
+// gateCashRates applies the cash rule to the retained rates dated from lead
+// through last. When candidates read need observations, the window starts
+// early enough that need rates are known at the first decision's clock, so
+// every rate a decision can read is in the derived series and the data
+// digest. It refuses when the retained series holds too few, or when no rate
+// is known within marketdata.MaxCashRateAge of the last decision.
+func gateCashRates(rule, series string, rates []storage.CashRate, lead, decideFrom, last string, need int) (marketdata.CashRates, int, error) {
+	from, clock := lead, engine.DecisionClock(decideFrom)
+	for {
+		window := []storage.CashRate{}
+		earlier := []string{}
+		for _, r := range rates {
+			switch {
+			case r.Date > last:
+			case r.Date >= from:
+				window = append(window, r)
+			default:
+				earlier = append(earlier, r.Date)
+			}
+		}
+		cash, fromRule, err := marketdata.ApplyCashRateRule(rule, series, window)
+		if err != nil || need == 0 {
+			return cash, fromRule, err
+		}
+		known := 0
+		for _, r := range cash.Rates {
+			if !r.KnownAt.After(clock) {
+				known++
+			}
+		}
+		if known >= need {
+			if _, err := cash.KnownAt(engine.DecisionClock(last)); err != nil {
+				return marketdata.CashRates{}, 0, err
+			}
+			return cash, fromRule, nil
+		}
+		if len(earlier) == 0 {
+			return marketdata.CashRates{}, 0, fmt.Errorf("%w: the first decision, on %s, knows %d retained %s rates; candidates read %d", marketdata.ErrCashRate, decideFrom, known, series, need)
+		}
+		slices.Sort(earlier)
+		from = earlier[max(0, len(earlier)-(need-known))]
+	}
 }
 
 func (s GateSource) AdjustedBars(_ context.Context, asset string, at time.Time) (marketdata.Series, error) {
@@ -422,6 +501,10 @@ const cashLead = 31
 // come from rtdsm read at AsOf (gateVintages), join the data digest and are
 // named in the measurement. Otherwise rtdsm may be nil and the digest is
 // unchanged.
+//
+// When a candidate reads cash_rate, the cash rates start early enough to
+// serve its window at the first decision (gateCashRates). The strategies read
+// the same derived series the engine pays, which the digest already covers.
 func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate, tiingo map[string][]storage.TiingoDaily, rtdsm RTDSMReader) (PreparedGate, error) {
 	var out PreparedGate
 	pooled := walkForwardPolicy(g.Policy) == strategygate.PolicyV3
@@ -456,15 +539,13 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 	if err != nil {
 		return out, err
 	}
+	need, err := gateCashObservations(g)
+	if err != nil {
+		return out, err
+	}
 	start, _ := time.Parse(time.DateOnly, first)
 	lead := start.AddDate(0, 0, -cashLead).Format(time.DateOnly)
-	window := []storage.CashRate{}
-	for _, r := range rates {
-		if r.Date >= lead && r.Date <= last {
-			window = append(window, r)
-		}
-	}
-	cash, cashFromRule, err := marketdata.ApplyCashRateRule(cashRule, g.CashSeries, window)
+	cash, cashFromRule, err := gateCashRates(cashRule, g.CashSeries, rates, lead, decideFrom, last, need)
 	if err != nil {
 		return out, err
 	}
@@ -565,7 +646,7 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 	if len(macroRecord) > 0 {
 		out.Evidence.Measurement.Macro = macroRecord
 	}
-	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour), Macro: vintages}
+	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour), Macro: vintages, Cash: out.Cash}
 	for asset, bars := range inRange {
 		derived, rewritten, err := marketdata.ApplyPublicationRule(g.PublicationRule, bars)
 		if err != nil {

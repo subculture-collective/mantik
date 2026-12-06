@@ -144,6 +144,13 @@ func (s sessionSource) MacroVintage(ctx context.Context, series string, at time.
 	}
 	return m.MacroVintage(ctx, series, at)
 }
+func (s sessionSource) CashRates(ctx context.Context, at time.Time) (marketdata.CashRates, error) {
+	c, ok := s.BarSource.(strategy.CashRateSource)
+	if !ok {
+		return marketdata.CashRates{}, errors.New("cash rates unavailable")
+	}
+	return c.CashRates(ctx, at)
+}
 func (s sessionSource) OptionChain(ctx context.Context, a string, at time.Time) (options.Chain, error) {
 	c, ok := s.BarSource.(strategy.ChainSource)
 	if !ok {
