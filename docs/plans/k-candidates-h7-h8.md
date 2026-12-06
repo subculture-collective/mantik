@@ -1,8 +1,8 @@
 # Programme candidates for hypotheses 7 and 8
 
 **Status: proposed 2026-12-06, awaiting the owner (#201).** No RTDSM data, cash
-rate or bar was read to write this note. The engine field these candidates
-need is being built (#199, #200); nothing is registered until it exists and the
+rate or bar was read to write this note. RTDSM retention (#199) and the
+`macro` field (#200) merged on 2026-12-06; nothing is registered until the
 owner approves.
 
 ## Where the programme stands
@@ -81,13 +81,13 @@ inflation", *Journal of Financial Economics* 5(2), 115–146, November 1977.
 | --- | --- |
 | Universe | SPY |
 | Signal | Inflation = `PCPI` 12-month change in the vintage known at the decision. Score 0 if it is above its value 12 months earlier in the same vintage, else 1 |
-| Expression | `where(gt(return(macro PCPI, 12), lag(return(macro PCPI, 12), 12)), 0, 1)`, `fixed_weight` 1 |
+| Expression | `where(gt(return(M, 12), lag(return(M, 12), 12)), 0, 1)` with `M` = `{"op": "macro", "field": "PCPI"}`, `fixed_weight` 1 |
 | Cadence | monthly |
 | Benchmark | SPY total return |
 | Window | 1998-12-01 to 2026-11-30; the first `PCPI` vintage, 1998:M11, is known on 1998-12-01 |
 | Neighbours | Compare with inflation 6 or 18 months earlier |
-| Engine work | #200 (the `macro` field) |
-| Data work | #199, run after registration |
+| Engine work | None: the `macro` field exists (#200) |
+| Data work | Retain the `PCPI` workbook with `rtdsm-fetch` (#199) after registration |
 
 **What to expect.** It uses Fama and Schwert's direction with realised CPI
 inflation, not their T-bill proxy. It changes position only a few times a year,
