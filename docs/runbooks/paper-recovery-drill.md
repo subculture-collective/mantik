@@ -80,8 +80,9 @@ that would start one.
 
 ### 1. Exact release
 
-Use a merged `main` commit that contains the interruption points. Check out
-that commit cleanly; record its full hash.
+Use a merged `main` commit that contains the interruption points. Clone it
+into a new directory and record its full hash. Use a clone, not a Git worktree:
+Go records `vcs.revision` only when `.git` is a directory.
 
 ```bash
 umask 077
@@ -91,15 +92,20 @@ DAY=$(date -u +%Y%m%d)
 DRILL="$HOME/.local/state/mantik-recovery-drill-$DAY"
 mkdir -m 700 "$DRILL" "$DRILL"/{logs,identity,backup,restore,inputs,rounds}
 git -C "$CHECKOUT" archive --format=tar "$SRC" > "$DRILL/source.tar"
-(cd "$CHECKOUT" && mise exec -- make verify && mise exec -- go build -trimpath -o "$DRILL/mantik" ./cmd/mantik)
+(cd "$CHECKOUT" && (umask 022; mise exec -- make verify) && mise exec -- go build -trimpath -o "$DRILL/mantik" ./cmd/mantik)
 (cd "$CHECKOUT" && mise exec -- go version -m "$DRILL/mantik") | grep -E 'vcs.revision|vcs.modified' > "$DRILL/mantik.buildinfo"
 sha256sum "$DRILL/source.tar" "$DRILL/mantik" > "$DRILL/release.sha256"
 (cd "$CHECKOUT" && python3 scripts/release_preflight.py --out-dir "$DRILL/release-preflight")
 ```
 
+`make verify` runs with umask 022 because several tests write a 0644 file and
+expect Mantik to refuse it; under umask 077 the file is private and those tests
+fail. A cached earlier pass can hide this.
+
 `mantik.buildinfo` must show `vcs.revision=$SRC` and `vcs.modified=false`.
-Merged-main CI for `$SRC` must be green; record its run URL in
-`$DRILL/timeline.log`.
+Pushes to `main` run no CI, so take the CI run of the merged pull request's
+head commit: it must be green and its tree must equal `$SRC`'s
+(`git rev-parse HEAD^{tree}`). Record its run URL in `$DRILL/timeline.log`.
 
 ### 2. Drill files
 

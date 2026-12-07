@@ -132,7 +132,7 @@ class ExecutableCheckTests(unittest.TestCase):
                 if failure == "timeout":
                     raise subprocess.TimeoutExpired(args, 60)
                 kwargs["stdout"].write("wrong binary\n" if failure == "output" else
-                                         "Mantik — autonomous paper research bootstrap\nCommands:\nAll execution is synthetic paper.\n")
+                                         release.HELP_FIRST_LINE + "\n".join(release.HELP_MARKERS) + "\n")
             if args[:2] == ["docker", "inspect"]:
                 return subprocess.CompletedProcess(args, 1, "", "Error: No such object: " + cid)
             return subprocess.CompletedProcess(args, 0, "", "")
@@ -164,6 +164,16 @@ class ExecutableCheckTests(unittest.TestCase):
                 release.executable_check(Path(tmp), dest, "mantik:latest")
             self.assertFalse(dest.exists())
             output.assert_not_called()
+
+
+class HelpMarkerTests(unittest.TestCase):
+    def test_markers_appear_in_the_cli_help(self):
+        # The preflight rejects an executable whose help lacks these lines, so
+        # they must follow the real help text when it changes.
+        source = (Path(__file__).resolve().parent.parent / "internal/cli/cli.go").read_text()
+        self.assertIn('"' + release.HELP_FIRST_LINE.replace("\n", "\\n"), source)
+        for marker in release.HELP_MARKERS:
+            self.assertIn(marker, source)
 
 
 if __name__ == "__main__":

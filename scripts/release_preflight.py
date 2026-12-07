@@ -12,6 +12,12 @@ import time
 import uuid
 
 
+# The packaged executable must print Mantik's own help. These lines come from
+# the help text in internal/cli/cli.go; test_release_preflight.py checks that
+# they still appear there.
+HELP_FIRST_LINE = "Mantik — autonomous paper research bootstrap\n"
+HELP_MARKERS = ("Commands:", "The default lifecycle is synthetic paper;")
+
 def output(args, cwd):
     return subprocess.check_output(args, cwd=cwd, text=True, timeout=60).strip()
 
@@ -103,8 +109,8 @@ def executable_check(repo, destination, image_id):
         help_text = log_path.read_text()
         receipt["help_sha256"] = hashlib.sha256(log_path.read_bytes()).hexdigest()
         if (after["running"] or after["oom"] or after["exit"] != 0
-                or not help_text.startswith("Mantik — autonomous paper research bootstrap\n")
-                or "Commands:" not in help_text or "All execution is synthetic paper." not in help_text):
+                or not help_text.startswith(HELP_FIRST_LINE)
+                or not all(marker in help_text for marker in HELP_MARKERS)):
             raise ValueError("built Mantik executable did not produce expected help")
         receipt["passed"] = True
     except Exception as error:
