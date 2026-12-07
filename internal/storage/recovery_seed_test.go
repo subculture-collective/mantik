@@ -206,6 +206,7 @@ func TestPostgresContractsRecoverySeed(t *testing.T) {
 	if paperArchive, err := s.ArchivePaperRecords(ctx, account.ReceiverID, func() time.Time { return custodyAt }, eval, recoveryFixtureOutcomeEvaluator); err != nil || paperArchive.Header.Decisions != 2 || paperArchive.Header.Outcomes != 2 || paperArchive.Header.Assessments != 1 {
 		t.Fatal("paper record archive recovery seed", paperArchive, err)
 	}
+	seedRecoveryCappedBook(t, s, at)
 	assertRestoredAllocationIndex(t, s)
 }
 
@@ -263,6 +264,7 @@ func TestPostgresContractsRecoveryReplay(t *testing.T) {
 	assertRestoredPaperFeedCheckpoint(t, s, got.ReceiverID)
 	assertRestoredPaperRecordArchive(t, s, got.ReceiverID)
 	assertRestoredAllocationIndex(t, s)
+	assertRecoveryCappedBook(t, s)
 	history, err := s.SocialHistory(ctx)
 	if err != nil || history.ReceiverID != got.ReceiverID || len(history.ResearchRequests) != 2 || history.ResearchRequests[0].DispatchAvailable || history.ResearchRequests[0].AdmissionAvailable || history.ResearchRequests[0].ExecutionAvailable || history.ResearchRequests[0].QualificationCredit {
 		t.Fatal("restored social owner", err)

@@ -44,9 +44,23 @@ container/source metadata there as well. Without that setting, temporary test
 evidence is removed at the end of the contract.
 
 This proves fixture storage-owner replay after isolated restore. It does not
-prove financial execution, protective recovery, unknown-effect reconciliation,
-production restart, release rollback or natural-soak qualification. Those remain
-separate gates for issues #19, #20, #25, #26 and #27.
+prove financial execution, protective recovery against a venue, unknown-effect
+reconciliation, production restart, release rollback or natural-soak
+qualification. Those remain separate gates for issues #19, #20, #25, #26 and
+#27.
+
+## Capped paper book restore coverage
+
+The seed also funds a capped paper book and appends a filled entry, a bound
+protective exit with no fill and an entry whose submission outcome is unknown.
+The snapshot must contain rows in `mantik_capped_books`,
+`mantik_capped_book_history` and `mantik_capped_book_heads`. Seed and restored
+replay both require version 7, a full history replay that reproduces the stored
+head, $1,800 cash, the SPY position, both pending orders and no halt. An exact
+retry under the old version returns the original; a changed retry conflicts and
+appends nothing. These are storage fixtures, not venue orders. The
+[paper recovery drill](../runbooks/paper-recovery-drill.md) covers the same
+states against Alpaca paper, with the adapter journal restored alongside.
 
 ## Evaluation owner restore coverage
 

@@ -32,7 +32,10 @@ A crash or deterministic failure before adapter intent can be recovered with
 process gate. That ID can never POST afterward. Only then may the capped book
 reject/release its unbound reserve. If a durable submission intent already
 exists, abort refuses and the reserve remains. This also fences a delayed
-caller racing with recovery.
+caller racing with recovery. Abort first asks the venue for the client ID. If
+the venue has the order, the journal is older than the book and abort fails
+with `alpaca.ErrJournalBehindVenue`; the reserve stays until the matching
+journal is restored. Back up and restore the book and its journal together.
 
 `Fund` appends configured simulated flows only for synthetic-schedule books. A
 restart/late invocation skips retained IDs. Owner-receipt books require an actual

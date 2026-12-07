@@ -52,8 +52,10 @@ def recovery_contract(container, database, replay_owner):
                 'public.mantik_feed_archive_prefix_batches', 'public.mantik_paper_feed_checkpoints',
                 'public.mantik_feed_retention', 'public.mantik_paper_feed_source_seals',
                 'public.mantik_paper_record_archives', 'public.mantik_paper_record_epochs',
-                'public.mantik_paper_archive_members', 'public.mantik_paper_archive_batches'}.issubset(names):
-            raise ValueError('Recovery seed did not retain source, allocation, evaluation and archive owners')
+                'public.mantik_paper_archive_members', 'public.mantik_paper_archive_batches',
+                'public.mantik_capped_books', 'public.mantik_capped_book_history',
+                'public.mantik_capped_book_heads'}.issubset(names):
+            raise ValueError('Recovery seed did not retain source, allocation, evaluation, archive and capped book owners')
         target = database + '_restore'
         sql('CREATE DATABASE "' + target + '" TEMPLATE template0')
         with dump.open('rb') as stream:

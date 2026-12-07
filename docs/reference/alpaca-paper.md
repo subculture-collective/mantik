@@ -53,6 +53,19 @@ POST. It records the same rejection only when the intent is at least ten
 minutes old and the venue still returns 404 for that client ID. The capped
 book releases the reservation on its next sync.
 
+`AbortUnsubmitted` fences a client ID that has no intent, so the capped book
+can release a reservation whose POST never happened. It first looks the client
+ID up at the venue. When the venue has that order, the journal is older than
+the book, for example after restoring one without the other: abort returns
+`alpaca.ErrJournalBehindVenue` and writes nothing. An inconclusive lookup
+returns `alpaca.ErrSubmissionUnknown`. Only a 404 writes the abort fence.
+
+`(*alpaca.Journal).PaperRecords` reads a stock journal's intents, aborts,
+rejections and response count, with a digest of its file inventory, without
+contacting the venue. The incubation recovery identity uses it. The recovery
+drill's `intent-retained` and `order-posted` interruption points sit just
+before and just after the POST.
+
 Raw HTTP responses (including errors and partial bodies) are stored with
 method, path, status, observation time, digest and original bytes before any
 normalization. Retention failures stop the operation. Order responses must

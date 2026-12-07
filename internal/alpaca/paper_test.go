@@ -286,6 +286,10 @@ func TestPaperAbortFencesDelayedSubmissionAndNeverHidesAnIntent(t *testing.T) {
 			posts++
 			_, _ = w.Write([]byte(testPaperResponse))
 		case "/v2/orders:by_client_order_id":
+			if posts == 0 {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
 			_, _ = w.Write([]byte(testPaperResponse))
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
@@ -312,5 +316,43 @@ func TestPaperAbortFencesDelayedSubmissionAndNeverHidesAnIntent(t *testing.T) {
 	}
 	if e = p.AbortUnsubmitted(ctx, "committed"); !errors.Is(e, ErrSubmissionUnknown) {
 		t.Fatal("existing ambiguous intent released", e)
+	}
+}
+
+// A journal restored from an older copy than the book has no intent for an
+// order the venue already holds. The abort must not release that order.
+func TestPaperAbortRequiresTheVenueToReportNoOrder(t *testing.T) {
+	for _, venue := range []string{"found", "unavailable"} {
+		t.Run(venue, func(t *testing.T) {
+			lookups := 0
+			p, root := paperFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v2/account":
+					_, _ = w.Write([]byte(`{"id":"account-1","status":"ACTIVE"}`))
+				case "/v2/orders:by_client_order_id":
+					lookups++
+					if r.URL.Query().Get("client_order_id") != "mantik-test" {
+						t.Error("looked up another client ID")
+					}
+					if venue == "unavailable" {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					_, _ = w.Write([]byte(testPaperResponse))
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+			})
+			want := ErrJournalBehindVenue
+			if venue == "unavailable" {
+				want = ErrSubmissionUnknown
+			}
+			if e := p.AbortUnsubmitted(context.Background(), "mantik-test"); !errors.Is(e, want) || lookups != 1 {
+				t.Fatal("abort released an order the journal does not know", e, lookups)
+			}
+			if _, e := os.Stat(filepath.Join(root, "paper-abort-mantik-test.json")); !errors.Is(e, os.ErrNotExist) {
+				t.Fatal("abort fence written without venue absence", e)
+			}
+		})
 	}
 }

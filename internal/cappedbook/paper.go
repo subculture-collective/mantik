@@ -16,6 +16,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/recoverydrill"
 	"git.subcult.tv/subculture-collective/mantik/internal/risk"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
@@ -147,6 +148,7 @@ func (c Client) submit(ctx context.Context, o account.BookOrder, marks map[strin
 			return alpaca.PaperOrder{}, errors.Join(err, observeErr)
 		}
 	}
+	recoverydrill.Interrupt(recoverydrill.BookReserved, o.Side, o.ID)
 	response, err := c.Broker.Submit(ctx, order)
 	if errors.Is(err, alpaca.ErrPaperRejected) {
 		// The venue never created the order; release its reservation.
@@ -165,6 +167,9 @@ func (c Client) submit(ctx context.Context, o account.BookOrder, marks map[strin
 		return response, errors.Join(errors.New("broker response differs from reserved order"), haltErr)
 	}
 	_, err = c.append(ctx, account.BookCommand{ID: "bind-" + o.ID, Kind: "bind", At: o.At, OrderID: o.ID, VenueOrderID: response.ID})
+	if err == nil {
+		recoverydrill.Interrupt(recoverydrill.OrderBound, o.Side, o.ID)
+	}
 	return response, err
 }
 
@@ -506,6 +511,7 @@ func (c Client) SyncState(ctx context.Context, at time.Time, marks map[string]st
 		}
 		return 0
 	})
+	recorded := 0
 	for _, f := range fills {
 		var old *account.BookFill
 		for _, v := range s.Events {
@@ -525,9 +531,15 @@ func (c Client) SyncState(ctx context.Context, at time.Time, marks map[string]st
 		if modelErr != nil {
 			return fail(modelErr)
 		}
+		if recorded == 0 {
+			recoverydrill.Interrupt(recoverydrill.FillsRead, f.Side, f.OrderID)
+		}
 		s, e = appendReconciled(account.BookCommand{ID: f.ID, Kind: "fill", At: at, Fill: &f, ModelFill: model, Marks: marks})
 		if e != nil {
 			return fail(e)
+		}
+		if recorded++; recorded == 1 {
+			recoverydrill.Interrupt(recoverydrill.FillRecorded, f.Side, f.OrderID)
 		}
 	}
 	for _, id := range ids {

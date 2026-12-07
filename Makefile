@@ -68,8 +68,8 @@ backtesting-contract-check: ## Check external fixture transport/comparison rules
 	python3 -m unittest discover -s research/backtesting -p 'test_adapter.py'
 
 .PHONY: recovery-contract-check
-recovery-contract-check: ## Check restored-owner proof and target guards without starting Docker
-	python3 -m unittest discover -s scripts -p 'test_recovery_contract.py'
+recovery-contract-check: ## Check restored-owner proof, target guards and recovery drill helpers without Docker or a broker
+	python3 -m unittest discover -s scripts -p 'test_recovery*.py'
 
 .PHONY: release-preflight-check
 release-preflight-check: ## Check source/image preflight guards without starting Docker

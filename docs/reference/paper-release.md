@@ -102,4 +102,6 @@ Actual rollback must follow the approved target's stop/restore/start procedure
 and record the resulting image, schema, owner and pending-obligation identities.
 No production restart or rollback is performed by this document or preflight.
 Issue #26 and the prerequisite development/recovery issues remain incomplete;
-issue #27's predeclared natural soak must wait for those gates.
+issue #27's predeclared natural soak must wait for those gates. The
+[paper recovery drill](../runbooks/paper-recovery-drill.md) is the remaining
+financial recovery step for #26.

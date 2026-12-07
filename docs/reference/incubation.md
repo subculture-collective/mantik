@@ -34,6 +34,15 @@ choose a development or production database implicitly.
   both fill results and emits the cost-conservative return report.
 - `--action show` reads the retained book, including decisions, raw venue-fill
   metadata and the associated model comparisons. It needs no broker credentials.
+- `--action recovery --journal DIR` prints the book's recovery identity: version,
+  state digest, cash, positions, every reservation with its book and adapter
+  state, pending reservations, recorded fill IDs, the journal's file-inventory
+  digest and any disagreement between the book and the journal. It replays the
+  book's full history and fails unless that reproduces the stored head. It
+  refuses broker flags, makes no broker request and takes the journal lock, so
+  it fails while a run or supervisor holds the journal. Two identities of the
+  same state are byte-identical, so a backup, restore or restart can be
+  compared with `cmp`.
 
 A run input has these fields (Go JSON field names are accepted):
 
@@ -314,13 +323,24 @@ original decisions and sizing before asking research for admission again. It
 does not call the strategy again or POST an already reserved client ID.
 Ambiguous submission retains its reservation and is looked up by the same ID.
 Use sync to reconcile a crash between reservation and adapter intent: only the
-adapter's durable abort can release an order that was never submitted. An
+adapter's durable abort can release an order that was never submitted, and the
+abort first confirms that the venue has no order under that client ID. An
 unsent expired cycle requires fresh quotes and a new ID; it cannot reopen an
 old order after its quote has expired.
 If the adapter's final pre-POST check refuses a new intent, its durable abort
 fences the ID and allows the capped reservation to be released. Previously
 submitted or ambiguous intents remain recoverable by GET after quote expiry;
 they never run the new-submission check again or receive another POST.
+
+`MANTIK_RECOVERY_INTERRUPT=POINT` or `POINT:buy|sell` stops a run, sync or
+supervisor at a named point and exits with status 86, without deferred
+cleanup: `book-reserved`, `intent-retained`, `order-posted`, `order-bound`,
+`fills-read` or `fill-recorded`. Unset, the points do nothing; an unknown value
+refuses to start. `internal/cappedbook/recovery_test.go` stops the real book
+and adapter at each point against a fake venue and checks that recovery never
+posts twice or loses an obligation. The
+[paper recovery drill](../runbooks/paper-recovery-drill.md) repeats this
+against Alpaca paper.
 
 Local tests use explicit admission and quote contract fixtures with a fake paper
 broker. The disposable SQL contract checks plan/model persistence, replay and

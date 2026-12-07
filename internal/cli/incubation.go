@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"slices"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/analyst"
+	"git.subcult.tv/subculture-collective/mantik/internal/cappedbook"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/recoverydrill"
 	"git.subcult.tv/subculture-collective/mantik/internal/research"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -98,7 +101,7 @@ func incubationRequestFromJournal(ctx context.Context, in incubationInput, journ
 
 func runIncubation(ctx context.Context, args []string, out, errOut io.Writer) error {
 	fs, db, id := gateFlags("incubation", errOut)
-	action := fs.String("action", "show", "init, run, supervise, sync or show (paper only)")
+	action := fs.String("action", "show", "init, run, supervise, sync, show or recovery (paper only)")
 	input := fs.String("input", "", "reviewed incubation input JSON")
 	journal := fs.String("journal", "", "absolute private paper adapter journal directory")
 	credentials := fs.String("credentials-file", "", "mode-0600 paper credentials JSON")
@@ -113,11 +116,18 @@ func runIncubation(ctx context.Context, args []string, out, errOut io.Writer) er
 	if fs.NArg() != 0 || *id == "" || os.Getenv(*db) == "" {
 		return errors.New("incubation requires id and explicit database-env")
 	}
-	if *action != "init" && *action != "run" && *action != "sync" && *action != "show" && *action != "supervise" {
+	if *action != "init" && *action != "run" && *action != "sync" && *action != "show" && *action != "supervise" && *action != "recovery" {
 		return errors.New("unknown incubation action")
 	}
+	point, side, e := recoverydrill.Armed()
+	if e != nil {
+		return e
+	}
+	if point != "" {
+		fmt.Fprintf(errOut, "recovery drill armed: this process exits with code %d at %s %s\n", recoverydrill.ExitCode, point, side)
+	}
 	var in incubationInput
-	if *action != "show" {
+	if *action != "show" && *action != "recovery" {
 		if e := readGateJSON(*input, &in, 32<<20); e != nil {
 			return e
 		}
@@ -145,6 +155,22 @@ func runIncubation(ctx context.Context, args []string, out, errOut io.Writer) er
 			return e
 		}
 		return emit(out, state)
+	case "recovery":
+		// Opening the journal takes its process lock, so this fails while a
+		// supervisor or run holds it. No credentials or broker are used.
+		if *journal == "" || *credentials != "" || *brokerID != "" {
+			return errors.New("incubation recovery requires journal and no broker flags")
+		}
+		j, e := alpaca.OpenExistingJournal(*journal)
+		if e != nil {
+			return e
+		}
+		defer func() { _ = j.Close() }()
+		identity, e := cappedbook.Recovery(ctx, s, *id, j)
+		if e != nil {
+			return e
+		}
+		return emit(out, identity)
 	case "init":
 		if in.Config == nil || in.Config.ID != *id {
 			return errors.New("init requires matching capped book configuration")

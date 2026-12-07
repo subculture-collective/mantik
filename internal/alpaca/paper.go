@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/recoverydrill"
 )
 
 // ErrSubmissionUnknown requires lookup by the original client ID, never a new POST.
@@ -28,6 +30,11 @@ var ErrSubmissionUnknown = errors.New("paper submission unresolved; recover with
 // order was never created. Its client ID stays fenced; a new exit or entry
 // needs a new client ID. The capped book releases the reservation.
 var ErrPaperRejected = errors.New("paper order rejected by the venue and never created")
+
+// ErrJournalBehindVenue means the venue has an order under a client ID that
+// this journal never recorded. The journal is older than the book, usually
+// after restoring one without the other. Nothing is aborted or released.
+var ErrJournalBehindVenue = errors.New("venue has an order this journal never recorded; restore the journal that matches the book")
 
 // definiteRejection lists POST statuses that mean the venue did not accept the
 // request: malformed, forbidden or failed validation. Timeouts, rate limits and
@@ -322,7 +329,9 @@ func (p *PaperTrader) SubmitChecked(ctx context.Context, o StockOrder, beforePos
 			return PaperOrder{}, errors.Join(err, p.writeAbort(o.ClientOrderID))
 		}
 	}
+	recoverydrill.Interrupt(recoverydrill.IntentRetained, o.Side, o.ClientOrderID)
 	raw, status, err = p.request(ctx, http.MethodPost, "/v2/orders", intent)
+	recoverydrill.Interrupt(recoverydrill.OrderPosted, o.Side, o.ClientOrderID)
 	if err == nil && status >= 200 && status < 300 {
 		if order, decodeErr := decodePaperOrder(raw, o); decodeErr == nil {
 			return order, nil
@@ -595,6 +604,9 @@ func (p *PaperTrader) Fills(ctx context.Context, after time.Time) ([]json.RawMes
 // AbortUnsubmitted durably fences a client ID that has no submission intent.
 // If Submit won the adapter gate first, the existing intent prevents release.
 // If abort wins first, every later Submit for that ID is refused before POST.
+// A missing intent proves no POST only while the journal is as new as the
+// book, which a restore can break, so the venue must also report that it has
+// no order under this client ID.
 func (p *PaperTrader) AbortUnsubmitted(ctx context.Context, clientID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -615,6 +627,19 @@ func (p *PaperTrader) AbortUnsubmitted(ctx context.Context, clientID string) err
 		return ErrSubmissionUnknown
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	if err := p.bind(ctx); err != nil {
+		return err
+	}
+	_, status, err := p.request(ctx, http.MethodGet, "/v2/orders:by_client_order_id?"+url.Values{"client_order_id": {clientID}}.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusOK {
+		return ErrJournalBehindVenue
+	}
+	if status != http.StatusNotFound {
+		return ErrSubmissionUnknown
 	}
 	return p.writeAbort(clientID)
 }
