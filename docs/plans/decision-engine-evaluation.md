@@ -283,6 +283,7 @@ one.
 | 26 | Retained data (2026-12-06) | Mantik is a private internal tool, so nothing retained is deleted over a provider's terms. The stored `DTB3` copies stay. So does the Board's whole H.15 file, including the third-party series it carries to 2016 (Moody's, swap and eurodollar rates). Remove only things nothing uses. What may be published is unchanged: provider values such as Tiingo prices stay out of Git, issues and PRs. |
 | 27 | Conversation model (2026-12-06) | `mantik converse` moves from the retired Switchyard route (`openai/gpt-6.1-sol`) to the subscription adapter with `claude-opus-5-5` ([supervision tools](../reference/supervision-tools.md#conversational-tool-routing)). |
 | 28 | Probe as established strategy (2026-12-06) | For #24's model-outage observation, the #107 lifecycle probe position counts as an established strategy ([runbook](../runbooks/model-outage-observation.md)). It earns no qualification credit. |
+| 29 | Unsent protective exit (2026-12-07) | Keep the ten-minute rule: a protective exit stopped after its intent and before its POST stays reserved until an operator runs `resolve-absent` on a ten-minute-old intent. Round 4 of the [recovery drill](../runbooks/paper-recovery-drill.md) measures the gap; the owner decides from that result whether exits get a shorter rule confirmed with the venue. |
 
 The work is tracked in Epic K #154 (discovery programme, #156–#164), Epic J #57
 (forward path, #165–#169) and Epic L #155 (every trade type). #108 is blocked

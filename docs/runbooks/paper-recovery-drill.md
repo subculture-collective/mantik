@@ -538,8 +538,9 @@ database containers and their volumes, the dumps and the archives. Leave the
   position without a working exit for at least ten minutes.** Sync cannot
   tell a POST that never left from one the venue has not shown yet, so it
   keeps the reservation until an operator runs `resolve-absent`, which
-  requires a ten-minute-old intent. Round 4 measures this. Shortening it
-  needs a change to the recovery rule and is an owner decision.
+  requires a ten-minute-old intent. Round 4 measures this. On 2026-12-07 the
+  owner kept the ten-minute rule until then (decision 29); shortening it
+  needs a change to the recovery rule and an owner decision based on Round 4.
 - The book and its journal must be backed up together, with every writer
   stopped. A journal restored from an older copy than the book now fails
   closed (`ErrJournalBehindVenue`); a book restored from an older copy than
