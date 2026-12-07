@@ -574,13 +574,13 @@ database containers and their volumes, the dumps and the archives. Leave the
   new exits' fills. While one submission is unresolved, every safety cycle for
   the book fails, so the book's other positions get no exit either: the MSFT
   position, which had no stuck order, waited as long as AAPL.
-- **A cycle and the safety worker share one paper client**
-  ([#217](https://github.com/subculture-collective/mantik/issues/217)). When
-  their broker calls overlap, the safety cycle fails with "alpaca request
-  already in flight" and admission then refuses the cycle's entries before any
-  POST. As the book collects orders, its cycles take longer and this happens
-  more often. On 2026-12-07 it refused six probe cycles in a row and stopped
-  round 8. Until #217 is fixed, a round can need several cycles.
+- **A cycle and the safety worker take turns on one paper client**
+  ([#217](https://github.com/subculture-collective/mantik/issues/217)). Before
+  the fix, overlapping calls failed the safety cycle with "alpaca request
+  already in flight" and admission refused the cycle's entries; on 2026-12-07
+  this refused six probe cycles in a row and stopped round 8. Now a cycle that
+  starts during a safety cycle waits for it, and a protective exit can wait for
+  one running cycle.
 - The book and its journal must be backed up together, with every writer
   stopped. A journal restored from an older copy than the book now fails
   closed (`ErrJournalBehindVenue`); a book restored from an older copy than

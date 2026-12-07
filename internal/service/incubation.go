@@ -81,6 +81,7 @@ type IncubationRunner struct {
 	Broker cappedbook.Broker
 	BookID string
 	// Safety is a service-owned running worker, never supplied by cycle input.
+	// Run and Sync wait for its turn when they share its paper client (#217).
 	Safety *IncubationSafetyWorker
 	now    func() time.Time
 }
@@ -118,6 +119,11 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 	if e := r.validateQualificationRequest(ctx, req); e != nil {
 		return out, e
 	}
+	release, e := r.Safety.take(ctx, r.Broker)
+	if e != nil {
+		return out, e
+	}
+	defer release()
 	state, e := r.Store.CappedBook(ctx, r.BookID)
 	if e != nil {
 		return out, e
@@ -486,6 +492,11 @@ func (r IncubationRunner) Sync(ctx context.Context, at time.Time, quotes map[str
 			return account.IncubationPerformance{}, e
 		}
 	}
+	release, e := r.Safety.take(ctx, r.Broker)
+	if e != nil {
+		return account.IncubationPerformance{}, e
+	}
+	defer release()
 	c := cappedbook.Client{Store: r.Store, Broker: r.Broker, BookID: r.BookID}
 	state, e := c.SyncState(ctx, at, marks)
 	if e != nil {

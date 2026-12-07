@@ -194,6 +194,9 @@ The supervisor keeps the worker running and watches the cycle file for changed
 inputs. It executes each unchanged input once; the journal remains authoritative
 for retries and changed IDs. Entry refusals or invalid cycle files do not stop
 safety work. A fresh cycle needs a new ID and current decision/execution clocks.
+The worker and the cycle share one paper client and take turns on it: a cycle
+that starts during a safety cycle waits for that cycle's result, and a safety
+cycle waits for a running cycle to finish.
 
 The safety configuration contains `QuotesFile` (an absolute path), `Symbols`,
 `Fees`, `MaximumHoldingSeconds` (1 second through 90 days), and `IntervalSeconds`

@@ -56,6 +56,9 @@ type IncubationSafetyWorker struct {
 	running    bool
 	check      workhealth.Check
 	config     account.CappedConfig
+	// turn is held for each safety cycle and each entry cycle of its runner.
+	// They share one paper client, which refuses a second request in flight.
+	turn chan struct{}
 }
 
 // NewIncubationSafetyWorker prepares a book-specific worker. Run must be started
@@ -83,7 +86,21 @@ func NewIncubationSafetyWorker(r IncubationRunner, source IncubationSafetySource
 	}
 	hash := sha256.Sum256(raw)
 	r.Safety = nil
-	return &IncubationSafetyWorker{runner: r, source: source, policy: policy, interval: interval, policyHash: hex.EncodeToString(hash[:])}, nil
+	return &IncubationSafetyWorker{runner: r, source: source, policy: policy, interval: interval, policyHash: hex.EncodeToString(hash[:]), turn: make(chan struct{}, 1)}, nil
+}
+
+// take waits for the turn on this worker's paper client. A runner with no
+// worker, or with its own client, shares no turn.
+func (w *IncubationSafetyWorker) take(ctx context.Context, broker cappedbook.Broker) (func(), error) {
+	if w == nil || !reflect.ValueOf(broker).Comparable() || !reflect.ValueOf(w.runner.Broker).Comparable() || broker != w.runner.Broker {
+		return func() {}, nil
+	}
+	select {
+	case w.turn <- struct{}{}:
+		return func() { <-w.turn }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Run immediately performs safety work, then polls until cancellation. The
@@ -112,6 +129,12 @@ func (w *IncubationSafetyWorker) Run(ctx context.Context, clock Clock) error {
 		}
 	}()
 	for ctx.Err() == nil {
+		// Take the turn first: an entry cycle in progress keeps the prior
+		// evidence, and one that starts now waits for this cycle's result.
+		release, err := w.take(ctx, w.runner.Broker)
+		if err != nil {
+			return err
+		}
 		// Do not keep a prior success live while this cycle is blocked on I/O.
 		w.mu.Lock()
 		w.check = healthCheck(false, "book_safety_cycle_in_progress", clock.Now())
@@ -134,6 +157,7 @@ func (w *IncubationSafetyWorker) Run(ctx context.Context, clock Clock) error {
 		w.mu.Lock()
 		w.check, w.config = check, state.Config
 		w.mu.Unlock()
+		release()
 		if err := clock.Wait(ctx, w.interval); err != nil {
 			return err
 		}
