@@ -201,11 +201,14 @@ func TestRegisteredJournalConcurrentReservationAndReceiptGap(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "bound")
 	var wg sync.WaitGroup
 	freshCount := make(chan bool, 8)
+	// Each holder fsyncs under the non-blocking lock, so a loaded CI host can
+	// keep it for seconds; bound the retries by time, not by count.
+	deadline := time.Now().Add(2 * time.Minute)
 	for n := 0; n < 8; n++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for tries := 0; tries < 200; tries++ {
+			for time.Now().Before(deadline) {
 				_, _, fresh, err := reserveRegisteredCandidate(ctx, root, "one", j, data, image, &i)
 				if errors.Is(err, ErrBusy) {
 					time.Sleep(time.Millisecond)
