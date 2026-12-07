@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -84,7 +85,7 @@ func TestPaperResolveAbsentRequiresAgeAndMissingOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := p.ResolveAbsent(ctx, "mantik-test", time.Minute); err == nil {
-		t.Fatal("accepted a minimum age under ten minutes")
+		t.Fatal("accepted a minimum age under AbsentAfter")
 	}
 	if err := p.ResolveAbsent(ctx, "mantik-test", 10*time.Minute); err == nil {
 		t.Fatal("resolved a recent intent")
@@ -110,6 +111,40 @@ func TestPaperResolveAbsentRequiresAgeAndMissingOrder(t *testing.T) {
 	_ = os.Chtimes(filepath.Join(root2, "paper-intent-mantik-test.json"), old, old)
 	if err := found.ResolveAbsent(ctx, "mantik-test", 10*time.Minute); err == nil {
 		t.Fatal("resolved an existing order")
+	}
+}
+
+// Decision 30: a lookup that still finds no venue order AbsentAfter after the
+// intent was retained records the rejection itself. A found order, or an
+// inconclusive lookup, is never resolved.
+func TestPaperLookupResolvesAbsentIntentAfterAbsentAfter(t *testing.T) {
+	ctx := context.Background()
+	old := time.Now().Add(-AbsentAfter - time.Second)
+	for _, c := range []struct {
+		lookup int
+		want   error
+	}{{404, ErrPaperRejected}, {200, nil}, {500, ErrSubmissionUnknown}} {
+		p, root, posts := rejectFixture(t, 503, c.lookup)
+		_, _ = p.Submit(ctx, testStockOrder())
+		if c.lookup == 404 {
+			if _, err := p.Order(ctx, "mantik-test"); !errors.Is(err, ErrSubmissionUnknown) {
+				t.Fatal("resolved a recent intent", err)
+			}
+		}
+		if err := os.Chtimes(filepath.Join(root, "paper-intent-mantik-test.json"), old, old); err != nil {
+			t.Fatal(err)
+		}
+		_, err := p.Order(ctx, "mantik-test")
+		if c.want == nil && err != nil || c.want != nil && !errors.Is(err, c.want) || *posts != 1 {
+			t.Fatal(c.lookup, err, *posts)
+		}
+		raw, readErr := os.ReadFile(filepath.Join(root, "paper-rejected-mantik-test.json"))
+		if (readErr == nil) != (c.lookup == 404) {
+			t.Fatal("rejection fence", c.lookup, readErr)
+		}
+		if c.lookup == 404 && !strings.Contains(string(raw), "resolved_absent_after_2m0s") {
+			t.Fatal("missing resolution reason", string(raw))
+		}
 	}
 }
 

@@ -239,20 +239,18 @@ func TestRecoveryDrillOrderInterruptionsNeverDuplicateOrLoseTheOrder(t *testing.
 					t.Fatal(err)
 				}
 			case recoverydrill.IntentRetained:
-				// The POST never left, but only the venue can say so. Until the
-				// operator resolves it, the reservation stays.
+				// The POST never left, but only the venue can say so. Until it
+				// still reports no order AbsentAfter later, the reservation stays.
 				second.stop(t)
 				if !errors.Is(err, alpaca.ErrSubmissionUnknown) || !slices.Equal(drillIdentity(t, store, dir).Pending, []string{o.ID}) {
 					t.Fatal("unresolved intent released or misreported", err)
 				}
 				second = startDrillProcess(t, store, dir)
-				old := time.Now().Add(-11 * time.Minute)
+				old := time.Now().Add(-alpaca.AbsentAfter - time.Second)
 				if err = os.Chtimes(filepath.Join(dir, "paper-intent-"+o.ID+".json"), old, old); err != nil {
 					t.Fatal(err)
 				}
-				if err = second.trader.ResolveAbsent(ctx, o.ID, 10*time.Minute); err != nil {
-					t.Fatal(err)
-				}
+				// Sync alone resolves it; no operator command runs.
 				if _, err = second.client.SyncState(ctx, at.Add(2*time.Minute), marks); err != nil {
 					t.Fatal(err)
 				}

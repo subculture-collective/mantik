@@ -36,7 +36,7 @@ armed point.
 | Point | Where the process stops | What recovery must do |
 | --- | --- | --- |
 | `book-reserved` | The book reserved the order; the adapter has no intent. | Ask the venue, find no order, fence the client ID and release the reservation. |
-| `intent-retained` | The adapter retained its intent; the POST was not sent. | Keep the reservation. The venue reports no order, so the outcome stays unknown until an operator runs `resolve-absent` after ten minutes. |
+| `intent-retained` | The adapter retained its intent; the POST was not sent. | Keep the reservation while the outcome is unknown. Once the venue still reports no order two minutes after the intent, record the rejection and release the reservation, without an operator. |
 | `order-posted` | The POST was sent; the book has not bound the venue order. | Find the order by its client ID, bind it, import its fills. |
 | `order-bound` | The book bound the venue order. | Import its fills and release it. |
 | `fills-read` | Sync read venue fills and recorded none of the new ones. | Record each fill once. |
@@ -327,23 +327,22 @@ supervise intent-retained:buy; sleep 15; stage r1; wait_exit
 identity r1-interrupted
 jq -e '.pending | length == 1' "$DRILL/identity/r1-interrupted.json"
 jq '.orders[] | select(.book == "reserved") | {client_order_id, adapter}' "$DRILL/identity/r1-interrupted.json"   # adapter "intent"
-idle; supervise; sleep 60; stop_supervisor        # safety cycles report the unresolved submission; nothing is posted
+idle; supervise; sleep 60; stop_supervisor        # within two minutes of the interruption: safety cycles report the unresolved submission; nothing is posted
 ```
 
-Ten minutes after the interruption, resolve it and recover:
+At least two minutes after the interruption, recover without an operator
+command:
 
 ```bash
-. "$DRILL/drill.sh"; broker
-ID=$(jq -r '.pending[0]' "$DRILL/identity/r1-interrupted.json")
-"$MANTIK" alpaca-paper --action resolve-absent --client-order-id "$ID" "${BROKER[@]}"
+. "$DRILL/drill.sh"
 supervise; sleep 30; stop_supervisor
 identity r1-recovered
 python3 "$HELPER" obligations --before "$DRILL/identity/r1-interrupted.json" --after "$DRILL/identity/r1-recovered.json"
 settle r1; replay_cycle r1
 ```
 
-Pass: the order ends `rejected` with adapter `rejected`, no venue fill exists
-for it, and the account is flat.
+Pass: with no `resolve-absent`, the order ends `rejected` with adapter
+`rejected`, no venue fill exists for it, and the account is flat.
 
 ### Round 2: entry POST sent, not acknowledged; backup with the order pending
 
@@ -392,25 +391,17 @@ and repeat that line.
 supervise intent-retained:sell; sleep 15; stage r4
 wait_exit 300                  # the entry fills; at the holding limit the protective sell stops before its POST
 identity r4-interrupted        # a position, and a pending sell with adapter "intent"
-idle; supervise; sleep 60; stop_supervisor    # sync reports the unresolved exit; the position has no working exit
-```
-
-Ten minutes after the interruption:
-
-```bash
-. "$DRILL/drill.sh"; broker
-ID=$(jq -r '.orders[] | select(.side == "sell" and .book == "reserved") | .client_order_id' "$DRILL/identity/r4-interrupted.json")
-"$MANTIK" alpaca-paper --action resolve-absent --client-order-id "$ID" "${BROKER[@]}"
-supervise; sleep 90; stop_supervisor
+idle; supervise; sleep 240; stop_supervisor   # for two minutes sync reports the unresolved exit; then it rejects it and a new exit closes the position
 identity r4-recovered
 python3 "$HELPER" obligations --before "$DRILL/identity/r4-interrupted.json" --after "$DRILL/identity/r4-recovered.json"
 settle r4; replay_cycle r4
 ```
 
-Pass: the stuck exit is rejected and never reached the venue; a new exit with
-a new client ID closes the position; one sell per position appears in the
-fills. Record the unprotected interval: from the interruption to the new
-exit's fill. It is at least ten minutes by design (see residual risks).
+Pass: with no `resolve-absent`, the stuck exit is rejected and never reached
+the venue; a new exit with a new client ID closes the position; one sell per
+position appears in the fills. Record the unprotected interval: from the
+interruption to the new exit's fill. Expect a little over two minutes (see
+residual risks).
 
 ### Round 5: protective exit POST sent, not acknowledged
 
@@ -563,17 +554,19 @@ database containers and their volumes, the dumps and the archives. Leave the
 
 ## Residual risks
 
-- **A protective exit stopped between its intent and its POST leaves the
-  position without a working exit for at least ten minutes.** Sync cannot
-  tell a POST that never left from one the venue has not shown yet, so it
-  keeps the reservation until an operator runs `resolve-absent`, which
-  requires a ten-minute-old intent. Round 4 measures this. On 2026-12-07 the
-  owner kept the ten-minute rule until then (decision 29); shortening it
-  needs a change to the recovery rule and an owner decision based on Round 4.
-  The 2026-12-07 run measured 626 and 628 seconds from the interruption to the
-  new exits' fills. While one submission is unresolved, every safety cycle for
-  the book fails, so the book's other positions get no exit either: the MSFT
-  position, which had no stuck order, waited as long as AAPL.
+- **A submission stopped between its intent and its POST leaves its book
+  without working exits for a little over two minutes.** Sync cannot tell a
+  POST that never left from one the venue has not shown yet, so it keeps the
+  reservation until the venue still reports no order two minutes after the
+  intent (decision 30). Then it records the rejection and the safety worker
+  routes new exits. While a submission is unresolved, every safety cycle for
+  the book fails, so the book's other positions wait too. Round 4 measures
+  this. On 2026-12-07, under the earlier rule (an operator's `resolve-absent`
+  on a ten-minute-old intent), it measured 626 and 628 seconds, and the MSFT
+  position, which had no stuck order, waited as long as AAPL. If the venue
+  ever accepted a POST but hid it for more than two minutes, the new exit
+  would be a second sell for the same shares; a fill from the hidden order
+  would show up in the venue check as an unowned fill.
 - **A cycle and the safety worker take turns on one paper client**
   ([#217](https://github.com/subculture-collective/mantik/issues/217)). Before
   the fix, overlapping calls failed the safety cycle with "alpaca request

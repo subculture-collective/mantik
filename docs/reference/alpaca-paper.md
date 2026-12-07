@@ -47,11 +47,13 @@ records a `reject` event that releases the reservation, so the next cycle can
 try again under a new client ID. A 408, 429, 5xx, transport failure or an
 order the venue can find is never recorded as rejected.
 
-`--action resolve-absent --client-order-id` is an operator recovery for an
-unresolved submission retained before rejections were recorded. It does not
-POST. It records the same rejection only when the intent is at least ten
-minutes old and the venue still returns 404 for that client ID. The capped
-book releases the reservation on its next sync.
+A lookup that still returns 404 two minutes (`alpaca.AbsentAfter`) after the
+intent was retained records the same rejection, with reason
+`resolved_absent_after_2m0s`, so the capped book releases the reservation on
+that sync without an operator (decision 30). `--action resolve-absent
+--client-order-id` is the operator's form of the same check. It does not POST
+and records the rejection only when the intent is at least two minutes old and
+the venue still returns 404 for that client ID.
 
 `AbortUnsubmitted` fences a client ID that has no intent, so the capped book
 can release a reservation whose POST never happened. It first looks the client

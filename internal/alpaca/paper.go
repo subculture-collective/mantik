@@ -362,13 +362,20 @@ func (p *PaperTrader) writeRejection(clientID, reason, evidence string) error {
 	return p.journal.writeOnce("paper-rejected-"+clientID+".json", raw)
 }
 
+// AbsentAfter is how long the venue must still report no order after an
+// intent was retained before a lookup records the submission as rejected
+// (decision 30). It is far longer than the 5-second HTTP timeout and the usual
+// 60–100 second server-side request limits, so a POST the venue has not shown
+// by then was not accepted.
+const AbsentAfter = 2 * time.Minute
+
 // ResolveAbsent records a venue rejection for an unresolved submission that the
 // venue still cannot find at least minAge after its intent was retained. It
-// is an explicit operator recovery for submissions retained before rejections
-// were recorded; it never POSTs and never applies to a found order.
+// is the operator's form of what lookup does after AbsentAfter; it never POSTs
+// and never applies to a found order.
 func (p *PaperTrader) ResolveAbsent(ctx context.Context, clientID string, minAge time.Duration) error {
-	if !paperID.MatchString(clientID) || minAge < 10*time.Minute {
-		return errors.New("resolve-absent requires a client ID and at least ten minutes")
+	if !paperID.MatchString(clientID) || minAge < AbsentAfter {
+		return errors.New("resolve-absent requires a client ID and at least " + AbsentAfter.String())
 	}
 	if err := p.enter(); err != nil {
 		return err
@@ -420,6 +427,15 @@ func (p *PaperTrader) lookup(ctx context.Context, o StockOrder) (PaperOrder, err
 	}
 	if status == http.StatusNotFound {
 		if _, readErr := p.journal.read("paper-rejected-"+o.ClientOrderID+".json", MaxBytes); readErr == nil {
+			return PaperOrder{}, ErrPaperRejected
+		}
+		// An intent the venue still cannot find after AbsentAfter was never
+		// accepted. Fence it, so its reservation is released without an operator.
+		retained, readErr := p.journal.modTime("paper-intent-" + o.ClientOrderID + ".json")
+		if readErr == nil && time.Since(retained) >= AbsentAfter {
+			if err := p.writeRejection(o.ClientOrderID, "resolved_absent_after_"+AbsentAfter.String(), ""); err != nil {
+				return PaperOrder{}, errors.Join(ErrSubmissionUnknown, err)
+			}
 			return PaperOrder{}, ErrPaperRejected
 		}
 	}

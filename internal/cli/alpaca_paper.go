@@ -106,7 +106,7 @@ func runAlpacaPaper(ctx context.Context, args []string, out, errOut io.Writer) e
 	case "resolve-absent":
 		// Explicit operator recovery for an unresolved submission the venue never
 		// created. It never POSTs; the capped book releases the reservation on sync.
-		if err := p.ResolveAbsent(ctx, clientID, 10*time.Minute); err != nil {
+		if err := p.ResolveAbsent(ctx, clientID, alpaca.AbsentAfter); err != nil {
 			return err
 		}
 		return emit(out, map[string]string{"client_order_id": clientID, "resolution": "rejected_absent"})
