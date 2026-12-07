@@ -7,6 +7,8 @@
 - [Development](runbooks/development.md): local service, CLI, API, and checks.
 - [First running-app pilot](runbooks/first-pilot.md): the post-M2 checkpoint,
   24-hour observation window, recovery scenarios, and evidence requirements.
+- [Model-outage observation](runbooks/model-outage-observation.md): a protected
+  paper position closes through the ledger while every model route is down.
 - [Architecture decisions](adr/README.md): durable implementation choices.
 - [Research references](research/README.md): outside projects and design ideas.
 - [Augr corpus assessment](research/augr-corpus-assessment.md): recovered source

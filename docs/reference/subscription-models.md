@@ -27,3 +27,9 @@ backoff. A successful Claude response remains unverified until quota returns;
 this is a provider-capacity limitation, not evidence of a successful response.
 Hash-only call records remain outside Git under
 `/tmp/mantik-wave1-model-evidence/`. No trading package depends on this adapter.
+
+The adapter finds `claude` and `codex` on `PATH`. `scripts/model_outage.py`
+writes replacements that record each launch and exit 75; running a Mantik
+command with only that directory on `PATH` makes every call fail as `failed`,
+not `rate_limited`, without starting a provider CLI. The
+[model-outage observation](../runbooks/model-outage-observation.md) uses it.

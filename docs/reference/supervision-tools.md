@@ -323,3 +323,10 @@ Model outage does not call or stop service workers. These client checks do not
 prove model interpretation quality, continued financial protection, release
 recovery or natural qualification. Captures can contain operator text and owner
 source data; keep them private and outside Git.
+
+The only model route `converse` accepts is `openai/gpt-6.1-sol` through a
+Switchyard-compatible gateway. Switchyard was retired on 2026-11-14, so the
+client has no working model route until a replacement is chosen. The
+[model-outage observation](../runbooks/model-outage-observation.md) points
+`converse` at a local endpoint that always answers 503, alongside a protected
+paper position, to check that conversation outages leave protection running.
