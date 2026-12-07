@@ -39,6 +39,9 @@ source inspection do not establish reproduction or performance.
   Philadelphia Fed's real-time data set over FRED/ALFRED, SEC EDGAR and
   Shiller's file; licence checks, owner decisions and a proposed publication
   rule.
+- [Social and copy sources](social-and-copy-sources.md) — #14 starts with
+  Bluesky and adds X once credits exist; #15 proposes SEC filings, with
+  their reporting delays.
 - [News acceptance audit](news-acceptance.md) — recorded, local and Switchyard
   extraction interfaces, retained rehearsals and remaining real-news limits.
 - [Recorded research contract audit](research-contract-acceptance.md) — review,
