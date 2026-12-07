@@ -1,4 +1,3 @@
-import http.client
 import json
 import os
 from pathlib import Path
@@ -7,7 +6,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -31,56 +29,26 @@ class ModelOutageTest(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def serve(self):
-        server, paths, event = model_outage.create_outage(self.root)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
-        return server, paths
-
-    def request(self, server, method, path, body=None, headers=None):
-        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
-        try:
-            connection.request(method, path, body=body, headers=headers or {})
-            response = connection.getresponse()
-            return response.status, response.read()
-        finally:
-            connection.close()
+    def create(self):
+        paths, _ = model_outage.create_outage(self.root)
+        return paths
 
     def test_state_directory_must_be_new_absolute_and_private(self):
         with self.assertRaises(ValueError):
             model_outage.create_outage("relative/outage")
-        server, paths = self.serve()
+        paths = self.create()
         self.assertEqual(stat.S_IMODE(self.root.stat().st_mode), 0o700)
         with self.assertRaises(FileExistsError):
             model_outage.create_outage(self.root)
         config = Path(paths["converse_model_config"])
         self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
+        # The conversation reaches the claude shim with the approved model.
         self.assertEqual(json.loads(config.read_text()), {
-            "endpoint": f"http://127.0.0.1:{server.server_port}",
-            "model": "openai/gpt-6.1-sol", "max_tokens": 1024,
-            "reasoning_effort": "low"})
-
-    def test_chat_route_always_refuses_and_records_only_hashes(self):
-        server, paths = self.serve()
-        self.assertEqual(self.request(server, "GET", "/health"), (200, b'{"outage":true}'))
-        body = b'{"model":"openai/gpt-6.1-sol","messages":[]}'
-        status, reply = self.request(server, "POST", "/v1/chat/completions", body,
-                                     {"Content-Type": "application/json",
-                                      "Authorization": "Bearer not-recorded"})
-        self.assertEqual((status, reply), (503, b'{"error":"mantik model outage"}'))
-        self.assertEqual(self.request(server, "POST", "/v1/other", b"{}")[0], 404)
-        self.assertEqual(self.request(server, "POST", "/v1/chat/completions", b"")[0], 413)
-        recorded = events(paths["events"])
-        self.assertEqual(len(recorded), 1)
-        self.assertEqual(recorded[0]["route"], "chat_completions")
-        self.assertEqual(recorded[0]["request_bytes"], len(body))
-        self.assertEqual(len(recorded[0]["request_sha256"]), 64)
-        self.assertNotIn("not-recorded", Path(paths["events"]).read_text())
-        self.assertNotIn("messages", Path(paths["events"]).read_text())
+            "provider": "claude", "model": "claude-opus-5-5",
+            "daily_budget": 6, "timeout_seconds": 30})
 
     def test_cli_shims_fail_without_rate_limit_and_record_the_prompt_hash(self):
-        server, paths = self.serve()
+        paths = self.create()
         for program in ("claude", "codex"):
             shim = Path(paths["bin_dir"]) / program
             self.assertEqual(stat.S_IMODE(shim.stat().st_mode), 0o700)
@@ -107,11 +75,8 @@ class ModelOutageTest(unittest.TestCase):
         try:
             paths = json.loads(process.stdout.readline())
             self.assertEqual(paths["pid"], process.pid)
-            port = int(paths["endpoint"].rsplit(":", 1)[1])
-            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-            connection.request("GET", "/health")
-            self.assertEqual(connection.getresponse().status, 200)
-            connection.close()
+            self.assertTrue((Path(paths["bin_dir"]) / "claude").exists())
+            self.assertIsNone(process.poll())
         finally:
             process.send_signal(signal.SIGTERM)
             process.wait(timeout=10)

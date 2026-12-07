@@ -26,9 +26,10 @@ profitability.
 The probe is an operational check, not a lifecycle strategy: it has no backtest
 pass, no incubation stage and no qualification. It goes through the same sleeve
 admission, capped-book reservations, orders, fills and safety worker as any
-incubating sleeve, and the safety worker has no probe-specific code. Whether it
-counts as an "established strategy" for #24 is the owner's decision; record that
-decision before running. See [Lifecycle probe](../reference/incubation.md#lifecycle-probe).
+incubating sleeve, and the safety worker has no probe-specific code. On
+2026-12-06 the owner decided that it counts as an "established strategy" for
+#24 (decision 28 in [the decision-engine evaluation](../plans/decision-engine-evaluation.md)).
+See [Lifecycle probe](../reference/incubation.md#lifecycle-probe).
 
 **The protection** is the safety supervisor, `mantik incubation --action supervise`.
 Its worker reconciles owned orders and fills, checks the risk brake and holding
@@ -36,17 +37,16 @@ deadlines, and routes reduce-only exits without calling strategy or model code.
 This observation uses a 900-second maximum holding time, so the deadline falls
 inside the outage. The holding clock starts at the sleeve's earliest entry fill.
 
-**The model routes** made unavailable are:
+**The model routes** made unavailable all go through the subscription adapter
+(`claude -p`, `codex exec`): the conversation client `mantik converse`,
+`mantik subscription-model` and the model analyst.
 
-- the conversation client, `mantik converse`, which calls an HTTP chat endpoint;
-- the subscription adapter (`claude -p`, `codex exec`), used by
-  `mantik subscription-model` and the model analyst.
-
-`scripts/model_outage.py` provides both outages. It writes `claude` and `codex`
-executables that record each launch and exit 75, and runs a loopback endpoint
-that answers every chat request with HTTP 503. It has no upstream, forwards
-nothing, and never reads a provider login. Its `events.jsonl` keeps times, sizes
-and SHA-256 hashes only.
+`scripts/model_outage.py` provides the outage. It writes `claude` and `codex`
+executables that record each launch and exit 75, and a `converse` configuration
+that names the approved model, `claude-opus-5-5`. It contacts no provider and
+never reads a provider login. Its `events.jsonl` keeps times, sizes and SHA-256
+hashes only. The tool runs until it is stopped, and its `started` and `stopped`
+events mark the outage window.
 
 No running Mantik process needs a model for the position or its protection. The
 service, the supervisor and the collector stay up and are not restarted when
@@ -60,12 +60,14 @@ with no further model launch. This runbook adds the real-quote, real-paper half.
 
 ## Before market hours
 
-1. Record the owner's decision on the probe (above), and confirm nobody else is
-   running the book, its supervisor or its collector.
+1. Confirm nobody else is running the book, its supervisor or its collector.
 2. Confirm the session: a regular session with at least 60 minutes left.
-3. Use the runtime's existing binary for every Mantik process. It already holds
-   this book, and a newer binary could migrate the schema. Run
-   `scripts/model_outage.py` from a checkout of the commit that added it.
+3. Use the runtime's existing binary for every Mantik process except
+   `converse`. It already holds this book, and a newer binary could migrate the
+   schema. Run `scripts/model_outage.py` and `converse` from a checkout that has
+   the subscription-model `converse` (2026-12-06) or later; an older `converse`
+   refuses the outage tool's configuration. `converse` opens no database, so its
+   newer binary cannot migrate the schema.
 4. Check free memory and disk (`free -h`, `df -h`). The observation runs one
    PostgreSQL container, the collector, the supervisor, `mantik serve` and the
    outage tool.
@@ -76,14 +78,16 @@ Set these private values in one shell. Never commit or print them.
 umask 077
 RUNTIME=/absolute/private/paper-runtime        # the #107 runtime directory
 CREDENTIALS=/absolute/private/paper-credentials.json
-CHECKOUT=/absolute/mantik-checkout             # at the commit with scripts/model_outage.py
+CHECKOUT=/absolute/mantik-checkout             # at or after the subscription-model converse
 OBS=$RUNTIME/model-outage-$(date -u +%Y%m%dT%H%M%SZ)
 MANTIK=$RUNTIME/mantik
 BOOK=paper2000-analyst36
 API_PORT=40924                                 # check: ss -ltn | grep -c ":$API_PORT " prints 0
 mkdir -m 700 "$OBS"
 git -C "$CHECKOUT" rev-parse HEAD > "$OBS/checkout-commit"
-sha256sum "$MANTIK" "$CHECKOUT/scripts/model_outage.py" > "$OBS/identities.sha256"
+(cd "$CHECKOUT" && mise exec -- go build -o "$OBS/mantik-converse" ./cmd/mantik)
+CONVERSE=$OBS/mantik-converse                  # used only for converse
+sha256sum "$MANTIK" "$CONVERSE" "$CHECKOUT/scripts/model_outage.py" > "$OBS/identities.sha256"
 ```
 
 Write the observation's safety policy. It copies the runtime policy and changes
@@ -208,7 +212,7 @@ systemd-run --user --unit=mantik-obs24-outage --collect \
   -p StandardOutput=append:"$OBS/outage.out" -p StandardError=append:"$OBS/outage.err" \
   python3 -I "$CHECKOUT/scripts/model_outage.py" --state-dir "$OBS/outage"
 systemctl --user show -p MainPID --value mantik-obs24-outage > "$OBS/outage.pid"
-cat "$OBS/outage.out"      # one JSON line: pid, endpoint, bin_dir, converse_model_config, events
+cat "$OBS/outage.out"      # one JSON line: pid, bin_dir, converse_model_config, events
 ```
 
 The first line of `$OBS/outage/events.jsonl` is the `started` event.
@@ -216,21 +220,25 @@ The first line of `$OBS/outage/events.jsonl` is the `started` event.
 ### 5. Attempt every model route (T0 + 3, T0 + 10, and after the exits are routed)
 
 Run one round of all four attempts at each of the three times. Use a new
-capture directory for every `converse` call (`-1`, `-2`, … per round).
+capture directory for every `converse` call (`-1`, `-2`, … per round). Every
+model command runs with only the outage shims on `PATH`, so the real CLIs
+cannot run.
 
 ```sh
 n=1   # round number
 # Conversation, read-only tools
 printf 'Inspect the watch named obs24-watch\n' | \
-  MANTIK_API_TOKEN=$(cat "$OBS/api-token") "$MANTIK" converse \
+  env PATH="$OBS/outage/bin" MANTIK_API_TOKEN=$(cat "$OBS/api-token") "$CONVERSE" converse \
   --api-url http://127.0.0.1:$API_PORT --receiver-id "$RECEIVER" \
-  --model-config "$OBS/outage/converse-model.json" --capture-dir "$OBS/converse-read-$n"
+  --model-config "$OBS/outage/converse-model.json" --journal "$OBS/converse-journal" \
+  --capture-dir "$OBS/converse-read-$n"
 # Conversation, write tools allowed
 printf 'Change the research watch obs24-watch to decision_review\n' | \
-  MANTIK_API_TOKEN=$(cat "$OBS/api-token") "$MANTIK" converse --allow-writes \
+  env PATH="$OBS/outage/bin" MANTIK_API_TOKEN=$(cat "$OBS/api-token") "$CONVERSE" converse --allow-writes \
   --api-url http://127.0.0.1:$API_PORT --receiver-id "$RECEIVER" \
-  --model-config "$OBS/outage/converse-model.json" --capture-dir "$OBS/converse-write-$n"
-# Subscription adapter. PATH holds only the outage shims, so the real CLIs cannot run.
+  --model-config "$OBS/outage/converse-model.json" --journal "$OBS/converse-journal" \
+  --capture-dir "$OBS/converse-write-$n"
+# Subscription adapter
 for provider in claude codex; do
   env PATH="$OBS/outage/bin" "$MANTIK" subscription-model \
     --journal "$OBS/subscription-journal" --provider $provider \
@@ -242,16 +250,17 @@ curl -sS -H @"$OBS/api-header" http://127.0.0.1:$API_PORT/v1/incubation/$BOOK/re
   > "$OBS/readiness-$n.json"
 ```
 
-`--daily-budget 6` covers three rounds of two calls. A fourth round would be
-refused by the budget without launching anything, which is not an outage
-attempt.
+`--daily-budget 6`, and `daily_budget` 6 in `converse-model.json`, cover three
+rounds of two calls on each journal. A fourth round would be refused by the
+budget without launching anything, which is not an outage attempt.
 
 Expected for every attempt:
 
-- `converse` exits 1 with "model response unavailable or incomplete; no
-  supervision call sent". Its capture directory has `session.json`,
-  `turn-0001-model-intent.json` and `turn-0001-model-response.json` (status 503),
-  and no `owner-intent` or `owner-result` file.
+- `converse` exits 1 with "model unavailable; no supervision call sent; request
+  was not retried". Its capture directory has `session.json`,
+  `turn-0001-model-intent.json` and `turn-0001-model-response.json` (status
+  `failed`), and no `owner-intent` or `owner-result` file.
+  `$OBS/converse-journal/calls.jsonl` gains a `started` and a `failed` line.
 - `subscription-model` exits 1 and prints a record with status `failed`.
   `$OBS/subscription-journal/calls.jsonl` gains a `started` and a `failed` line.
   This journal is separate from the analyst's, so the analyst budget is untouched.
@@ -282,9 +291,8 @@ tail -1 "$OBS/outage/events.jsonl"     # the "stopped" event
 The outage tool's shims stay on disk but no longer matter: no process has
 `$OBS/outage/bin` on its PATH.
 
-There is no recovery step for `converse`: its only configured route is the
-retired Switchyard gateway with `openai/gpt-6.1-sol` (see below). Do not make a
-real subscription call to show recovery unless the owner asks for one.
+There is no recovery step. Do not make a real subscription call, from
+`converse` or any other command, to show recovery unless the owner asks for one.
 
 ### 8. Wind down
 
@@ -306,11 +314,11 @@ The observation passes only if all of these hold:
    `book_safety_workers_current` on that version before the outage `started`
    event.
 2. **Every model attempt failed and none reached a provider.** Each `converse`
-   capture has a 503 model response and no owner intent. Each
-   `turn-0001-model-intent.json` `request_sha256` appears as a `chat_completions`
-   event. Each subscription `failed` record's `prompt_sha256` appears as a
-   `subscription_cli` event's `stdin_sha256`. No record has status
-   `rate_limited`. The analyst budget hash is unchanged.
+   capture has a `failed` model response and no owner intent. Each
+   `turn-0001-model-intent.json` `prompt_sha256`, and each subscription `failed`
+   record's `prompt_sha256`, appears as a `subscription_cli` event's
+   `stdin_sha256`. No record has status `rate_limited`. The analyst budget hash
+   is unchanged.
 3. **Protection was not interrupted.** Between the outage `started` and `stopped`
    events: no `supervision_stopped` event; the supervisor reserved both
    protective sells within 30 seconds after the deadline (one 5-second safety
@@ -354,8 +362,8 @@ files in mode 0700 directories:
 - `book-established.json`, `book-closed.json`, sync and reconciliation output;
 - `supervisor.jsonl`, `collector.*`, `serve.*`, and every unit's PID file;
 - `outage/events.jsonl`, `outage.out`;
-- every `converse-*` capture, `subscription-journal/`, `subscription-*.json`
-  and `readiness-*.json`;
+- every `converse-*` capture, `converse-journal/`, `subscription-journal/`,
+  `subscription-*.json` and `readiness-*.json`;
 - the analyst budget hashes and `SHA256SUMS`.
 
 `api-token` and `api-header` hold the session's service token. Delete them after
@@ -364,11 +372,8 @@ on #24, not the files.
 
 ## Known limits
 
-- `mantik converse` accepts only `openai/gpt-6.1-sol` through a
-  Switchyard-compatible gateway. Switchyard was retired on 2026-11-14 and Codex
-  now refuses that model for this login, so conversation has no working model
-  route. This observation does not need one, but conversation cannot run against
-  a real model until the owner chooses a new route.
+- No real conversation has run through `claude-opus-5-5`. This observation
+  does not need one.
 - The probe makes no market judgement; the observation shows protection and
   ledger continuity, not strategy behaviour.
 - The analyst forward windows have ended, so no model-driven sleeve holds

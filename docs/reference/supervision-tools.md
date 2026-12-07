@@ -280,24 +280,37 @@ does not resolve uncertainty by issuing another model or review request.
 
 ## Conversational tool routing
 
-`mantik converse --api-url http://127.0.0.1:40880 --receiver-id RECEIVER --model-config /absolute/model.json --capture-dir /absolute/new-session`
+`mantik converse --api-url http://127.0.0.1:40880 --receiver-id RECEIVER --model-config /absolute/model.json --journal /absolute/journal --capture-dir /absolute/new-session`
 reads one operator message per line. It discovers the actual supervision tools,
-asks the configured Switchyard route to select exactly one typed call, verifies
-the receiver again and forwards that call once. Each result is the owner's
-HTTP status and original JSON body. Earlier calls and owner results provide
-conversation context within a 128 KiB request bound. Start a new session when
-the bound is reached; history is never silently discarded.
+asks the configured subscription model to select exactly one typed call,
+verifies the receiver again and forwards that call once. Each result is the
+owner's HTTP status and original JSON body.
 
-The private model configuration uses the existing Switchyard contract:
+The model runs through the [subscription adapter](subscription-models.md)
+(`claude -p` or `codex exec`, with tools disabled), and `--journal` is the
+adapter's private budget journal. The private model configuration names the
+CLI, the model and the journal's bounds:
 
 ```json
-{"endpoint":"http://127.0.0.1:8080","model":"openai/gpt-6.1-sol","max_tokens":1024,"reasoning_effort":"low"}
+{"provider":"claude","model":"claude-opus-5-5","daily_budget":50,"timeout_seconds":90}
 ```
 
-Use the actual private literal-IP gateway origin. `MANTIK_API_TOKEN` authenticates
-the service; optional `MANTIK_MODEL_TOKEN` authenticates the gateway. Tokens are
-not command arguments or retained artifacts. Redirects and environment proxies
-are disabled. Requested model settings are not an upstream execution attestation.
+The owner chose `claude-opus-5-5` on 2026-12-06. `daily_budget` is 1–1000 calls
+per UTC day for that journal, and `timeout_seconds` is 1–120. Any other field,
+including the retired Switchyard gateway fields, is refused before a capture
+directory is created.
+
+Each turn sends one prompt: the instructions, the tools available now, the
+earlier requests, calls and owner results, and the latest request. The adapter
+refuses a prompt over 32 KiB, so a session ends with "conversation context limit
+reached" when its history no longer fits. Start a new session then; history is
+never silently discarded. The reply must be the JSON call alone, without a code
+fence.
+
+`MANTIK_API_TOKEN` authenticates the service. The adapter removes it, and every
+other inherited API-key, API-token, access-token and auth-token variable, from
+the model CLI's environment. Tokens are not command arguments or retained
+artifacts. Redirects and environment proxies are disabled for service calls.
 
 Only inspections are available by default. `--allow-writes` also exposes the
 existing bounded watch, research, claim-review and exception-recheck tools.
@@ -310,9 +323,11 @@ explanation: `decision_explanation` returns the finalized owner's explanation.
 Typed contradiction reviews still use `review_decision_claims`.
 
 Each invocation requires a new private capture directory. Synced, exclusive
-artifacts retain the session contract, exact model request/response bytes and
-hashes, owner intent and owner result. Model-response bytes use JSON's base64
-encoding for byte arrays, preserving invalid or incomplete responses too.
+artifacts retain the session contract, the exact prompt and its hash, the
+model's stdout and the adapter's call record, owner intent and owner result.
+Model stdout uses JSON's base64 encoding for byte arrays, preserving invalid or
+incomplete responses too. A call that never started (budget, backoff or a busy
+journal) is retained with status `not_started`.
 The client stops on model failure, malformed/ambiguous calls, receiver changes,
 transport uncertainty or artifact failure. It never automatically retries a model
 or owner call. An owner intent without a result means the outcome may be unknown;
@@ -324,9 +339,14 @@ prove model interpretation quality, continued financial protection, release
 recovery or natural qualification. Captures can contain operator text and owner
 source data; keep them private and outside Git.
 
-The only model route `converse` accepts is `openai/gpt-6.1-sol` through a
-Switchyard-compatible gateway. Switchyard was retired on 2026-11-14, so the
-client has no working model route until a replacement is chosen. The
-[model-outage observation](../runbooks/model-outage-observation.md) points
-`converse` at a local endpoint that always answers 503, alongside a protected
-paper position, to check that conversation outages leave protection running.
+Until 2026-12-06 `converse` called `openai/gpt-6.1-sol` through a
+Switchyard-compatible gateway. Switchyard was retired on 2026-11-14, and that
+route is gone. The
+[model-outage observation](../runbooks/model-outage-observation.md) runs
+`converse` with outage shims in place of the subscription CLIs, alongside a
+protected paper position, to check that conversation outages leave protection
+running.
+
+Not verified: no real conversation has run through `claude-opus-5-5` yet. The
+tests replace `claude` with a fake CLI, and the 2026-12-06 check confirmed only
+that the installed CLI accepts the adapter's flags.

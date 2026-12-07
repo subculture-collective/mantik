@@ -141,7 +141,7 @@ func cleanEnv(env []string) []string {
 	result := make([]string, 0, len(env))
 	for _, entry := range env {
 		key := strings.ToUpper(strings.SplitN(entry, "=", 2)[0])
-		if !(strings.Contains(key, "API_KEY") || strings.Contains(key, "APIKEY") || strings.Contains(key, "AUTH_TOKEN") || strings.Contains(key, "ACCESS_TOKEN") || strings.HasSuffix(key, "OPENAI_KEY") || strings.HasSuffix(key, "ANTHROPIC_KEY")) {
+		if !(strings.Contains(key, "API_KEY") || strings.Contains(key, "APIKEY") || strings.Contains(key, "API_TOKEN") || strings.Contains(key, "AUTH_TOKEN") || strings.Contains(key, "ACCESS_TOKEN") || strings.HasSuffix(key, "OPENAI_KEY") || strings.HasSuffix(key, "ANTHROPIC_KEY")) {
 			result = append(result, entry)
 		}
 	}
@@ -149,8 +149,13 @@ func cleanEnv(env []string) []string {
 }
 func digest(value string) string { h := sha256.Sum256([]byte(value)); return hex.EncodeToString(h[:]) }
 
+var modelIdentity = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+
+// ValidModel reports whether name is an explicit model identity the adapter passes to a CLI.
+func ValidModel(name string) bool { return modelIdentity.MatchString(name) }
+
 func (j *Journal) Call(ctx context.Context, call Call, dailyBudget int) (Record, error) {
-	if call.Model != "" && !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`).MatchString(call.Model) {
+	if call.Model != "" && !ValidModel(call.Model) {
 		return Record{}, errors.New("invalid subscription model identity")
 	}
 	if dailyBudget < 1 || (call.Provider != Claude && call.Provider != Codex) || strings.TrimSpace(call.Prompt) == "" || len(call.Prompt) > 32768 {

@@ -110,7 +110,7 @@ func TestRateLimitBackoffPersistsAndPreventsAnotherSpawn(t *testing.T) {
 	}
 }
 func TestCleanEnvRemovesCredentials(t *testing.T) {
-	got := strings.Join(cleanEnv([]string{"PATH=/bin", "OPENAI_API_KEY=secret", "anthropic_api_key=secret", "ANTHROPIC_AUTH_TOKEN=secret", "OPENAI_ACCESS_TOKEN=secret"}), "|")
+	got := strings.Join(cleanEnv([]string{"PATH=/bin", "OPENAI_API_KEY=secret", "anthropic_api_key=secret", "ANTHROPIC_AUTH_TOKEN=secret", "OPENAI_ACCESS_TOKEN=secret", "MANTIK_API_TOKEN=secret"}), "|")
 	if strings.Contains(got, "secret") || !strings.Contains(got, "PATH=/bin") {
 		t.Fatal(got)
 	}
