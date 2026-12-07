@@ -228,13 +228,13 @@ cannot run.
 n=1   # round number
 # Conversation, read-only tools
 printf 'Inspect the watch named obs24-watch\n' | \
-  env PATH="$OBS/outage/bin" MANTIK_API_TOKEN=$(cat "$OBS/api-token") "$CONVERSE" converse \
+  MANTIK_API_TOKEN="$(cat "$OBS/api-token")" PATH="$OBS/outage/bin" "$CONVERSE" converse \
   --api-url http://127.0.0.1:$API_PORT --receiver-id "$RECEIVER" \
   --model-config "$OBS/outage/converse-model.json" --journal "$OBS/converse-journal" \
   --capture-dir "$OBS/converse-read-$n"
 # Conversation, write tools allowed
 printf 'Change the research watch obs24-watch to decision_review\n' | \
-  env PATH="$OBS/outage/bin" MANTIK_API_TOKEN=$(cat "$OBS/api-token") "$CONVERSE" converse --allow-writes \
+  MANTIK_API_TOKEN="$(cat "$OBS/api-token")" PATH="$OBS/outage/bin" "$CONVERSE" converse --allow-writes \
   --api-url http://127.0.0.1:$API_PORT --receiver-id "$RECEIVER" \
   --model-config "$OBS/outage/converse-model.json" --journal "$OBS/converse-journal" \
   --capture-dir "$OBS/converse-write-$n"
@@ -256,8 +256,8 @@ budget without launching anything, which is not an outage attempt.
 
 Expected for every attempt:
 
-- `converse` exits 1 with "model unavailable; no supervision call sent; request
-  was not retried". Its capture directory has `session.json`,
+- `converse` exits 1 with "model unavailable (failed); no supervision call sent;
+  request was not retried". Its capture directory has `session.json`,
   `turn-0001-model-intent.json` and `turn-0001-model-response.json` (status
   `failed`), and no `owner-intent` or `owner-result` file.
   `$OBS/converse-journal/calls.jsonl` gains a `started` and a `failed` line.

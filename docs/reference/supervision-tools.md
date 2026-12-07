@@ -288,8 +288,10 @@ owner's HTTP status and original JSON body.
 
 The model runs through the [subscription adapter](subscription-models.md)
 (`claude -p` or `codex exec`, with tools disabled), and `--journal` is the
-adapter's private budget journal. The private model configuration names the
-CLI, the model and the journal's bounds:
+adapter's private budget journal. Give `converse` a journal of its own, outside
+the capture directory. A journal shared with the analyst spends the analyst's
+budget, and while one holds its lock the other gets "busy". The private model
+configuration names the CLI, the model and the journal's bounds:
 
 ```json
 {"provider":"claude","model":"claude-opus-5-5","daily_budget":50,"timeout_seconds":90}
@@ -326,8 +328,11 @@ Each invocation requires a new private capture directory. Synced, exclusive
 artifacts retain the session contract, the exact prompt and its hash, the
 model's stdout and the adapter's call record, owner intent and owner result.
 Model stdout uses JSON's base64 encoding for byte arrays, preserving invalid or
-incomplete responses too. A call that never started (budget, backoff or a busy
-journal) is retained with status `not_started`.
+incomplete responses too. When the adapter returns no call record, the response
+artifact's status says why: `budget_exhausted`, `backoff` or `busy` (no CLI was
+launched), or `no_record`, when the adapter failed for another reason. A
+`no_record` call may have launched the CLI and used budget; check the journal's
+`calls.jsonl`. The client's error names the same status.
 The client stops on model failure, malformed/ambiguous calls, receiver changes,
 transport uncertainty or artifact failure. It never automatically retries a model
 or owner call. An owner intent without a result means the outcome may be unknown;

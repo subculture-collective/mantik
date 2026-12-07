@@ -94,15 +94,29 @@ func (c *conversationClient) turn(ctx context.Context, text string) error {
 	}
 	record, callErr := c.caller.Call(ctx, model.Call{Provider: c.config.Provider, Model: c.config.Model, RestrictedTools: true, Prompt: prompt, Timeout: time.Duration(c.config.TimeoutSeconds) * time.Second}, c.config.DailyBudget)
 	raw := []byte(record.Response)
-	response := map[string]any{"status": "not_started", "body": raw, "sha256": workerplan.Digest(raw)}
+	outcome := record.Status
+	switch {
+	case outcome != "":
+	case errors.Is(callErr, model.ErrBudgetExhausted):
+		outcome = "budget_exhausted"
+	case errors.Is(callErr, model.ErrBackoff):
+		outcome = "backoff"
+	case errors.Is(callErr, model.ErrBusy):
+		outcome = "busy"
+	default:
+		// The adapter can also return no record after the CLI ran, when its
+		// journal write fails, so this does not mean the model never started.
+		outcome = "no_record"
+	}
+	response := map[string]any{"status": outcome, "body": raw, "sha256": workerplan.Digest(raw)}
 	if record.Status != "" {
-		response["status"], response["record"] = record.Status, record
+		response["record"] = record
 	}
 	if err := c.artifact("model-response", response); err != nil {
 		return err
 	}
 	if callErr != nil {
-		return errors.New("model unavailable; no supervision call sent; request was not retried")
+		return fmt.Errorf("model unavailable (%s); no supervision call sent; request was not retried", outcome)
 	}
 	if record.Status != "completed" || record.Provider != c.config.Provider || record.Model != c.config.Model || record.PromptSHA256 != promptSHA || record.ResponseSHA256 != workerplan.Digest(raw) {
 		return errors.New("model response unavailable or incomplete; no supervision call sent")
@@ -188,6 +202,13 @@ func runConverse(ctx context.Context, args []string, in io.Reader, out, errOut i
 	if workerplan.ReadBoundedShape(raw, &config, 4096) != nil || config.validate() != nil {
 		return errors.New("invalid bounded conversation model configuration")
 	}
+	// Check the capture first, so a refused session creates no journal.
+	if rel, e := filepath.Rel(filepath.Clean(*capture), filepath.Clean(*journal)); e == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("the model journal must be outside the capture directory")
+	}
+	if _, err := os.Lstat(*capture); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("converse requires a new capture directory")
+	}
 	caller, err := model.OpenJournal(*journal)
 	if err != nil {
 		return err
@@ -210,7 +231,7 @@ func runConverse(ctx context.Context, args []string, in io.Reader, out, errOut i
 	transport := &http.Transport{Proxy: nil, DisableKeepAlives: true, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	c := &conversationClient{bridge: &mcpBridge{base: *base, receiver: *receiver, token: os.Getenv("MANTIK_API_TOKEN"), client: client}, config: config, caller: caller, root: root, allowWrites: *writes}
+	c := &conversationClient{bridge: &mcpBridge{base: *base, receiver: *receiver, token: os.Getenv("MANTIK_API_TOKEN"), client: client}, config: config, caller: caller, root: root, allowWrites: *writes, messages: []conversationMessage{}}
 	if err := draftArtifact(root, "session.json", map[string]any{"schema": "mantik-typed-conversation-v2", "receiver_id": *receiver, "api_url": *base, "config": config, "journal": *journal, "allow_writes": *writes, "qualification_credit": false}); err != nil {
 		return err
 	}
