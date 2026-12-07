@@ -126,6 +126,7 @@ class EvidenceTest(unittest.TestCase):
         after['orders'][0]['venue_order_id'] = 'venue-a'
         owned = [{'id': 'fill-1', 'order_id': 'venue-a', 'symbol': 'AAPL'}]
         self.assertTrue(drill.check_venue(after, owned)['passed'])
+        self.assertTrue(drill.check_venue(after, None)['passed'])
         unrecorded = owned + [{'id': 'fill-2', 'order_id': 'venue-a', 'symbol': 'AAPL'}]
         self.assertEqual(drill.check_venue(after, unrecorded)['unrecorded'], ['fill-2'])
         orphan = owned + [{'id': 'fill-3', 'order_id': 'venue-z', 'symbol': 'MSFT'}]

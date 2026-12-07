@@ -151,7 +151,8 @@ def check_venue(identity, fills):
     bound = {o['venue_order_id']: o['client_order_id'] for o in identity['orders'] if o.get('venue_order_id')}
     recorded = set(identity['fill_ids'])
     report = {'unowned': [], 'unrecorded': [], 'orders': {}}
-    for raw in fills:
+    # alpaca-paper --action fills prints null when there are no fills.
+    for raw in fills or []:
         order = raw.get('order_id')
         if order not in bound:
             report['unowned'].append({'id': raw.get('id'), 'order_id': order, 'symbol': raw.get('symbol')})

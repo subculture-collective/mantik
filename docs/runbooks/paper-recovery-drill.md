@@ -113,6 +113,10 @@ The quote, bar and calendar inputs come from the #107 runtime's collector,
 used read-only for market data and account GETs. It never touches this
 drill's database or journal.
 
+`settle` treats every venue fill after `DRILL_START` as the drill's. If
+another run uses the paper account on the drill day, such as the #24
+observation, set `DRILL_START` again after it has finished flat.
+
 ```bash
 R107="$HOME/.local/state/mantik-roadmap-overnight-20261116/paper-runtime-20261116T172356Z"
 cat > "$DRILL/vars" <<EOF
@@ -132,7 +136,9 @@ printf 'POSTGRES_USER=mantik\nPOSTGRES_PASSWORD=%s\nPOSTGRES_DB=mantik\n' "$(ope
 ```
 
 Every later step starts with `. "$DRILL/drill.sh"`, which loads the
-variables and defines the commands below. Create it once:
+variables and defines the commands below. `backup` and `restore` stop at their
+first failed command. The other commands do not, so check each status, and
+treat an empty identity file as a failure. Create the file once:
 
 ```bash
 cat > "$DRILL/drill.sh" <<'EOF'
@@ -165,6 +171,16 @@ probe_cycle() {
     --sleeve "$SLEEVE" --gate "$GATE" --assets AAPL,MSFT --bars "$(jq -r .path "$R107/latest-bars.json")" --calendar "$R107/calendar.json"
   cp "$DRILL/inputs/$1.json" "$DRILL/cycle.json.tmp" && mv "$DRILL/cycle.json.tmp" "$DRILL/cycle.json"; note "staged $1"
 }
+# stage NAME: wait for the running supervisor's next completed safety cycle, then
+# stage a probe cycle. The safety worker writes a book event every interval, and
+# a cycle decided before a newer book event is refused ("decision precedes
+# retained book state").
+stage() {
+  local u n0 n; u=$(cat "$DRILL/supervisor.unit")
+  n0=$(grep -c book_safety_workers_current "$DRILL/logs/$u.out" || true)
+  for _ in $(seq 150); do n=$(grep -c book_safety_workers_current "$DRILL/logs/$u.out" || true); [ "$n" -gt "$n0" ] && break; sleep 0.1; done
+  probe_cycle "$1"
+}
 sync_book() {
   broker
   python3 "$HELPER" sync-input --quotes "$R107/safety-quotes.json" --out "$DRILL/inputs/sync-$1.json"
@@ -188,20 +204,23 @@ replay_cycle() {
   broker
   "$MANTIK" incubation --action run --id "$BOOK" "${DB[@]}" "${BROKER[@]}" --input "$DRILL/inputs/$1.json" > "$DRILL/rounds/$1-replay.json" 2> "$DRILL/rounds/$1-replay.err" || true
   "$MANTIK" alpaca-paper --action fills --after "$DRILL_START" "${BROKER[@]}" > "$DRILL/rounds/$1-replay-fills.json"
-  cmp <(jq -S . "$DRILL/rounds/$1-end-fills.json") <(jq -S . "$DRILL/rounds/$1-replay-fills.json") && note "replay of $1 placed nothing"
+  cmp <(jq -S . "$DRILL/rounds/$1-fills.json") <(jq -S . "$DRILL/rounds/$1-replay-fills.json") && note "replay of $1 placed nothing"
 }
 # backup NAME: a coherent pair, taken with every writer stopped.
-backup() {
+backup() (
+  set -e
   mkdir "$DRILL/backup/$1"
   identity "$1-before"
   docker exec "$DB_CONTAINER" pg_dump -U mantik -d mantik -Fc > "$DRILL/backup/$1/db.dump"
   "$MANTIK" alpaca-archive --journal "$JOURNAL" --destination "$DRILL/backup/$1/journal" > "$DRILL/backup/$1/archive-receipt.json"
   identity "$1-after"
+  [ -s "$DRILL/identity/$1-before.json" ]
   cmp "$DRILL/identity/$1-before.json" "$DRILL/identity/$1-after.json"
   sha256sum "$DRILL/backup/$1/db.dump" > "$DRILL/backup/$1/db.dump.sha256"; note "backup $1"
-}
+)
 # restore NAME [keep]: restore into a new container and journal, then compare.
-restore() {
+restore() (
+  set -e
   local c="mantik-$BOOK-restore-$1" dir="$DRILL/restore/$1" port url
   mkdir "$dir"
   docker run -d --name "$c" --label mantik.drill="$BOOK" --env-file "$DRILL/postgres.env" \
@@ -214,9 +233,10 @@ restore() {
   url=$(sed -E "s#@127\.0\.0\.1:[0-9]+/#@127.0.0.1:$port/#" <<<"$MANTIK_DRILL_DATABASE_URL")
   echo "MANTIK_DRILL_DATABASE_URL=$url" > "$dir/drill.env"
   MANTIK_DRILL_DATABASE_URL="$url" "$MANTIK" incubation --action recovery --id "$BOOK" "${DB[@]}" --journal "$dir/journal" > "$DRILL/identity/$1-restored.json"
-  cmp "$DRILL/identity/$1-after.json" "$DRILL/identity/$1-restored.json" && note "restore $1 identity equal"
+  [ -s "$DRILL/identity/$1-restored.json" ]
+  cmp "$DRILL/identity/$1-after.json" "$DRILL/identity/$1-restored.json"; note "restore $1 identity equal"
   [ -n "${2:-}" ] || { docker rm -f "$c" >/dev/null; note "removed $c"; }
-}
+)
 EOF
 ```
 
@@ -261,7 +281,9 @@ Run the collector's account preflight and the first backup pair. The
 collector's `preflight` writes the bars and calendar the probe cycles use. It
 needs the previous session's completed bars, so run it on the drill day
 before the close; after the close it refuses until the next UTC day.
-`verify-account` compares the account's positions and open orders with the
+The GET-only `fills` read creates the drill's journal, with its manifest and
+account check; `recovery` and `alpaca-archive` refuse a journal that does not
+exist yet. `verify-account` compares the account's positions and open orders with the
 capture taken when the #107 runtime was prepared, which held no positions
 and no open orders (checked 2026-12-06). It must match before round 1 and
 after the last round.
@@ -271,6 +293,7 @@ after the last round.
 python3 "$R107/collector.py" preflight
 python3 "$R107/collector.py" verify-account
 jq -e '.positions_equal_original and .orders_equal_original' "$R107/account-preservation-check.json"
+broker; "$MANTIK" alpaca-paper --action fills --after "$DRILL_START" "${BROKER[@]}" > "$DRILL/rounds/r0-fills.json"
 identity r0-start
 backup r0
 restore r0
@@ -300,7 +323,7 @@ If the point did not fire, record that and repeat the round with a new cycle.
 
 ```bash
 . "$DRILL/drill.sh"
-supervise intent-retained:buy; sleep 15; probe_cycle r1; wait_exit
+supervise intent-retained:buy; sleep 15; stage r1; wait_exit
 identity r1-interrupted
 jq -e '.pending | length == 1' "$DRILL/identity/r1-interrupted.json"
 jq '.orders[] | select(.book == "reserved") | {client_order_id, adapter}' "$DRILL/identity/r1-interrupted.json"   # adapter "intent"
@@ -326,7 +349,7 @@ for it, and the account is flat.
 
 ```bash
 . "$DRILL/drill.sh"
-supervise order-posted:buy; sleep 15; probe_cycle r2; wait_exit
+supervise order-posted:buy; sleep 15; stage r2; wait_exit
 identity r2-interrupted        # one pending order: book "reserved", no venue_order_id, adapter "intent"
 backup r2; restore r2
 sleep 120                      # let the holding limit pass while no supervisor runs
@@ -345,7 +368,7 @@ fill from the supervisor log.
 
 ```bash
 . "$DRILL/drill.sh"; broker
-supervise order-bound:buy; sleep 15; probe_cycle r3; wait_exit
+supervise order-bound:buy; sleep 15; stage r3; wait_exit
 identity r3-interrupted        # book "bound"
 sleep 10                       # let the venue fill the order
 MANTIK_RECOVERY_INTERRUPT=fills-read sync_book r3-a; echo "exit $?"        # 86; no fill recorded
@@ -366,7 +389,7 @@ and repeat that line.
 
 ```bash
 . "$DRILL/drill.sh"
-supervise intent-retained:sell; sleep 15; probe_cycle r4
+supervise intent-retained:sell; sleep 15; stage r4
 wait_exit 300                  # the entry fills; at the holding limit the protective sell stops before its POST
 identity r4-interrupted        # a position, and a pending sell with adapter "intent"
 idle; supervise; sleep 60; stop_supervisor    # sync reports the unresolved exit; the position has no working exit
@@ -393,7 +416,7 @@ exit's fill. It is at least ten minutes by design (see residual risks).
 
 ```bash
 . "$DRILL/drill.sh"
-supervise order-posted:sell; sleep 15; probe_cycle r5; wait_exit 300
+supervise order-posted:sell; sleep 15; stage r5; wait_exit 300
 identity r5-interrupted        # a position and an unbound pending sell
 idle; supervise; sleep 60; stop_supervisor
 identity r5-recovered
@@ -408,7 +431,7 @@ was sent.
 
 ```bash
 . "$DRILL/drill.sh"
-supervise; sleep 15; probe_cycle r6; sleep 20
+supervise; sleep 15; stage r6; sleep 20
 systemctl --user stop $(systemctl --user list-units --plain --no-legend "mantik-$BOOK-quotes-*" | awk '{print $1}')
 note "quotes stopped"; sleep 180                    # holding limit passes with stale quotes; no exit can be priced
 systemd-run --user --unit "mantik-$BOOK-quotes-$(date -u +%H%M)" \
@@ -424,7 +447,7 @@ and no order priced from them; after the feed returned, the exit filled.
 
 ```bash
 . "$DRILL/drill.sh"
-supervise book-reserved:buy; sleep 15; probe_cycle r7; wait_exit
+supervise book-reserved:buy; sleep 15; stage r7; wait_exit
 identity r7-interrupted        # finding reservation_without_adapter_record; adapter "none"
 idle; supervise; sleep 30; stop_supervisor
 identity r7-recovered
@@ -442,7 +465,7 @@ container is stopped and kept, and never started again.
 
 ```bash
 . "$DRILL/drill.sh"
-supervise order-posted:buy; sleep 15; probe_cycle r8; wait_exit
+supervise order-posted:buy; sleep 15; stage r8; wait_exit
 identity r8-interrupted
 backup r8; restore r8 keep
 docker stop "$DB_CONTAINER"; note "retired $DB_CONTAINER"
@@ -547,6 +570,17 @@ database containers and their volumes, the dumps and the archives. Leave the
   requires a ten-minute-old intent. Round 4 measures this. On 2026-12-07 the
   owner kept the ten-minute rule until then (decision 29); shortening it
   needs a change to the recovery rule and an owner decision based on Round 4.
+  The 2026-12-07 run measured 626 and 628 seconds from the interruption to the
+  new exits' fills. While one submission is unresolved, every safety cycle for
+  the book fails, so the book's other positions get no exit either: the MSFT
+  position, which had no stuck order, waited as long as AAPL.
+- **A cycle and the safety worker share one paper client**
+  ([#217](https://github.com/subculture-collective/mantik/issues/217)). When
+  their broker calls overlap, the safety cycle fails with "alpaca request
+  already in flight" and admission then refuses the cycle's entries before any
+  POST. As the book collects orders, its cycles take longer and this happens
+  more often. On 2026-12-07 it refused six probe cycles in a row and stopped
+  round 8. Until #217 is fixed, a round can need several cycles.
 - The book and its journal must be backed up together, with every writer
   stopped. A journal restored from an older copy than the book now fails
   closed (`ErrJournalBehindVenue`); a book restored from an older copy than
