@@ -50,8 +50,12 @@ Partial fills consume part of the reservation; other account activity remains
 outside this book. Exact retries do not change cash or positions. Delayed fills
 are replayed in economic time before later deposits, independently of receipt
 order. A missing mark set is an input error; conflicting fills, overfills,
-price/fee breaches or terminal quantity mismatches halt further admission.
-Original venue responses remain available in the Alpaca journal.
+price/fee breaches, or recorded fills above a terminal order's filled quantity,
+halt further admission. When a terminal order reports more filled shares than
+its listed fill activities, Alpaca has not listed them yet: `Sync` returns
+`ErrFillsBehindOrder`, keeps the reservation and retries on the next sync
+without halting. Original venue responses remain available in the Alpaca
+journal.
 
 PostgreSQL migration 121 adds immutable configurations and append-only events.
 Migration 126 keeps those original rows unchanged and adds immutable, indexed

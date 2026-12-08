@@ -490,3 +490,58 @@ func TestVenueRejectionReleasesReservation(t *testing.T) {
 		})
 	}
 }
+
+func TestTerminalOrderAheadOfItsFillActivitiesRetriesWithoutHalting(t *testing.T) {
+	c, b, at := paperFixture(t)
+	marks := map[string]string{"SPY": "100"}
+	o := account.BookOrder{ID: "lagged", Symbol: "SPY", Quantity: "10", Limit: "100", Side: "buy", Fee: "0", At: at}
+	if _, e := c.submitLedgerTest(context.Background(), o, marks); e != nil {
+		t.Fatal(e)
+	}
+	v := b.orders["lagged"]
+	v.FilledQty = "10"
+	v.Status = "filled"
+	b.orders["lagged"] = v
+	// The venue reports the order filled before it lists the fill activity.
+	if _, e := c.Sync(context.Background(), at.Add(time.Minute), marks); !errors.Is(e, ErrFillsBehindOrder) {
+		t.Fatal("lagging fill activities were not reported as retryable", e)
+	}
+	state, e := c.Store.CappedBook(context.Background(), "book")
+	if e != nil {
+		t.Fatal(e)
+	}
+	snap, e := account.SnapshotCapped(state, marks, at.Add(time.Minute))
+	if e != nil || snap.Halted || len(snap.Pending) != 1 {
+		t.Fatal("lagging fill activities halted the book or released the order", snap, e)
+	}
+	b.fills = []json.RawMessage{rawFill("lagged-fill", "lagged", "10", at.Add(30*time.Second))}
+	snap, e = c.Sync(context.Background(), at.Add(2*time.Minute), marks)
+	if e != nil || snap.Halted || len(snap.Pending) != 0 || snap.Positions["SPY"] != "10.000000000" {
+		t.Fatal("the later sync did not record the fill and release the order", snap, e)
+	}
+}
+
+func TestTerminalOrderBelowItsRecordedFillsHalts(t *testing.T) {
+	c, b, at := paperFixture(t)
+	marks := map[string]string{"SPY": "100"}
+	o := account.BookOrder{ID: "short", Symbol: "SPY", Quantity: "10", Limit: "100", Side: "buy", Fee: "0", At: at}
+	if _, e := c.submitLedgerTest(context.Background(), o, marks); e != nil {
+		t.Fatal(e)
+	}
+	b.fills = []json.RawMessage{rawFill("short-fill", "short", "10", at.Add(30*time.Second))}
+	v := b.orders["short"]
+	v.FilledQty = "4"
+	v.Status = "filled"
+	b.orders["short"] = v
+	if _, e := c.Sync(context.Background(), at.Add(time.Minute), marks); e == nil || errors.Is(e, ErrFillsBehindOrder) {
+		t.Fatal("recorded fills above the venue's filled quantity were accepted", e)
+	}
+	state, e := c.Store.CappedBook(context.Background(), "book")
+	if e != nil {
+		t.Fatal(e)
+	}
+	snap, e := account.SnapshotCapped(state, marks, at.Add(2*time.Minute))
+	if e != nil || !snap.Halted {
+		t.Fatal("recorded fills above the venue's filled quantity did not halt", snap, e)
+	}
+}

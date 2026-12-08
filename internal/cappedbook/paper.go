@@ -336,6 +336,11 @@ func (c Client) halt(ctx context.Context, kind string, at time.Time, marks map[s
 	return c.append(ctx, account.BookCommand{ID: "halt-" + kind + "-" + hex.EncodeToString(h[:16]), Kind: "halt", At: at})
 }
 
+// ErrFillsBehindOrder means the venue reports a terminal order with more
+// filled quantity than its listed fill activities. The order stays pending and
+// a later sync retries; it does not halt the book.
+var ErrFillsBehindOrder = errors.New("venue fill activities are behind a terminal order; retry sync")
+
 func sameDecimal(a, b string) bool {
 	x, xok := new(big.Rat).SetString(a)
 	y, yok := new(big.Rat).SetString(b)
@@ -344,8 +349,10 @@ func sameDecimal(a, b string) bool {
 
 // Sync imports only activities for venue orders bound to this book. It retains
 // each activity hash and refuses changed IDs, overfills, fees/price breaches or
-// incomplete terminal reconciliation. Any such discrepancy halts new admission;
-// raw venue responses remain in the broker journal for inspection.
+// a terminal order with fewer filled shares than its recorded fills. Any such
+// discrepancy halts new admission; raw venue responses remain in the broker
+// journal for inspection. A terminal order whose fill activities are not
+// listed yet returns ErrFillsBehindOrder without halting.
 func (c Client) Sync(ctx context.Context, at time.Time, marks map[string]string) (account.CappedSnapshot, error) {
 	s, err := c.SyncState(ctx, at, marks)
 	if err != nil {
@@ -564,7 +571,17 @@ func (c Client) SyncState(ctx context.Context, at time.Time, marks map[string]st
 				released = true
 			}
 		}
-		if !sameDecimal(total.FloatString(9), v.FilledQty) {
+		filled, ok := new(big.Rat).SetString(v.FilledQty)
+		if !ok {
+			return fail(errors.New("invalid venue filled quantity"))
+		}
+		switch total.Cmp(filled) {
+		case -1:
+			// Alpaca can report an order filled a moment before it lists the
+			// fill activities. Keep the order pending and retry; halting
+			// here stopped a whole book on 2026-12-08 (#26).
+			return account.CappedState{}, ErrFillsBehindOrder
+		case 1:
 			return fail(errors.New("terminal order does not reconcile with owned fill activities"))
 		}
 		if !released {
