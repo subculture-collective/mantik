@@ -1,4 +1,4 @@
-// Package indicators adapts the pinned MIT go-talib implementation to ordered,
+// Package indicators adapts the official BSD-3 TA-Lib Go module to ordered,
 // adjusted point-in-time bars. It has no data acquisition or order authority.
 package indicators
 
@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/markcheno/go-talib"
+	talib "ta-lib.github.io/go"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 )
@@ -18,7 +18,7 @@ import (
 var ErrInput = errors.New("invalid indicator input")
 
 // Series contains only available outputs. Values[0] belongs to input index Start;
-// earlier indexes are unavailable, never the library's zero-filled warm-up.
+// earlier indexes are unavailable.
 type Series struct {
 	Start  int
 	Values []float64
@@ -60,13 +60,20 @@ func inputs(s marketdata.Series, period, start int) (high, low, close []float64,
 }
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-func result(values []float64, start int) (Series, error) {
-	for _, v := range values[start:] {
+func result(out []float64, r talib.OutRange, err error, start int) (Series, error) {
+	if err != nil {
+		return Series{}, fmt.Errorf("%w: %v", ErrInput, err)
+	}
+	if r.BegIdx != start {
+		return Series{}, fmt.Errorf("%w: output starts at %d, want %d", ErrInput, r.BegIdx, start)
+	}
+	values := out[:r.NBElement]
+	for _, v := range values {
 		if !finite(v) {
 			return Series{}, fmt.Errorf("%w: nonfinite output", ErrInput)
 		}
 	}
-	return Series{Start: start, Values: values[start:]}, nil
+	return Series{Start: start, Values: values}, nil
 }
 
 // SMA starts at period-1, after period closes.
@@ -75,7 +82,9 @@ func SMA(s marketdata.Series, period int) (Series, error) {
 	if err != nil {
 		return Series{}, err
 	}
-	return result(talib.Sma(c, period), period-1)
+	out := make([]float64, len(c))
+	r, err := talib.NewCore().SMA(0, len(c)-1, c, period, out)
+	return result(out, r, err, period-1)
 }
 
 // EMA starts at period-1, seeded with the first period closes' SMA.
@@ -84,7 +93,9 @@ func EMA(s marketdata.Series, period int) (Series, error) {
 	if err != nil {
 		return Series{}, err
 	}
-	return result(talib.Ema(c, period), period-1)
+	out := make([]float64, len(c))
+	r, err := talib.NewCore().EMA(0, len(c)-1, c, period, out)
+	return result(out, r, err, period-1)
 }
 
 // RSI starts at period, after period daily changes, using Wilder smoothing.
@@ -93,7 +104,9 @@ func RSI(s marketdata.Series, period int) (Series, error) {
 	if err != nil {
 		return Series{}, err
 	}
-	return result(talib.Rsi(c, period), period)
+	out := make([]float64, len(c))
+	r, err := talib.NewCore().RSI(0, len(c)-1, c, period, out)
+	return result(out, r, err, period)
 }
 
 // ATR starts at period and uses Wilder smoothing of true range.
@@ -102,7 +115,9 @@ func ATR(s marketdata.Series, period int) (Series, error) {
 	if err != nil {
 		return Series{}, err
 	}
-	return result(talib.Atr(h, l, c, period), period)
+	out := make([]float64, len(c))
+	r, err := talib.NewCore().ATR(0, len(c)-1, h, l, c, period, out)
+	return result(out, r, err, period)
 }
 
 // BBands starts at period-1 and uses population price standard deviation.
@@ -111,16 +126,17 @@ func BBands(s marketdata.Series, period int) (Bands, error) {
 	if err != nil {
 		return Bands{}, err
 	}
-	u, m, l := talib.BBands(c, period, 2, 2, talib.SMA)
-	upper, err := result(u, period-1)
+	u, m, l := make([]float64, len(c)), make([]float64, len(c)), make([]float64, len(c))
+	r, err := talib.NewCore().BBANDS(0, len(c)-1, c, period, 2, 2, talib.MATypeSMA, u, m, l)
+	upper, err := result(u, r, err, period-1)
 	if err != nil {
 		return Bands{}, err
 	}
-	middle, err := result(m, period-1)
+	middle, err := result(m, r, nil, period-1)
 	if err != nil {
 		return Bands{}, err
 	}
-	lower, err := result(l, period-1)
+	lower, err := result(l, r, nil, period-1)
 	if err != nil {
 		return Bands{}, err
 	}
@@ -141,7 +157,9 @@ func Volatility(s marketdata.Series, period int) (Series, error) {
 			return Series{}, ErrInput
 		}
 	}
-	v, err := result(talib.StdDev(r, period, 1), period-1)
+	out := make([]float64, len(r))
+	rng, err := talib.NewCore().STDDEV(0, len(r)-1, r, period, 1, out)
+	v, err := result(out, rng, err, period-1)
 	v.Start = period
 	return v, err
 }
