@@ -357,6 +357,21 @@ handling exactly as incubation sync does), then returns the same derived
 view. Sync grants nothing and retains no placement change — fills live in
 the book, placements stay historical venue-outcome records.
 
+Exits close the loop: `POST /v1/copy-follow-placements/{id}/exit` with
+`{id, fee, marks}` syncs the book, then exits the remaining filled quantity
+as a reduce-only sell only when a trigger holds — the intent's holding
+deadline (`placed_at + max_holding_seconds`) has passed, or the mark is at
+or below the intent's stop price. Before any POST it looks up the
+deterministic exit client order ID (recovery never reposts), and a
+not-yet-due exit returns 409 with the deadline/stop facts and posts
+nothing. The outcome is retained as a follow exit (one per placement in
+this version) whose replay re-derives the sell limit from the recorded
+mark and rechecks the trigger arithmetic and that the source is still the
+current head — delay-bound freshness is not required, since exits happen
+after it by construction. Read back with
+`GET /v1/copy-follow-exits/{id}`; its fills reconcile through the same book
+sync as the entry.
+
 Recording an execution intent is the next retained step:
 `POST /v1/copy-follow-admissions/{id}/execute` with `{id, marks}` recomputes
 the preview and derivation fresh from the current book and, only when ready,
