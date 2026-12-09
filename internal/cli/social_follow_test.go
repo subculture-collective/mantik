@@ -119,4 +119,28 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 	if e := json.Unmarshal(request("GET", "/v1/social-history", nil, 200), &catalog); e != nil || len(catalog.FollowProposals) != 1 || catalog.FollowProposals[0].ID != proposal.ID {
 		t.Fatal(catalog, e)
 	}
+
+	acceptCmd := socialwatch.FollowAcceptCommand{
+		ID: "follow-accept-selection", ReceiverID: history.ReceiverID,
+		ProposalID: proposal.ID, ProposalSHA256: proposal.SHA256,
+	}
+	var acceptReceipt socialwatch.Receipt
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-acceptances", acceptCmd, 201), &acceptReceipt); e != nil {
+		t.Fatal(e)
+	}
+	if acceptReceipt.Entry.FollowAccept == nil || acceptReceipt.Entry.FollowAcceptanceMethod != "owned-current-copy-follow-acceptance-v1" {
+		t.Fatalf("accept receipt = %+v", acceptReceipt.Entry)
+	}
+	acceptance := acceptReceipt.Entry.FollowAccept.Acceptance
+	if acceptance.Status != "owner_accepted_pending_paper_admission" || acceptance.ProposedNotionalCents != 10000 || acceptance.AdmissionAvailable || acceptance.ExecutionAvailable || acceptance.QualificationCredit {
+		t.Fatalf("acceptance = %+v", acceptance)
+	}
+	var acceptRetry socialwatch.Receipt
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-acceptances", acceptCmd, 200), &acceptRetry); e != nil || !acceptRetry.Duplicate || !reflect.DeepEqual(acceptRetry.Entry, acceptReceipt.Entry) {
+		t.Fatal("accept retry", acceptRetry, e)
+	}
+	var acceptanceReadback socialwatch.FollowAcceptance
+	if e := json.Unmarshal(request("GET", "/v1/copy-follow-acceptances/"+acceptance.ID, nil, 200), &acceptanceReadback); e != nil || !reflect.DeepEqual(acceptanceReadback, acceptance) {
+		t.Fatal(acceptanceReadback, e)
+	}
 }

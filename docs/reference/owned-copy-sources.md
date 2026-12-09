@@ -283,11 +283,24 @@ one proposal, referenced by later selections with
 `follow_proposal_duplicate: true`.
 
 A proposal's status is `pending_owner_admission` and every authority flag is
-false. This owner has no account, allocator or execution issuer: turning a
-proposal into an admitted, sized and executed paper position is future work
-that must recheck current applicability, account exposure and sizing at
-execution time. The journal change adds optional entry/command fields only;
-historical entries and hashes are unchanged, and replay validates the
-proposal method pin (`owned-current-copy-follow-proposal-v1`) for both the
-selected and canonical captures at issuance, exactly as copy research
-selection does.
+false.
+
+The owner can then accept one canonical proposal with
+`POST /v1/copy-follow-acceptances` (`id`, `receiver_id`, `proposal_id`,
+`proposal_sha256`), read back with `GET /v1/copy-follow-acceptances/{id}`.
+Acceptance rechecks at acceptance time that the proposal's capture is still
+the current accepted source head under the same watch pin (superseded,
+retracted, stale or policy-changed proposals are rejected), deduplicates
+canonically per proposal, and validates the acceptance method pin
+(`owned-current-copy-follow-acceptance-v1`) on replay. An acceptance's
+status is `owner_accepted_pending_paper_admission` with the proposal's
+bounds copied onto it; it is not paper admission.
+
+This owner has no account, allocator or execution issuer: turning an
+accepted proposal into an admitted, sized and executed paper position is
+future work that must recheck current applicability, account exposure and
+sizing at execution time. The journal changes add optional entry/command
+fields only; historical entries and hashes are unchanged, and replay
+validates the proposal method pin (`owned-current-copy-follow-proposal-v1`)
+for both the selected and canonical captures at issuance, exactly as copy
+research selection does.
