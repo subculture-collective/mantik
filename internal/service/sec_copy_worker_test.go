@@ -97,6 +97,24 @@ const secTestSchedule13G = `<?xml version="1.0" encoding="UTF-8"?>
   </formData>
 </edgarSubmission>`
 
+const secTestForm13FCover = `<?xml version="1.0"?>
+<edgarSubmission xmlns="http://www.sec.gov/edgar/thirteenffiler">
+  <headerData><filerInfo><periodOfReport>09-30-2026</periodOfReport></filerInfo></headerData>
+  <formData><coverPage>
+    <reportCalendarOrQuarter>09-30-2026</reportCalendarOrQuarter>
+    <filingManager><name>Berkshire Hathaway Inc</name></filingManager>
+  </coverPage></formData>
+</edgarSubmission>`
+
+const secTestInformationTable = `<?xml version="1.0"?>
+<informationTable xmlns="http://www.sec.gov/edgar/thirteenffiler">
+  <infoTable><nameOfIssuer>APPLE INC</nameOfIssuer><cusip>037833100</cusip><value>300000</value><shrsOrPrnAmt><sshPrnamt>1000</sshPrnamt></shrsOrPrnAmt></infoTable>
+  <infoTable><nameOfIssuer>APPLE INC</nameOfIssuer><cusip>037833100</cusip><value>150000</value><shrsOrPrnAmt><sshPrnamt>500</sshPrnamt></shrsOrPrnAmt></infoTable>
+  <infoTable><nameOfIssuer>APPLE INC</nameOfIssuer><cusip>037833100</cusip><value>999000</value><shrsOrPrnAmt><sshPrnamt>999</sshPrnamt></shrsOrPrnAmt><putCall>Call</putCall></infoTable>
+  <infoTable><nameOfIssuer>COCA COLA CO</nameOfIssuer><cusip>191216100</cusip><value>140000</value><shrsOrPrnAmt><sshPrnamt>2000</sshPrnamt></shrsOrPrnAmt></infoTable>
+  <infoTable><nameOfIssuer>ALLY FINL INC</nameOfIssuer><cusip>02005N100</cusip><value>21000</value><shrsOrPrnAmt><sshPrnamt>700</sshPrnamt></shrsOrPrnAmt></infoTable>
+</informationTable>`
+
 func secSubmissionsJSON(cik, name, ticker string, accessions, forms, filingDates, primaryDocs []string) string {
 	quote := func(items []string) string {
 		parts := make([]string, len(items))
@@ -136,6 +154,16 @@ func TestSecCopyWorkerIntakeLinkingAndDedup(t *testing.T) {
 			_, _ = w.Write([]byte(secTestSchedule13D))
 		case "/Archives/edgar/data/320193/000031506626002692/primary_doc.xml":
 			_, _ = w.Write([]byte(secTestSchedule13G))
+		case "/submissions/CIK0001067983.json":
+			_, _ = w.Write([]byte(secSubmissionsJSON("0001067983", "BERKSHIRE HATHAWAY INC", "", []string{"0001193125-26-463399"}, []string{"13F-HR"}, []string{"2026-11-16"}, []string{"xslForm13F_X02/primary_doc.xml"})))
+		case "/Archives/edgar/data/1067983/000119312526463399/primary_doc.xml":
+			_, _ = w.Write([]byte(secTestForm13FCover))
+		case "/Archives/edgar/data/1067983/000119312526463399/index.json":
+			_, _ = w.Write([]byte(`{"directory":{"item":[{"name":"primary_doc.xml"},{"name":"60471.xml"},{"name":"0001193125-26-463399-index.html"}]}}`))
+		case "/Archives/edgar/data/1067983/000119312526463399/60471.xml":
+			_, _ = w.Write([]byte(secTestInformationTable))
+		case "/files/company_tickers.json":
+			_, _ = w.Write([]byte(`{"0":{"cik_str":320193,"ticker":"AAPL","title":"Apple Inc."},"1":{"cik_str":2212,"ticker":"KO","title":"Coca-Cola Company"},"2":{"cik_str":1393438,"ticker":"ALLY","title":"Ally Financial Inc."},"3":{"cik_str":1160870,"ticker":"GOOGL","title":"Alphabet Inc."},"4":{"cik_str":1652044,"ticker":"GOOG","title":"Alphabet Inc."}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -164,6 +192,19 @@ func TestSecCopyWorkerIntakeLinkingAndDedup(t *testing.T) {
 	}
 	createWatch("sec-insider", "sec-edgar", insiderCIK, createdAt)
 	createWatch("sec-issuer", "sec-edgar", issuerCIK, createdAt)
+	{
+		cmd := socialwatch.PolicyCommand{
+			ID: "create-sec-manager", ReceiverID: owner,
+			Policy: socialwatch.Policy{
+				ID: "sec-manager", Provider: "sec-edgar", AccountID: "0001067983",
+				Symbols: []string{"AAPL", "KO"}, Behavior: "research",
+				MaxObservationDelaySeconds: 86400, Enabled: true,
+			},
+		}
+		if _, err := store.ApplySocialCommand(ctx, socialwatch.Command{Policy: &cmd}, func() time.Time { return createdAt }); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	// Retained Bluesky announcement about the same issuer, inside the
 	// candidate-link window before the Form 4 transaction date.
@@ -257,8 +298,8 @@ func TestSecCopyWorkerIntakeLinkingAndDedup(t *testing.T) {
 			claimed = c
 		}
 	}
-	if copyCount != 5 || fill == nil || len(holdings) != 3 || claimed == nil {
-		t.Fatalf("expected fill+3 holdings+claimed captures, got %d (fill=%v holdings=%d claimed=%v)", copyCount, fill != nil, len(holdings), claimed != nil)
+	if copyCount != 7 || fill == nil || len(holdings) != 5 || claimed == nil {
+		t.Fatalf("expected fill+5 holdings+claimed captures, got %d (fill=%v holdings=%d claimed=%v)", copyCount, fill != nil, len(holdings), claimed != nil)
 	}
 	if fill.Source.Activity.State != "reported" || fill.Source.Activity.Side != "sell" || fill.Source.Activity.QuantityUnits != 2398 || fill.Source.Activity.PriceCents != 35093 {
 		t.Fatalf("fill activity = %+v", fill.Source.Activity)
@@ -276,6 +317,8 @@ func TestSecCopyWorkerIntakeLinkingAndDedup(t *testing.T) {
 	form4Holding := holdingByQty[20404]
 	holding13D := holdingByQty[1500000]
 	holding13G := holdingByQty[2500000]
+	holding13FApple := holdingByQty[1500]
+	holding13FKO := holdingByQty[2000]
 	if form4Holding == nil || form4Holding.Source.Activity.Side != "long" || form4Holding.Source.Activity.PriceCents != 0 {
 		t.Fatalf("form4 holding activity = %+v", form4Holding)
 	}
@@ -285,8 +328,14 @@ func TestSecCopyWorkerIntakeLinkingAndDedup(t *testing.T) {
 	if holding13G == nil || holding13G.Source.Activity.Side != "long" || holding13G.Source.Activity.PriceCents != 0 || !strings.Contains(holding13G.Source.Text, "Schedule 13G") || !strings.Contains(holding13G.Source.Text, "Example Passive LP") {
 		t.Fatalf("13G holding activity = %+v", holding13G)
 	}
-	if form4Holding.Source.Activity.MappingVersion != "sec-edgar-form4-v1" || holding13D.Source.Activity.MappingVersion != "sec-edgar-schedule13d-v1" || holding13G.Source.Activity.MappingVersion != "sec-edgar-schedule13g-v1" {
-		t.Fatalf("mapping versions = %q / %q / %q", form4Holding.Source.Activity.MappingVersion, holding13D.Source.Activity.MappingVersion, holding13G.Source.Activity.MappingVersion)
+	if holding13FApple == nil || holding13FApple.Source.Activity.Symbol != "AAPL" || !strings.Contains(holding13FApple.Source.Text, "Berkshire Hathaway Inc") {
+		t.Fatalf("13F AAPL holding activity = %+v", holding13FApple)
+	}
+	if holding13FKO == nil || holding13FKO.Source.Activity.Symbol != "KO" {
+		t.Fatalf("13F KO holding activity = %+v", holding13FKO)
+	}
+	if form4Holding.Source.Activity.MappingVersion != "sec-edgar-form4-v1" || holding13D.Source.Activity.MappingVersion != "sec-edgar-schedule13d-v1" || holding13G.Source.Activity.MappingVersion != "sec-edgar-schedule13g-v1" || holding13FApple.Source.Activity.MappingVersion != "sec-edgar-form13f-name-v1" {
+		t.Fatalf("mapping versions = %q / %q / %q / %q", form4Holding.Source.Activity.MappingVersion, holding13D.Source.Activity.MappingVersion, holding13G.Source.Activity.MappingVersion, holding13FApple.Source.Activity.MappingVersion)
 	}
 	if claimed.Source.Activity.State != "declared" || claimed.Source.Activity.Side != "sell" || claimed.Source.Activity.QuantityUnits != 55000 || claimed.Source.Source.PostID == "" {
 		t.Fatalf("claimed activity = %+v source=%+v", claimed.Source.Activity, claimed.Source.Source)
@@ -340,8 +389,8 @@ func TestSecCopyWorkerIntakeLinkingAndDedup(t *testing.T) {
 			count2++
 		}
 	}
-	if count2 != 5 {
-		t.Fatalf("expected deduplicated copy captures to stay at 5, got %d", count2)
+	if count2 != 7 {
+		t.Fatalf("expected deduplicated copy captures to stay at 7, got %d", count2)
 	}
 }
 

@@ -27,6 +27,8 @@ const secCopyMaxFilingsPerCycle = 16
 type SecSource interface {
 	GetSubmissions(ctx context.Context, cik string) (secfilings.SubmissionsResult, error)
 	GetDocument(ctx context.Context, cik, accession, primaryDocument string) (secfilings.DocumentResult, error)
+	FilingIndexFiles(ctx context.Context, cik, accession string) ([]string, secfilings.RawCapture, error)
+	TickerDirectory(ctx context.Context) (map[string]string, secfilings.RawCapture, error)
 }
 
 type SecWatchStatus struct {
@@ -39,8 +41,8 @@ type SecWatchStatus struct {
 
 // SecCopyWorker polls EDGAR submissions for enabled sec-edgar watches,
 // retains raw responses in its private journal, and maps Form 4, Form 144,
-// Schedule 13D and Schedule 13G observations into copy captures in the
-// socialwatch store.
+// Schedule 13D, Schedule 13G and Form 13F observations into copy captures in
+// the socialwatch store.
 // It never requests research at capture time (copy research selection is a
 // separate retained-record operation) and grants no follow, admission or
 // execution authority.
@@ -193,6 +195,9 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 		return err
 	}
 	announcements := activeAnnouncements(history)
+	var tickerDirectory map[string]string
+	tickerDirectoryFetched := false
+	var tickerDirectoryErr error
 
 	for _, view := range history.Watches {
 		p := view.Policy.Command.Policy
@@ -225,7 +230,7 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 			if attempted >= secCopyMaxFilingsPerCycle {
 				break
 			}
-			if entry.Form != "4" && entry.Form != "4/A" && entry.Form != "144" && entry.Form != "SC 13D" && entry.Form != "SC 13D/A" && entry.Form != "SCHEDULE 13G" && entry.Form != "SCHEDULE 13G/A" && entry.Form != "SC 13G" && entry.Form != "SC 13G/A" {
+			if entry.Form != "4" && entry.Form != "4/A" && entry.Form != "144" && entry.Form != "SC 13D" && entry.Form != "SC 13D/A" && entry.Form != "SCHEDULE 13G" && entry.Form != "SCHEDULE 13G/A" && entry.Form != "SC 13G" && entry.Form != "SC 13G/A" && entry.Form != "13F-HR" && entry.Form != "13F-HR/A" {
 				continue
 			}
 			if entry.FilingDate.Before(minFilingDate) || entry.FilingDate.After(now.Add(48*time.Hour)) {
@@ -336,6 +341,86 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 				}
 				mappingVersion = "sec-edgar-schedule13g-v1"
 				activities = []secfilings.ParsedActivity{act}
+			case "13F-HR", "13F-HR/A":
+				cover, parseErr := secfilings.ParseForm13FCover(docRes.Body)
+				if parseErr != nil {
+					skipFiling = true
+					break
+				}
+				if !tickerDirectoryFetched {
+					tickerDirectoryFetched = true
+					dir, dirCap, dirErr := w.source.TickerDirectory(ctx)
+					if recErr := w.journal.RecordRaw(p.ID, cik, dirCap, dirErr); recErr != nil {
+						lastCode = "sec_journal_unavailable"
+						return recErr
+					}
+					tickerDirectory, tickerDirectoryErr = dir, dirErr
+				}
+				if tickerDirectoryErr != nil {
+					st, code := classifySecError(tickerDirectoryErr)
+					markFailed(p.ID, st, code, fmt.Errorf("watch %s ticker directory: %w", p.ID, tickerDirectoryErr))
+					continue
+				}
+				files, idxCap, idxErr := w.source.FilingIndexFiles(ctx, cik, entry.Accession)
+				if recErr := w.journal.RecordRaw(p.ID, cik, idxCap, idxErr); recErr != nil {
+					lastCode = "sec_journal_unavailable"
+					return recErr
+				}
+				if idxErr != nil {
+					st, code := classifySecError(idxErr)
+					markFailed(p.ID, st, code, fmt.Errorf("watch %s filing %s index: %w", p.ID, entry.Accession, idxErr))
+					continue
+				}
+				merged := map[string]secfilings.Form13FHolding{}
+				parsedAny := false
+				for _, name := range files {
+					if name == "primary_doc.xml" || !strings.HasSuffix(strings.ToLower(name), ".xml") {
+						continue
+					}
+					info, ferr := w.source.GetDocument(ctx, cik, entry.Accession, name)
+					if recErr := w.journal.RecordRaw(p.ID, cik, info.Capture, ferr); recErr != nil {
+						lastCode = "sec_journal_unavailable"
+						return recErr
+					}
+					if ferr != nil {
+						continue
+					}
+					rows, perr := secfilings.ParseInformationTable(info.Body)
+					if perr != nil {
+						continue
+					}
+					parsedAny = true
+					for _, h := range rows {
+						if existing, ok := merged[h.CUSIP]; ok {
+							existing.Shares += h.Shares
+							merged[h.CUSIP] = existing
+						} else {
+							merged[h.CUSIP] = h
+						}
+					}
+				}
+				if !parsedAny {
+					skipFiling = true
+					break
+				}
+				cusips := make([]string, 0, len(merged))
+				for cusip := range merged {
+					cusips = append(cusips, cusip)
+				}
+				slices.Sort(cusips)
+				mappingVersion = "sec-edgar-form13f-name-v1"
+				for rank, cusip := range cusips {
+					h := merged[cusip]
+					ticker, ok := tickerDirectory[secfilings.NormalizeIssuerName(h.Name)]
+					if !ok {
+						continue
+					}
+					act, actErr := cover.Form13FActivity(h, ticker, rank+1)
+					if actErr != nil {
+						continue
+					}
+					activities = append(activities, act)
+				}
 			}
 			if skipFiling {
 				if recErr := w.journal.RecordFiling(secfilings.FilingItem{

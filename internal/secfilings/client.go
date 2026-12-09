@@ -383,6 +383,86 @@ func (c *Client) GetDocument(ctx context.Context, cik, accession, primaryDocumen
 	return DocumentResult{Body: cap.Body, Capture: cap}, nil
 }
 
+// FilingIndexFiles lists the file names in one filing's EDGAR Archives
+// directory (13F information tables are sibling files of the primary
+// document, so the index is how they are found).
+func (c *Client) FilingIndexFiles(ctx context.Context, cik, accession string) ([]string, RawCapture, error) {
+	normalized, ok := NormalizeCIK(cik)
+	if !ok || !accessionPattern.MatchString(accession) {
+		return nil, RawCapture{}, ErrInvalidInput
+	}
+	endpoint := "/Archives/edgar/data/" + cikPathSegment(normalized) + "/" + strings.ReplaceAll(accession, "-", "") + "/index.json"
+	cap, err := c.get(ctx, c.archivesOrigin, endpoint, MaxDocumentBytes)
+	if err != nil {
+		return nil, cap, err
+	}
+	var wire struct {
+		Directory struct {
+			Item []struct {
+				Name string `json:"name"`
+			} `json:"item"`
+		} `json:"directory"`
+	}
+	if err := json.Unmarshal(cap.Body, &wire); err != nil || wire.Directory.Item == nil {
+		return nil, cap, ErrConnectorUnavailable
+	}
+	names := make([]string, 0, len(wire.Directory.Item))
+	for _, item := range wire.Directory.Item {
+		if item.Name != "" && !strings.Contains(item.Name, "/") {
+			names = append(names, item.Name)
+		}
+	}
+	return names, cap, nil
+}
+
+type tickerEntry struct {
+	CIK    int    `json:"cik_str"`
+	Ticker string `json:"ticker"`
+	Title  string `json:"title"`
+}
+
+func (c *Client) fetchTickers(ctx context.Context) (map[string]tickerEntry, RawCapture, error) {
+	cap, err := c.get(ctx, c.archivesOrigin, "/files/company_tickers.json", MaxTickersBytes)
+	if err != nil {
+		return nil, cap, err
+	}
+	var wire map[string]tickerEntry
+	if err := json.Unmarshal(cap.Body, &wire); err != nil {
+		return nil, cap, ErrConnectorUnavailable
+	}
+	return wire, cap, nil
+}
+
+// TickerDirectory maps normalized issuer names to tickers from EDGAR's
+// tickers directory, keeping only names that map to exactly one ticker
+// (multi-class issuers such as Alphabet GOOG/GOOGL are ambiguous by name
+// alone and are excluded).
+func (c *Client) TickerDirectory(ctx context.Context) (map[string]string, RawCapture, error) {
+	wire, cap, err := c.fetchTickers(ctx)
+	if err != nil {
+		return nil, cap, err
+	}
+	out := map[string]string{}
+	ambiguous := map[string]bool{}
+	for _, entry := range wire {
+		ticker := strings.ToUpper(strings.TrimSpace(entry.Ticker))
+		if !tickerPattern.MatchString(ticker) {
+			continue
+		}
+		name := NormalizeIssuerName(entry.Title)
+		if name == "" || ambiguous[name] {
+			continue
+		}
+		if existing, ok := out[name]; ok && existing != ticker {
+			delete(out, name)
+			ambiguous[name] = true
+			continue
+		}
+		out[name] = ticker
+	}
+	return out, cap, nil
+}
+
 // LookupTicker resolves one exchange ticker to its CIK and company name via
 // EDGAR's public company_tickers.json index.
 func (c *Client) LookupTicker(ctx context.Context, symbol string) (TickerResolution, RawCapture, error) {
@@ -390,17 +470,9 @@ func (c *Client) LookupTicker(ctx context.Context, symbol string) (TickerResolut
 	if !tickerPattern.MatchString(symbol) {
 		return TickerResolution{}, RawCapture{}, ErrInvalidInput
 	}
-	cap, err := c.get(ctx, c.archivesOrigin, "/files/company_tickers.json", MaxTickersBytes)
+	wire, cap, err := c.fetchTickers(ctx)
 	if err != nil {
 		return TickerResolution{}, cap, err
-	}
-	var wire map[string]struct {
-		CIK    int    `json:"cik_str"`
-		Ticker string `json:"ticker"`
-		Title  string `json:"title"`
-	}
-	if err := json.Unmarshal(cap.Body, &wire); err != nil {
-		return TickerResolution{}, cap, ErrConnectorUnavailable
 	}
 	for _, entry := range wire {
 		if strings.EqualFold(entry.Ticker, symbol) {

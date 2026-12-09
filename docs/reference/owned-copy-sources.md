@@ -148,8 +148,9 @@ Decision 31's filing plan starts from free EDGAR data: Form 144, Form 4 and
 Schedule 13D arrive within days; Form 13F, Schedule 13G and congressional
 reports arrive weeks or months late and stay research-only. This connector
 implements the structured Form 4 and Form 144 part plus Schedule 13D cover
-pages and structured Schedule 13G cover pages for issuer watches (below);
-13F ingestion and congressional-report linking remain future #15 work
+pages and structured Schedule 13G cover pages for issuer watches, and
+manager 13F information tables mapped by issuer name (below);
+congressional-report linking remains future #15 work
 (see [social and copy sources](../research/social-and-copy-sources.md)).
 
 Enable intake on `mantik serve` with a dedicated private journal and EDGAR's
@@ -202,6 +203,19 @@ retained raw and skipped. Fractional aggregate share counts (some filers
 report them) are likewise skipped rather than rounded. 13G holdings arrive
 weeks after quarter-end and are research material: holdings snapshots never
 derive follow proposals.
+
+| Form 13F-HR / 13F-HR/A | manager (filer) CIK is watched; information-table issuer name maps uniquely to a watched ticker in EDGAR's tickers directory | `observed_holding` `snapshot` long — shares aggregated by CUSIP across managers at the reporting period end |
+
+Form 13F information tables are sibling XML files of the primary document,
+located through the filing index and retained raw alongside it. 13F rows
+carry CUSIPs but no tickers, and EDGAR publishes no CUSIP→ticker map, so the
+mapping is by issuer name: both the 13F name and directory titles are
+normalized (case, punctuation, corporate-form words) and only an exact
+unique match counts — multi-class issuers sharing a name (Alphabet
+GOOG/GOOGL) and abbreviation variants (ALLY FINL) are skipped, with the raw
+table retained. Option rows and fractional share rows are skipped. 13F
+holdings are reported up to 45 days after quarter-end and are research
+material only.
 
 Other Form 4 transaction codes (grants, gifts, conversions), derivative
 transactions, and fractional share counts are skipped rather than rounded;
