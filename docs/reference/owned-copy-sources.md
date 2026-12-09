@@ -73,7 +73,9 @@ source identity rather than promoting the earlier claim.
 
 Each activity retains source symbol, requested canonical symbol, asserted
 mapping version, side, quantity units and unit claim (`shares`, `contracts` or
-`provider_native`). Source quantity is at most 1,000,000 units. Trade/order/fill
+`provider_native`). Source quantity is at most 1,000,000,000 units (Schedule
+13D aggregate holdings routinely exceed the former 1,000,000 bound).
+Trade/order/fill
 price claims may be absent as zero, or range up to 100,000,000 cents; holdings
 snapshots have no trade price. The manifest's symbol must match its activity
 symbol, but neither that equality nor a mapping label verifies instrument or
@@ -144,8 +146,9 @@ provides no provider verification, mapping, admission, fill or economic effect.
 Decision 31's filing plan starts from free EDGAR data: Form 144, Form 4 and
 Schedule 13D arrive within days; Form 13F, Schedule 13G and congressional
 reports arrive weeks or months late and stay research-only. This connector
-implements the structured Form 4 and Form 144 part; Schedule 13D parsing,
-13F/13G ingestion and congressional-report linking remain future #15 work
+implements the structured Form 4 and Form 144 part plus Schedule 13D cover
+pages for issuer watches (below); 13F/13G ingestion and congressional-report
+linking remain future #15 work
 (see [social and copy sources](../research/social-and-copy-sources.md)).
 
 Enable intake on `mantik serve` with a dedicated private journal and EDGAR's
@@ -182,6 +185,13 @@ What becomes a copy observation:
 | Form 4 / 4-A, code P | reporting-owner or issuer CIK is the watched CIK | `observed_fill` `reported` buy, plus `observed_holding` `snapshot` long/flat from post-transaction shares |
 | Form 4 / 4-A, code S | same | `observed_fill` `reported` sell, plus holdings snapshot as above |
 | Form 144 | issuer CIK is the watched CIK and its entity has exactly one ticker | `claimed_trade` `declared` sell — a proposed sale, not a fill |
+| Schedule 13D / 13D-A | watched entity has exactly one ticker (issuer watch) and the HTML cover page carries issuer, event date and aggregate shares | `observed_holding` `snapshot` long — first reporting person's aggregate beneficial ownership as of the event date |
+
+Schedule 13D filings are HTML, so the parser works on extracted cover text
+and fails closed: a filing whose cover markers are absent (or a filer watch
+whose entity has no single ticker to map the CUSIP-only cover) is retained
+raw in the SEC journal and skipped without failing the watch, rather than
+guessed at. Amendments are retained as distinct sources, as with Form 4.
 
 Other Form 4 transaction codes (grants, gifts, conversions), derivative
 transactions, and fractional share counts are skipped rather than rounded;

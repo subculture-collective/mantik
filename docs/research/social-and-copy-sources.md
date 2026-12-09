@@ -93,9 +93,9 @@ Plan once credits exist:
 
 **Connector status:** the Form 4 / Form 144 intake described in
 [SEC filings connector](../reference/owned-copy-sources.md#sec-filings-connector-15)
-is implemented (decision 31 items 1–2). Schedule 13D parsing, 13F/13G
-ingestion, congressional-report linking and any bounded-follow effect path
-remain future #15 work.
+is implemented (decision 31 items 1–2), including Schedule 13D cover-page
+holdings for issuer watches. 13F/13G ingestion, congressional-report linking
+and any bounded-follow effect path remain future #15 work.
 
 EDGAR needs no account. Requests must carry a declared User-Agent with a
 contact, and stay under 10 requests a second

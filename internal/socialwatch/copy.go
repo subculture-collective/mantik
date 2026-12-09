@@ -40,7 +40,7 @@ type Activity struct {
 }
 
 func (a Activity) validate() bool {
-	if len(a.SourceSymbol) < 1 || len(a.SourceSymbol) > 64 || strings.TrimSpace(a.SourceSymbol) != a.SourceSymbol || !symbolPattern.MatchString(a.Symbol) || !sourceID.MatchString(a.MappingVersion) || !slices.Contains([]string{"shares", "contracts", "provider_native"}, a.QuantityUnitClaim) || a.QuantityUnits < 0 || a.QuantityUnits > 1000000 || a.PriceCents < 0 || a.PriceCents > 100000000 || a.OrderRef != "" && !sourceID.MatchString(a.OrderRef) || a.Announcement != nil && !a.Announcement.valid() {
+	if len(a.SourceSymbol) < 1 || len(a.SourceSymbol) > 64 || strings.TrimSpace(a.SourceSymbol) != a.SourceSymbol || !symbolPattern.MatchString(a.Symbol) || !sourceID.MatchString(a.MappingVersion) || !slices.Contains([]string{"shares", "contracts", "provider_native"}, a.QuantityUnitClaim) || a.QuantityUnits < 0 || a.QuantityUnits > 1000000000 || a.PriceCents < 0 || a.PriceCents > 100000000 || a.OrderRef != "" && !sourceID.MatchString(a.OrderRef) || a.Announcement != nil && !a.Announcement.valid() {
 		return false
 	}
 	switch a.Kind {
