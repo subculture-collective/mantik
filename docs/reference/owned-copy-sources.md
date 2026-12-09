@@ -326,7 +326,18 @@ otherwise `not_admitted` with the preview's reasons retained as audit
 evidence. Admissions deduplicate per (acceptance, preview pin), so re-evaluation
 after book state changes records a new evaluation. Every authority flag
 remains false: execution must still recheck applicability and exposure at
-order time. The journal changes add optional entry/command fields only;
+order time.
+
+From an `admitted_pending_execution` record,
+`POST /v1/copy-follow-admissions/{id}/execution-preview` with `{marks}`
+recomputes the exposure preview and derives order terms read-time:
+quantity sized from the limit price (5 bps through the mark, rounded never
+less conservatively than the mark) so limit cost stays within the proposed
+notional, a protective stop `stop_distance_bps` below the mark for buys,
+and `max_holding_seconds` carried for the exit deadline. Any stale book
+version, not-admitted status, or failed fresh preview blocks derivation
+with named reasons and no terms. It grants nothing; placing the order
+remains a later step behind the paper execution path. The journal changes add optional entry/command fields only;
 historical entries and hashes are unchanged, and replay validates the
 proposal method pin (`owned-current-copy-follow-proposal-v1`) for both the
 selected and canonical captures at issuance, exactly as copy research

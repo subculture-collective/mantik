@@ -177,4 +177,13 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 	if e := json.Unmarshal(request("POST", "/v1/copy-follow-acceptances/"+acceptance.ID+"/admit", admitBody, 200), &admitRetry); e != nil || !admitRetry.Duplicate || !reflect.DeepEqual(admitRetry.Entry, admitReceipt.Entry) {
 		t.Fatal("admit retry", admitRetry, e)
 	}
+
+	var execution service.FollowExecutionPreview
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-admissions/"+admission.ID+"/execution-preview", map[string]any{"marks": map[string]string{"SPY": "100"}}, 200), &execution); e != nil {
+		t.Fatal(e)
+	}
+	if !execution.ReadyForExecution || execution.Quantity != "0.999500249" || execution.LimitPriceCents == nil || *execution.LimitPriceCents != 10005 || execution.StopPriceCents == nil || *execution.StopPriceCents != 9500 || execution.ExecutionAvailable {
+		t.Fatalf("execution preview = %+v", execution)
+	}
+	request("POST", "/v1/copy-follow-admissions/missing-admission/execution-preview", map[string]any{"marks": map[string]string{"SPY": "100"}}, 404)
 }
