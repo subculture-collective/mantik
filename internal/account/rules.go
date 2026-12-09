@@ -39,7 +39,32 @@ const (
 	InitialMargin     Code = "initial_margin_exceeded"
 	MaintenanceMargin Code = "maintenance_margin_shortfall"
 	IntradayMargin    Code = "intraday_margin_deficit"
+	// BorrowUnavailable refuses a trade that would increase a short position
+	// in a symbol with no declared borrow terms (Epic L #256). Reductions of
+	// an existing short never carry this code.
+	BorrowUnavailable Code = "borrow_terms_unavailable"
 )
+
+// IncreasesShort reports whether applying delta to current makes the short
+// position larger (including flipping long/flat into short). Either argument
+// may be nil, meaning zero.
+func IncreasesShort(current, delta *big.Rat) bool {
+	if delta == nil {
+		return false
+	}
+	target := new(big.Rat)
+	if current != nil {
+		target.Set(current)
+	}
+	target.Add(target, delta)
+	if target.Sign() >= 0 {
+		return false
+	}
+	if current == nil || current.Sign() >= 0 {
+		return true
+	}
+	return new(big.Rat).Neg(target).Cmp(new(big.Rat).Neg(current)) > 0
+}
 
 // Position is marked at the current price. Unpaid is the long quantity still
 // awaiting payment, for cash-account imports/reconciliation. Normal cash buys

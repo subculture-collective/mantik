@@ -138,6 +138,27 @@ orders, its retained distribution and the persistent risk-brake view. It support
 the opt-in [incubation runner](incubation.md), which retains decisions and both
 fill results in this journal. It does not establish protected real-quote positions.
 
+## Borrow terms on shorts (Epic L #256)
+
+`CappedConfig.BorrowRates` optionally declares an annual borrow rate
+(decimal fraction; `"0.05"` is 5%/yr) per symbol for short positions. It is
+omitted from configs that never short, so existing config bytes and replay
+hashes are unchanged. During financial replay, whole civil days accrue
+ACT/365 fees on each short position, valued at the previous
+financial event's marks, debited from settled cash; snapshots accrue
+through their clock at snapshot marks. Cumulative totals surface as
+`borrow_fees` / `borrow_fees_by_symbol` on the snapshot (already deducted
+from cash/equity, kept visible as their own cost line, distinct from fill
+fees). Accrual stops the day a cover fills; partial covers accrue on the
+remaining quantity. Admission refuses an order that would increase a short
+in a symbol with no declared terms (`borrow_terms_unavailable`) before any
+reservation or broker POST; reductions proceed. Replay never refuses on
+this rule. The backtest engine mirrors the same terms when `BorrowRates`
+is set (engine version `daily-equity-receivables-v7`, per-day `borrow_fees`
+on each `Day`, short-increasing fills without terms refused); a nil map is
+the legacy behaviour with no accrual or refusal. Financing interest on
+debit balances is separate (#257).
+
 ## Funding modes
 
 `CappedConfig.FundingMode` is immutable when a book is created. An omitted value

@@ -36,8 +36,11 @@ const Scale = 12
 // settled cash with a dated T-bill rate when a run is given one (#157); a run
 // without a rate accrues nothing, exactly as v4 did. v6 pays that rate as
 // the bill's money-market yield instead of its discount rate (#158), so the
-// same rates credit slightly more interest than v5 did.
-const Version = "daily-equity-receivables-v6"
+// same rates credit slightly more interest than v5 did. v7 debits declared
+// borrow rates on short positions before each session's open and refuses
+// short-increasing fills in symbols without terms (#256); a run without
+// rates behaves exactly as v6 for long books.
+const Version = "daily-equity-receivables-v7"
 
 var (
 	ErrInvalidConfig = errors.New("invalid engine config")
@@ -88,6 +91,14 @@ type Config struct {
 	// time, simple ACT/360 over the calendar days since that session. Margin
 	// debits are not charged. A run without it earns no interest.
 	CashRates *marketdata.CashRates
+	// BorrowRates declares an annual borrow rate (decimal fraction) per
+	// asset for short positions (#256): ACT/365 over the calendar days since
+	// the previous session, debited before the open at the previous close.
+	// A non-nil map opts into borrow terms: short-increasing fills in assets
+	// without terms are refused (an empty map refuses them all). A nil map
+	// is the legacy behaviour — shorts fill per account rules with no
+	// accrual and no borrow refusal — so existing runs are unchanged.
+	BorrowRates map[string]string
 }
 
 // Position is a holding in shares, rendered to Scale places.
@@ -124,9 +135,12 @@ type Day struct {
 	TWR        string     `json:"twr"`
 	Positions  []Position `json:"positions"`
 	// Interest is the cash interest credited before this session's open.
-	Interest string        `json:"cash_interest,omitempty"`
-	Decided  bool          `json:"decided"`
-	Account  AccountStatus `json:"account"`
+	Interest string `json:"cash_interest,omitempty"`
+	// BorrowFees is the borrow cost debited before this session's open for
+	// short positions held since the previous session (#256).
+	BorrowFees string        `json:"borrow_fees,omitempty"`
+	Decided    bool          `json:"decided"`
+	Account    AccountStatus `json:"account"`
 }
 
 // AccountStatus is the capped book's cash and margin readback at the close.
@@ -221,6 +235,14 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 	if len(slices.Compact(slices.Clone(assets))) != len(assets) {
 		return Result{}, fmt.Errorf("%w: repeated asset", ErrInvalidConfig)
 	}
+	borrowRates := map[string]*big.Rat{}
+	for assetName, rateText := range cfg.BorrowRates {
+		rate, ok := decimal(rateText)
+		if !ok || rate.Sign() < 0 || !slices.Contains(assets, assetName) {
+			return Result{}, fmt.Errorf("%w: invalid borrow terms for %s", ErrInvalidConfig, assetName)
+		}
+		borrowRates[assetName] = rate
+	}
 
 	// The engine itself reads as of End to lay out the sessions, raw prices
 	// and corporate actions. Strategies only ever see views as of their own
@@ -303,6 +325,33 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 			if base := funds.Settled(); base.Sign() > 0 {
 				interest = quantize(base.Mul(base, rate))
 				funds.AddCash(interest)
+			}
+		}
+		// Borrow fees on shorts held since the previous session, at the
+		// previous closes, ACT/365 over the calendar days in the gap (#256).
+		// Splits in the gap apply after this debit; shares×price is invariant
+		// under them, so the accrual is the same either way.
+		var borrowFee *big.Rat
+		if len(borrowRates) > 0 && prior != nil {
+			days := int(s.day.Sub(*prior).Hours() / 24)
+			if days > 0 {
+				borrowFee = new(big.Rat)
+				for _, a := range assets {
+					held := shares[a]
+					rate, ok := borrowRates[a]
+					if !ok || held == nil || held.Sign() >= 0 || last[a] == nil {
+						continue
+					}
+					fee := new(big.Rat).Mul(new(big.Rat).Abs(held), last[a])
+					fee.Mul(fee, rate)
+					fee.Mul(fee, big.NewRat(int64(days), 365))
+					borrowFee.Add(borrowFee, quantize(fee))
+				}
+				if borrowFee.Sign() > 0 {
+					funds.AddCash(new(big.Rat).Neg(borrowFee))
+				} else {
+					borrowFee = nil
+				}
 			}
 		}
 		funds.Advance(s.day)
@@ -434,6 +483,17 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 				}
 				cost := quantize(new(big.Rat).Mul(new(big.Rat).Abs(notional), fee))
 				positions := markedPositions(assets, shares, last, bars, s.date)
+				// Short-increasing fills need declared borrow terms (#256);
+				// reductions of an existing short always proceed to Execute.
+				if cfg.BorrowRates != nil && account.IncreasesShort(held, delta) {
+					if _, ok := borrowRates[a]; !ok {
+						if retry {
+							delete(pending, a)
+						}
+						out.Refusals = append(out.Refusals, Refusal{Date: s.date, DecidedOn: decidedOn, Asset: a, Shares: render(delta), Code: account.BorrowUnavailable})
+						continue
+					}
+				}
 				trade := account.Trade{Asset: a, Quantity: delta, Price: price, Fee: cost}
 				// Reserve unpaid short-dividend liabilities during admission.
 				// Positive receivables never grant buying power before payment.
@@ -508,6 +568,9 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 		day.Receivable = render(receivable)
 		if interest != nil {
 			day.Interest = render(interest)
+		}
+		if borrowFee != nil {
+			day.BorrowFees = render(borrowFee)
 		}
 		if receivable.Sign() < 0 {
 			funds.AddCash(receivable)

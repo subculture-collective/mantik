@@ -281,7 +281,7 @@ func (w *IncubationSafetyWorker) coverageSnapshot(store IncubationStore, state a
 	if !check.Ready {
 		return check
 	}
-	if state.Config != w.config || state.Config.ID != w.runner.BookID || state.Config.BrokerAccountID != w.runner.Broker.PaperAccountID() {
+	if !state.Config.Equal(w.config) || state.Config.ID != w.runner.BookID || state.Config.BrokerAccountID != w.runner.Broker.PaperAccountID() {
 		return healthCheck(false, "book_safety_association_mismatch", at)
 	}
 	if at.Before(check.At) || at.After(check.ExpiresAt) {
