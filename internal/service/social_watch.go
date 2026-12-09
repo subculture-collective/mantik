@@ -410,6 +410,70 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		write(w, code, receipt)
 	})
+	mux.HandleFunc("POST /v1/copy-follow-admissions/{id}/execution-preview", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !paperaccount.ID.MatchString(id) || r.URL.RawQuery != "" || r.URL.ForceQuery {
+			socialWatchError(w, socialwatch.ErrInvalid)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		defer r.Body.Close()
+		raw, err := io.ReadAll(r.Body)
+		var input struct {
+			Marks map[string]string `json:"marks"`
+		}
+		if err != nil || workerplan.ReadBoundedShape(raw, &input, 64<<10) != nil || input.Marks == nil || len(input.Marks) > 64 {
+			socialWatchError(w, socialwatch.ErrInvalid)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		history, err := backend.SocialHistory(ctx)
+		if err != nil {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		var admission *socialwatch.FollowAdmission
+		for i := range history.FollowAdmissions {
+			if history.FollowAdmissions[i].ID == id {
+				admission = &history.FollowAdmissions[i]
+				break
+			}
+		}
+		if admission == nil {
+			socialWatchError(w, socialwatch.ErrNotFound)
+			return
+		}
+		var acceptance *socialwatch.FollowAcceptance
+		for i := range history.FollowAcceptances {
+			if history.FollowAcceptances[i].ID == admission.AcceptanceID {
+				acceptance = &history.FollowAcceptances[i]
+				break
+			}
+		}
+		if acceptance == nil {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		bookStore, ok := store.(interface {
+			CappedBook(context.Context, string) (account.CappedState, error)
+		})
+		if !ok {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		state, err := bookStore.CappedBook(ctx, admission.BookID)
+		if errors.Is(err, account.ErrBookNotFound) {
+			write(w, 404, map[string]string{"error": err.Error()})
+			return
+		}
+		if err != nil {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		preview := PreviewFollowAdmission(*acceptance, state, input.Marks, clock.Now())
+		write(w, http.StatusOK, DeriveFollowExecution(*admission, *acceptance, preview, clock.Now()))
+	})
 	mux.HandleFunc("GET /v1/copy-follow-acceptances/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if !paperaccount.ID.MatchString(id) || r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
