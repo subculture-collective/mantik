@@ -48,9 +48,13 @@ class OwnerReplayProofTests(unittest.TestCase):
         producers = []
         for package, last_shard in (('storage', 4), ('cli', 3)):
             for shard in range(last_shard + 1):
-                command, producer = scope(['--package', package, '--parts', '4', '--shard', str(shard)])
+                argv = ['--package', package, '--parts', '4', '--shard', str(shard)]
+                if package == 'storage' and shard == 4:
+                    argv.append('--no-race')
+                command, producer = scope(argv)
                 self.assertIn('-parts=4', command)
                 self.assertIn('-index=' + str(shard), command)
+                self.assertEqual('-race' in command, not (package == 'storage' and shard == 4))
                 self.assertEqual('-dedicated=TestPostgresContractsFeedRotationCrossesActiveCapacity' in command,
                                  package == 'storage')
                 if producer:
@@ -62,7 +66,9 @@ class OwnerReplayProofTests(unittest.TestCase):
                      ['--package', 'storage', '--shard', '3'],
                      ['--package', 'cli', '--shard', '2'],
                      ['--package', 'cli', '--parts', '4', '--shard', '4'],
-                     ['--package', 'storage', '--parts', '0']):
+                     ['--package', 'storage', '--parts', '0'],
+                     ['--package', 'storage', '--parts', '4', '--shard', '0', '--no-race'],
+                     ['--package', 'cli', '--parts', '4', '--shard', '3', '--no-race']):
             with self.subTest(argv=argv), self.assertRaises(SystemExit):
                 MODULE['test_scope'](argv)
 

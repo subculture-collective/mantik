@@ -43,8 +43,12 @@ ordinary runner. This avoids one slow package extending the race check for
 unrelated tests on slower shared runners.
 
 The GitHub mirror runs unit checks, separate CLI and remaining-package race
-checks, both storage race groups, four storage integration shards plus their
-capacity group, four CLI integration shards and image builds in parallel jobs.
+checks, four storage race groups, four storage integration shards plus their
+capacity group, four CLI integration shards and image builds. The short CLI
+shards share one runner; image building shares the unit-check runner. The
+mirror omits race instrumentation for its serial PostgreSQL capacity job; the
+same contract remains race-checked in memory and runs with race instrumentation
+in Gitea CI.
 The required `Mirror CI gate` accepts only success from every job. Gitea CI
 keeps two storage and two CLI integration shards, the storage capacity group,
 both race storage groups and separate CLI/remaining-package race checks. The
@@ -63,7 +67,8 @@ python3 scripts/test-integration.py --package cli --shard 1
 
 The hosted mirror uses four ordinary groups to reduce its slowest integration
 jobs. Run that same split locally with `--parts 4` and shard indices 0 through
-3; the storage capacity group is index 4. The default remains two ordinary
+3; the storage capacity group is index 4. Add `--no-race` only when running
+that serial storage capacity group locally. The default remains two ordinary
 groups, with the capacity group at index 2.
 
 Allocation contracts exercise the complete 32-comparison capacity, overflow,
