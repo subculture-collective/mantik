@@ -172,7 +172,10 @@ type OrderView struct {
 	Incubation, ModelVersion                   string
 	StrategyID                                 string
 	Equity, CashAfter, Gross, Position, Sleeve string
-	Reducing                                   bool
+	// GrossLimit optionally declares the gross-exposure ceiling as a
+	// multiple of equity (#257). Empty keeps the legacy 1.0 limit.
+	GrossLimit string
+	Reducing   bool
 }
 
 // Check returns every failed hard check. Emergency controls permit reductions
@@ -192,7 +195,19 @@ func Check(s State, v OrderView) ([]string, error) {
 	}
 	incubation, ie := amount(pool)
 	version, ve := amount(model)
-	if err != nil || ce != nil || ge != nil || pe != nil || se != nil || ie != nil || ve != nil || s.At.IsZero() {
+	grossLimit := big.NewRat(1, 1)
+	var gle error
+	if v.GrossLimit != "" {
+		var parsed *big.Rat
+		parsed, gle = amount(v.GrossLimit)
+		if gle == nil && (parsed == nil || parsed.Sign() <= 0) {
+			gle = errors.New("invalid gross limit")
+		}
+		if gle == nil {
+			grossLimit = parsed
+		}
+	}
+	if err != nil || ce != nil || ge != nil || pe != nil || se != nil || ie != nil || ve != nil || gle != nil || s.At.IsZero() {
 		return nil, errors.New("invalid risk order view")
 	}
 	if v.Reducing {
@@ -220,7 +235,7 @@ func Check(s State, v OrderView) ([]string, error) {
 	if s.Breakers[v.StrategyID] {
 		reasons = append(reasons, "risk_strategy_breaker")
 	}
-	if g.Cmp(e) > 0 {
+	if g.Cmp(new(big.Rat).Mul(e, grossLimit)) > 0 {
 		reasons = append(reasons, "risk_gross_limit")
 	}
 	if p.Cmp(new(big.Rat).Mul(e, big.NewRat(5, 100))) > 0 {
@@ -229,7 +244,14 @@ func Check(s State, v OrderView) ([]string, error) {
 	if sl.Cmp(new(big.Rat).Mul(e, big.NewRat(20, 100))) > 0 {
 		reasons = append(reasons, "risk_sleeve_limit")
 	}
-	if c.Cmp(new(big.Rat).Mul(e, big.NewRat(20, 100))) < 0 {
+	// Cash reserve: legacy 20% of equity. A declared leverage ceiling above
+	// 1.0 replaces it with the leverage-consistent debit floor
+	// -(ceiling-1)×equity (#257); margin account rules still bound the debit.
+	cashFloor := new(big.Rat).Mul(e, big.NewRat(20, 100))
+	if grossLimit.Cmp(big.NewRat(1, 1)) > 0 {
+		cashFloor = new(big.Rat).Neg(new(big.Rat).Mul(e, new(big.Rat).Sub(grossLimit, big.NewRat(1, 1))))
+	}
+	if c.Cmp(cashFloor) < 0 {
 		reasons = append(reasons, "risk_cash_reserve")
 	}
 	if incubation.Cmp(new(big.Rat).Mul(e, big.NewRat(5, 100))) > 0 {

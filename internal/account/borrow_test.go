@@ -86,3 +86,58 @@ func TestBorrowTermsValidation(t *testing.T) {
 		t.Fatalf("empty borrow lines = %+v err=%v", snap, err)
 	}
 }
+
+// TestFinancingAccrualInLedger covers Epic L #257 ledger economics: a
+// declared financing rate accrues on debit settled cash as its own cost
+// line, distinct from borrow fees.
+func TestFinancingAccrualInLedger(t *testing.T) {
+	at := time.Date(2026, 1, 5, 15, 0, 0, 0, time.UTC)
+	cfg := DefaultCappedConfig("fin-book", "broker", Margin, at)
+	cfg.OpeningCash = "3000"
+	cfg.FinancingRate = "0.365"
+	s, err := NewCappedState(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(c BookCommand) {
+		t.Helper()
+		s, err = ApplyCappedCommand(s, c)
+		if err != nil {
+			t.Fatalf("%s %s: %v", c.ID, c.Kind, err)
+		}
+	}
+	marks := map[string]string{"SPY": "100"}
+	buy := BookOrder{ID: "levered", Symbol: "SPY", Quantity: "40", Limit: "100", Fee: "0", Side: "buy", AllocationID: "allocation", SleeveID: "sleeve", StrategyID: "strategy", At: at}
+	apply(BookCommand{ID: buy.ID, Kind: "reserve", At: at, Order: &buy, Marks: marks})
+	apply(BookCommand{ID: "bind-levered", Kind: "bind", At: at, OrderID: buy.ID, VenueOrderID: "venue-levered"})
+	fill := BookFill{ID: "levered-fill", OrderID: buy.ID, VenueOrderID: "venue-levered", Symbol: "SPY", Quantity: "40", Price: "100", Fee: "0", Side: "buy", SourceSHA256: strings.Repeat("c", 64), At: at.Add(time.Hour)}
+	apply(BookCommand{ID: fill.ID, Kind: "fill", At: fill.At, Fill: &fill, Marks: marks})
+
+	// Debit is $1,000 (bought $4,000 on $3,000): 3 days at 36.5% = $3.
+	snap, err := SnapshotCapped(s, marks, time.Date(2026, 1, 8, 15, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.FinancingInterest != "3.000000000" || snap.Cash != "-1003.000000000" || snap.BorrowFees != "" {
+		t.Fatalf("financing = %q cash = %s borrow = %q", snap.FinancingInterest, snap.Cash, snap.BorrowFees)
+	}
+}
+
+func TestFinancingConfigValidation(t *testing.T) {
+	at := time.Date(2026, 1, 5, 15, 0, 0, 0, time.UTC)
+	cfg := DefaultCappedConfig("fin-book", "broker", Cash, at)
+	cfg.MaxGrossLeverage = "1.5"
+	if _, err := NewCappedState(cfg); err == nil {
+		t.Fatal("cash book with leverage above 1.0 accepted")
+	}
+	cfg = DefaultCappedConfig("fin-book", "broker", Margin, at)
+	cfg.FinancingRate = "-0.05"
+	if _, err := NewCappedState(cfg); err == nil {
+		t.Fatal("negative financing rate accepted")
+	}
+	cfg = DefaultCappedConfig("fin-book", "broker", Margin, at)
+	cfg.MaxGrossLeverage = "0"
+	if _, err := NewCappedState(cfg); err == nil {
+		t.Fatal("zero leverage ceiling accepted")
+	}
+}

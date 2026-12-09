@@ -36,11 +36,13 @@ const Scale = 12
 // settled cash with a dated T-bill rate when a run is given one (#157); a run
 // without a rate accrues nothing, exactly as v4 did. v6 pays that rate as
 // the bill's money-market yield instead of its discount rate (#158), so the
-// same rates credit slightly more interest than v5 did. v7 debits declared
+// same rates credit slightly more interest than v5 did. v8 debits declared
+// financing interest on debit balances and enforces a declared gross
+// leverage ceiling at fills (#257); v7 debits declared
 // borrow rates on short positions before each session's open and refuses
 // short-increasing fills in symbols without terms (#256); a run without
 // rates behaves exactly as v6 for long books.
-const Version = "daily-equity-receivables-v7"
+const Version = "daily-equity-receivables-v8"
 
 var (
 	ErrInvalidConfig = errors.New("invalid engine config")
@@ -99,6 +101,16 @@ type Config struct {
 	// is the legacy behaviour — shorts fill per account rules with no
 	// accrual and no borrow refusal — so existing runs are unchanged.
 	BorrowRates map[string]string
+	// FinancingRate optionally declares an annual financing rate (decimal
+	// fraction) charged on negative settled cash before each session's
+	// open, ACT/365 over the gap since the previous session, mirroring the
+	// ledger (#257). Empty charges nothing.
+	FinancingRate string
+	// MaxGrossLeverage optionally declares the gross-exposure ceiling as a
+	// multiple of equity at the open (#257). Fills that would push gross
+	// above it (while increasing gross) are refused. Empty is unbounded
+	// beyond the account rules and the unlevered restriction.
+	MaxGrossLeverage string
 }
 
 // Position is a holding in shares, rendered to Scale places.
@@ -138,9 +150,12 @@ type Day struct {
 	Interest string `json:"cash_interest,omitempty"`
 	// BorrowFees is the borrow cost debited before this session's open for
 	// short positions held since the previous session (#256).
-	BorrowFees string        `json:"borrow_fees,omitempty"`
-	Decided    bool          `json:"decided"`
-	Account    AccountStatus `json:"account"`
+	BorrowFees string `json:"borrow_fees,omitempty"`
+	// FinancingInterest is the margin financing interest debited before
+	// this session's open on a debit settled balance (#257).
+	FinancingInterest string        `json:"financing_interest,omitempty"`
+	Decided           bool          `json:"decided"`
+	Account           AccountStatus `json:"account"`
 }
 
 // AccountStatus is the capped book's cash and margin readback at the close.
@@ -242,6 +257,24 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 			return Result{}, fmt.Errorf("%w: invalid borrow terms for %s", ErrInvalidConfig, assetName)
 		}
 		borrowRates[assetName] = rate
+	}
+	var financingRate, maxGross *big.Rat
+	if cfg.FinancingRate != "" {
+		rate, ok := decimal(cfg.FinancingRate)
+		if !ok || rate.Sign() < 0 {
+			return Result{}, fmt.Errorf("%w: invalid financing rate", ErrInvalidConfig)
+		}
+		financingRate = rate
+	}
+	if cfg.MaxGrossLeverage != "" {
+		ceiling, ok := decimal(cfg.MaxGrossLeverage)
+		if !ok || ceiling.Sign() <= 0 {
+			return Result{}, fmt.Errorf("%w: invalid gross leverage ceiling", ErrInvalidConfig)
+		}
+		if cfg.Unlevered && ceiling.Cmp(big.NewRat(1, 1)) > 0 {
+			return Result{}, fmt.Errorf("%w: unlevered run cannot declare leverage above 1", ErrInvalidConfig)
+		}
+		maxGross = ceiling
 	}
 
 	// The engine itself reads as of End to lay out the sessions, raw prices
@@ -351,6 +384,23 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 					funds.AddCash(new(big.Rat).Neg(borrowFee))
 				} else {
 					borrowFee = nil
+				}
+			}
+		}
+		// Financing interest on a debit settled balance, ACT/365 over the
+		// gap since the previous session, after borrow debits (#257).
+		var financingFee *big.Rat
+		if financingRate != nil && prior != nil {
+			if days := int(s.day.Sub(*prior).Hours() / 24); days > 0 {
+				if settled := funds.Settled(); settled.Sign() < 0 {
+					fee := new(big.Rat).Mul(new(big.Rat).Abs(settled), financingRate)
+					fee.Mul(fee, big.NewRat(int64(days), 365))
+					financingFee = quantize(fee)
+					if financingFee.Sign() > 0 {
+						funds.AddCash(new(big.Rat).Neg(financingFee))
+					} else {
+						financingFee = nil
+					}
 				}
 			}
 		}
@@ -494,6 +544,27 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 						continue
 					}
 				}
+				// Declared gross leverage ceiling (#257): refuse fills that
+				// increase gross exposure above the ceiling × equity at the
+				// open. Reductions that lower gross always proceed.
+				if maxGross != nil && open.Sign() > 0 {
+					grossBefore, grossAfter := new(big.Rat), new(big.Rat)
+					for _, p := range positions {
+						v := new(big.Rat).Abs(new(big.Rat).Mul(p.Quantity, p.Price))
+						grossBefore.Add(grossBefore, v)
+						if p.Asset != a {
+							grossAfter.Add(grossAfter, v)
+						}
+					}
+					grossAfter.Add(grossAfter, new(big.Rat).Abs(new(big.Rat).Mul(target, price)))
+					if grossAfter.Cmp(grossBefore) > 0 && grossAfter.Cmp(new(big.Rat).Mul(open, maxGross)) > 0 {
+						if retry {
+							delete(pending, a)
+						}
+						out.Refusals = append(out.Refusals, Refusal{Date: s.date, DecidedOn: decidedOn, Asset: a, Shares: render(delta), Code: account.GrossLeverageExceeded})
+						continue
+					}
+				}
 				trade := account.Trade{Asset: a, Quantity: delta, Price: price, Fee: cost}
 				// Reserve unpaid short-dividend liabilities during admission.
 				// Positive receivables never grant buying power before payment.
@@ -572,6 +643,9 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 		if borrowFee != nil {
 			day.BorrowFees = render(borrowFee)
 		}
+		if financingFee != nil {
+			day.FinancingInterest = render(financingFee)
+		}
 		if receivable.Sign() < 0 {
 			funds.AddCash(receivable)
 		}
@@ -597,7 +671,14 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 			return Result{}, fmt.Errorf("view for %s: %w", s.date, err)
 		}
 		if warm(view, assets, spec.Warmup) {
-			d, err := strategy.Decide(cfg.Strategy, view)
+			// A declared leverage ceiling widens the decision bound to the
+			// margin intraday outer limit (4x equity in the account rules);
+			// the ceiling itself is enforced per fill below (#257).
+			var decideBound *big.Rat
+			if maxGross != nil {
+				decideBound = big.NewRat(4, 1)
+			}
+			d, err := strategy.DecideBounded(cfg.Strategy, view, decideBound)
 			if err != nil {
 				return Result{}, fmt.Errorf("decision for %s: %w", s.date, err)
 			}

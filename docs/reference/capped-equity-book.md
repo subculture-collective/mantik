@@ -156,8 +156,22 @@ reservation or broker POST; reductions proceed. Replay never refuses on
 this rule. The backtest engine mirrors the same terms when `BorrowRates`
 is set (engine version `daily-equity-receivables-v7`, per-day `borrow_fees`
 on each `Day`, short-increasing fills without terms refused); a nil map is
-the legacy behaviour with no accrual or refusal. Financing interest on
-debit balances is separate (#257).
+the legacy behaviour with no accrual or refusal.
+
+Financing interest and leverage (#257): `CappedConfig.FinancingRate`
+declares an annual rate charged ACT/365 on negative settled (debit) cash
+during financial replay and through snapshots, surfaced as
+`financing_interest` — a cost line distinct from borrow fees and fill fees.
+`CappedConfig.MaxGrossLeverage` declares the gross-exposure ceiling as a
+multiple of equity: the portfolio risk check replaces its 1.0 gross limit
+and 20% cash-reserve floor with the ceiling and the leverage-consistent
+debit floor `-(ceiling-1)×equity` when the ceiling exceeds 1 (margin
+account rules still bound every trade; a cash book may not declare above
+1.0). Undeclared, both keep legacy semantics and config bytes. The engine
+mirrors both (`Config.FinancingRate`, `Config.MaxGrossLeverage`, engine
+version `daily-equity-receivables-v8`, per-day `financing_interest`,
+`gross_leverage_exceeded` refusals, and a widened decision bound of 4× when
+a ceiling is declared).
 
 ## Funding modes
 

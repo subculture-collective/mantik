@@ -155,10 +155,10 @@ func CheckPortfolioSubmission(s CappedState, o BookOrder, prices map[string]stri
 	if e = observePortfolio(s.Config, r, prices, at); e != nil {
 		return e
 	}
-	return checkPortfolioRisk(r, o, prices)
+	return checkPortfolioRisk(s.Config, r, o, prices)
 }
 
-func checkPortfolioRisk(r *bookReplay, order BookOrder, prices map[string]string) error {
+func checkPortfolioRisk(cfg CappedConfig, r *bookReplay, order BookOrder, prices map[string]string) error {
 	ps, e := marks(r.positions, prices)
 	if e != nil {
 		return e
@@ -312,7 +312,7 @@ func checkPortfolioRisk(r *bookReplay, order BookOrder, prices map[string]string
 			modelExposure.Set(v)
 		}
 	}
-	reasons, e := risk.Check(r.risk, risk.OrderView{StrategyID: order.StrategyID, Equity: equity.FloatString(18), CashAfter: cash.FloatString(18), Gross: gross.FloatString(18), Position: pos.FloatString(18), Sleeve: sleeve.FloatString(18), Incubation: incubation.FloatString(18), ModelVersion: modelExposure.FloatString(18), Reducing: candidateReducing})
+	reasons, e := risk.Check(r.risk, risk.OrderView{StrategyID: order.StrategyID, Equity: equity.FloatString(18), CashAfter: cash.FloatString(18), Gross: gross.FloatString(18), Position: pos.FloatString(18), Sleeve: sleeve.FloatString(18), Incubation: incubation.FloatString(18), ModelVersion: modelExposure.FloatString(18), Reducing: candidateReducing, GrossLimit: cfg.MaxGrossLeverage})
 	if e != nil {
 		return e
 	}

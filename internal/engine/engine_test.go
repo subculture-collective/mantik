@@ -308,3 +308,62 @@ func TestBorrowFeesAccrueAndRefuseWithoutTerms(t *testing.T) {
 		}
 	})
 }
+
+func TestFinancingInterestAndLeverageCeiling(t *testing.T) {
+	flat := [][2]string{{"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}}
+	free := CostModel{Version: "free", FeeBps: "0", SlippageBps: "0"}
+
+	t.Run("financing accrues on the debit balance", func(t *testing.T) {
+		cfg := config(newSource(t, flat), shortAllIn{weight: "1.5"}, free)
+		cfg.Account, cfg.InitialCash = account.Margin, "3000"
+		cfg.FinancingRate = "0.365"
+		cfg.MaxGrossLeverage = "2"
+		r, err := Run(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Fills) == 0 || r.Fills[0].Shares != "45" {
+			t.Fatalf("fills = %+v", r.Fills)
+		}
+		// Debit $1,500 after the Jan 6 fill: $1.50/day at 36.5%/365.
+		if got := r.Days[2].FinancingInterest; got != "1.5" {
+			t.Fatalf("Jan 7 financing = %q, want 1.5", got)
+		}
+		if r.Days[0].FinancingInterest != "" || r.Days[1].FinancingInterest != "" {
+			t.Fatalf("financing before debit: %q %q", r.Days[0].FinancingInterest, r.Days[1].FinancingInterest)
+		}
+	})
+
+	t.Run("ceiling refuses fills above it and allows below", func(t *testing.T) {
+		cfg := config(newSource(t, flat), shortAllIn{weight: "1.5"}, free)
+		cfg.Account, cfg.InitialCash = account.Margin, "3000"
+		cfg.MaxGrossLeverage = "1.2"
+		r, err := Run(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Fills) != 0 {
+			t.Fatalf("fills above ceiling = %+v", r.Fills)
+		}
+		found := false
+		for _, refusal := range r.Refusals {
+			if refusal.Code == account.GrossLeverageExceeded {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("refusals = %+v, want gross_leverage_exceeded", r.Refusals)
+		}
+
+		cfg = config(newSource(t, flat), shortAllIn{weight: "1.1"}, free)
+		cfg.Account, cfg.InitialCash = account.Margin, "3000"
+		cfg.MaxGrossLeverage = "1.2"
+		r, err = Run(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Fills) == 0 || r.Fills[0].Shares != "33" {
+			t.Fatalf("fills within ceiling = %+v", r.Fills)
+		}
+	})
+}
