@@ -11,9 +11,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # Independent checks run in parallel; storage and CLI integration cases are
-  # split into four deterministic groups. Every integration shard gets a new
-  # disposable PostgreSQL container and keeps its script alarm.
+  # Independent checks run in parallel. Storage and CLI integration cases use
+  # seven deterministic groups, packed into similarly sized jobs from observed
+  # test durations. Every group gets a disposable PostgreSQL container and
+  # keeps its script alarm.
   verify:
     name: Verify
     runs-on: ubuntu-24.04
@@ -31,6 +32,14 @@ jobs:
       run: make verify
     - name: Build container images
       run: make compose-build
+    - name: Pull disposable test images
+      run: |
+        docker pull -q postgres:17
+        docker pull -q golang:1.26.9
+    # This serial archive-boundary test's memory contract stays in the race
+    # shards; Gitea also retains the PostgreSQL variant under the race detector.
+    - name: Serial storage capacity group
+      run: python3 scripts/test-integration.py --package storage --parts 7 --shard 7 --no-race
     if: github.repository == 'subculture-collective/mantik'
   race-other:
     name: Race detector (other packages)
@@ -65,11 +74,17 @@ jobs:
       run: make test-race-cli
     if: github.repository == 'subculture-collective/mantik'
   race-storage:
-    name: Race detector (storage group ${{ matrix.shard }})
+    name: Race detector (storage groups ${{ matrix.group }})
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        include:
+        - group: 0+3
+          shards: "0 3"
+        - group: 1
+          shards: "1"
+        - group: 2
+          shards: "2"
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -81,15 +96,28 @@ jobs:
         go-version-file: go.mod
         cache: true
         cache-dependency-path: go.sum
-    - name: Race-check storage shard
-      run: go run ./scripts/testshard -race -parts=4 -index=${{ matrix.shard }} ./internal/storage
+    - name: Race-check storage groups
+      run: |
+        for shard in ${{ matrix.shards }}; do
+          go run ./scripts/testshard -race -parts=4 -index="$shard" ./internal/storage
+        done
     if: github.repository == 'subculture-collective/mantik'
   integration-storage:
-    name: Integration storage shard ${{ matrix.shard }}
+    name: Integration storage groups ${{ matrix.group }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        include:
+        - group: 0+2+6
+          shards: "0 2 6"
+        - group: 1
+          shards: "1"
+        - group: 3
+          shards: "3"
+        - group: 4
+          shards: "4"
+        - group: 5
+          shards: "5"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -100,32 +128,22 @@ jobs:
       run: |
         docker pull -q postgres:17
         docker pull -q golang:1.26.9
-    - name: Run storage shard
-      run: python3 scripts/test-integration.py --package storage --parts 4 --shard ${{ matrix.shard }}
-    if: github.repository == 'subculture-collective/mantik'
-  integration-storage-capacity:
-    name: Integration storage capacity group
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Pull disposable test images
+    - name: Run balanced storage groups
       run: |
-        docker pull -q postgres:17
-        docker pull -q golang:1.26.9
-    # This serial archive-boundary test's memory contract stays in the race
-    # shards; Gitea also retains the PostgreSQL variant under the race detector.
-    - name: Serial storage capacity group
-      run: python3 scripts/test-integration.py --package storage --parts 4 --shard 4 --no-race
+        for shard in ${{ matrix.shards }}; do
+          python3 scripts/test-integration.py --package storage --parts 7 --shard "$shard"
+        done
     if: github.repository == 'subculture-collective/mantik'
   integration-cli:
-    name: Integration CLI shard ${{ matrix.shard }}
+    name: Integration CLI groups ${{ matrix.group }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        include:
+        - group: 1+2
+          shards: "1 2"
+        - group: 3+5
+          shards: "3 5"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -136,11 +154,14 @@ jobs:
       run: |
         docker pull -q postgres:17
         docker pull -q golang:1.26.9
-    - name: Run CLI shard
-      run: python3 scripts/test-integration.py --package cli --parts 4 --shard ${{ matrix.shard }}
+    - name: Run balanced CLI groups
+      run: |
+        for shard in ${{ matrix.shards }}; do
+          python3 scripts/test-integration.py --package cli --parts 7 --shard "$shard"
+        done
     if: github.repository == 'subculture-collective/mantik'
   integration-cli-short:
-    name: Integration CLI shards 0 and 3
+    name: Integration CLI groups 0, 4 and 6
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -151,10 +172,11 @@ jobs:
       run: |
         docker pull -q postgres:17
         docker pull -q golang:1.26.9
-    - name: Run CLI shard 0
-      run: python3 scripts/test-integration.py --package cli --parts 4 --shard 0
-    - name: Run CLI shard 3
-      run: python3 scripts/test-integration.py --package cli --parts 4 --shard 3
+    - name: Run balanced CLI groups
+      run: |
+        for shard in 0 4 6; do
+          python3 scripts/test-integration.py --package cli --parts 7 --shard "$shard"
+        done
     if: github.repository == 'subculture-collective/mantik'
   mirror-gate:
     name: Mirror CI gate
@@ -165,7 +187,6 @@ jobs:
     - race-cli
     - race-storage
     - integration-storage
-    - integration-storage-capacity
     - integration-cli
     - integration-cli-short
     runs-on: ubuntu-24.04
@@ -179,7 +200,7 @@ jobs:
         import json, os
         results = json.loads(os.environ["RESULTS"])
         expected = {'verify', 'race-other', 'race-cli', 'race-storage', 'integration-storage',
-                    'integration-storage-capacity', 'integration-cli', 'integration-cli-short'}
+                    'integration-cli', 'integration-cli-short'}
         assert set(results) == expected, results
         for name, result in results.items():
             assert result["result"] == "success", name + " did not pass"
