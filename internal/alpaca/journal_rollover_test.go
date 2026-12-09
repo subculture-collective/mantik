@@ -102,6 +102,32 @@ func TestJournalRolloverResumesAndDetectsTampering(t *testing.T) {
 	}
 }
 
+// A definitively rejected client ID keeps its rejection fence across
+// rollover, so Submit and Order still return ErrPaperRejected with no POST
+// instead of degrading to ErrSubmissionUnknown (#214).
+func TestJournalRolloverKeepsPaperRejectionFences(t *testing.T) {
+	ctx := context.Background()
+	p, root, posts := rejectFixture(t, 422, 404)
+	if _, err := p.Submit(ctx, testStockOrder()); !errors.Is(err, ErrPaperRejected) || *posts != 1 {
+		t.Fatal("rejection not recorded", err, *posts)
+	}
+	if _, err := p.journal.Rollover(ctx, t.TempDir()); err != nil {
+		t.Fatal("rollover", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "paper-rejected-mantik-test.json")); err != nil {
+		t.Fatal("rejection fence removed by rollover", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "paper-intent-mantik-test.json")); err != nil {
+		t.Fatal("intent removed by rollover", err)
+	}
+	if _, err := p.Submit(ctx, testStockOrder()); !errors.Is(err, ErrPaperRejected) || *posts != 1 {
+		t.Fatal("submit after rollover resubmitted or lost the rejection", err, *posts)
+	}
+	if _, err := p.Order(ctx, "mantik-test"); !errors.Is(err, ErrPaperRejected) || *posts != 1 {
+		t.Fatal("order after rollover", err, *posts)
+	}
+}
+
 func TestJournalRolloverRefusesUnacknowledgedInputs(t *testing.T) {
 	j := testOpenJournal(t, filepath.Join(t.TempDir(), "journal"))
 	if _, err := j.Retain(recording(goodQuotes)); err != nil {
