@@ -343,8 +343,8 @@ placement (`placed_pending_fill`, one per intent, replay-validated against
 the intent chain and fresh applicability) and read back at
 `GET /v1/copy-follow-placements/{id}`. Fills reconcile through the capped
 book's normal sync; the intent's stop and holding terms are recorded on the
-order path but enforcing exits remains the safety mechanism's job, as for
-every other sleeve.
+order path and enforced by the exit route below (manually, or automatically
+by the follow-exit worker).
 
 Fill status is derived read-time from the capped book:
 `GET /v1/copy-follow-placements/{id}` returns the stored placement plus
@@ -371,6 +371,23 @@ current head — delay-bound freshness is not required, since exits happen
 after it by construction. Read back with
 `GET /v1/copy-follow-exits/{id}`; its fills reconcile through the same book
 sync as the entry.
+
+Exits can also be enforced automatically: `serve
+--automatic-follow-exits --follow-exit-quotes-file <absolute independent
+quotes JSON> --follow-exit-fee <fee>` (together with the `--follow-paper-*`
+flags) starts the follow-exit worker, which polls every 30 seconds. Each
+cycle it takes the retained buy placements with no exit yet, fetches fresh
+bids from the independent quotes file (the same format as the incubation
+safety quotes file), and runs the same shared exit core as the manual route
+for placements whose holding deadline has passed or whose bid is at or
+below the intent stop — recovery lookup before any POST, book sync, trigger
+recheck, deterministic worker selection IDs (`follow-exit-auto-…`), and
+retained recording identical to the manual path. Not-due and still-unfilled
+placements are skipped silently; quote/book/venue/recording failures fail
+the cycle and surface under the `copy_follow_exit` readiness capability
+(`/v1/readiness/copy_follow_exit`, codes `follow_exit_current`,
+`follow_exit_stale`, `follow_exit_cycle_failed`, …). With the flag off,
+exits remain manual and nothing is posted on a timer.
 
 Recording an execution intent is the next retained step:
 `POST /v1/copy-follow-admissions/{id}/execute` with `{id, marks}` recomputes
