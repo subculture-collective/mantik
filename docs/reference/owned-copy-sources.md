@@ -328,6 +328,17 @@ after book state changes records a new evaluation. Every authority flag
 remains false: execution must still recheck applicability and exposure at
 order time.
 
+Recording an execution intent is the next retained step:
+`POST /v1/copy-follow-admissions/{id}/execute` with `{id, marks}` recomputes
+the preview and derivation fresh from the current book and, only when ready,
+appends an intent pinning the execution preview SHA-256 and its derived
+quantity, limit and stop (recomputed from the mark by the shared terms
+function; tampered terms fail replay). Intents deduplicate per
+(admission, preview pin) and read back at
+`GET /v1/copy-follow-execution-intents/{id}`. An intent is not a placed
+order: placement behind the paper execution path, with its own reservation
+and safety checks, remains the final step.
+
 From an `admitted_pending_execution` record,
 `POST /v1/copy-follow-admissions/{id}/execution-preview` with `{marks}`
 recomputes the exposure preview and derives order terms read-time:

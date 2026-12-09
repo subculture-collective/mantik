@@ -221,12 +221,13 @@ type CaptureRecord struct {
 	SHA256                    string           `json:"sha256"`
 }
 type Command struct {
-	FollowAdmission *FollowAdmissionCommand `json:"follow_admission,omitempty"`
-	FollowAccept    *FollowAcceptCommand    `json:"follow_accept,omitempty"`
-	Follow          *FollowCommand          `json:"follow,omitempty"`
-	Research        *ResearchCommand        `json:"research,omitempty"`
-	Policy          *PolicyCommand          `json:"policy"`
-	Capture         *CaptureCommand         `json:"capture"`
+	FollowExecutionIntent *FollowExecutionIntentCommand `json:"follow_execution_intent,omitempty"`
+	FollowAdmission       *FollowAdmissionCommand       `json:"follow_admission,omitempty"`
+	FollowAccept          *FollowAcceptCommand          `json:"follow_accept,omitempty"`
+	Follow                *FollowCommand                `json:"follow,omitempty"`
+	Research              *ResearchCommand              `json:"research,omitempty"`
+	Policy                *PolicyCommand                `json:"policy"`
+	Capture               *CaptureCommand               `json:"capture"`
 }
 
 func (c Command) identity() (string, string, error) {
@@ -249,8 +250,14 @@ func (c Command) identity() (string, string, error) {
 	if c.FollowAdmission != nil {
 		count++
 	}
+	if c.FollowExecutionIntent != nil {
+		count++
+	}
 	if count != 1 {
 		return "", "", ErrInvalid
+	}
+	if c.FollowExecutionIntent != nil {
+		return c.FollowExecutionIntent.ID, c.FollowExecutionIntent.ReceiverID, c.FollowExecutionIntent.Validate()
 	}
 	if c.FollowAdmission != nil {
 		return c.FollowAdmission.ID, c.FollowAdmission.ReceiverID, c.FollowAdmission.Validate()
@@ -272,21 +279,23 @@ func (c Command) identity() (string, string, error) {
 }
 
 type Entry struct {
-	FollowAdmission        *FollowAdmissionSelection  `json:"follow_admission,omitempty"`
-	FollowAdmissionMethod  string                     `json:"follow_admission_method,omitempty"`
-	FollowAccept           *FollowAcceptanceSelection `json:"follow_accept,omitempty"`
-	FollowAcceptanceMethod string                     `json:"follow_acceptance_method,omitempty"`
-	Follow                 *FollowSelection           `json:"follow,omitempty"`
-	FollowProposalMethod   string                     `json:"follow_proposal_method,omitempty"`
-	Research               *ResearchSelection         `json:"research,omitempty"`
-	ResearchRequestMethod  string                     `json:"research_request_method,omitempty"`
-	Sequence               int                        `json:"sequence"`
-	PreviousSHA256         string                     `json:"previous_sha256"`
-	At                     time.Time                  `json:"at"`
-	Command                Command                    `json:"command"`
-	Policy                 *PolicyRecord              `json:"policy"`
-	Capture                *CaptureRecord             `json:"capture"`
-	SHA256                 string                     `json:"sha256"`
+	FollowExecutionIntent       *FollowExecutionIntentSelection `json:"follow_execution_intent,omitempty"`
+	FollowExecutionIntentMethod string                          `json:"follow_execution_intent_method,omitempty"`
+	FollowAdmission             *FollowAdmissionSelection       `json:"follow_admission,omitempty"`
+	FollowAdmissionMethod       string                          `json:"follow_admission_method,omitempty"`
+	FollowAccept                *FollowAcceptanceSelection      `json:"follow_accept,omitempty"`
+	FollowAcceptanceMethod      string                          `json:"follow_acceptance_method,omitempty"`
+	Follow                      *FollowSelection                `json:"follow,omitempty"`
+	FollowProposalMethod        string                          `json:"follow_proposal_method,omitempty"`
+	Research                    *ResearchSelection              `json:"research,omitempty"`
+	ResearchRequestMethod       string                          `json:"research_request_method,omitempty"`
+	Sequence                    int                             `json:"sequence"`
+	PreviousSHA256              string                          `json:"previous_sha256"`
+	At                          time.Time                       `json:"at"`
+	Command                     Command                         `json:"command"`
+	Policy                      *PolicyRecord                   `json:"policy"`
+	Capture                     *CaptureRecord                  `json:"capture"`
+	SHA256                      string                          `json:"sha256"`
 }
 type Journal struct {
 	Schema     string  `json:"schema"`
@@ -308,30 +317,32 @@ type WatchView struct {
 	DispatchAvailable      bool         `json:"dispatch_available"`
 }
 type Catalog struct {
-	FollowAdmissions  []FollowAdmission  `json:"follow_admissions,omitempty"`
-	FollowAcceptances []FollowAcceptance `json:"follow_acceptances,omitempty"`
-	FollowProposals   []FollowProposal   `json:"follow_proposals,omitempty"`
-	ResearchRequests  []ResearchRequest  `json:"research_requests,omitempty"`
-	ReceiverID        string             `json:"receiver_id"`
-	HeadSHA256        string             `json:"head_sha256"`
-	Watches           []WatchView        `json:"watches"`
-	History           []Entry            `json:"history"`
+	FollowExecutionIntents []FollowExecutionIntent `json:"follow_execution_intents,omitempty"`
+	FollowAdmissions       []FollowAdmission       `json:"follow_admissions,omitempty"`
+	FollowAcceptances      []FollowAcceptance      `json:"follow_acceptances,omitempty"`
+	FollowProposals        []FollowProposal        `json:"follow_proposals,omitempty"`
+	ResearchRequests       []ResearchRequest       `json:"research_requests,omitempty"`
+	ReceiverID             string                  `json:"receiver_id"`
+	HeadSHA256             string                  `json:"head_sha256"`
+	Watches                []WatchView             `json:"watches"`
+	History                []Entry                 `json:"history"`
 }
 type projection struct {
-	captures         map[string]CaptureRecord
-	followAdmissions map[string]FollowAdmission
-	followAccepted   map[string]FollowAcceptance
-	follow           map[string]FollowProposal
-	research         map[string]ResearchRequest
-	policies         map[string]PolicyRecord
-	sources          map[string]CaptureRecord
-	versions         map[string]CaptureRecord
-	last             time.Time
-	head             string
+	captures               map[string]CaptureRecord
+	followExecutionIntents map[string]FollowExecutionIntent
+	followAdmissions       map[string]FollowAdmission
+	followAccepted         map[string]FollowAcceptance
+	follow                 map[string]FollowProposal
+	research               map[string]ResearchRequest
+	policies               map[string]PolicyRecord
+	sources                map[string]CaptureRecord
+	versions               map[string]CaptureRecord
+	last                   time.Time
+	head                   string
 }
 
 func newProjection() projection {
-	return projection{captures: map[string]CaptureRecord{}, followAdmissions: map[string]FollowAdmission{}, followAccepted: map[string]FollowAcceptance{}, follow: map[string]FollowProposal{}, research: map[string]ResearchRequest{}, policies: map[string]PolicyRecord{}, sources: map[string]CaptureRecord{}, versions: map[string]CaptureRecord{}}
+	return projection{captures: map[string]CaptureRecord{}, followExecutionIntents: map[string]FollowExecutionIntent{}, followAdmissions: map[string]FollowAdmission{}, followAccepted: map[string]FollowAcceptance{}, follow: map[string]FollowProposal{}, research: map[string]ResearchRequest{}, policies: map[string]PolicyRecord{}, sources: map[string]CaptureRecord{}, versions: map[string]CaptureRecord{}}
 }
 func clone[T any](v T) T {
 	raw, _ := json.Marshal(v)
@@ -483,7 +494,7 @@ func intersects(a, b []string) bool {
 	}
 	return false
 }
-func (p *projection) apply(receiver string, c Command, at time.Time, seq int, researchMethod, followMethod, followAcceptMethod, followAdmissionMethod string) (Entry, error) {
+func (p *projection) apply(receiver string, c Command, at time.Time, seq int, researchMethod, followMethod, followAcceptMethod, followAdmissionMethod, followExecutionIntentMethod string) (Entry, error) {
 	_, owner, err := c.identity()
 	if err != nil {
 		return Entry{}, err
@@ -495,8 +506,14 @@ func (p *projection) apply(receiver string, c Command, at time.Time, seq int, re
 		return Entry{}, ErrInvalid
 	}
 	at = at.UTC()
-	e := Entry{FollowAdmissionMethod: followAdmissionMethod, FollowAcceptanceMethod: followAcceptMethod, FollowProposalMethod: followMethod, ResearchRequestMethod: researchMethod, Sequence: seq, PreviousSHA256: p.head, At: at, Command: clone(c)}
-	if c.FollowAdmission != nil {
+	e := Entry{FollowExecutionIntentMethod: followExecutionIntentMethod, FollowAdmissionMethod: followAdmissionMethod, FollowAcceptanceMethod: followAcceptMethod, FollowProposalMethod: followMethod, ResearchRequestMethod: researchMethod, Sequence: seq, PreviousSHA256: p.head, At: at, Command: clone(c)}
+	if c.FollowExecutionIntent != nil {
+		v, err := p.intentForAdmission(*c.FollowExecutionIntent, at, followExecutionIntentMethod)
+		if err != nil {
+			return Entry{}, err
+		}
+		e.FollowExecutionIntent = &v
+	} else if c.FollowAdmission != nil {
 		v, err := p.admissionForAcceptance(*c.FollowAdmission, at, followAdmissionMethod)
 		if err != nil {
 			return Entry{}, err
@@ -555,13 +572,13 @@ func replay(j Journal) (projection, error) {
 			return p, ErrInvalid
 		}
 		ids[id] = true
-		expected, err := p.apply(j.ReceiverID, e.Command, e.At, i+1, e.ResearchRequestMethod, e.FollowProposalMethod, e.FollowAcceptanceMethod, e.FollowAdmissionMethod)
+		expected, err := p.apply(j.ReceiverID, e.Command, e.At, i+1, e.ResearchRequestMethod, e.FollowProposalMethod, e.FollowAcceptanceMethod, e.FollowAdmissionMethod, e.FollowExecutionIntentMethod)
 		if err != nil || !reflect.DeepEqual(expected, e) {
 			return p, ErrInvalid
 		}
 		prefix := j
 		prefix.Entries = j.Entries[:i+1]
-		if validateResearchRequestSource(prefix, e) != nil || validateFollowProposalSource(prefix, e) != nil || validateFollowAcceptanceSource(prefix, e) != nil || validateFollowAdmissionSource(prefix, e) != nil {
+		if validateResearchRequestSource(prefix, e) != nil || validateFollowProposalSource(prefix, e) != nil || validateFollowAcceptanceSource(prefix, e) != nil || validateFollowAdmissionSource(prefix, e) != nil || validateFollowExecutionIntentSource(prefix, e) != nil {
 			return p, ErrInvalid
 		}
 	}
@@ -576,9 +593,13 @@ func Read(j Journal) (Catalog, error) {
 	for _, r := range p.policies {
 		out.Watches = append(out.Watches, WatchView{Policy: r, ConnectorStatus: "connector_not_configured", ConnectorScope: SourceRef{Provider: r.Command.Policy.Provider, AccountID: r.Command.Policy.AccountID}})
 	}
+	for _, intent := range p.followExecutionIntents {
+		out.FollowExecutionIntents = append(out.FollowExecutionIntents, clone(intent))
+	}
 	for _, admission := range p.followAdmissions {
 		out.FollowAdmissions = append(out.FollowAdmissions, clone(admission))
 	}
+	slices.SortFunc(out.FollowExecutionIntents, func(a, b FollowExecutionIntent) int { return strings.Compare(a.ID, b.ID) })
 	for _, acceptance := range p.followAccepted {
 		out.FollowAcceptances = append(out.FollowAcceptances, clone(acceptance))
 	}
@@ -645,7 +666,11 @@ func Append(j Journal, c Command, now func() time.Time) (Journal, Receipt, error
 	if c.FollowAdmission != nil {
 		followAdmissionMethod = followAdmissionSourceMethod
 	}
-	e, err := p.apply(j.ReceiverID, c, now(), len(j.Entries)+1, method, followMethod, followAcceptMethod, followAdmissionMethod)
+	followExecutionIntentMethod := ""
+	if c.FollowExecutionIntent != nil {
+		followExecutionIntentMethod = followExecutionIntentSourceMethod
+	}
+	e, err := p.apply(j.ReceiverID, c, now(), len(j.Entries)+1, method, followMethod, followAcceptMethod, followAdmissionMethod, followExecutionIntentMethod)
 	if err != nil {
 		return Journal{}, Receipt{}, err
 	}
@@ -661,6 +686,9 @@ func Append(j Journal, c Command, now func() time.Time) (Journal, Receipt, error
 		return Journal{}, Receipt{}, err
 	}
 	if err := validateFollowAdmissionSource(next, e); err != nil {
+		return Journal{}, Receipt{}, err
+	}
+	if err := validateFollowExecutionIntentSource(next, e); err != nil {
 		return Journal{}, Receipt{}, err
 	}
 	raw, err := json.Marshal(next)

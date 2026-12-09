@@ -186,7 +186,7 @@ func TestResearchRequestLegacyReplayAndCanonicalApplicability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := p.apply(testOwner, Command{Capture: &c}, f.at, len(f.j.Entries)+1, "", "", "", "")
+	e, err := p.apply(testOwner, Command{Capture: &c}, f.at, len(f.j.Entries)+1, "", "", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

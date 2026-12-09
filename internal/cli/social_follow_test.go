@@ -186,4 +186,25 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 		t.Fatalf("execution preview = %+v", execution)
 	}
 	request("POST", "/v1/copy-follow-admissions/missing-admission/execution-preview", map[string]any{"marks": map[string]string{"SPY": "100"}}, 404)
+
+	executeBody := map[string]any{"id": "follow-execution-selection", "marks": map[string]string{"SPY": "100"}}
+	var executeReceipt socialwatch.Receipt
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-admissions/"+admission.ID+"/execute", executeBody, 201), &executeReceipt); e != nil {
+		t.Fatal(e)
+	}
+	if executeReceipt.Entry.FollowExecutionIntent == nil || executeReceipt.Entry.FollowExecutionIntentMethod != "owned-current-copy-follow-execution-intent-v1" {
+		t.Fatalf("execute receipt = %+v", executeReceipt.Entry)
+	}
+	intent := executeReceipt.Entry.FollowExecutionIntent.Intent
+	if intent.Status != "execution_intent_pending_placement" || intent.Quantity != "0.999500249" || intent.LimitPriceCents != 10005 || intent.StopPriceCents == nil || *intent.StopPriceCents != 9500 || intent.ExecutionAvailable {
+		t.Fatalf("intent = %+v", intent)
+	}
+	var executeRetry socialwatch.Receipt
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-admissions/"+admission.ID+"/execute", executeBody, 200), &executeRetry); e != nil || !executeRetry.Duplicate || !reflect.DeepEqual(executeRetry.Entry, executeReceipt.Entry) {
+		t.Fatal("execute retry", executeRetry, e)
+	}
+	var intentReadback socialwatch.FollowExecutionIntent
+	if e := json.Unmarshal(request("GET", "/v1/copy-follow-execution-intents/"+intent.ID, nil, 200), &intentReadback); e != nil || !reflect.DeepEqual(intentReadback, intent) {
+		t.Fatal(intentReadback, e)
+	}
 }
