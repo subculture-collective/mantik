@@ -299,7 +299,18 @@ bounds copied onto it; it is not paper admission.
 This owner has no account, allocator or execution issuer: turning an
 accepted proposal into an admitted, sized and executed paper position is
 future work that must recheck current applicability, account exposure and
-sizing at execution time. The journal changes add optional entry/command
+sizing at execution time.
+
+The next step is read-only:
+`POST /v1/copy-follow-acceptances/{id}/admission-preview` with
+`{book_id, marks}` evaluates one acceptance against a capped book at the
+supplied marks. It returns current symbol exposure, pending-buy exposure,
+the proposed notional, projected exposure and whether that stays within the
+acceptance's exposure bound, with explicit reasons (missing/invalid mark,
+unavailable snapshot, book not admitting, insufficient long position for a
+sell, projected exposure over the bound). It grants nothing — every
+authority flag is false — and a later execution step must recheck exposure
+against the then-current book rather than trusting a preview. The journal changes add optional entry/command
 fields only; historical entries and hashes are unchanged, and replay
 validates the proposal method pin (`owned-current-copy-follow-proposal-v1`)
 for both the selected and canonical captures at issuance, exactly as copy

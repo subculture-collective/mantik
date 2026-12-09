@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
@@ -143,4 +144,20 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 	if e := json.Unmarshal(request("GET", "/v1/copy-follow-acceptances/"+acceptance.ID, nil, 200), &acceptanceReadback); e != nil || !reflect.DeepEqual(acceptanceReadback, acceptance) {
 		t.Fatal(acceptanceReadback, e)
 	}
+
+	// Admission preview against a fresh capped book with no positions: the
+	// proposed $100 notional is within the $500 exposure bound.
+	if _, err := store.CreateCappedBook(ctx, account.DefaultCappedConfig("preview-book", "broker", account.Cash, at.Add(-time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	var preview service.FollowAdmissionPreview
+	previewBody := map[string]any{"book_id": "preview-book", "marks": map[string]string{"SPY": "100"}}
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-acceptances/"+acceptance.ID+"/admission-preview", previewBody, 200), &preview); e != nil {
+		t.Fatal(e)
+	}
+	if !preview.WithinBounds || preview.ProjectedExposureCents == nil || *preview.ProjectedExposureCents != 10000 || preview.AdmissionAvailable || preview.ExecutionAvailable || preview.SHA256 == "" {
+		t.Fatalf("preview = %+v", preview)
+	}
+	request("POST", "/v1/copy-follow-acceptances/missing-acceptance/admission-preview", previewBody, 404)
+	request("POST", "/v1/copy-follow-acceptances/"+acceptance.ID+"/admission-preview", map[string]any{"book_id": "missing-book", "marks": map[string]string{"SPY": "100"}}, 404)
 }
