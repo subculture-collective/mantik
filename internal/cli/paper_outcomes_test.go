@@ -39,8 +39,8 @@ func (s *interleavedOutcomeWorkerStore) AssessPaperOutcome(ctx context.Context, 
 	return s.ownedDecisionHTTPBackend.AssessPaperOutcome(ctx, c, now, d, e)
 }
 
-func TestOwnedPaperOutcomeHTTP(t *testing.T) { ownedPaperOutcomeHTTP(t, storage.NewMemory()) }
-func ownedPaperOutcomeHTTP(t testing.TB, s ownedDecisionHTTPBackend) service.PaperOutcomeMarketEvidence {
+func TestOwnedPaperOutcomeHTTP(t *testing.T) { ownedPaperOutcomeHTTP(t, storage.NewMemory(), true) }
+func ownedPaperOutcomeHTTP(t testing.TB, s ownedDecisionHTTPBackend, verifyCapacity bool) service.PaperOutcomeMarketEvidence {
 	ctx := context.Background()
 	clock := &ownedDecisionClock{at: time.Date(2026, 10, 21, 14, 0, 0, 0, time.UTC)}
 	server := httptest.NewServer(loopbacktest.GoClientOnly(service.HandlerWithClock(s, "owned-decision-token", clock)))
@@ -378,25 +378,27 @@ func ownedPaperOutcomeHTTP(t testing.TB, s ownedDecisionHTTPBackend) service.Pap
 	// Capacity filler does not need another forward-quote calculation. Use the
 	// already finalized abstention; the real observed outcomes above remain in
 	// the full catalogue and are still replayed by the owner and HTTP reads.
-	commandOutcome.DecisionID = abstention.Record.Command.ID
-	commandOutcome.DecisionSHA256 = abstention.Record.SHA256
-	for i := len(catalog.Records); i < storage.MaxPaperOutcomes; i++ {
-		assess(fmt.Sprintf("capacity-%02d", i), "not_applicable")
-	}
-	clock.at = first.Record.FinalizedAt.Add(172 * time.Second)
-	publish(quote("capacity-entry", "100"))
-	command.ID = "capacity-entry"
-	var capacityEntry storage.PaperDecisionReceipt
-	if err := json.Unmarshal(request("POST", "/v1/paper-decisions", command, 201), &capacityEntry); err != nil || capacityEntry.Record.Evaluation.Action != "entry_candidate" {
-		t.Fatal(capacityEntry, err)
-	}
-	clock.at = first.Record.FinalizedAt.Add(243 * time.Second)
-	if err := service.RunPaperOutcomeCycle(ctx, s, clock); !errors.Is(err, storage.ErrPaperOutcomeCapacity) {
-		t.Fatal("worker hid capacity failure", err)
-	}
-	var full storage.PaperOutcomeCatalog
-	if err := json.Unmarshal(request("GET", "/v1/paper-outcomes", nil, 200), &full); err != nil || len(full.Records) != storage.MaxPaperOutcomes {
-		t.Fatal(full, err)
+	if verifyCapacity {
+		commandOutcome.DecisionID = abstention.Record.Command.ID
+		commandOutcome.DecisionSHA256 = abstention.Record.SHA256
+		for i := len(catalog.Records); i < storage.MaxPaperOutcomes; i++ {
+			assess(fmt.Sprintf("capacity-%02d", i), "not_applicable")
+		}
+		clock.at = first.Record.FinalizedAt.Add(172 * time.Second)
+		publish(quote("capacity-entry", "100"))
+		command.ID = "capacity-entry"
+		var capacityEntry storage.PaperDecisionReceipt
+		if err := json.Unmarshal(request("POST", "/v1/paper-decisions", command, 201), &capacityEntry); err != nil || capacityEntry.Record.Evaluation.Action != "entry_candidate" {
+			t.Fatal(capacityEntry, err)
+		}
+		clock.at = first.Record.FinalizedAt.Add(243 * time.Second)
+		if err := service.RunPaperOutcomeCycle(ctx, s, clock); !errors.Is(err, storage.ErrPaperOutcomeCapacity) {
+			t.Fatal("worker hid capacity failure", err)
+		}
+		var full storage.PaperOutcomeCatalog
+		if err := json.Unmarshal(request("GET", "/v1/paper-outcomes", nil, 200), &full); err != nil || len(full.Records) != storage.MaxPaperOutcomes {
+			t.Fatal(full, err)
+		}
 	}
 	// Source submission changes routing as expected. The outcome API itself owns
 	// no operation or balance writes; the original case is still waiting.
@@ -449,7 +451,10 @@ func TestPostgresContractsOwnedPaperOutcomeHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	expected := ownedPaperOutcomeHTTP(t, s)
+	// The PostgreSQL storage contract already exercises all 256 inserts and
+	// overflow handling. Repeating that O(n^2) replay through HTTP here added
+	// more than ten minutes to CI without adding distinct persistence coverage.
+	expected := ownedPaperOutcomeHTTP(t, s, false)
 	reopened, e := storage.OpenPostgres(ctx, u.String())
 	if e != nil {
 		t.Fatal(e)
@@ -474,7 +479,7 @@ func TestPostgresContractsOwnedPaperOutcomeHTTP(t *testing.T) {
 // actual authenticated catalogue handler after the complete lifecycle setup.
 func BenchmarkOwnedPaperOutcomeCatalogueHTTP(b *testing.B) {
 	m := storage.NewMemory()
-	ownedPaperOutcomeHTTP(b, m)
+	ownedPaperOutcomeHTTP(b, m, true)
 	handler := service.HandlerWithClock(m, "benchmark-token", &ownedDecisionClock{panicRead: true})
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

@@ -43,10 +43,26 @@ class OwnerReplayProofTests(unittest.TestCase):
                     producers.append((package, shard))
         self.assertEqual(producers, [('storage', 0)])
 
+    def test_four_part_ci_scope_covers_each_test_and_storage_capacity_group(self):
+        scope = MODULE['test_scope']
+        producers = []
+        for package, last_shard in (('storage', 4), ('cli', 3)):
+            for shard in range(last_shard + 1):
+                command, producer = scope(['--package', package, '--parts', '4', '--shard', str(shard)])
+                self.assertIn('-parts=4', command)
+                self.assertIn('-index=' + str(shard), command)
+                self.assertEqual('-dedicated=TestPostgresContractsFeedRotationCrossesActiveCapacity' in command,
+                                 package == 'storage')
+                if producer:
+                    producers.append((package, shard))
+        self.assertEqual(producers, [('storage', 0)])
+
     def test_invalid_scopes_fail_before_creating_containers(self):
         for argv in (['--shard', '0'], ['--package', 'other'],
                      ['--package', 'storage', '--shard', '3'],
-                     ['--package', 'cli', '--shard', '2']):
+                     ['--package', 'cli', '--shard', '2'],
+                     ['--package', 'cli', '--parts', '4', '--shard', '4'],
+                     ['--package', 'storage', '--parts', '0']):
             with self.subTest(argv=argv), self.assertRaises(SystemExit):
                 MODULE['test_scope'](argv)
 

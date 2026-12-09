@@ -11,11 +11,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # Ten jobs run in parallel, matching the Gitea post-merge layout: each
-  # formerly serial step is its own job so the gate's wall time is the
-  # longest shard, not the sum of shards. Every moved command is unchanged;
-  # every disposable PostgreSQL shard still gets its own new container, and
-  # every test group keeps its own 30-minute alarm inside the scripts.
+  # Independent checks run in parallel; storage and CLI integration cases are
+  # split into four deterministic groups. Every integration shard gets a new
+  # disposable PostgreSQL container and keeps its script alarm.
   verify:
     name: Verify
     runs-on: ubuntu-24.04
@@ -56,8 +54,24 @@ jobs:
         go-version-file: go.mod
         cache: true
         cache-dependency-path: go.sum
-    - name: Race-check packages other than storage
+    - name: Race-check packages other than CLI and storage
       run: make test-race-other
+    if: github.repository == 'subculture-collective/mantik'
+  race-cli:
+    name: Race detector (CLI)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      with:
+        go-version-file: go.mod
+        cache: true
+        cache-dependency-path: go.sum
+    - name: Race-check the CLI package
+      run: make test-race-cli
     if: github.repository == 'subculture-collective/mantik'
   race-storage-0:
     name: Race detector (storage group 0)
@@ -91,8 +105,12 @@ jobs:
     - name: Race-check storage group 1
       run: go run ./scripts/testshard -race -parts=2 -index=1 ./internal/storage
     if: github.repository == 'subculture-collective/mantik'
-  integration-storage-0:
-    name: Integration storage group 0
+  integration-storage:
+    name: Integration storage shard ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -103,23 +121,8 @@ jobs:
       run: |
         docker pull -q postgres:17
         docker pull -q golang:1.26.9
-    - name: Storage group 0 with recovery replay
-      run: python3 scripts/test-integration.py --package storage --shard 0
-    if: github.repository == 'subculture-collective/mantik'
-  integration-storage-1:
-    name: Integration storage group 1
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Pull disposable test images
-      run: |
-        docker pull -q postgres:17
-        docker pull -q golang:1.26.9
-    - name: Storage group 1
-      run: python3 scripts/test-integration.py --package storage --shard 1
+    - name: Run storage shard
+      run: python3 scripts/test-integration.py --package storage --parts 4 --shard ${{ matrix.shard }}
     if: github.repository == 'subculture-collective/mantik'
   integration-storage-capacity:
     name: Integration storage capacity group
@@ -134,10 +137,14 @@ jobs:
         docker pull -q postgres:17
         docker pull -q golang:1.26.9
     - name: Storage capacity group
-      run: python3 scripts/test-integration.py --package storage --shard 2
+      run: python3 scripts/test-integration.py --package storage --parts 4 --shard 4
     if: github.repository == 'subculture-collective/mantik'
-  integration-cli-0:
-    name: Integration CLI group 0
+  integration-cli:
+    name: Integration CLI shard ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -148,23 +155,8 @@ jobs:
       run: |
         docker pull -q postgres:17
         docker pull -q golang:1.26.9
-    - name: CLI group 0
-      run: python3 scripts/test-integration.py --package cli --shard 0
-    if: github.repository == 'subculture-collective/mantik'
-  integration-cli-1:
-    name: Integration CLI group 1
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Pull disposable test images
-      run: |
-        docker pull -q postgres:17
-        docker pull -q golang:1.26.9
-    - name: CLI group 1
-      run: python3 scripts/test-integration.py --package cli --shard 1
+    - name: Run CLI shard
+      run: python3 scripts/test-integration.py --package cli --parts 4 --shard ${{ matrix.shard }}
     if: github.repository == 'subculture-collective/mantik'
   mirror-gate:
     name: Mirror CI gate
@@ -173,13 +165,12 @@ jobs:
     - verify
     - images
     - race-other
+    - race-cli
     - race-storage-0
     - race-storage-1
-    - integration-storage-0
-    - integration-storage-1
+    - integration-storage
     - integration-storage-capacity
-    - integration-cli-0
-    - integration-cli-1
+    - integration-cli
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -190,7 +181,8 @@ jobs:
         python3 - <<'PY'
         import json, os
         results = json.loads(os.environ["RESULTS"])
-        expected = {'verify', 'images', 'race-other', 'race-storage-0', 'race-storage-1', 'integration-storage-0', 'integration-storage-1', 'integration-storage-capacity', 'integration-cli-0', 'integration-cli-1'}
+        expected = {'verify', 'images', 'race-other', 'race-cli', 'race-storage-0', 'race-storage-1',
+                    'integration-storage', 'integration-storage-capacity', 'integration-cli'}
         assert set(results) == expected, results
         for name, result in results.items():
             assert result["result"] == "success", name + " did not pass"

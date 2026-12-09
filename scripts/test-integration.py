@@ -178,18 +178,24 @@ def replay_restored_owner(container, source_runner, database, expect_rejection=F
 def test_scope(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", choices=("storage", "cli"))
-    parser.add_argument("--shard", type=int, choices=(0, 1, 2))
+    parser.add_argument("--parts", type=int, default=2,
+                        help="number of ordinary test groups (default: 2)")
+    parser.add_argument("--shard", type=int)
     args = parser.parse_args(argv)
+    if not 1 <= args.parts <= 15:
+        parser.error("--parts must be between 1 and 15")
     if args.shard is not None and args.package is None:
         parser.error("--shard requires --package")
-    if args.shard == 2 and args.package != "storage":
+    if args.shard is not None and not 0 <= args.shard <= args.parts:
+        parser.error("--shard must be an ordinary group index or the storage capacity group")
+    if args.shard == args.parts and args.package != "storage":
         parser.error("the dedicated capacity group requires --package storage")
     packages = (["./internal/storage"] if args.package == "storage" else
                 ["./internal/cli", "./internal/research", "./internal/service"] if args.package == "cli" else
                 ["./internal/storage", "./internal/cli", "./internal/research", "./internal/service"])
     storage = "./internal/storage" in packages
     producer = storage and args.shard in (None, 0)
-    command = ["go", "run", "./testshard", "-race", "-parts=2", "-run=^TestPostgresContracts"]
+    command = ["go", "run", "./testshard", "-race", "-parts=" + str(args.parts), "-run=^TestPostgresContracts"]
     if args.shard is not None:
         command.append("-index=" + str(args.shard))
     if storage:

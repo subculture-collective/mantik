@@ -37,18 +37,21 @@ budget. The regular groups exclude that one case; a missing required dedicated
 case fails discovery. Every selected top-level test,
 example and fuzz seed runs once, including all its subtests, from the package's
 working directory. It reports the inventory and selected-name hashes and runs
-with `-count=1`. `make test-race` runs both storage groups and race-checks all
-other packages with Go's ordinary runner. This avoids a single package alarm
-exhausting thirty minutes across unrelated tests on slower shared runners.
+with `-count=1`. `make test-race` runs both storage groups and race-checks the
+CLI separately from the remaining packages. The remaining packages use Go's
+ordinary runner. This avoids one slow package extending the race check for
+unrelated tests on slower shared runners.
 
-Hosted CI runs unit checks, other-package race checks, both storage race groups,
-five integration groups and image builds in separate jobs. The required
-`CI / verify` gate runs even after a dependency fails and accepts only success
-from every job. Each verification job has a sixty-minute ceiling. The storage
-integration group zero also performs the complete snapshot-bound dump/restore,
-native owner replay and wrong-owner rejection contract. No other group can
-substitute for that proof. The default local integration command runs every
-group and the same recovery contract. To run one integration group:
+The GitHub mirror runs unit checks, separate CLI and remaining-package race
+checks, both storage race groups, four storage integration shards plus their
+capacity group, four CLI integration shards and image builds in parallel jobs.
+The required `Mirror CI gate` accepts only success from every job. Gitea CI
+keeps two storage and two CLI integration shards, the storage capacity group,
+both race storage groups and separate CLI/remaining-package race checks. The
+storage shard zero on either runner performs the complete snapshot-bound
+dump/restore, native owner replay and wrong-owner rejection contract. No other
+group can substitute for that proof. The default local integration command
+runs every group and the same recovery contract. To run one integration group:
 
 ```bash
 python3 scripts/test-integration.py --package storage --shard 0
@@ -57,6 +60,11 @@ python3 scripts/test-integration.py --package storage --shard 2
 python3 scripts/test-integration.py --package cli --shard 0
 python3 scripts/test-integration.py --package cli --shard 1
 ```
+
+The hosted mirror uses four ordinary groups to reduce its slowest integration
+jobs. Run that same split locally with `--parts 4` and shard indices 0 through
+3; the storage capacity group is index 4. The default remains two ordinary
+groups, with the capacity group at index 2.
 
 Allocation contracts exercise the complete 32-comparison capacity, overflow,
 exact retry and database reopen before their corruption/legacy cases. Those
