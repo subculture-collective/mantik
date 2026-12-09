@@ -274,6 +274,41 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 	if filledView.DerivedStatus != "filled" || filledView.FilledQuantity != "0.999500249" {
 		t.Fatalf("filled view = %+v", filledView)
 	}
+
+	// Exit before the holding deadline is not due and posts nothing.
+	exitBody := map[string]any{"id": "follow-exit-selection", "fee": "0.05", "marks": map[string]string{"SPY": "100"}}
+	request("POST", "/v1/copy-follow-placements/"+placement.ID+"/exit", exitBody, 409)
+	if broker.posts != 1 {
+		t.Fatalf("premature exit posted: %d", broker.posts)
+	}
+	// After the deadline the exit places a reduce-only sell for the full
+	// filled quantity; retry returns the existing exit without reposting.
+	clock.at = at.Add(3700 * time.Second)
+	var exitReceipt socialwatch.Receipt
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-placements/"+placement.ID+"/exit", exitBody, 201), &exitReceipt); e != nil {
+		t.Fatal(e)
+	}
+	if exitReceipt.Entry.FollowExit == nil || exitReceipt.Entry.FollowExitMethod != "owned-current-copy-follow-exit-v1" {
+		t.Fatalf("exit receipt = %+v", exitReceipt.Entry)
+	}
+	exit := exitReceipt.Entry.FollowExit.Exit
+	if exit.Status != "exit_placed_pending_fill" || exit.Reason != "holding_deadline" || exit.Quantity != "0.999500249" || exit.LimitPriceCents != 9995 || exit.ExecutionAvailable {
+		t.Fatalf("exit = %+v", exit)
+	}
+	if broker.posts != 2 {
+		t.Fatalf("broker posts = %d, want 2", broker.posts)
+	}
+	var existingExit socialwatch.FollowExit
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-placements/"+placement.ID+"/exit", exitBody, 200), &existingExit); e != nil || !reflect.DeepEqual(existingExit, exit) {
+		t.Fatal("exit retry", existingExit, e)
+	}
+	if broker.posts != 2 {
+		t.Fatalf("exit retry posted again: %d", broker.posts)
+	}
+	var exitReadback socialwatch.FollowExit
+	if e := json.Unmarshal(request("GET", "/v1/copy-follow-exits/"+exit.ID, nil, 200), &exitReadback); e != nil || !reflect.DeepEqual(exitReadback, exit) {
+		t.Fatal(exitReadback, e)
+	}
 }
 
 type followFakeBroker struct {
