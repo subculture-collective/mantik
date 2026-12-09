@@ -120,3 +120,12 @@ Form 13F, Schedule 13G and congressional reports are research only. Unusual
 Whales' Bluesky posts about congressional trades can be linked to the filed
 reports, which is #15's third acceptance test: a social announcement linked to
 the observed activity.
+
+Congressional-report ingestion is assessed and blocked on source terms and
+shape (2026-12-09): Senate eFD requires agreeing to statutory use limits
+before searching, which automated commercial retrieval cannot take; House
+periodic transaction reports are PDFs reporting amount *ranges*, not share
+quantities, so they cannot become quantity-backed copy activities without
+inventing numbers. Until a lawful machine-readable source with exact
+quantities exists, congressional trades stay announcements-only (captured
+via the Bluesky connector when posted), not observed activity.
