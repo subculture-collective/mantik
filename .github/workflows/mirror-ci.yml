@@ -54,8 +54,24 @@ jobs:
         go-version-file: go.mod
         cache: true
         cache-dependency-path: go.sum
-    - name: Race-check packages other than CLI and storage
+    - name: Race-check packages other than CLI, service and storage
       run: make test-race-other
+    if: github.repository == 'subculture-collective/mantik'
+  race-service:
+    name: Race detector (service package)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      with:
+        go-version-file: go.mod
+        cache: true
+        cache-dependency-path: go.sum
+    - name: Race-check the service package
+      run: make test-race-service
     if: github.repository == 'subculture-collective/mantik'
   race-cli:
     name: Race detector (CLI)
@@ -184,6 +200,7 @@ jobs:
     needs:
     - verify
     - race-other
+    - race-service
     - race-cli
     - race-storage
     - integration-storage
@@ -199,7 +216,7 @@ jobs:
         python3 - <<'PY'
         import json, os
         results = json.loads(os.environ["RESULTS"])
-        expected = {'verify', 'race-other', 'race-cli', 'race-storage', 'integration-storage',
+        expected = {'verify', 'race-other', 'race-service', 'race-cli', 'race-storage', 'integration-storage',
                     'integration-cli', 'integration-cli-short'}
         assert set(results) == expected, results
         for name, result in results.items():

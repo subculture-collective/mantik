@@ -40,7 +40,7 @@ fmt-check: ## Check formatting without changing sources
 compose-build: ## Build local container images without starting services
 	docker compose build
 
-.PHONY: build demo test-race test-race-cli test-race-other test-integration
+.PHONY: build demo test-race test-race-cli test-race-other test-race-service test-integration
 build: ## Build the Mantik CLI/service
 	go build -trimpath -o bin/mantik ./cmd/mantik
 
@@ -49,12 +49,15 @@ demo: build ## Run the synthetic paper lifecycle without dependencies
 
 # Storage exceeds one package alarm on slower shared runners. Every case still
 # runs once, with race detection and a separate 30-minute alarm per group.
-test-race: test-race-other test-race-cli ## Verify concurrent operation with the race detector
+test-race: test-race-other test-race-service test-race-cli ## Verify concurrent operation with the race detector
 	go run ./scripts/testshard -race -parts=2 ./internal/storage
 
-test-race-other: ## Race-check packages except CLI and the grouped storage suite
-	@set -e -o pipefail; packages=$$(go list ./... | awk '!/\/internal\/(cli|storage)$$/'); \
+test-race-other: ## Race-check packages except CLI, service, and grouped storage suites
+	@set -e -o pipefail; packages=$$(go list ./... | awk '!/\/internal\/(cli|service|storage)$$/'); \
 	go test -race -timeout=30m $$packages
+
+test-race-service: ## Race-check the service package independently
+	go test -race -timeout=30m ./internal/service
 
 test-race-cli: ## Race-check the CLI package
 	go test -race -timeout=30m ./internal/cli
