@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -240,6 +241,38 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 	var placementReadback socialwatch.FollowPlacement
 	if e := json.Unmarshal(request("GET", "/v1/copy-follow-placements/"+placement.ID, nil, 200), &placementReadback); e != nil || !reflect.DeepEqual(placementReadback, placement) {
 		t.Fatal(placementReadback, e)
+	}
+
+	// Sync reconciles the book against the venue (fake: no fills yet), and
+	// the derived status stays pending.
+	var synced service.FollowPlacementView
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-placements/"+placement.ID+"/sync", map[string]any{"marks": map[string]string{"SPY": "100"}}, 200), &synced); e != nil {
+		t.Fatal(e)
+	}
+	if synced.DerivedStatus != "placed_pending_fill" || synced.FilledQuantity != "0.000000000" {
+		t.Fatalf("synced view = %+v", synced)
+	}
+	// Record the venue fill in the book directly, as cappedbook sync would.
+	bookState, err := store.CappedBook(ctx, "preview-book")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fill := account.BookFill{
+		ID: "follow-fill-1", OrderID: placement.ClientOrderID, VenueOrderID: placement.VenueOrderID,
+		Symbol: "SPY", Quantity: placement.Quantity, Price: "100.05", Fee: "0.01", Side: "buy",
+		SourceSHA256: strings.Repeat("a", 64), At: at,
+	}
+	if _, err := store.ApplyCappedBook(ctx, "preview-book", bookState.Version, account.BookCommand{
+		ID: fill.ID, Kind: "fill", At: at, Fill: &fill, Marks: map[string]string{"SPY": "100"},
+	}); err != nil {
+		t.Fatal("record fill", err)
+	}
+	var filledView service.FollowPlacementView
+	if e := json.Unmarshal(request("GET", "/v1/copy-follow-placements/"+placement.ID, nil, 200), &filledView); e != nil {
+		t.Fatal(e)
+	}
+	if filledView.DerivedStatus != "filled" || filledView.FilledQuantity != "0.999500249" {
+		t.Fatalf("filled view = %+v", filledView)
 	}
 }
 
