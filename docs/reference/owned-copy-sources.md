@@ -346,6 +346,17 @@ book's normal sync; the intent's stop and holding terms are recorded on the
 order path but enforcing exits remains the safety mechanism's job, as for
 every other sleeve.
 
+Fill status is derived read-time from the capped book:
+`GET /v1/copy-follow-placements/{id}` returns the stored placement plus
+`filled_quantity` (summed retained fills for its client order) and
+`derived_status` (`placed_pending_fill`, `partially_filled`, `filled`,
+`rejected`, `released`, or `unknown` when the book has no such order).
+`POST /v1/copy-follow-placements/{id}/sync` with `{marks}` first runs the
+capped book's broker sync (binds, fills, releases and terminal-order
+handling exactly as incubation sync does), then returns the same derived
+view. Sync grants nothing and retains no placement change — fills live in
+the book, placements stay historical venue-outcome records.
+
 Recording an execution intent is the next retained step:
 `POST /v1/copy-follow-admissions/{id}/execute` with `{id, marks}` recomputes
 the preview and derivation fresh from the current book and, only when ready,

@@ -707,6 +707,57 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		recordPlacement(placed)
 	})
+	mux.HandleFunc("POST /v1/copy-follow-placements/{id}/sync", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !paperaccount.ID.MatchString(id) || r.URL.RawQuery != "" || r.URL.ForceQuery {
+			socialWatchError(w, socialwatch.ErrInvalid)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		defer r.Body.Close()
+		raw, err := io.ReadAll(r.Body)
+		var input struct {
+			Marks map[string]string `json:"marks"`
+		}
+		if err != nil || workerplan.ReadBoundedShape(raw, &input, 64<<10) != nil || input.Marks == nil || len(input.Marks) > 64 {
+			socialWatchError(w, socialwatch.ErrInvalid)
+			return
+		}
+		if paperBroker == nil {
+			write(w, http.StatusServiceUnavailable, map[string]string{"error": "follow paper broker not configured"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		history, err := backend.SocialHistory(ctx)
+		if err != nil {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		var placement *socialwatch.FollowPlacement
+		for i := range history.FollowPlacements {
+			if history.FollowPlacements[i].ID == id {
+				placement = &history.FollowPlacements[i]
+				break
+			}
+		}
+		if placement == nil {
+			socialWatchError(w, socialwatch.ErrNotFound)
+			return
+		}
+		bookStore, ok := store.(storage.CappedBookStore)
+		if !ok {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		client := cappedbook.Client{Store: bookStore, Broker: paperBroker, BookID: placement.BookID}
+		state, err := client.SyncState(ctx, clock.Now(), input.Marks)
+		if err != nil {
+			write(w, 503, map[string]string{"error": "follow placement sync unavailable"})
+			return
+		}
+		write(w, http.StatusOK, followPlacementView(state, *placement))
+	})
 	mux.HandleFunc("GET /v1/copy-follow-placements/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if !paperaccount.ID.MatchString(id) || r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
@@ -722,7 +773,13 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		for _, placement := range history.FollowPlacements {
 			if placement.ID == id {
-				write(w, 200, placement)
+				if bookStore, ok := store.(storage.CappedBookStore); ok {
+					if state, err := bookStore.CappedBook(ctx, placement.BookID); err == nil {
+						write(w, 200, followPlacementView(state, placement))
+						return
+					}
+				}
+				write(w, 200, FollowPlacementView{FollowPlacement: placement, FilledQuantity: "0.000000000", DerivedStatus: "unknown"})
 				return
 			}
 		}
