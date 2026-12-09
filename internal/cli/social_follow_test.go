@@ -1,0 +1,122 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+	"time"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
+	"git.subcult.tv/subculture-collective/mantik/internal/service"
+	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
+)
+
+func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
+	ctx := context.Background()
+	store := storage.NewMemory()
+	history, err := store.SocialHistory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
+	clock := &ownedDecisionClock{at: at}
+	server := httptest.NewServer(loopbacktest.GoClientOnly(service.HandlerWithClock(store, "follow-fixture-token", clock)))
+	defer server.Close()
+	request := func(method, path string, body any, want int) []byte {
+		t.Helper()
+		var raw []byte
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		req, _ := http.NewRequestWithContext(ctx, method, server.URL+path, bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer follow-fixture-token")
+		res, e := http.DefaultClient.Do(req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer res.Body.Close()
+		out, _ := io.ReadAll(res.Body)
+		if res.StatusCode != want {
+			t.Fatal(path, res.StatusCode, want, string(out))
+		}
+		return out
+	}
+
+	policy := socialwatch.PolicyCommand{
+		ID: "follow-watch-policy", ReceiverID: history.ReceiverID,
+		Policy: socialwatch.Policy{
+			ID: "follow-watch", Provider: "recorded", AccountID: "account-a",
+			Symbols: []string{"SPY"}, Behavior: "bounded_paper_follow",
+			Follow:                     &socialwatch.FollowBounds{MaxOrderNotionalCents: 10000, MaxExposureCents: 50000, StopDistanceBPS: 500, MaxHoldingSeconds: 3600},
+			MaxObservationDelaySeconds: 3600, Enabled: true,
+		},
+	}
+	var registered socialwatch.Receipt
+	if e := json.Unmarshal(request("POST", "/v1/copy-watches", policy, 201), &registered); e != nil {
+		t.Fatal(e)
+	}
+
+	original := socialwatch.Original{
+		Schema:     socialwatch.CopyRecordingSchema,
+		Source:     socialwatch.SourceRef{Provider: "recorded", AccountID: "account-a", PostID: "activity-1"},
+		Revision:   1,
+		Kind:       "post",
+		OccurredAt: at,
+		ObservedAt: at,
+		Text:       "Unverified source recording",
+		Symbols:    []string{"SPY"},
+		Activity: &socialwatch.Activity{
+			Kind: "observed_fill", State: "reported", SourceSymbol: "SPY.US", Symbol: "SPY",
+			MappingVersion: "operator-assertion-v1", Side: "buy", QuantityUnits: 5,
+			QuantityUnitClaim: "shares", PriceCents: 10000, OrderRef: "order-1",
+		},
+	}
+	raw, _ := json.Marshal(original)
+	capture := socialwatch.CaptureCommand{
+		ID: "follow-recording", ReceiverID: history.ReceiverID, WatchID: "follow-watch",
+		PolicySHA256: registered.Entry.Policy.SHA256, EvidenceClass: "recorded_copy_unqualified",
+		Original: string(raw), OriginalSHA256: workerplan.Digest(raw),
+	}
+	var captureReceipt socialwatch.Receipt
+	if e := json.Unmarshal(request("POST", "/v1/copy-recordings", capture, 201), &captureReceipt); e != nil {
+		t.Fatal(e)
+	}
+
+	cmd := socialwatch.FollowCommand{
+		ID: "follow-selection", ReceiverID: history.ReceiverID,
+		CaptureID: capture.ID, CaptureSHA256: captureReceipt.Entry.Capture.SHA256,
+	}
+	var receipt socialwatch.Receipt
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-proposals", cmd, 201), &receipt); e != nil {
+		t.Fatal(e)
+	}
+	if receipt.Entry.Follow == nil || receipt.Entry.FollowProposalMethod != "owned-current-copy-follow-proposal-v1" {
+		t.Fatalf("receipt = %+v", receipt.Entry)
+	}
+	proposal := receipt.Entry.Follow.Proposal
+	if proposal.Status != "pending_owner_admission" || proposal.ProposedNotionalCents != 10000 || proposal.MaxExposureCents != 50000 || proposal.StopDistanceBPS != 500 || proposal.MaxHoldingSeconds != 3600 || proposal.SourceQuantityUsed || proposal.DispatchAvailable || proposal.AdmissionAvailable || proposal.ExecutionAvailable || proposal.QualificationCredit {
+		t.Fatalf("proposal = %+v", proposal)
+	}
+
+	var retry socialwatch.Receipt
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-proposals", cmd, 200), &retry); e != nil || !retry.Duplicate || !reflect.DeepEqual(retry.Entry, receipt.Entry) {
+		t.Fatal("exact retry", retry, e)
+	}
+
+	var readback socialwatch.FollowProposal
+	if e := json.Unmarshal(request("GET", "/v1/copy-follow-proposals/"+proposal.ID, nil, 200), &readback); e != nil || !reflect.DeepEqual(readback, proposal) {
+		t.Fatal(readback, e)
+	}
+
+	var catalog socialwatch.Catalog
+	if e := json.Unmarshal(request("GET", "/v1/social-history", nil, 200), &catalog); e != nil || len(catalog.FollowProposals) != 1 || catalog.FollowProposals[0].ID != proposal.ID {
+		t.Fatal(catalog, e)
+	}
+}

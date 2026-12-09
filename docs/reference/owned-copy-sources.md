@@ -228,3 +228,42 @@ account/filing (`account_unavailable`) and EDGAR outages
 with `mantik readiness --scope sec_copy_intake` and the `operations` view;
 an `sec-edgar` watch view carries the same latest status and name, with
 dispatch always false for this connector.
+
+## Bounded follow proposals
+
+A retained copy capture under a `bounded_paper_follow` watch can be selected
+for a follow proposal with `POST /v1/copy-follow-proposals`, accepting only
+`id`, `receiver_id`, `capture_id` and `capture_sha256` (the hash pins the
+complete retained capture receipt). `GET /v1/copy-follow-proposals/{id}`
+reads one canonical proposal back, and `GET /v1/social-history` includes all
+of them under `follow_proposals`.
+
+Eligibility is checked by the owner at issuance and replayed: the capture
+must be accepted under the current policy pin, within its observation-delay
+bound, and be a `claimed_trade` in `declared` state or an `observed_fill` in
+`reported` state with side `buy` or `sell`. Holdings snapshots, open orders,
+retracted/reversed/cancelled activity, stale or disabled watches, and
+research/decision-review behaviors are rejected. An exact retry of a
+committed selection returns its original receipt without reading a clock,
+even after the source is later retracted.
+
+Sizing is independent of the source: `proposed_notional_cents` is the watch's
+`max_order_notional_cents` bound, and `max_exposure_cents`,
+`stop_distance_bps` and `max_holding_seconds` are copied from the same
+bounds. The source quantity is retained on the proposal for audit with
+`source_quantity_used_for_sizing: false` — a source assertion never sizes a
+Mantik order. Proposals deduplicate canonically by evidence class and claim
+group (plus the proposal method), so overlapping watches — for example the
+same Form 4 seen through both a person watch and an issuer watch — produce
+one proposal, referenced by later selections with
+`follow_proposal_duplicate: true`.
+
+A proposal's status is `pending_owner_admission` and every authority flag is
+false. This owner has no account, allocator or execution issuer: turning a
+proposal into an admitted, sized and executed paper position is future work
+that must recheck current applicability, account exposure and sizing at
+execution time. The journal change adds optional entry/command fields only;
+historical entries and hashes are unchanged, and replay validates the
+proposal method pin (`owned-current-copy-follow-proposal-v1`) for both the
+selected and canonical captures at issuance, exactly as copy research
+selection does.

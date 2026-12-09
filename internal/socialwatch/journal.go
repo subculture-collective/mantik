@@ -221,6 +221,7 @@ type CaptureRecord struct {
 	SHA256                    string           `json:"sha256"`
 }
 type Command struct {
+	Follow   *FollowCommand   `json:"follow,omitempty"`
 	Research *ResearchCommand `json:"research,omitempty"`
 	Policy   *PolicyCommand   `json:"policy"`
 	Capture  *CaptureCommand  `json:"capture"`
@@ -237,8 +238,14 @@ func (c Command) identity() (string, string, error) {
 	if c.Research != nil {
 		count++
 	}
+	if c.Follow != nil {
+		count++
+	}
 	if count != 1 {
 		return "", "", ErrInvalid
+	}
+	if c.Follow != nil {
+		return c.Follow.ID, c.Follow.ReceiverID, c.Follow.Validate()
 	}
 	if c.Research != nil {
 		return c.Research.ID, c.Research.ReceiverID, c.Research.Validate()
@@ -251,6 +258,8 @@ func (c Command) identity() (string, string, error) {
 }
 
 type Entry struct {
+	Follow                *FollowSelection   `json:"follow,omitempty"`
+	FollowProposalMethod  string             `json:"follow_proposal_method,omitempty"`
 	Research              *ResearchSelection `json:"research,omitempty"`
 	ResearchRequestMethod string             `json:"research_request_method,omitempty"`
 	Sequence              int                `json:"sequence"`
@@ -281,6 +290,7 @@ type WatchView struct {
 	DispatchAvailable      bool         `json:"dispatch_available"`
 }
 type Catalog struct {
+	FollowProposals  []FollowProposal  `json:"follow_proposals,omitempty"`
 	ResearchRequests []ResearchRequest `json:"research_requests,omitempty"`
 	ReceiverID       string            `json:"receiver_id"`
 	HeadSHA256       string            `json:"head_sha256"`
@@ -289,6 +299,7 @@ type Catalog struct {
 }
 type projection struct {
 	captures map[string]CaptureRecord
+	follow   map[string]FollowProposal
 	research map[string]ResearchRequest
 	policies map[string]PolicyRecord
 	sources  map[string]CaptureRecord
@@ -298,7 +309,7 @@ type projection struct {
 }
 
 func newProjection() projection {
-	return projection{captures: map[string]CaptureRecord{}, research: map[string]ResearchRequest{}, policies: map[string]PolicyRecord{}, sources: map[string]CaptureRecord{}, versions: map[string]CaptureRecord{}}
+	return projection{captures: map[string]CaptureRecord{}, follow: map[string]FollowProposal{}, research: map[string]ResearchRequest{}, policies: map[string]PolicyRecord{}, sources: map[string]CaptureRecord{}, versions: map[string]CaptureRecord{}}
 }
 func clone[T any](v T) T {
 	raw, _ := json.Marshal(v)
@@ -450,7 +461,7 @@ func intersects(a, b []string) bool {
 	}
 	return false
 }
-func (p *projection) apply(receiver string, c Command, at time.Time, seq int, researchMethod string) (Entry, error) {
+func (p *projection) apply(receiver string, c Command, at time.Time, seq int, researchMethod, followMethod string) (Entry, error) {
 	_, owner, err := c.identity()
 	if err != nil {
 		return Entry{}, err
@@ -462,8 +473,14 @@ func (p *projection) apply(receiver string, c Command, at time.Time, seq int, re
 		return Entry{}, ErrInvalid
 	}
 	at = at.UTC()
-	e := Entry{ResearchRequestMethod: researchMethod, Sequence: seq, PreviousSHA256: p.head, At: at, Command: clone(c)}
-	if c.Research != nil {
+	e := Entry{FollowProposalMethod: followMethod, ResearchRequestMethod: researchMethod, Sequence: seq, PreviousSHA256: p.head, At: at, Command: clone(c)}
+	if c.Follow != nil {
+		v, err := p.selectFollow(*c.Follow, at, followMethod)
+		if err != nil {
+			return Entry{}, err
+		}
+		e.Follow = &v
+	} else if c.Research != nil {
 		v, err := p.selectResearch(*c.Research, at, researchMethod)
 		if err != nil {
 			return Entry{}, err
@@ -504,13 +521,13 @@ func replay(j Journal) (projection, error) {
 			return p, ErrInvalid
 		}
 		ids[id] = true
-		expected, err := p.apply(j.ReceiverID, e.Command, e.At, i+1, e.ResearchRequestMethod)
+		expected, err := p.apply(j.ReceiverID, e.Command, e.At, i+1, e.ResearchRequestMethod, e.FollowProposalMethod)
 		if err != nil || !reflect.DeepEqual(expected, e) {
 			return p, ErrInvalid
 		}
 		prefix := j
 		prefix.Entries = j.Entries[:i+1]
-		if validateResearchRequestSource(prefix, e) != nil {
+		if validateResearchRequestSource(prefix, e) != nil || validateFollowProposalSource(prefix, e) != nil {
 			return p, ErrInvalid
 		}
 	}
@@ -525,9 +542,13 @@ func Read(j Journal) (Catalog, error) {
 	for _, r := range p.policies {
 		out.Watches = append(out.Watches, WatchView{Policy: r, ConnectorStatus: "connector_not_configured", ConnectorScope: SourceRef{Provider: r.Command.Policy.Provider, AccountID: r.Command.Policy.AccountID}})
 	}
+	for _, proposal := range p.follow {
+		out.FollowProposals = append(out.FollowProposals, clone(proposal))
+	}
 	for _, request := range p.research {
 		out.ResearchRequests = append(out.ResearchRequests, clone(request))
 	}
+	slices.SortFunc(out.FollowProposals, func(a, b FollowProposal) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(out.ResearchRequests, func(a, b ResearchRequest) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(out.Watches, func(a, b WatchView) int {
 		return strings.Compare(a.Policy.Command.Policy.ID, b.Policy.Command.Policy.ID)
@@ -570,13 +591,20 @@ func Append(j Journal, c Command, now func() time.Time) (Journal, Receipt, error
 			}
 		}
 	}
-	e, err := p.apply(j.ReceiverID, c, now(), len(j.Entries)+1, method)
+	followMethod := ""
+	if c.Follow != nil {
+		followMethod = followProposalSourceMethod
+	}
+	e, err := p.apply(j.ReceiverID, c, now(), len(j.Entries)+1, method, followMethod)
 	if err != nil {
 		return Journal{}, Receipt{}, err
 	}
 	next := clone(j)
 	next.Entries = append(next.Entries, e)
 	if err := validateResearchRequestSource(next, e); err != nil {
+		return Journal{}, Receipt{}, err
+	}
+	if err := validateFollowProposalSource(next, e); err != nil {
 		return Journal{}, Receipt{}, err
 	}
 	raw, err := json.Marshal(next)

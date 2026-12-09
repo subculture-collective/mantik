@@ -79,7 +79,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 			return
 		}
 		limit := int64(64 << 10)
-		if policy || r.Pattern == "POST /v1/social-research-requests" {
+		if policy || r.Pattern == "POST /v1/social-research-requests" || r.Pattern == "POST /v1/copy-follow-proposals" {
 			limit = 4096
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -90,7 +90,14 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 			return
 		}
 		var c socialwatch.Command
-		if r.Pattern == "POST /v1/social-research-requests" {
+		if r.Pattern == "POST /v1/copy-follow-proposals" {
+			var selected socialwatch.FollowCommand
+			if workerplan.ReadBoundedShape(raw, &selected, int(limit)) != nil || selected.Validate() != nil {
+				socialWatchError(w, socialwatch.ErrInvalid)
+				return
+			}
+			c.Follow = &selected
+		} else if r.Pattern == "POST /v1/social-research-requests" {
 			var selected socialwatch.ResearchCommand
 			if workerplan.ReadBoundedShape(raw, &selected, int(limit)) != nil || selected.Validate() != nil {
 				socialWatchError(w, socialwatch.ErrInvalid)
@@ -141,6 +148,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		write(w, code, receipt)
 	}
 	mux.HandleFunc("POST /v1/social-research-requests", func(w http.ResponseWriter, r *http.Request) { post(w, r, false) })
+	mux.HandleFunc("POST /v1/copy-follow-proposals", func(w http.ResponseWriter, r *http.Request) { post(w, r, false) })
 	mux.HandleFunc("POST /v1/social-watches", func(w http.ResponseWriter, r *http.Request) { post(w, r, true) })
 	mux.HandleFunc("POST /v1/social-recordings", func(w http.ResponseWriter, r *http.Request) { post(w, r, false) })
 	mux.HandleFunc("POST /v1/copy-watches", func(w http.ResponseWriter, r *http.Request) { post(w, r, true) })
@@ -240,6 +248,27 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		for _, request := range history.ResearchRequests {
 			if request.ID == id {
 				write(w, 200, request)
+				return
+			}
+		}
+		socialWatchError(w, socialwatch.ErrNotFound)
+	})
+	mux.HandleFunc("GET /v1/copy-follow-proposals/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !paperaccount.ID.MatchString(id) || r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+			socialWatchError(w, socialwatch.ErrInvalid)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		history, err := backend.SocialHistory(ctx)
+		if err != nil {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		for _, proposal := range history.FollowProposals {
+			if proposal.ID == id {
+				write(w, 200, proposal)
 				return
 			}
 		}
