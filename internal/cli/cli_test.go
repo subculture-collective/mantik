@@ -251,6 +251,14 @@ func TestServeRejectsSecFlagsWithoutJournalOrUserAgent(t *testing.T) {
 	}
 }
 
+func TestServeRejectsPartialFollowPaperFlags(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	err := Run(context.Background(), []string{"serve", "--follow-paper-journal", "/tmp/unused-follow-journal"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "follow-paper") {
+		t.Fatal(err)
+	}
+}
+
 func TestSecCikResolveCommand(t *testing.T) {
 	srv := httptest.NewServer(loopbacktest.GoClientOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/files/company_tickers.json" {

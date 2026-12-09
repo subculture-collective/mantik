@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
@@ -28,7 +29,12 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 	}
 	at := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
 	clock := &ownedDecisionClock{at: at}
-	server := httptest.NewServer(loopbacktest.GoClientOnly(service.HandlerWithClock(store, "follow-fixture-token", clock)))
+	broker := &followFakeBroker{orders: map[string]alpaca.PaperOrder{}}
+	handler, err := service.HandlerWithOptions(store, "follow-fixture-token", clock, service.ServiceOptions{PaperBroker: broker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(loopbacktest.GoClientOnly(handler))
 	defer server.Close()
 	request := func(method, path string, body any, want int) []byte {
 		t.Helper()
@@ -207,4 +213,58 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 	if e := json.Unmarshal(request("GET", "/v1/copy-follow-execution-intents/"+intent.ID, nil, 200), &intentReadback); e != nil || !reflect.DeepEqual(intentReadback, intent) {
 		t.Fatal(intentReadback, e)
 	}
+
+	placeBody := map[string]any{"id": "follow-placement-selection", "fee": "0.05", "marks": map[string]string{"SPY": "100"}}
+	var placeReceipt socialwatch.Receipt
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-execution-intents/"+intent.ID+"/place", placeBody, 201), &placeReceipt); e != nil {
+		t.Fatal(e)
+	}
+	if placeReceipt.Entry.FollowPlacement == nil || placeReceipt.Entry.FollowPlacementMethod != "owned-current-copy-follow-placement-v1" {
+		t.Fatalf("place receipt = %+v", placeReceipt.Entry)
+	}
+	placement := placeReceipt.Entry.FollowPlacement.Placement
+	if placement.Status != "placed_pending_fill" || placement.ClientOrderID != socialwatch.FollowClientOrderID(intent.ID) || placement.VenueOrderID != "venue-"+placement.ClientOrderID || placement.ExecutionAvailable {
+		t.Fatalf("placement = %+v", placement)
+	}
+	if broker.posts != 1 {
+		t.Fatalf("broker posts = %d, want 1", broker.posts)
+	}
+	// Retry returns the existing placement without posting again.
+	var existing socialwatch.FollowPlacement
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-execution-intents/"+intent.ID+"/place", placeBody, 200), &existing); e != nil || !reflect.DeepEqual(existing, placement) {
+		t.Fatal("place retry", existing, e)
+	}
+	if broker.posts != 1 {
+		t.Fatalf("retry posted again: %d posts", broker.posts)
+	}
+	var placementReadback socialwatch.FollowPlacement
+	if e := json.Unmarshal(request("GET", "/v1/copy-follow-placements/"+placement.ID, nil, 200), &placementReadback); e != nil || !reflect.DeepEqual(placementReadback, placement) {
+		t.Fatal(placementReadback, e)
+	}
+}
+
+type followFakeBroker struct {
+	posts  int
+	orders map[string]alpaca.PaperOrder
+}
+
+func (*followFakeBroker) PaperAccountID() string { return "broker" }
+func (*followFakeBroker) AbortUnsubmitted(context.Context, string) error {
+	return nil
+}
+func (b *followFakeBroker) Submit(_ context.Context, o alpaca.StockOrder) (alpaca.PaperOrder, error) {
+	b.posts++
+	v := alpaca.PaperOrder{ID: "venue-" + o.ClientOrderID, ClientOrderID: o.ClientOrderID, Symbol: o.Symbol, Qty: o.Qty, Side: o.Side, Type: o.Type, TimeInForce: o.TimeInForce, LimitPrice: o.LimitPrice, Status: "new", FilledQty: "0"}
+	b.orders[o.ClientOrderID] = v
+	return v, nil
+}
+func (b *followFakeBroker) Order(_ context.Context, id string) (alpaca.PaperOrder, error) {
+	v, ok := b.orders[id]
+	if !ok {
+		return v, alpaca.ErrPaperNotSubmitted
+	}
+	return v, nil
+}
+func (*followFakeBroker) Fills(context.Context, time.Time) ([]json.RawMessage, error) {
+	return nil, nil
 }

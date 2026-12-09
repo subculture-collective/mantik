@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/cappedbook"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/workflow"
@@ -32,6 +33,9 @@ type ServiceOptions struct {
 	Daily        *DailyBarWorker
 	Bluesky      *SocialBlueskyWorker
 	SecCopy      *SecCopyWorker
+	// PaperBroker enables real placement of retained follow intents. When
+	// nil the place route reports unavailable and nothing is posted.
+	PaperBroker cappedbook.Broker
 }
 
 func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy) http.Handler {
@@ -40,6 +44,7 @@ func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *F
 
 func handlerWithOptions(store storage.Store, token string, clock Clock, opts ServiceOptions) http.Handler {
 	policy, acquisitions, references, bars, bluesky, secCopy := opts.Policy, opts.Acquisitions, opts.References, opts.Daily, opts.Bluesky, opts.SecCopy
+	paperBroker := opts.PaperBroker
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/feed-readiness-policy", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, struct {
@@ -71,7 +76,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	paperEvaluationCapitalReplayRoutes(mux, store, clock)
 	paperEvaluationAssessmentRoutes(mux, store, clock)
 	ownedAdmissionReviewRoutes(mux, store, clock)
-	socialWatchRoutes(mux, store, clock, bluesky, secCopy)
+	socialWatchRoutes(mux, store, clock, bluesky, secCopy, paperBroker)
 	ownedAllocationRoutes(mux, store, clock)
 	paperExecutionRoutes(mux, store, clock)
 	fixtureCapitalRoutes(mux, store)
