@@ -72,6 +72,13 @@ type PaperEconomicAttribution struct {
 	ClosedCostCents  *int64                   `json:"closed_cost_cents,omitempty"`
 	NetProceedsCents *int64                   `json:"net_proceeds_cents,omitempty"`
 	ReleasedCents    *int64                   `json:"released_cents,omitempty"`
+	// Mark fields are set only for an open position with complete retained
+	// fill details and a later observed assessment to mark from. The mark is
+	// that assessment's forward quote, never a live price or a valuation.
+	MarkPriceCents     *int64     `json:"mark_price_cents,omitempty"`
+	MarkAt             *time.Time `json:"mark_at,omitempty"`
+	MarkOutcomeID      string     `json:"mark_outcome_id,omitempty"`
+	UnrealizedPnLCents *int64     `json:"unrealized_pnl_cents,omitempty"`
 	// Effects is null without a reservation and a list, possibly empty,
 	// with one, so a reserved decision with nothing filled keeps it.
 	Effects []PaperExecutionEffect `json:"effects"`
@@ -134,6 +141,57 @@ func PaperAttributionBaseline(e PaperEconomicAttribution, observations []PaperOu
 		}
 		return "no_capital_committed", out
 	}
+}
+
+// PaperAttributionMark marks an open position from the latest observed
+// forward assessment retained for the same decision (by evaluation time,
+// then greatest ID). Unrealized PnL is the remaining position's mark value
+// less its remaining cost basis (filled cost less closed cost, fees staying
+// inside each transaction as retained). It returns nil fields unless the
+// position is open, every financial effect retains explicit fill details,
+// the net quantity is positive, and an observed mark exists. The CLI calls
+// it too, so a display cannot show a mark the row does not support.
+func PaperAttributionMark(e PaperEconomicAttribution, observations []PaperOutcomeRecord) (price *int64, at *time.Time, outcomeID string, unrealized *int64) {
+	if e.Status != "position_open" || e.FilledCostCents == nil || e.ClosedCostCents == nil {
+		return nil, nil, "", nil
+	}
+	var netQuantity int64
+	for _, effect := range e.Effects {
+		if effect.Kind != "fill" && effect.Kind != "close" {
+			continue
+		}
+		if effect.Execution == nil {
+			return nil, nil, "", nil
+		}
+		if effect.Kind == "fill" {
+			netQuantity += effect.Execution.Quantity
+		} else {
+			netQuantity -= effect.Execution.Quantity
+		}
+	}
+	if netQuantity <= 0 {
+		return nil, nil, "", nil
+	}
+	var observed *PaperOutcomeRecord
+	for i := range observations {
+		o := &observations[i]
+		if o.Evaluation.Status != "observed" || o.Evaluation.ObservedPriceCents <= 0 {
+			continue
+		}
+		if observed == nil || o.EvaluatedAt.After(observed.EvaluatedAt) || o.EvaluatedAt.Equal(observed.EvaluatedAt) && o.Command.ID > observed.Command.ID {
+			observed = o
+		}
+	}
+	if observed == nil {
+		return nil, nil, "", nil
+	}
+	mark := observed.Evaluation.ObservedPriceCents
+	if netQuantity > (1<<62)/mark {
+		return nil, nil, "", nil
+	}
+	value := netQuantity*mark - (*e.FilledCostCents - *e.ClosedCostCents)
+	markAt := observed.EvaluatedAt
+	return &mark, &markAt, observed.Command.ID, &value
 }
 
 // PaperExecutionEffect is one retained ledger effect for a decision's
@@ -231,7 +289,7 @@ func paperAttribution(ctx context.Context, decisions, dependencies PaperDecision
 	for _, d := range dependencies.Records {
 		resolved[d.Command.ID] = d.SHA256
 	}
-	out := PaperAttributionCatalog{Schema: "mantik-owned-paper-attribution-v6", ReceiverID: decisions.ReceiverID, Rows: []PaperAttributionRow{}, Authority: "service_owned_phase_attribution_only"}
+	out := PaperAttributionCatalog{Schema: "mantik-owned-paper-attribution-v7", ReceiverID: decisions.ReceiverID, Rows: []PaperAttributionRow{}, Authority: "service_owned_phase_attribution_only"}
 	reviews, err := ownedAdmissionReviewCatalog(ctx, decisions.ReceiverID, allReviews, allocations)
 	if err != nil {
 		return PaperAttributionCatalog{}, err
@@ -356,6 +414,7 @@ func paperAttributionRow(d PaperDecisionRecord, receiver string, strategies pape
 	}
 	row.Economics = paperExecutionAttribution(d.Command.ID, row.Allocations, allocations)
 	row.Economics.BaselineStatus, row.Economics.Baseline = PaperAttributionBaseline(row.Economics, row.Observations)
+	row.Economics.MarkPriceCents, row.Economics.MarkAt, row.Economics.MarkOutcomeID, row.Economics.UnrealizedPnLCents = PaperAttributionMark(row.Economics, row.Observations)
 	scoped := OwnedAdmissionReviewCatalog{ReceiverID: receiver, Records: []OwnedAdmissionReview{}, CurrentIDs: []string{}}
 	for _, review := range reviews {
 		if review.Command.DecisionID != d.Command.ID {

@@ -2,7 +2,7 @@
 
 ## Paper execution
 
-Current service catalogues use `mantik-owned-paper-attribution-v6`. A row whose
+Current service catalogues use `mantik-owned-paper-attribution-v7`. A row whose
 decision the allocation owner reserved now carries its paper execution in
 `economics`:
 
@@ -16,6 +16,15 @@ decision the allocation owner reserved now carries its paper execution in
   reservation from the `reserve_plan` allocation.
 - `realized_pnl_cents`: net proceeds less the closed cost basis, set once
   something has closed.
+- `mark_price_cents`, `mark_at`, `mark_outcome_id` and
+  `unrealized_pnl_cents` (v7): for an open position with complete retained
+  fill details, the latest observed forward assessment for the same decision
+  marks the remaining shares (entry quantity less closed quantity); the
+  unrealized result is that mark value less the remaining cost basis
+  (filled cost less closed cost, fees staying inside each transaction).
+  Without a later observed assessment the fields are absent, never zero —
+  there is no live price and no valuation. A closed position keeps only the
+  realized result.
 - `status`: `reserved_unfilled`, `released_unfilled`, `position_open` or
   `position_closed`. A decision without a reservation stays
   `owned_execution_unavailable` with every value null.
@@ -35,7 +44,7 @@ from missing evidence. Old v1/v2 policy ledgers keep their schema and hashes,
 including when newer comparisons join them, and those aggregate fields remain
 null. A reservation or release without a fill also keeps them null. Current
 terminal and interactive views validate each fill and the totals before display.
-Older v1–v5 catalogue representations remain readable under their original
+Older v1–v6 catalogue representations remain readable under their original
 contracts. These are modeled paper fills from retained quotes, not venue fills
 or qualification.
 

@@ -3,6 +3,8 @@ package storage
 import (
 	"testing"
 	"time"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/paperfill"
 )
 
 func baselineObservation(id, status string, entry, delta int64, at time.Time) PaperOutcomeRecord {
@@ -46,5 +48,49 @@ func TestPaperAttributionBaselineKnownResults(t *testing.T) {
 				t.Fatal(*got)
 			}
 		})
+	}
+}
+
+func TestPaperAttributionMarkOpenPosition(t *testing.T) {
+	at := time.Date(2026, 11, 9, 15, 0, 0, 0, time.UTC)
+	// Two shares bought for 2003c all-in, one sold (close cost 1001c,
+	// proceeds 1096c): one share remains with 1002c remaining basis.
+	effects := []PaperExecutionEffect{
+		{Kind: "fill", AmountCents: 2003, Execution: &paperfill.Fill{Quantity: 2, FeeCents: 3}},
+		{Kind: "close", AmountCents: 1001, ProceedsCents: 1096, Execution: &paperfill.Fill{Quantity: 1, FeeCents: 4}},
+	}
+	e := paperEconomicsFromEffects(3000, effects)
+	if e.Status != "position_open" {
+		t.Fatalf("status = %s", e.Status)
+	}
+	observations := []PaperOutcomeRecord{
+		baselineObservation("old", "observed", 1000, 10, at),
+		baselineObservation("new", "observed", 1000, 100, at.Add(time.Hour)),
+		baselineObservation("waiting", "waiting_horizon", 0, 0, at.Add(2*time.Hour)),
+	}
+	price, markAt, outcomeID, unrealized := PaperAttributionMark(e, observations)
+	if price == nil || *price != 1100 || markAt == nil || !markAt.Equal(at.Add(time.Hour)) || outcomeID != "new" {
+		t.Fatalf("mark = %v %v %q", price, markAt, outcomeID)
+	}
+	// Remaining basis 2003-1001=1002; mark value 1*1100; unrealized +98.
+	if unrealized == nil || *unrealized != 98 {
+		t.Fatalf("unrealized = %v", unrealized)
+	}
+	// Incomplete fill detail, closed positions, and missing observations
+	// never fabricate a mark.
+	broken := paperEconomicsFromEffects(3000, []PaperExecutionEffect{
+		{Kind: "fill", AmountCents: 2003},
+		{Kind: "close", AmountCents: 1001, ProceedsCents: 1096, Execution: &paperfill.Fill{Quantity: 1}},
+	})
+	if p, _, _, u := PaperAttributionMark(broken, observations); p != nil || u != nil {
+		t.Fatal("mark from incomplete effects", p, u)
+	}
+	closed := e
+	closed.Status = "position_closed"
+	if p, _, _, u := PaperAttributionMark(closed, observations); p != nil || u != nil {
+		t.Fatal("mark for closed position", p, u)
+	}
+	if p, _, _, u := PaperAttributionMark(e, nil); p != nil || u != nil {
+		t.Fatal("mark without observations", p, u)
 	}
 }

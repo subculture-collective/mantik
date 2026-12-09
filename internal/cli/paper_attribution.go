@@ -60,13 +60,13 @@ func runPaperAttribution(ctx context.Context, args []string, out, errOut io.Writ
 	}
 	hash := c.SHA256
 	c.SHA256 = ""
-	if (c.Schema != "mantik-owned-paper-attribution-v1" && c.Schema != "mantik-owned-paper-attribution-v2" && c.Schema != "mantik-owned-paper-attribution-v3" && c.Schema != "mantik-owned-paper-attribution-v4" && c.Schema != "mantik-owned-paper-attribution-v5" && c.Schema != "mantik-owned-paper-attribution-v6") || c.ReceiverID != *receiver || !paperStrategyPin.MatchString(c.SourceSHA256) || c.Authority != "service_owned_phase_attribution_only" || c.ExecutionAvailable || c.QualificationCredit || c.Rows == nil || len(c.Rows) > storage.MaxPaperDecisions || !paperStrategyPin.MatchString(hash) || workerplan.Hash(c) != hash {
+	if (c.Schema != "mantik-owned-paper-attribution-v1" && c.Schema != "mantik-owned-paper-attribution-v2" && c.Schema != "mantik-owned-paper-attribution-v3" && c.Schema != "mantik-owned-paper-attribution-v4" && c.Schema != "mantik-owned-paper-attribution-v5" && c.Schema != "mantik-owned-paper-attribution-v6" && c.Schema != "mantik-owned-paper-attribution-v7") || c.ReceiverID != *receiver || !paperStrategyPin.MatchString(c.SourceSHA256) || c.Authority != "service_owned_phase_attribution_only" || c.ExecutionAvailable || c.QualificationCredit || c.Rows == nil || len(c.Rows) > storage.MaxPaperDecisions || !paperStrategyPin.MatchString(hash) || workerplan.Hash(c) != hash {
 		return storage.ErrPaperAttributionInvalid
 	}
 	previous := ""
 	claimReviews := map[string]bool{}
 	for _, row := range c.Rows {
-		if c.Schema != "mantik-owned-paper-attribution-v6" {
+		if c.Schema != "mantik-owned-paper-attribution-v6" && c.Schema != "mantik-owned-paper-attribution-v7" {
 			if row.Economics.ExecutedQuantity != nil || row.Economics.FeesCents != nil {
 				return storage.ErrPaperAttributionInvalid
 			}
@@ -76,12 +76,12 @@ func runPaperAttribution(ctx context.Context, args []string, out, errOut io.Writ
 				}
 			}
 		}
-		if validateAttributionRow(row, *receiver) != nil || row.Decision.Command.ID <= previous || c.Schema != "mantik-owned-paper-attribution-v1" && row.AdmissionReviewHistory == nil || (c.Schema == "mantik-owned-paper-attribution-v3" || c.Schema == "mantik-owned-paper-attribution-v4" || c.Schema == "mantik-owned-paper-attribution-v5" || c.Schema == "mantik-owned-paper-attribution-v6") != (row.ClaimReviewHistory != nil) || c.Schema != "mantik-owned-paper-attribution-v4" && c.Schema != "mantik-owned-paper-attribution-v5" && c.Schema != "mantik-owned-paper-attribution-v6" && row.Economics.Status != "owned_execution_unavailable" {
+		if validateAttributionRow(row, *receiver) != nil || row.Decision.Command.ID <= previous || c.Schema != "mantik-owned-paper-attribution-v1" && row.AdmissionReviewHistory == nil || (c.Schema == "mantik-owned-paper-attribution-v3" || c.Schema == "mantik-owned-paper-attribution-v4" || c.Schema == "mantik-owned-paper-attribution-v5" || c.Schema == "mantik-owned-paper-attribution-v6" || c.Schema == "mantik-owned-paper-attribution-v7") != (row.ClaimReviewHistory != nil) || c.Schema != "mantik-owned-paper-attribution-v4" && c.Schema != "mantik-owned-paper-attribution-v5" && c.Schema != "mantik-owned-paper-attribution-v6" && c.Schema != "mantik-owned-paper-attribution-v7" && row.Economics.Status != "owned_execution_unavailable" {
 			return storage.ErrPaperAttributionInvalid
 		}
 		previous = row.Decision.Command.ID
 		// A v4 or later row with a reservation reports its execution.
-		if (c.Schema == "mantik-owned-paper-attribution-v4" || c.Schema == "mantik-owned-paper-attribution-v5" || c.Schema == "mantik-owned-paper-attribution-v6") && row.Economics.Status == "owned_execution_unavailable" {
+		if (c.Schema == "mantik-owned-paper-attribution-v4" || c.Schema == "mantik-owned-paper-attribution-v5" || c.Schema == "mantik-owned-paper-attribution-v6" || c.Schema == "mantik-owned-paper-attribution-v7") && row.Economics.Status == "owned_execution_unavailable" {
 			for _, a := range row.Allocations {
 				if a.Status == "reserve_plan" {
 					return storage.ErrPaperAttributionInvalid
@@ -374,6 +374,17 @@ func validateAttributionEconomics(r storage.PaperAttributionRow) error {
 	if (closed > 0) != (e.RealizedPnLCents != nil) || e.RealizedPnLCents != nil && *e.RealizedPnLCents != proceeds-closed {
 		return storage.ErrPaperAttributionInvalid
 	}
+	// A retained mark must recompute exactly from the row's effects and
+	// observations; absent marks (older rows) stay unavailable, not zero.
+	if e.MarkPriceCents != nil || e.MarkAt != nil || e.MarkOutcomeID != "" || e.UnrealizedPnLCents != nil {
+		price, at, outcomeID, unrealized := storage.PaperAttributionMark(e, r.Observations)
+		samePrice := (price == nil) == (e.MarkPriceCents == nil) && (price == nil || *price == *e.MarkPriceCents)
+		samePnL := (unrealized == nil) == (e.UnrealizedPnLCents == nil) && (unrealized == nil || *unrealized == *e.UnrealizedPnLCents)
+		sameAt := (at == nil) == (e.MarkAt == nil) && (at == nil || at.Equal(*e.MarkAt))
+		if !samePrice || !sameAt || outcomeID != e.MarkOutcomeID || !samePnL || price == nil || *price <= 0 {
+			return storage.ErrPaperAttributionInvalid
+		}
+	}
 	return validateAttributionBaseline(r)
 }
 
@@ -484,7 +495,11 @@ func renderPaperAttribution(out io.Writer, receiver string, rows []storage.Paper
 			if e.RealizedPnLCents != nil {
 				realized = strconv.FormatInt(*e.RealizedPnLCents, 10)
 			}
-			fmt.Fprintf(&b, "  ECONOMICS %s reserved_cents=%d filled_cost_cents=%d closed_cost_cents=%d net_proceeds_cents=%d released_cents=%d realized_pnl_cents=%s (paper fills; retained net cost and proceeds)\n", strconv.Quote(e.Status), *e.ReservedCents, *e.FilledCostCents, *e.ClosedCostCents, *e.NetProceedsCents, *e.ReleasedCents, realized)
+			mark := "mark=unavailable"
+			if e.MarkPriceCents != nil && e.MarkAt != nil && e.UnrealizedPnLCents != nil {
+				mark = fmt.Sprintf("mark_price_cents=%d mark_at=%s mark_outcome=%s unrealized_pnl_cents=%d", *e.MarkPriceCents, e.MarkAt.UTC().Format(time.RFC3339Nano), strconv.Quote(e.MarkOutcomeID), *e.UnrealizedPnLCents)
+			}
+			fmt.Fprintf(&b, "  ECONOMICS %s reserved_cents=%d filled_cost_cents=%d closed_cost_cents=%d net_proceeds_cents=%d released_cents=%d realized_pnl_cents=%s %s (paper fills; retained net cost and proceeds)\n", strconv.Quote(e.Status), *e.ReservedCents, *e.FilledCostCents, *e.ClosedCostCents, *e.NetProceedsCents, *e.ReleasedCents, realized, mark)
 			if e.FeesCents != nil && e.ExecutedQuantity != nil {
 				fmt.Fprintf(&b, "    entry_quantity=%d total_entry_and_exit_fees_cents=%d\n", *e.ExecutedQuantity, *e.FeesCents)
 			} else {
