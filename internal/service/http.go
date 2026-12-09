@@ -36,6 +36,10 @@ type ServiceOptions struct {
 	// PaperBroker enables real placement of retained follow intents. When
 	// nil the place route reports unavailable and nothing is posted.
 	PaperBroker cappedbook.Broker
+	// FollowExit enables automatic due-exit enforcement for placed follow
+	// orders. Its readiness is reported under copy_follow_exit; when nil the
+	// capability stays not_configured and exits remain manual.
+	FollowExit *FollowExitWorker
 }
 
 func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy) http.Handler {
@@ -45,6 +49,7 @@ func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *F
 func handlerWithOptions(store storage.Store, token string, clock Clock, opts ServiceOptions) http.Handler {
 	policy, acquisitions, references, bars, bluesky, secCopy := opts.Policy, opts.Acquisitions, opts.References, opts.Daily, opts.Bluesky, opts.SecCopy
 	paperBroker := opts.PaperBroker
+	followExit := opts.FollowExit
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/feed-readiness-policy", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, struct {
@@ -119,7 +124,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	corporateActionSourceRoutes(mux, store, clock)
 	corporateAcquisitionRoutes(mux, acquisitions, store, clock)
 	corporateReferenceRoutes(mux, references, store, clock)
-	operationalRoutes(mux, store, clock, policy, bars, bluesky, secCopy)
+	operationalRoutes(mux, store, clock, policy, bars, bluesky, secCopy, followExit)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, map[string]string{"status": "up", "mode": "paper_fixture"})
 	})
@@ -128,7 +133,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 		if scope == "" {
 			scope = "storage"
 		}
-		readinessResponse(w, r, store, clock, policy, bars, bluesky, secCopy, scope, true)
+		readinessResponse(w, r, store, clock, policy, bars, bluesky, secCopy, followExit, scope, true)
 	})
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)

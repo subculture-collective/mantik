@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -359,6 +360,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	var socialBluesky socialBlueskyFlags
 	var secCopy secCopyFlags
 	var followPaper followPaperFlags
+	var followExit followExitFlags
 	var exportDataset, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool
 	switch args[0] {
 	case "serve":
@@ -374,6 +376,9 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		fs.StringVar(&followPaper.journal, "follow-paper-journal", "", "dedicated absolute private paper journal for placing retained follow intents")
 		fs.StringVar(&followPaper.credentials, "follow-paper-credentials-file", "", "mode-0600 Alpaca paper credentials JSON for follow placement")
 		fs.StringVar(&followPaper.account, "follow-paper-account-id", "", "expected paper account ID for follow placement")
+		fs.BoolVar(&followExit.automatic, "automatic-follow-exits", false, "automatically place due exits for filled follow placements at their holding deadline or stop; requires the follow paper flags, a follow-exit quotes file and a follow-exit fee")
+		fs.StringVar(&followExit.quotesFile, "follow-exit-quotes-file", "", "absolute independent quotes JSON file (same format as the incubation safety quotes file) for automatic follow exits")
+		fs.StringVar(&followExit.fee, "follow-exit-fee", "", "fee reserve for automatic follow exit orders (required with --automatic-follow-exits)")
 		fs.StringVar(&corporateJournalPath, "corporate-source-journal", "", "optional existing private journal for verified corporate acquisition reads")
 		fs.StringVar(&corporateJournalID, "corporate-source-journal-id", "", "expected identity of the configured corporate acquisition journal")
 		fs.StringVar(&references.polygonPath, "polygon-reference-journal", "", "optional existing private Polygon reference journal for custody imports")
@@ -412,7 +417,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return errors.New("unexpected positional arguments")
 	}
 	if args[0] == "serve" {
-		return serve(ctx, listen, feedPolicyPath, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention, corporateJournalPath, corporateJournalID, references, daily, socialBluesky, secCopy, followPaper)
+		return serve(ctx, listen, feedPolicyPath, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention, corporateJournalPath, corporateJournalID, references, daily, socialBluesky, secCopy, followPaper, followExit)
 	}
 	if args[0] == "replay" {
 		if exportDataset {
@@ -536,7 +541,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 
 type referenceJournals struct{ polygonPath, polygonID, issuerPath, issuerID string }
 
-func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool, corporateJournalPath, corporateJournalID string, references referenceJournals, daily dailyBarFlags, socialBluesky socialBlueskyFlags, secCopyFlags secCopyFlags, followPaper followPaperFlags) error {
+func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool, corporateJournalPath, corporateJournalID string, references referenceJournals, daily dailyBarFlags, socialBluesky socialBlueskyFlags, secCopyFlags secCopyFlags, followPaper followPaperFlags, followExit followExitFlags) error {
 	bars, dailyJournal, err := openDailyBars(daily)
 	if err != nil {
 		return err
@@ -564,6 +569,21 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	}
 	if followJournal != nil {
 		defer func() { _ = followJournal.Close() }()
+	}
+	var followExitWorker *service.FollowExitWorker
+	if followExit.automatic {
+		if followBroker == nil {
+			return errors.New("--automatic-follow-exits requires --follow-paper-journal, --follow-paper-credentials-file and --follow-paper-account-id")
+		}
+		if !filepath.IsAbs(followExit.quotesFile) || followExit.fee == "" {
+			return errors.New("--automatic-follow-exits requires an absolute --follow-exit-quotes-file and a --follow-exit-fee")
+		}
+		followExitWorker, err = service.NewFollowExitWorker(incubationSafetyFile(followExit.quotesFile), followBroker, followExit.fee)
+		if err != nil {
+			return err
+		}
+	} else if followExit.quotesFile != "" || followExit.fee != "" {
+		return errors.New("--follow-exit-quotes-file and --follow-exit-fee require --automatic-follow-exits")
 	}
 	var acquisitions *service.CorporateAcquisitionReader
 	if corporateJournalPath != "" || corporateJournalID != "" {
@@ -654,6 +674,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 		Bluesky:      blueskyWorker,
 		SecCopy:      secWorker,
 		PaperBroker:  followBroker,
+		FollowExit:   followExitWorker,
 	})
 	if err != nil {
 		return err
@@ -736,6 +757,12 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	} else {
 		close(secDone)
 	}
+	followExitDone := make(chan struct{})
+	if followExitWorker != nil {
+		go func() { defer close(followExitDone); followExitWorker.Run(workerCtx, store, service.WallClock{}) }()
+	} else {
+		close(followExitDone)
+	}
 	retentionDone := make(chan struct{})
 	if automaticRetention {
 		go func() {
@@ -747,6 +774,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	}
 	defer func() {
 		stopWorker()
+		<-followExitDone
 		<-secDone
 		<-blueskyDone
 		<-dailyDone

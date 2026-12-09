@@ -9,6 +9,15 @@ import (
 
 type followPaperFlags struct{ journal, credentials, account string }
 
+// followExitFlags configures the automatic follow-exit worker. All fields
+// are required together with the follow paper flags when automatic exits
+// are enabled; with none set, exits stay manual via the placement route.
+type followExitFlags struct {
+	automatic  bool
+	quotesFile string
+	fee        string
+}
+
 // openFollowBroker builds the paper broker used only to place retained
 // follow execution intents. All three flags are required together; with
 // none set, placement stays unavailable and nothing can be posted.

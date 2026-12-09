@@ -13,7 +13,6 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 	"io"
-	"math/big"
 	"net/http"
 	"regexp"
 	"time"
@@ -822,123 +821,47 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 			return
 		}
 		now := clock.Now()
-		exitClientID := socialwatch.FollowExitClientOrderID(placement.ID)
-		deadline := placement.PlacedAt.Add(time.Duration(intent.MaxHoldingSeconds) * time.Second)
-		markText, markOK := input.Marks[placement.Symbol]
-		mark, markValid := new(big.Rat).SetString(markText)
-		trigger := func() (string, bool) {
-			if !now.Before(deadline) {
-				return "holding_deadline", true
-			}
-			if intent.StopPriceCents != nil && markValid {
-				stop := new(big.Rat).SetFrac(big.NewInt(*intent.StopPriceCents), big.NewInt(100))
-				if mark.Cmp(stop) <= 0 {
-					return "stop_triggered", true
+		_, receipt, ferr := placeFollowExit(ctx, backend, bookStore, paperBroker, *placement, *intent, input.ID, input.Fee, input.Marks, now)
+		if ferr != nil {
+			var failure *followExitFailure
+			if errors.As(ferr, &failure) {
+				switch failure.Code {
+				case "venue_exit_differs":
+					write(w, http.StatusConflict, map[string]string{"error": "venue exit order differs from placement"})
+				case "exit_trigger_unavailable":
+					write(w, http.StatusConflict, map[string]any{"error": "existing exit cannot be attributed to a current trigger", "reasons": []string{"exit_trigger_unavailable"}})
+				case "lookup_unavailable":
+					write(w, 503, map[string]string{"error": "venue lookup unavailable"})
+				case "mark_missing_or_invalid":
+					write(w, http.StatusConflict, map[string]any{"error": "exit mark unavailable", "reasons": []string{"mark_missing_or_invalid"}})
+				case "sync_unavailable":
+					write(w, 503, map[string]string{"error": "follow placement sync unavailable"})
+				case "no_remaining_position":
+					write(w, http.StatusConflict, map[string]any{"error": failure.Message, "reasons": []string{"no_remaining_position"}, "view": failure.View})
+				case "exit_not_due":
+					write(w, http.StatusConflict, map[string]any{
+						"error": "exit not due", "reasons": []string{"exit_not_due"},
+						"deadline_at": failure.DeadlineAt, "stop_price_cents": failure.StopCents, "mark_price": failure.MarkPrice, "view": failure.View,
+					})
+				case "exit_terms_unavailable":
+					write(w, http.StatusConflict, map[string]any{"error": "exit terms unavailable", "reasons": []string{failure.DeriveReason}})
+				case "venue_rejected":
+					write(w, http.StatusConflict, map[string]any{"error": "venue rejected follow exit", "venue_status": failure.VenueStatus})
+				case "placement_unavailable":
+					write(w, 503, map[string]string{"error": "follow exit placement unavailable"})
+				default:
+					write(w, 503, map[string]string{"error": "follow exit placement unavailable"})
 				}
-			}
-			return "", false
-		}
-		client := cappedbook.Client{Store: bookStore, Broker: paperBroker, BookID: placement.BookID}
-		recordExit := func(order alpaca.PaperOrder, reason, quantity string, limitCents int64) {
-			cmd := socialwatch.FollowExitCommand{
-				ID: input.ID, ReceiverID: placement.ReceiverID, PlacementID: placement.ID, PlacementSHA256: placement.SHA256,
-				ClientOrderID: exitClientID, VenueOrderID: order.ID, VenueStatus: order.Status, Reason: reason,
-				MarkPrice: markText, DeadlineAt: deadline, StopPriceCents: intent.StopPriceCents,
-				Quantity: quantity, LimitPriceCents: limitCents, PlacedAt: now,
-			}
-			receipt, aerr := backend.ApplySocialCommand(ctx, socialwatch.Command{FollowExit: &cmd}, clock.Now)
-			if aerr != nil {
-				socialWatchError(w, aerr)
 				return
 			}
-			code := 201
-			if receipt.Duplicate {
-				code = 200
-			}
-			write(w, code, receipt)
-		}
-		// Recovery first, as placement: never repost an existing exit.
-		if existing, oerr := paperBroker.Order(ctx, exitClientID); oerr == nil {
-			if existing.ClientOrderID != exitClientID || existing.Symbol != placement.Symbol || existing.Side != "sell" {
-				write(w, http.StatusConflict, map[string]string{"error": "venue exit order differs from placement"})
-				return
-			}
-			reason, due := trigger()
-			if !due {
-				write(w, http.StatusConflict, map[string]any{"error": "existing exit cannot be attributed to a current trigger", "reasons": []string{"exit_trigger_unavailable"}})
-				return
-			}
-			_, limitCents, _, derr := socialwatch.DeriveExecutionTerms("sell", markText, intent.ProposedNotionalCents, intent.StopDistanceBPS)
-			if derr != "" {
-				write(w, http.StatusConflict, map[string]any{"error": "exit terms unavailable", "reasons": []string{derr}})
-				return
-			}
-			recordExit(existing, reason, existing.Qty, limitCents)
-			return
-		} else if !errors.Is(oerr, alpaca.ErrPaperNotSubmitted) {
-			write(w, 503, map[string]string{"error": "venue lookup unavailable"})
+			socialWatchError(w, ferr)
 			return
 		}
-		if !markOK || !markValid || mark.Sign() <= 0 {
-			write(w, http.StatusConflict, map[string]any{"error": "exit mark unavailable", "reasons": []string{"mark_missing_or_invalid"}})
-			return
+		code := 201
+		if receipt.Duplicate {
+			code = 200
 		}
-		state, err := client.SyncState(ctx, now, input.Marks)
-		if err != nil {
-			write(w, 503, map[string]string{"error": "follow placement sync unavailable"})
-			return
-		}
-		view := followPlacementView(state, *placement)
-		filledQty, _ := new(big.Rat).SetString(view.FilledQuantity)
-		if filledQty == nil || filledQty.Sign() <= 0 {
-			write(w, http.StatusConflict, map[string]any{"error": "no filled quantity to exit", "reasons": []string{"no_remaining_position"}, "view": view})
-			return
-		}
-		// Subtract any fills already recorded for this exit's client order
-		// (none on first exit; guards a partially recorded prior attempt).
-		exitFilled := new(big.Rat)
-		for _, e := range state.Events {
-			if e.Kind == "fill" && e.Fill != nil && e.Fill.OrderID == exitClientID {
-				if q, ok := new(big.Rat).SetString(e.Fill.Quantity); ok {
-					exitFilled.Add(exitFilled, q)
-				}
-			}
-		}
-		remaining := new(big.Rat).Sub(filledQty, exitFilled)
-		if remaining.Sign() <= 0 {
-			write(w, http.StatusConflict, map[string]any{"error": "no remaining position to exit", "reasons": []string{"no_remaining_position"}, "view": view})
-			return
-		}
-		reason, due := trigger()
-		if !due {
-			write(w, http.StatusConflict, map[string]any{
-				"error": "exit not due", "reasons": []string{"exit_not_due"},
-				"deadline_at": deadline, "stop_price_cents": intent.StopPriceCents, "mark_price": markText, "view": view,
-			})
-			return
-		}
-		_, limitCents, _, derr := socialwatch.DeriveExecutionTerms("sell", markText, intent.ProposedNotionalCents, intent.StopDistanceBPS)
-		if derr != "" {
-			write(w, http.StatusConflict, map[string]any{"error": "exit terms unavailable", "reasons": []string{derr}})
-			return
-		}
-		quantity := remaining.FloatString(9)
-		limit := fmt.Sprintf("%d.%02d", limitCents/100, limitCents%100)
-		order := account.BookOrder{
-			ID: exitClientID, Symbol: placement.Symbol, Quantity: quantity, Limit: limit, Side: "sell",
-			Fee: input.Fee, AllocationID: placement.ID, SleeveID: "copy-follow", StrategyID: "copy_follow",
-			ReduceOnly: true, At: now,
-		}
-		placed, serr := client.SubmitReserved(ctx, order, input.Marks)
-		if serr != nil {
-			if errors.Is(serr, alpaca.ErrPaperRejected) {
-				write(w, http.StatusConflict, map[string]any{"error": "venue rejected follow exit", "venue_status": placed.Status})
-				return
-			}
-			write(w, 503, map[string]string{"error": "follow exit placement unavailable"})
-			return
-		}
-		recordExit(placed, reason, quantity, limitCents)
+		write(w, code, receipt)
 	})
 	mux.HandleFunc("GET /v1/copy-follow-exits/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
