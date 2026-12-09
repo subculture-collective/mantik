@@ -328,6 +328,24 @@ after book state changes records a new evaluation. Every authority flag
 remains false: execution must still recheck applicability and exposure at
 order time.
 
+Placing an intent is the final step:
+`POST /v1/copy-follow-execution-intents/{id}/place` with `{id, fee, marks}`
+(requires `--follow-paper-journal` +
+`--follow-paper-credentials-file` + `--follow-paper-account-id` on serve;
+without them it reports unavailable and posts nothing). Placement first
+looks up the deterministic client order ID at the venue (recovery: a prior
+POST whose record was lost is never reposted), then recomputes preview and
+terms fresh and requires them to match the retained intent exactly before
+submitting through the capped book's reserved-order path (funding,
+risk observation, reservation-before-POST, rejection fencing and
+bind-on-response all apply). The venue outcome is retained as a follow
+placement (`placed_pending_fill`, one per intent, replay-validated against
+the intent chain and fresh applicability) and read back at
+`GET /v1/copy-follow-placements/{id}`. Fills reconcile through the capped
+book's normal sync; the intent's stop and holding terms are recorded on the
+order path but enforcing exits remains the safety mechanism's job, as for
+every other sleeve.
+
 Recording an execution intent is the next retained step:
 `POST /v1/copy-follow-admissions/{id}/execute` with `{id, marks}` recomputes
 the preview and derivation fresh from the current book and, only when ready,

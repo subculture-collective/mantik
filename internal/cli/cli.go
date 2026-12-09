@@ -358,6 +358,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	var daily dailyBarFlags
 	var socialBluesky socialBlueskyFlags
 	var secCopy secCopyFlags
+	var followPaper followPaperFlags
 	var exportDataset, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool
 	switch args[0] {
 	case "serve":
@@ -370,6 +371,9 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		fs.StringVar(&secCopy.journal, "sec-copy-journal", "", "dedicated absolute private SEC acquisition journal; enables live EDGAR copy intake")
 		fs.StringVar(&secCopy.userAgent, "sec-edgar-user-agent", "", "EDGAR declared User-Agent in the form \"Name contact@example.com\" (required with sec-copy-journal)")
 		fs.StringVar(&secCopy.origin, "sec-edgar-origin", "", "optional EDGAR HTTP origin override for both data.sec.gov and www.sec.gov (defaults to production)")
+		fs.StringVar(&followPaper.journal, "follow-paper-journal", "", "dedicated absolute private paper journal for placing retained follow intents")
+		fs.StringVar(&followPaper.credentials, "follow-paper-credentials-file", "", "mode-0600 Alpaca paper credentials JSON for follow placement")
+		fs.StringVar(&followPaper.account, "follow-paper-account-id", "", "expected paper account ID for follow placement")
 		fs.StringVar(&corporateJournalPath, "corporate-source-journal", "", "optional existing private journal for verified corporate acquisition reads")
 		fs.StringVar(&corporateJournalID, "corporate-source-journal-id", "", "expected identity of the configured corporate acquisition journal")
 		fs.StringVar(&references.polygonPath, "polygon-reference-journal", "", "optional existing private Polygon reference journal for custody imports")
@@ -408,7 +412,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return errors.New("unexpected positional arguments")
 	}
 	if args[0] == "serve" {
-		return serve(ctx, listen, feedPolicyPath, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention, corporateJournalPath, corporateJournalID, references, daily, socialBluesky, secCopy)
+		return serve(ctx, listen, feedPolicyPath, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention, corporateJournalPath, corporateJournalID, references, daily, socialBluesky, secCopy, followPaper)
 	}
 	if args[0] == "replay" {
 		if exportDataset {
@@ -532,7 +536,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 
 type referenceJournals struct{ polygonPath, polygonID, issuerPath, issuerID string }
 
-func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool, corporateJournalPath, corporateJournalID string, references referenceJournals, daily dailyBarFlags, socialBluesky socialBlueskyFlags, secCopyFlags secCopyFlags) error {
+func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool, corporateJournalPath, corporateJournalID string, references referenceJournals, daily dailyBarFlags, socialBluesky socialBlueskyFlags, secCopyFlags secCopyFlags, followPaper followPaperFlags) error {
 	bars, dailyJournal, err := openDailyBars(daily)
 	if err != nil {
 		return err
@@ -553,6 +557,13 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	}
 	if secJournal != nil {
 		defer func() { _ = secJournal.Close() }()
+	}
+	followBroker, followJournal, err := openFollowBroker(followPaper)
+	if err != nil {
+		return err
+	}
+	if followJournal != nil {
+		defer func() { _ = followJournal.Close() }()
 	}
 	var acquisitions *service.CorporateAcquisitionReader
 	if corporateJournalPath != "" || corporateJournalID != "" {
@@ -642,6 +653,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 		Daily:        bars,
 		Bluesky:      blueskyWorker,
 		SecCopy:      secWorker,
+		PaperBroker:  followBroker,
 	})
 	if err != nil {
 		return err

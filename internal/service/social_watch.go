@@ -3,7 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/cappedbook"
 	"git.subcult.tv/subculture-collective/mantik/internal/paperaccount"
 	"git.subcult.tv/subculture-collective/mantik/internal/routing"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
@@ -11,8 +14,18 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 	"io"
 	"net/http"
+	"regexp"
 	"time"
 )
+
+var followFeePattern = regexp.MustCompile(`^\d+(\.\d+)?$`)
+
+func sameInt64Ptr(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
 
 func socialWatchError(w http.ResponseWriter, err error) {
 	switch {
@@ -26,7 +39,7 @@ func socialWatchError(w http.ResponseWriter, err error) {
 		write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 	}
 }
-func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blueskyWorker *SocialBlueskyWorker, secWorker *SecCopyWorker) {
+func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blueskyWorker *SocialBlueskyWorker, secWorker *SecCopyWorker, paperBroker cappedbook.Broker) {
 	blueskyIntake := blueskyWorker
 	if dispatcher, ok := store.(storage.SocialResearchDispatchStore); ok {
 		mux.HandleFunc("POST /v1/social-research-dispatches", func(w http.ResponseWriter, r *http.Request) {
@@ -558,6 +571,162 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 			code = 200
 		}
 		write(w, code, receipt)
+	})
+	mux.HandleFunc("POST /v1/copy-follow-execution-intents/{id}/place", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !paperaccount.ID.MatchString(id) || r.URL.RawQuery != "" || r.URL.ForceQuery {
+			socialWatchError(w, socialwatch.ErrInvalid)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		defer r.Body.Close()
+		raw, err := io.ReadAll(r.Body)
+		var input struct {
+			ID    string            `json:"id"`
+			Fee   string            `json:"fee"`
+			Marks map[string]string `json:"marks"`
+		}
+		if err != nil || workerplan.ReadBoundedShape(raw, &input, 64<<10) != nil || !paperaccount.ID.MatchString(input.ID) || input.Marks == nil || len(input.Marks) > 64 || !followFeePattern.MatchString(input.Fee) {
+			socialWatchError(w, socialwatch.ErrInvalid)
+			return
+		}
+		if paperBroker == nil {
+			write(w, http.StatusServiceUnavailable, map[string]string{"error": "follow paper broker not configured"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		history, err := backend.SocialHistory(ctx)
+		if err != nil {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		var intent *socialwatch.FollowExecutionIntent
+		for i := range history.FollowExecutionIntents {
+			if history.FollowExecutionIntents[i].ID == id {
+				intent = &history.FollowExecutionIntents[i]
+				break
+			}
+		}
+		if intent == nil {
+			socialWatchError(w, socialwatch.ErrNotFound)
+			return
+		}
+		for _, existing := range history.FollowPlacements {
+			if existing.IntentID == intent.ID {
+				write(w, http.StatusOK, existing)
+				return
+			}
+		}
+		var admission *socialwatch.FollowAdmission
+		for i := range history.FollowAdmissions {
+			if history.FollowAdmissions[i].ID == intent.AdmissionID {
+				admission = &history.FollowAdmissions[i]
+				break
+			}
+		}
+		var acceptance *socialwatch.FollowAcceptance
+		for i := range history.FollowAcceptances {
+			if history.FollowAcceptances[i].ID == admission.AcceptanceID {
+				acceptance = &history.FollowAcceptances[i]
+				break
+			}
+		}
+		if admission == nil || acceptance == nil {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		bookStore, ok := store.(storage.CappedBookStore)
+		if !ok {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		clientID := socialwatch.FollowClientOrderID(intent.ID)
+		now := clock.Now()
+		recordPlacement := func(order alpaca.PaperOrder) {
+			cmd := socialwatch.FollowPlacementCommand{
+				ID: input.ID, ReceiverID: intent.ReceiverID, IntentID: intent.ID, IntentSHA256: intent.SHA256,
+				ClientOrderID: clientID, VenueOrderID: order.ID, VenueStatus: order.Status, PlacedAt: now,
+			}
+			receipt, aerr := backend.ApplySocialCommand(ctx, socialwatch.Command{FollowPlacement: &cmd}, clock.Now)
+			if aerr != nil {
+				socialWatchError(w, aerr)
+				return
+			}
+			code := 201
+			if receipt.Duplicate {
+				code = 200
+			}
+			write(w, code, receipt)
+		}
+		// Recovery first: a prior POST whose placement record was lost is
+		// looked up by the deterministic client ID and never reposted.
+		if existing, oerr := paperBroker.Order(ctx, clientID); oerr == nil {
+			if existing.ClientOrderID == clientID && existing.Symbol == intent.Symbol && existing.Side == intent.Side {
+				recordPlacement(existing)
+				return
+			}
+			write(w, http.StatusConflict, map[string]string{"error": "venue order for follow client ID differs from intent"})
+			return
+		} else if !errors.Is(oerr, alpaca.ErrPaperNotSubmitted) {
+			write(w, 503, map[string]string{"error": "venue lookup unavailable"})
+			return
+		}
+		state, err := bookStore.CappedBook(ctx, intent.BookID)
+		if errors.Is(err, account.ErrBookNotFound) {
+			write(w, 404, map[string]string{"error": err.Error()})
+			return
+		}
+		if err != nil {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		preview := PreviewFollowAdmission(*acceptance, state, input.Marks, now)
+		execution := DeriveFollowExecution(*admission, *acceptance, preview, now)
+		if !execution.ReadyForExecution {
+			write(w, http.StatusConflict, map[string]any{"error": "execution preview not ready", "reasons": execution.Reasons, "preview": execution})
+			return
+		}
+		if execution.Quantity != intent.Quantity || execution.LimitPriceCents == nil || *execution.LimitPriceCents != intent.LimitPriceCents || !sameInt64Ptr(execution.StopPriceCents, intent.StopPriceCents) || execution.MarkPrice != intent.MarkPrice {
+			write(w, http.StatusConflict, map[string]any{"error": "execution terms differ from retained intent", "reasons": []string{"terms_changed_since_intent"}, "preview": execution})
+			return
+		}
+		limit := fmt.Sprintf("%d.%02d", intent.LimitPriceCents/100, intent.LimitPriceCents%100)
+		order := account.BookOrder{
+			ID: clientID, Symbol: intent.Symbol, Quantity: intent.Quantity, Limit: limit, Side: intent.Side,
+			Fee: input.Fee, AllocationID: intent.ID, SleeveID: "copy-follow", StrategyID: "copy_follow", At: now,
+		}
+		placed, serr := cappedbook.Client{Store: bookStore, Broker: paperBroker, BookID: intent.BookID}.SubmitReserved(ctx, order, input.Marks)
+		if serr != nil {
+			if errors.Is(serr, alpaca.ErrPaperRejected) {
+				write(w, http.StatusConflict, map[string]any{"error": "venue rejected follow order", "venue_status": placed.Status})
+				return
+			}
+			write(w, 503, map[string]string{"error": "follow placement unavailable"})
+			return
+		}
+		recordPlacement(placed)
+	})
+	mux.HandleFunc("GET /v1/copy-follow-placements/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !paperaccount.ID.MatchString(id) || r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+			socialWatchError(w, socialwatch.ErrInvalid)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		history, err := backend.SocialHistory(ctx)
+		if err != nil {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		for _, placement := range history.FollowPlacements {
+			if placement.ID == id {
+				write(w, 200, placement)
+				return
+			}
+		}
+		socialWatchError(w, socialwatch.ErrNotFound)
 	})
 	mux.HandleFunc("GET /v1/copy-follow-execution-intents/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")

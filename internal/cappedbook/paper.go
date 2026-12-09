@@ -118,6 +118,22 @@ func (c Client) Submit(ctx context.Context, o account.BookOrder, marks map[strin
 	return c.submit(ctx, o, marks, "portfolio_reserve")
 }
 
+// SubmitReserved submits an order admitted outside the distributor (the
+// retained copy-follow chain) under the plain ledger reservation. The caller
+// owns admission: it must have recomputed applicability and exposure
+// immediately before calling. The book still applies funding slots, the
+// risk observation, reservation cash checks, intent-before-POST journaling,
+// rejection fencing and bind-on-response exactly as Submit does.
+func (c Client) SubmitReserved(ctx context.Context, o account.BookOrder, marks map[string]string) (alpaca.PaperOrder, error) {
+	if _, err := c.Fund(ctx, o.At); err != nil {
+		return alpaca.PaperOrder{}, err
+	}
+	if _, err := c.append(ctx, account.BookCommand{ID: "observe-" + o.ID, Kind: "risk_observe", At: o.At, Marks: marks}); err != nil {
+		return alpaca.PaperOrder{}, err
+	}
+	return c.submit(ctx, o, marks, "reserve")
+}
+
 // submit is shared with the low-level ledger contract tests. The only exported
 // submission entry always requires a retained distributor order and risk check.
 func (c Client) submit(ctx context.Context, o account.BookOrder, marks map[string]string, kind string) (alpaca.PaperOrder, error) {

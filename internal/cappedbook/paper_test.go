@@ -92,6 +92,31 @@ func TestOwnBuyingPowerAndPendingReservations(t *testing.T) {
 		t.Fatal("pending reservation reused", e, b.posts)
 	}
 }
+func TestSubmitReservedWithoutDistributorOrder(t *testing.T) {
+	c, b, at := paperFixture(t)
+	o := account.BookOrder{ID: "follow-1", Symbol: "SPY", Quantity: "1", Limit: "100.05", Side: "buy", Fee: "0.05", AllocationID: "intent-1", SleeveID: "copy-follow", StrategyID: "copy_follow", At: at}
+	v, e := c.SubmitReserved(context.Background(), o, map[string]string{"SPY": "100"})
+	if e != nil || v.ID != "venue-follow-1" || b.posts != 1 {
+		t.Fatal(v, e, b.posts)
+	}
+	// Client-ID fencing against a second POST is the broker journal's job
+	// (PaperTrader looks up its retained intent); the book retains the
+	// reservation either way, asserted below.
+	s, e := c.load(context.Background())
+	if e != nil {
+		t.Fatal(e)
+	}
+	reserved := false
+	for _, event := range s.Events {
+		if event.Kind == "reserve" && event.Order != nil && event.Order.ID == "follow-1" {
+			reserved = true
+		}
+	}
+	if !reserved {
+		t.Fatal("reservation not retained", s.Events)
+	}
+}
+
 func TestDepositsMatchReplayAndApplyOnceAcrossRestarts(t *testing.T) {
 	c, _, at := paperFixture(t)
 	through := at.AddDate(0, 2, 0)
