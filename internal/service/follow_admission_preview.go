@@ -10,33 +10,10 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 )
 
-// FollowAdmissionPreview is a read-time exposure evaluation of one accepted
-// follow proposal against one capped book. It grants nothing: admission and
-// execution remain unavailable, and any later execution step must recheck
-// applicability and exposure against the then-current book.
-type FollowAdmissionPreview struct {
-	Schema                  string    `json:"schema"`
-	AcceptanceID            string    `json:"acceptance_id"`
-	AcceptanceSHA256        string    `json:"acceptance_sha256"`
-	ProposalID              string    `json:"proposal_id"`
-	BookID                  string    `json:"book_id"`
-	BookVersion             int64     `json:"book_version"`
-	Symbol                  string    `json:"symbol"`
-	Side                    string    `json:"side"`
-	MarkPrice               string    `json:"mark_price,omitempty"`
-	EvaluatedAt             time.Time `json:"evaluated_at"`
-	CurrentExposureCents    *int64    `json:"current_exposure_cents,omitempty"`
-	PendingBuyExposureCents *int64    `json:"pending_buy_exposure_cents,omitempty"`
-	ProposedNotionalCents   int64     `json:"proposed_notional_cents"`
-	ProjectedExposureCents  *int64    `json:"projected_exposure_cents,omitempty"`
-	MaxExposureCents        int64     `json:"max_exposure_cents"`
-	WithinBounds            bool      `json:"within_bounds"`
-	Reasons                 []string  `json:"reasons"`
-	AdmissionAvailable      bool      `json:"admission_available"`
-	ExecutionAvailable      bool      `json:"execution_available"`
-	QualificationCredit     bool      `json:"qualification_credit"`
-	SHA256                  string    `json:"sha256"`
-}
+// FollowAdmissionPreview is the canonical preview shape owned by
+// socialwatch (see FollowAdmissionPreview there); the alias keeps the
+// service constructor and HTTP handlers on one definition.
+type FollowAdmissionPreview = socialwatch.FollowAdmissionPreview
 
 func truncCents(dollars *big.Rat) (*int64, bool) {
 	cents := new(big.Rat).Mul(dollars, big.NewRat(100, 1))
