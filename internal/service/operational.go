@@ -12,7 +12,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
-func readinessResponse(w http.ResponseWriter, r *http.Request, store storage.Store, clock Clock, policy *FeedReadinessPolicy, bars *DailyBarWorker, bluesky *SocialBlueskyWorker, scope string, enforce bool) {
+func readinessResponse(w http.ResponseWriter, r *http.Request, store storage.Store, clock Clock, policy *FeedReadinessPolicy, bars *DailyBarWorker, bluesky *SocialBlueskyWorker, secCopy *SecCopyWorker, scope string, enforce bool) {
 	if !slices.Contains(operational.Scopes, scope) {
 		write(w, 400, map[string]string{"error": "unknown readiness scope"})
 		return
@@ -25,6 +25,7 @@ func readinessResponse(w http.ResponseWriter, r *http.Request, store storage.Sto
 	applyFeedReadiness(ctx, store, at, policy, err == nil, &report)
 	applyDailyBarReadiness(bars, at, err == nil, &report)
 	applyBlueskyReadiness(bluesky, at, err == nil, &report)
+	applySecCopyReadiness(secCopy, at, err == nil, &report)
 	status := 200
 	if enforce && !report.Ready {
 		status = 503
@@ -32,13 +33,9 @@ func readinessResponse(w http.ResponseWriter, r *http.Request, store storage.Sto
 	write(w, status, report)
 }
 
-func operationalRoutes(mux *http.ServeMux, store storage.Store, clock Clock, policy *FeedReadinessPolicy, bars *DailyBarWorker, bluesky ...*SocialBlueskyWorker) {
-	var blueskyIntake *SocialBlueskyWorker
-	if len(bluesky) > 0 {
-		blueskyIntake = bluesky[0]
-	}
+func operationalRoutes(mux *http.ServeMux, store storage.Store, clock Clock, policy *FeedReadinessPolicy, bars *DailyBarWorker, bluesky *SocialBlueskyWorker, secCopy *SecCopyWorker) {
 	mux.HandleFunc("GET /v1/readiness/{scope}", func(w http.ResponseWriter, r *http.Request) {
-		readinessResponse(w, r, store, clock, policy, bars, blueskyIntake, r.PathValue("scope"), false)
+		readinessResponse(w, r, store, clock, policy, bars, bluesky, secCopy, r.PathValue("scope"), false)
 	})
 	mux.HandleFunc("GET /v1/operations", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -52,7 +49,8 @@ func operationalRoutes(mux *http.ServeMux, store storage.Store, clock Clock, pol
 		report := operational.Inspect(snapshot.State, at)
 		applyFeedReadiness(ctx, store, at, policy, true, &report.Readiness)
 		applyDailyBarReadiness(bars, at, true, &report.Readiness)
-		applyBlueskyReadiness(blueskyIntake, at, true, &report.Readiness)
+		applyBlueskyReadiness(bluesky, at, true, &report.Readiness)
+		applySecCopyReadiness(secCopy, at, true, &report.Readiness)
 		write(w, 200, report)
 	})
 	backend, ok := store.(storage.OperationalStore)
@@ -113,6 +111,23 @@ func applyBlueskyReadiness(bluesky *SocialBlueskyWorker, at time.Time, storageOK
 	}
 	report.Capabilities["social_bluesky_intake"] = cap
 	if report.Scope == "social_bluesky_intake" {
+		report.Ready = cap.Ready
+		report.Status = "not_ready"
+		if cap.Ready {
+			report.Status = "ready"
+		}
+	}
+}
+
+func applySecCopyReadiness(secCopy *SecCopyWorker, at time.Time, storageOK bool, report *domain.ReadinessReport) {
+	cap := secCopy.Readiness(at)
+	if !storageOK {
+		cap.Ready = false
+		cap.Status = "unavailable"
+		cap.Code = "storage_unavailable"
+	}
+	report.Capabilities["sec_copy_intake"] = cap
+	if report.Scope == "sec_copy_intake" {
 		report.Ready = cap.Ready
 		report.Status = "not_ready"
 		if cap.Ready {

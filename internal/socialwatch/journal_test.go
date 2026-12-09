@@ -349,3 +349,15 @@ func TestBlueskyWatchRequiresPermanentDID(t *testing.T) {
 		t.Fatalf("expected valid DID-bound bluesky watch, got %v", err)
 	}
 }
+
+func TestSecWatchRequiresPaddedCIK(t *testing.T) {
+	p := testPolicy("sec", "320193")
+	p.Policy.Provider = "sec-edgar"
+	if err := p.Validate(); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for unpadded sec watch, got %v", err)
+	}
+	p.Policy.AccountID = "0000320193"
+	if err := p.Validate(); err != nil {
+		t.Fatalf("expected valid padded-CIK sec watch, got %v", err)
+	}
+}

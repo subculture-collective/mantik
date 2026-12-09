@@ -187,6 +187,7 @@ The background workers are off by default. Each is a `mantik serve` flag:
 | `--automatic-paper-evaluations` | Retains post-deadline assessments ([reference](docs/reference/paper-evaluation-assessments.md)) |
 | `--automatic-social-research` | Dispatches retained social and copy requests into research cases ([reference](docs/reference/owned-social-watches.md)) |
 | `--social-bluesky-journal` | Enables live Bluesky intake (decision 31, #14) into a dedicated private journal; no account or key needed ([reference](docs/reference/owned-social-watches.md#bluesky-intake-14)) |
+| `--sec-copy-journal` + `--sec-edgar-user-agent` | Enables live SEC EDGAR copy intake (#15, Form 4/Form 144) into a dedicated private journal; EDGAR's declared User-Agent is required ([reference](docs/reference/owned-copy-sources.md#sec-filings-connector-15)) |
 | `--automatic-paper-retention` | Archives and retires sealed decisions and outcomes and rotates feed sources at half of each working limit ([reference](docs/reference/paper-record-archives.md#automatic-retention)) |
 
 Retention does not cover assessments or decision reviews; they keep their

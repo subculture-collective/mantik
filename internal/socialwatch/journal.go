@@ -7,6 +7,7 @@ import (
 	"errors"
 	"git.subcult.tv/subculture-collective/mantik/internal/bluesky"
 	"git.subcult.tv/subculture-collective/mantik/internal/paperaccount"
+	"git.subcult.tv/subculture-collective/mantik/internal/secfilings"
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 	"reflect"
 	"regexp"
@@ -60,6 +61,9 @@ func (p Policy) Validate() error {
 		return ErrInvalid
 	}
 	if p.Provider == "bluesky" && !bluesky.ValidDID(p.AccountID) {
+		return ErrInvalid
+	}
+	if p.Provider == "sec-edgar" && !secfilings.ValidCIK(p.AccountID) {
 		return ErrInvalid
 	}
 	if p.Behavior != "bounded_paper_follow" && p.Follow != nil {

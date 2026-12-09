@@ -1,11 +1,12 @@
 # Owned copy-source records and follow intent
 
 Mantik retains copy-source recordings through the same account-watch owner as
-social source material. This implements a bounded part of #14: attributed source
-records and independent follow-policy intent. Provider-backed observation,
-instrument/quantity verification, automatic dispatch, evaluated admission and
-financial execution remain unavailable. No source quantity or claimed fill can
-write an account, reserve capital, create a position or release protection.
+social source material. This implements a bounded part of #14/#15: attributed
+source records, independent follow-policy intent, and (below) provider-backed
+SEC filing observations. Instrument/quantity verification beyond the filing's
+own structured fields, evaluated admission and financial execution remain
+unavailable. No source quantity or claimed fill can write an account, reserve
+capital, create a position or release protection.
 
 ## API and policy
 
@@ -28,11 +29,13 @@ journal, so alternate social/copy endpoints cannot create overlapping watches.
 An authorized update must pin the current predecessor; historical retries keep
 their original receipt and do not read a new clock.
 
-`GET /v1/copy-watches/{id}` reads the current watch and its scoped
-`connector_not_configured` status. The social endpoints remain compatible;
-both sets of routes operate on the same owner and immutable history. Full source
-history is read through `GET /v1/social-history`, including all policy revisions,
-social records and copy records. No connector is contacted by these operations.
+`GET /v1/copy-watches/{id}` reads the current watch and its scoped connector
+status: `connector_not_configured` by default, or the SEC connector's latest
+checked status for an `sec-edgar` watch when intake is configured. The social
+endpoints remain compatible; both sets of routes operate on the same owner and
+immutable history. Full source history is read through
+`GET /v1/social-history`, including all policy revisions, social records and
+copy records. These reads contact no connector.
 
 [Typed supervision](supervision-tools.md) exposes the same owner through
 `change_copy_watch_policy` and `inspect_record` kinds `copy_watch` and
@@ -135,3 +138,83 @@ clock-free and read-only; it rejects query/body assertions and does not return
 social manifests. See [retained recording readback](owned-social-watches.md#retained-recording-readback)
 for status codes and source-custody limits. Reading an unqualified copy claim
 provides no provider verification, mapping, admission, fill or economic effect.
+
+## SEC filings connector (#15)
+
+Decision 31's filing plan starts from free EDGAR data: Form 144, Form 4 and
+Schedule 13D arrive within days; Form 13F, Schedule 13G and congressional
+reports arrive weeks or months late and stay research-only. This connector
+implements the structured Form 4 and Form 144 part; Schedule 13D parsing,
+13F/13G ingestion and congressional-report linking remain future #15 work
+(see [social and copy sources](../research/social-and-copy-sources.md)).
+
+Enable intake on `mantik serve` with a dedicated private journal and EDGAR's
+required declared identity:
+
+```
+mantik serve --sec-copy-journal /absolute/private/sec-journal \
+  --sec-edgar-user-agent "Mantik Research mantik@example.com" \
+  [--sec-edgar-origin https://data.sec.gov]
+```
+
+There is no default User-Agent: EDGAR requires a declared
+`"Name contact@example.com"` form, and fair access is at most 10 requests per
+second (the client spaces requests at least 120 ms apart). The origin override
+must be HTTPS, or loopback HTTP for a local test double, and sets both
+`data.sec.gov` and `www.sec.gov`; it requires the journal flag.
+
+Resolve a ticker to the CIK a watch must pin:
+
+```
+mantik sec-cik-resolve --ticker AAPL --user-agent "Mantik Research mantik@example.com"
+```
+
+An `sec-edgar` watch requires `account_id` to be a zero-padded ten-digit CIK.
+The worker polls that CIK's EDGAR submissions feed every five minutes,
+retains every raw submissions and document response in the SEC journal, and
+processes at most 16 new filings per watch per cycle, newest first. Filing
+and retained-observation markers in the journal make restarts idempotent.
+
+What becomes a copy observation:
+
+| Filing | Condition | Retained activity |
+| --- | --- | --- |
+| Form 4 / 4-A, code P | reporting-owner or issuer CIK is the watched CIK | `observed_fill` `reported` buy, plus `observed_holding` `snapshot` long/flat from post-transaction shares |
+| Form 4 / 4-A, code S | same | `observed_fill` `reported` sell, plus holdings snapshot as above |
+| Form 144 | issuer CIK is the watched CIK and its entity has exactly one ticker | `claimed_trade` `declared` sell — a proposed sale, not a fill |
+
+Other Form 4 transaction codes (grants, gifts, conversions), derivative
+transactions, and fractional share counts are skipped rather than rounded;
+their raw documents remain in the SEC journal. A price that is not exact in
+whole cents is retained as an absent price claim (0), never rounded. The 144
+symbol comes from the submissions entity tickers, so a multi-ticker issuer is
+skipped as an ambiguous instrument mapping instead of guessed. Amendments
+carry distinct accession numbers and are retained as distinct sources in this
+version, not linked as revisions of the original filing.
+
+Occurrence time is the economic event time (Form 4 transaction date; Form
+144 notice/approximate sale date), and observation delay is computed from it
+as usual — so a filing made two business days after a trade normally exceeds
+a watch's at-most-one-day delay bound and is retained as
+`observation_delay_exceeded` for research-selection purposes until a later
+policy change addresses filing latency. Records are never silently dropped
+for delay.
+
+Announcement linking is candidate-only: when a retained, accepted,
+non-deleted social announcement for the same symbol occurred between
+`occurred_at - 24h` and ingestion, the latest such announcement is pinned as
+the filing's `announcement` reference. Readback keeps the existing
+`retained_reference_not_verified_correlation` status with
+`announcement_correlation_verified: false`; symbol-and-time candidates do not
+prove a post and a filing describe the same event.
+
+The connector never sets capture-time `request_research` (copy research
+selection remains the separate retained-record operation), never sizes a
+follow order, and grants no admission, execution or qualification. Scoped
+failures — submissions CIK mismatch (`account_identity_mismatch`), missing
+account/filing (`account_unavailable`) and EDGAR outages
+(`connector_unavailable`) — mark only the affected watch and fail the
+`sec_copy_intake` readiness scope without stopping the process. Inspect it
+with `mantik readiness --scope sec_copy_intake` and the `operations` view;
+an `sec-edgar` watch view carries the same latest status and name, with
+dispatch always false for this connector.

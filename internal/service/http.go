@@ -31,6 +31,7 @@ type ServiceOptions struct {
 	References   *CorporateReferenceReader
 	Daily        *DailyBarWorker
 	Bluesky      *SocialBlueskyWorker
+	SecCopy      *SecCopyWorker
 }
 
 func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy) http.Handler {
@@ -38,7 +39,7 @@ func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *F
 }
 
 func handlerWithOptions(store storage.Store, token string, clock Clock, opts ServiceOptions) http.Handler {
-	policy, acquisitions, references, bars, bluesky := opts.Policy, opts.Acquisitions, opts.References, opts.Daily, opts.Bluesky
+	policy, acquisitions, references, bars, bluesky, secCopy := opts.Policy, opts.Acquisitions, opts.References, opts.Daily, opts.Bluesky, opts.SecCopy
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/feed-readiness-policy", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, struct {
@@ -70,7 +71,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	paperEvaluationCapitalReplayRoutes(mux, store, clock)
 	paperEvaluationAssessmentRoutes(mux, store, clock)
 	ownedAdmissionReviewRoutes(mux, store, clock)
-	socialWatchRoutes(mux, store, clock, bluesky)
+	socialWatchRoutes(mux, store, clock, bluesky, secCopy)
 	ownedAllocationRoutes(mux, store, clock)
 	paperExecutionRoutes(mux, store, clock)
 	fixtureCapitalRoutes(mux, store)
@@ -113,7 +114,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	corporateActionSourceRoutes(mux, store, clock)
 	corporateAcquisitionRoutes(mux, acquisitions, store, clock)
 	corporateReferenceRoutes(mux, references, store, clock)
-	operationalRoutes(mux, store, clock, policy, bars, bluesky)
+	operationalRoutes(mux, store, clock, policy, bars, bluesky, secCopy)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, map[string]string{"status": "up", "mode": "paper_fixture"})
 	})
@@ -122,7 +123,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 		if scope == "" {
 			scope = "storage"
 		}
-		readinessResponse(w, r, store, clock, policy, bars, bluesky, scope, true)
+		readinessResponse(w, r, store, clock, policy, bars, bluesky, secCopy, scope, true)
 	})
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)

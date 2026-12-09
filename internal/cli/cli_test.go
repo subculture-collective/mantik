@@ -239,6 +239,37 @@ func TestServeRejectsBlueskyOriginWithoutJournal(t *testing.T) {
 	}
 }
 
+func TestServeRejectsSecFlagsWithoutJournalOrUserAgent(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	err := Run(context.Background(), []string{"serve", "--sec-edgar-origin", "http://127.0.0.1:9999"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "sec-copy-journal") {
+		t.Fatal(err)
+	}
+	err = Run(context.Background(), []string{"serve", "--sec-copy-journal", "/tmp/unused-sec-journal"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "sec-edgar-user-agent") {
+		t.Fatal(err)
+	}
+}
+
+func TestSecCikResolveCommand(t *testing.T) {
+	srv := httptest.NewServer(loopbacktest.GoClientOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/files/company_tickers.json" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"0":{"cik_str":320193,"ticker":"AAPL","title":"Apple Inc."}}`))
+	})))
+	defer srv.Close()
+	var out bytes.Buffer
+	err := Run(context.Background(), []string{"sec-cik-resolve", "--ticker", "AAPL", "--user-agent", "Go-http-client/2.0 Mantik Research mantik@example.com", "--origin", srv.URL}, &out, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"cik": "0000320193"`) {
+		t.Fatal(out.String())
+	}
+}
+
 func TestSocialBlueskyResolveCommand(t *testing.T) {
 	srv := httptest.NewServer(loopbacktest.GoClientOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/xrpc/app.bsky.actor.getProfile" || r.URL.Query().Get("actor") != "carlquintanilla.bsky.social" {
