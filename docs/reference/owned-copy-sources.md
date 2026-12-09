@@ -310,8 +310,24 @@ acceptance's exposure bound, with explicit reasons (missing/invalid mark,
 unavailable snapshot, book not admitting, insufficient long position for a
 sell, projected exposure over the bound). It grants nothing — every
 authority flag is false — and a later execution step must recheck exposure
-against the then-current book rather than trusting a preview. The journal changes add optional entry/command
-fields only; historical entries and hashes are unchanged, and replay
-validates the proposal method pin (`owned-current-copy-follow-proposal-v1`)
-for both the selected and canonical captures at issuance, exactly as copy
-research selection does.
+against the then-current book rather than trusting a preview.
+
+Recording an admission outcome is the next retained step:
+`POST /v1/copy-follow-acceptances/{id}/admit` with `{id, book_id, marks}`
+recomputes the preview fresh from the current book (a caller-supplied
+preview is never trusted), then appends a follow admission that pins the
+recomputed preview's SHA-256 and carries its facts (book version, exposures,
+reasons, evaluation time). Replay reconstructs the preview from the recorded
+facts and verifies the pin, the acceptance/proposal bounds, the
+within-bounds arithmetic, and fresh source applicability at the recorded
+time; tampered facts fail replay. The record's status is
+`admitted_pending_execution` only when the preview was within bounds,
+otherwise `not_admitted` with the preview's reasons retained as audit
+evidence. Admissions deduplicate per (acceptance, preview pin), so re-evaluation
+after book state changes records a new evaluation. Every authority flag
+remains false: execution must still recheck applicability and exposure at
+order time. The journal changes add optional entry/command fields only;
+historical entries and hashes are unchanged, and replay validates the
+proposal method pin (`owned-current-copy-follow-proposal-v1`) for both the
+selected and canonical captures at issuance, exactly as copy research
+selection does.

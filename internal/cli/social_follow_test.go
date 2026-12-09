@@ -160,4 +160,21 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 	}
 	request("POST", "/v1/copy-follow-acceptances/missing-acceptance/admission-preview", previewBody, 404)
 	request("POST", "/v1/copy-follow-acceptances/"+acceptance.ID+"/admission-preview", map[string]any{"book_id": "missing-book", "marks": map[string]string{"SPY": "100"}}, 404)
+
+	admitBody := map[string]any{"id": "follow-admission-selection", "book_id": "preview-book", "marks": map[string]string{"SPY": "100"}}
+	var admitReceipt socialwatch.Receipt
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-acceptances/"+acceptance.ID+"/admit", admitBody, 201), &admitReceipt); e != nil {
+		t.Fatal(e)
+	}
+	if admitReceipt.Entry.FollowAdmission == nil || admitReceipt.Entry.FollowAdmissionMethod != "owned-current-copy-follow-admission-v1" {
+		t.Fatalf("admit receipt = %+v", admitReceipt.Entry)
+	}
+	admission := admitReceipt.Entry.FollowAdmission.Admission
+	if admission.Status != "admitted_pending_execution" || !admission.WithinBounds || admission.PreviewSHA256 != preview.SHA256 || admission.AdmissionAvailable || admission.ExecutionAvailable {
+		t.Fatalf("admission = %+v preview_sha=%s", admission, preview.SHA256)
+	}
+	var admitRetry socialwatch.Receipt
+	if e := json.Unmarshal(request("POST", "/v1/copy-follow-acceptances/"+acceptance.ID+"/admit", admitBody, 200), &admitRetry); e != nil || !admitRetry.Duplicate || !reflect.DeepEqual(admitRetry.Entry, admitReceipt.Entry) {
+		t.Fatal("admit retry", admitRetry, e)
+	}
 }
