@@ -225,8 +225,13 @@ restore() (
   set -e
   local c="mantik-$BOOK-restore-$1" dir="$DRILL/restore/$1" port url
   mkdir "$dir"
-  docker run -d --name "$c" --label mantik.drill="$BOOK" --env-file "$DRILL/postgres.env" \
-    ${2:+-v "$c:/var/lib/postgresql/data"} -p 127.0.0.1::5432 postgres:17 > "$dir/container-id"
+  if [ -n "${2:-}" ]; then
+    docker run -d --name "$c" --label mantik.drill="$BOOK" --env-file "$DRILL/postgres.env" \
+      -v "$c:/var/lib/postgresql/data" -p 127.0.0.1::5432 postgres:17 > "$dir/container-id"
+  else
+    docker run -d --name "$c" --label mantik.drill="$BOOK" --env-file "$DRILL/postgres.env" \
+      -p 127.0.0.1::5432 postgres:17 > "$dir/container-id"
+  fi
   for _ in $(seq 60); do docker exec "$c" pg_isready -h 127.0.0.1 -U mantik -d mantik >/dev/null 2>&1 && break; sleep 1; done
   docker exec -i "$c" pg_restore -U mantik -d mantik --exit-on-error < "$DRILL/backup/$1/db.dump"
   "$MANTIK" alpaca-restore --archive "$DRILL/backup/$1/journal" --sha256 "$(jq -r .sha256 "$DRILL/backup/$1/archive-receipt.json")" \
