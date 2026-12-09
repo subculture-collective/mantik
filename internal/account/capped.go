@@ -39,6 +39,16 @@ type CappedConfig struct {
 	// symbol absent here has no borrow terms: new shorts in it are refused
 	// at admission, and existing shorts accrue nothing.
 	BorrowRates map[string]string `json:",omitempty"`
+	// FinancingRate optionally declares an annual financing rate (decimal
+	// fraction) charged on debit (negative settled) cash balances (#257),
+	// ACT/365 over whole civil days, as its own cost line distinct from
+	// borrow fees. Empty means no financing interest accrues.
+	FinancingRate string `json:",omitempty"`
+	// MaxGrossLeverage optionally declares the gross-exposure ceiling as a
+	// multiple of equity (decimal, e.g. "1.5"). Empty keeps the legacy 1.0
+	// risk limit. Above 1.0 requires a margin book; the margin account
+	// rules (initial/maintenance/intraday) still bound every trade.
+	MaxGrossLeverage string `json:",omitempty"`
 }
 
 // BookOrder reserves a simple day limit order before any broker POST. Fee is
@@ -100,6 +110,10 @@ type CappedSnapshot struct {
 	// visible as its own cost, distinct from fill fees.
 	BorrowFees         string            `json:",omitempty"`
 	BorrowFeesBySymbol map[string]string `json:",omitempty"`
+	// FinancingInterest is the cumulative margin financing interest accrued
+	// on debit balances through the snapshot clock (#257), omitted when no
+	// debit ever accrued. Already deducted from Cash/Equity.
+	FinancingInterest string `json:",omitempty"`
 }
 type openOrder struct {
 	order       BookOrder
@@ -124,6 +138,8 @@ type bookReplay struct {
 	borrowFees     *big.Rat
 	borrowBySymbol map[string]*big.Rat
 	borrowClocks   map[string]time.Time
+	financingFees  *big.Rat
+	financingClock time.Time
 }
 
 func bookRat(s string) (*big.Rat, error) {
@@ -151,7 +167,8 @@ const OwnerReceipts = "owner_receipts"
 func (c CappedConfig) Equal(other CappedConfig) bool {
 	return c.ID == other.ID && c.BrokerAccountID == other.BrokerAccountID && c.Type == other.Type &&
 		c.OpenedAt.Equal(other.OpenedAt) && c.OpeningCash == other.OpeningCash && c.DepositAmount == other.DepositAmount &&
-		c.EveryWeeks == other.EveryWeeks && c.FundingMode == other.FundingMode && maps.Equal(c.BorrowRates, other.BorrowRates)
+		c.EveryWeeks == other.EveryWeeks && c.FundingMode == other.FundingMode && maps.Equal(c.BorrowRates, other.BorrowRates) &&
+		c.FinancingRate == other.FinancingRate && c.MaxGrossLeverage == other.MaxGrossLeverage
 }
 
 func (c CappedConfig) validate() error {
@@ -170,6 +187,21 @@ func (c CappedConfig) validate() error {
 		rate, err := bookRat(rateText)
 		if !bookSymbol.MatchString(symbol) || err != nil || rate.Sign() < 0 {
 			return errors.New("invalid capped book borrow terms")
+		}
+	}
+	if c.FinancingRate != "" {
+		rate, err := bookRat(c.FinancingRate)
+		if err != nil || rate.Sign() < 0 {
+			return errors.New("invalid capped book financing rate")
+		}
+	}
+	if c.MaxGrossLeverage != "" {
+		ceiling, err := bookRat(c.MaxGrossLeverage)
+		if err != nil || ceiling.Sign() <= 0 {
+			return errors.New("invalid capped book gross leverage ceiling")
+		}
+		if c.Type == Cash && ceiling.Cmp(big.NewRat(1, 1)) > 0 {
+			return errors.New("gross leverage above 1.0 requires a margin book")
 		}
 	}
 	return nil
@@ -351,7 +383,7 @@ func replay(s CappedState) (*bookReplay, error) {
 		return nil, errors.New("invalid book history size")
 	}
 	cash, _ := bookRat(s.Config.OpeningCash)
-	r := &bookReplay{funds: New(s.Config.Type, cash), positions: map[string]*big.Rat{}, orders: map[string]*openOrder{}, borrowFees: new(big.Rat), borrowBySymbol: map[string]*big.Rat{}, borrowClocks: map[string]time.Time{}}
+	r := &bookReplay{funds: New(s.Config.Type, cash), positions: map[string]*big.Rat{}, orders: map[string]*openOrder{}, borrowFees: new(big.Rat), borrowBySymbol: map[string]*big.Rat{}, borrowClocks: map[string]time.Time{}, financingFees: new(big.Rat)}
 	ids := map[string]bool{}
 	last := s.Config.OpenedAt
 	financialEvents := []BookCommand{}
@@ -496,7 +528,7 @@ func replay(s CappedState) (*bookReplay, error) {
 				if e := observePortfolio(s.Config, r, c.Marks, c.At); e != nil {
 					return nil, e
 				}
-				if e := checkPortfolioRisk(r, o, c.Marks); e != nil {
+				if e := checkPortfolioRisk(s.Config, r, o, c.Marks); e != nil {
 					return nil, e
 				}
 			}
@@ -646,6 +678,9 @@ func SnapshotCapped(s CappedState, prices map[string]string, at time.Time) (Capp
 	if r.borrowFees != nil {
 		accrueBorrowWindow(r.funds, r.positions, s.Config.BorrowRates, r.borrowClocks, r.borrowBySymbol, r.borrowFees, prices, at)
 	}
+	if r.financingFees != nil {
+		accrueFinancingWindow(r.funds, s.Config.FinancingRate, &r.financingClock, r.financingFees, at)
+	}
 	ps, e := marks(r.positions, prices)
 	if e != nil {
 		return CappedSnapshot{}, e
@@ -662,6 +697,9 @@ func SnapshotCapped(s CappedState, prices map[string]string, at time.Time) (Capp
 		if len(out.BorrowFeesBySymbol) == 0 {
 			out.BorrowFeesBySymbol = nil
 		}
+	}
+	if r.financingFees != nil && r.financingFees.Sign() > 0 {
+		out.FinancingInterest = r.financingFees.FloatString(9)
 	}
 	out.Risk, out.Distribution = r.risk, r.distribution
 	out.Halted = out.Halted || r.risk.Halted
@@ -781,6 +819,42 @@ func accrueBorrowWindow(funds *Book, positions map[string]*big.Rat, rates map[st
 	}
 }
 
+// accrueFinancingWindow debits financing interest on a debit (negative
+// settled cash) balance for whole civil days since the last financing
+// clock, ACT/365 at the declared rate (#257). Applied after borrow accrual
+// in each window, so financing accrues on the post-borrow settled balance.
+func accrueFinancingWindow(funds *Book, rateText string, clock *time.Time, total *big.Rat, until time.Time) {
+	if rateText == "" || total == nil || clock == nil {
+		return
+	}
+	rate, err := bookRat(rateText)
+	if err != nil || rate.Sign() == 0 {
+		return
+	}
+	end := civil(until)
+	if clock.IsZero() {
+		*clock = end
+		return
+	}
+	days := int(end.Sub(*clock).Hours() / 24)
+	if days <= 0 {
+		return
+	}
+	settled := funds.Settled()
+	if settled.Sign() >= 0 {
+		*clock = end
+		return
+	}
+	fee := new(big.Rat).Mul(new(big.Rat).Abs(settled), rate)
+	fee.Mul(fee, big.NewRat(int64(days), 365))
+	fee = truncLedger9(fee)
+	if fee.Sign() > 0 {
+		funds.AddCash(new(big.Rat).Neg(fee))
+		total.Add(total, fee)
+	}
+	*clock = end
+}
+
 func rebuildFinancial(r *bookReplay, cfg CappedConfig, events []BookCommand, through time.Time) error {
 	ordered := slices.Clone(events)
 	clock := func(c BookCommand) time.Time {
@@ -810,9 +884,12 @@ func rebuildFinancial(r *bookReplay, cfg CappedConfig, events []BookCommand, thr
 	clocks := map[string]time.Time{}
 	feesBySymbol := map[string]*big.Rat{}
 	total := new(big.Rat)
+	financingTotal := new(big.Rat)
+	financingClock := civil(cfg.OpenedAt)
 	var prevMarks map[string]string
 	for _, event := range ordered {
 		accrueBorrowWindow(funds, positions, cfg.BorrowRates, clocks, feesBySymbol, total, prevMarks, clock(event))
+		accrueFinancingWindow(funds, cfg.FinancingRate, &financingClock, financingTotal, clock(event))
 		if event.Kind == "deposit" {
 			amount, _ := bookRat(event.Amount)
 			funds.AddCash(amount)
@@ -835,12 +912,15 @@ func rebuildFinancial(r *bookReplay, cfg CappedConfig, events []BookCommand, thr
 		prevMarks = event.Marks
 	}
 	accrueBorrowWindow(funds, positions, cfg.BorrowRates, clocks, feesBySymbol, total, prevMarks, through)
+	accrueFinancingWindow(funds, cfg.FinancingRate, &financingClock, financingTotal, through)
 	funds.Advance(civil(through))
 	r.funds = funds
 	r.positions = positions
 	r.borrowFees = total
 	r.borrowBySymbol = feesBySymbol
 	r.borrowClocks = clocks
+	r.financingFees = financingTotal
+	r.financingClock = financingClock
 	return nil
 }
 

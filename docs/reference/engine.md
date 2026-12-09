@@ -115,7 +115,11 @@ reference, up to rounding at 12 decimal places. See [Dated cash rates](cash-rate
 ## Versions
 
 Results and registered settings bind engine version
-`daily-equity-receivables-v7`. v7 debits declared per-asset borrow rates on
+`daily-equity-receivables-v8`. v8 debits declared financing interest on
+debit settled balances (ACT/365 over the gap) and enforces a declared gross
+leverage ceiling at fills with `gross_leverage_exceeded` refusals (#257);
+a declared ceiling also widens the decision bound to the 4× margin outer
+limit. v7 debits declared per-asset borrow rates on
 short positions before each session's open (ACT/365 over the gap, at the
 previous close) and, in terms mode (non-nil `BorrowRates`), refuses
 short-increasing fills in assets without terms with

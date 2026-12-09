@@ -43,6 +43,9 @@ const (
 	// in a symbol with no declared borrow terms (Epic L #256). Reductions of
 	// an existing short never carry this code.
 	BorrowUnavailable Code = "borrow_terms_unavailable"
+	// GrossLeverageExceeded refuses a fill that would push gross exposure
+	// above the declared leverage ceiling (#257).
+	GrossLeverageExceeded Code = "gross_leverage_exceeded"
 )
 
 // IncreasesShort reports whether applying delta to current makes the short

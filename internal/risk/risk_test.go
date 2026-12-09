@@ -97,3 +97,41 @@ func TestInsolvencyPersistsHaltButAllowsAnActualReduction(t *testing.T) {
 		t.Fatal("insolvent book cleared")
 	}
 }
+
+// TestDeclaredGrossLeverageCeiling covers Epic L #257: a declared ceiling
+// above 1.0 replaces both the 1.0 gross limit and the 20% cash-reserve
+// floor with the leverage-consistent bounds; margin rules elsewhere still
+// apply. Empty ceiling keeps the legacy limits exactly.
+func TestDeclaredGrossLeverageCeiling(t *testing.T) {
+	at := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
+	s, e := Observe(State{}, at, "2000", "0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	levered := OrderView{StrategyID: "trend", Equity: "2000", CashAfter: "-500", Gross: "2500", Position: "100", Sleeve: "400", GrossLimit: "1.5"}
+	reasons, e := Check(s, levered)
+	if e != nil || len(reasons) != 0 {
+		t.Fatalf("levered within ceiling refused: %v %v", reasons, e)
+	}
+	levered.Gross = "3000.01"
+	if reasons, e = Check(s, levered); e != nil || !slices.Contains(reasons, "risk_gross_limit") {
+		t.Fatalf("above ceiling admitted: %v %v", reasons, e)
+	}
+	levered.Gross = "2500"
+	levered.CashAfter = "-1000.01"
+	if reasons, e = Check(s, levered); e != nil || !slices.Contains(reasons, "risk_cash_reserve") {
+		t.Fatalf("debit beyond ceiling admitted: %v %v", reasons, e)
+	}
+	legacy := levered
+	legacy.GrossLimit = ""
+	legacy.Gross = "2500"
+	legacy.CashAfter = "-500"
+	if reasons, e = Check(s, legacy); e != nil || !slices.Contains(reasons, "risk_gross_limit") || !slices.Contains(reasons, "risk_cash_reserve") {
+		t.Fatalf("legacy limits changed: %v %v", reasons, e)
+	}
+	bad := levered
+	bad.GrossLimit = "0"
+	if _, e = Check(s, bad); e == nil {
+		t.Fatal("zero gross limit accepted")
+	}
+}
