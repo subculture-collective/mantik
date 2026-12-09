@@ -326,3 +326,63 @@ func TestIncubationSupervisedQualificationDecoderHashAndRetry(t *testing.T) {
 		}
 	}
 }
+
+// A staged cycle decided before a later retained book event is refused by
+// Run by design; the supervisor restamps it just after the retained head and
+// retries, so the cycle reaches gate validation instead of being lost (#225).
+func TestIncubationSupervisionRestampsStagedCycle(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	quotesPath, configPath, cyclePath := filepath.Join(root, "quotes.json"), filepath.Join(root, "safety.json"), filepath.Join(root, "cycle.json")
+	now := time.Now().UTC()
+	quoteAt := now.Add(-time.Second)
+	quotes := map[string]account.IncubationQuote{"SPY": {Symbol: "SPY", Bid: "99.99", Ask: "100.01", BidQuantity: "100", AskQuantity: "100", OccurredAt: quoteAt, ReceivedAt: quoteAt, SourceSHA256: strings.Repeat("a", 64), EvidenceClass: "prospective_market_unqualified"}}
+	privateSupervisionJSON(t, quotesPath, quotes)
+	privateSupervisionJSON(t, configPath, incubationSafetyInput{QuotesFile: quotesPath, Symbols: []string{"SPY"}, Fees: map[string]string{"SPY": "1"}, MaximumHoldingSeconds: 3600, IntervalSeconds: 1})
+	cfg := library.Default(library.Trend)
+	// Staged decision predates the retained event appended below.
+	privateSupervisionJSON(t, cyclePath, incubationInput{ID: "staged-cycle", DecidedAt: now.Add(-30 * time.Second), ExecuteAt: now.Add(-29 * time.Second), Quotes: quotes, Strategies: []incubationStrategyInput{{SleeveID: "trend", GateID: "missing-gate", Library: &cfg, Assets: []string{"SPY"}}}})
+	store := &supervisionStore{Memory: storage.NewMemory()}
+	if _, err := store.CreateCappedBook(ctx, account.DefaultCappedConfig("supervised-book", "supervision-fixture", account.Cash, now.Add(-time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.CappedBook(ctx, "supervised-book")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ApplyCappedBook(ctx, "supervised-book", state.Version, account.BookCommand{ID: "setup-observe", Kind: "risk_observe", At: now.Add(-20 * time.Second), Marks: map[string]string{"SPY": "100"}}); err != nil {
+		t.Fatal("setup event", err)
+	}
+	broker := &supervisionBroker{}
+	runner := service.IncubationRunner{Store: store, Broker: broker, BookID: "supervised-book"}
+	sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	err = runIncubationSupervision(sctx, runner, cyclePath, configPath, &out, nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	var cycles []incubationSupervisionEvent
+	decoder := json.NewDecoder(&out)
+	for decoder.More() {
+		var e incubationSupervisionEvent
+		if e := decoder.Decode(&e); e != nil {
+			t.Fatal(e)
+		}
+		if e.Kind == "cycle" {
+			cycles = append(cycles, e)
+		}
+	}
+	if len(cycles) != 1 || cycles[0].CycleID != "staged-cycle" {
+		t.Fatalf("expected one restamped cycle event, got %+v", cycles)
+	}
+	if strings.Contains(cycles[0].Error, "decision precedes retained book state") {
+		t.Fatalf("restamp did not clear the refusal: %v", cycles[0].Error)
+	}
+	if !strings.Contains(cycles[0].Error, "strategy gate not found") {
+		t.Fatalf("retry should reach gate validation, got: %v", cycles[0].Error)
+	}
+	if broker.posts.Load() != 0 {
+		t.Fatal("restamped refused cycle posted an order")
+	}
+}

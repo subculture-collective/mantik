@@ -174,7 +174,9 @@ probe_cycle() {
 # stage NAME: wait for the running supervisor's next completed safety cycle, then
 # stage a probe cycle. The safety worker writes a book event every interval, and
 # a cycle decided before a newer book event is refused ("decision precedes
-# retained book state").
+# retained book state"). The supervisor restamps such a refusal just after the
+# retained head and retries (#225), so a refused-then-restamped cycle is not by
+# itself a reason to repeat the round; a cycle that still fails is.
 stage() {
   local u n0 n; u=$(cat "$DRILL/supervisor.unit")
   n0=$(grep -c book_safety_workers_current "$DRILL/logs/$u.out" || true)

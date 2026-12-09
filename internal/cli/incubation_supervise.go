@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
@@ -56,6 +58,72 @@ type incubationSupervisionEvent struct {
 	CycleID string                    `json:",omitempty"`
 	Result  *service.IncubationResult `json:",omitempty"`
 	Error   string                    `json:",omitempty"`
+}
+
+// restampStagedCycle moves a staged cycle's decision clock to just after the
+// last retained book event, refreshing quotes that predate the new decision
+// clock from the safety quote source. The cycle ID and strategy inputs are
+// unchanged; only DecidedAt, ExecuteAt and (when stale) Quotes move.
+func restampStagedCycle(ctx context.Context, runner service.IncubationRunner, source incubationSafetyFile, input incubationInput) (incubationInput, error) {
+	state, err := runner.Store.CappedBook(ctx, runner.BookID)
+	if err != nil {
+		return incubationInput{}, err
+	}
+	decidedAt := input.DecidedAt
+	if len(state.Events) > 0 {
+		if last := state.Events[len(state.Events)-1].At; !last.Before(decidedAt) {
+			decidedAt = last.Add(time.Millisecond)
+		}
+	}
+	quotes := input.Quotes
+	stale := false
+	for _, q := range quotes {
+		if !q.OccurredAt.After(decidedAt) {
+			stale = true
+		}
+	}
+	if stale {
+		symbols := make([]string, 0, len(quotes))
+		for symbol := range quotes {
+			symbols = append(symbols, symbol)
+		}
+		slices.Sort(symbols)
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			fresh, qErr := source.Quotes(ctx, symbols, time.Now().UTC())
+			if qErr == nil {
+				allFresh := len(fresh) == len(symbols)
+				for _, q := range fresh {
+					if !q.OccurredAt.After(decidedAt) {
+						allFresh = false
+					}
+				}
+				if allFresh {
+					quotes = fresh
+					break
+				}
+			}
+			if time.Now().After(deadline) {
+				return incubationInput{}, errors.New("no quote newer than restamped decision within 10 seconds")
+			}
+			if err := (service.WallClock{}).Wait(ctx, 100*time.Millisecond); err != nil {
+				return incubationInput{}, err
+			}
+		}
+	}
+	input.DecidedAt = decidedAt
+	input.Quotes = quotes
+	executeAt := time.Now().UTC()
+	for _, q := range quotes {
+		if q.ReceivedAt.After(executeAt) {
+			executeAt = q.ReceivedAt
+		}
+	}
+	if !executeAt.After(decidedAt) {
+		executeAt = decidedAt.Add(time.Millisecond)
+	}
+	input.ExecuteAt = executeAt
+	return input, nil
 }
 
 func runIncubationSupervision(ctx context.Context, runner service.IncubationRunner, cyclePath, configPath string, out io.Writer, journal analyst.EvidenceReader) error {
@@ -126,7 +194,32 @@ func runIncubationSupervision(ctx context.Context, runner service.IncubationRunn
 					lastInput = key
 				}
 			} else if req.InputSHA256 != lastInput {
+				originalHash := req.InputSHA256
 				result, runErr := runner.Run(ctx, req)
+				// A staged cycle decided just before a safety sync event was
+				// retained is refused by design: the decision did not see
+				// that state (#225). Restamp the staged clocks just after
+				// the retained head and retry in this same turn; the safety
+				// worker is then in its wait interval, so the retry's turn
+				// acquisition is not raced by another append.
+				for attempt := 0; runErr != nil && strings.Contains(runErr.Error(), "decision precedes retained book state") && attempt < 3; attempt++ {
+					restamped, restampErr := restampStagedCycle(ctx, runner, source, input)
+					if restampErr != nil {
+						break
+					}
+					hash, hashErr := service.IncubationInputHash(restamped)
+					if hashErr != nil {
+						break
+					}
+					fs, _ := runner.Store.(forward.Store)
+					restampedReq, reqErr := incubationRequestFromJournal(ctx, restamped, journal, fs)
+					if reqErr != nil {
+						break
+					}
+					restampedReq.InputSHA256 = hash
+					req = restampedReq
+					result, runErr = runner.Run(ctx, req)
+				}
 				event := incubationSupervisionEvent{Kind: "cycle", At: time.Now().UTC(), CycleID: req.ID, Result: &result}
 				if runErr != nil {
 					event.Error = runErr.Error()
@@ -134,7 +227,9 @@ func runIncubationSupervision(ctx context.Context, runner service.IncubationRunn
 				if e := emit(out, event); e != nil {
 					return e
 				}
-				lastInput = req.InputSHA256
+				// Track the on-disk file's hash, not a restamped retry's, so
+				// the same staged file is not picked up again next poll.
+				lastInput = originalHash
 			}
 		}
 		if err := (service.WallClock{}).Wait(ctx, 250*time.Millisecond); err != nil {
