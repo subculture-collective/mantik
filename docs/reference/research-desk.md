@@ -11,7 +11,22 @@ submit a broker order. Operations does not depend on this package.
 
 The CLI accepts `--action run`, `show`, or `trials`, an immutable `--id`, and
 `--database-env`, the name of an explicit PostgreSQL URL environment variable.
-`run` additionally requires `--input`, `--input-sha256`, and `--journal`.
+`run` additionally requires `--input`, `--input-sha256`, `--journal`, and
+`--programme-hypothesis` (Epic L #260): the name of a hypothesis registered
+in the checked-in programme registry (`internal/programme`). The run must
+declare a family equal to the programme family, bind under the same rules
+as a gate run (runnable entry, citation dated before its first test window
+for agent/model proposers, budget slot open), and its one slot is claimed
+in the programme-run store before any model call — a crash resumes under
+the same claim (same session `--id`, unfinished outcome), a finished or
+foreign claim is refused, and a second run of the same entry is refused
+whatever its inputs. The run summary names the programme, hypothesis,
+entry SHA-256, registry version and policy. Runs recorded before the
+registry existed stay recorded as spent entries; they are never rewritten.
+The model analyst binds the same way by naming only: its cycles are
+forward observations under their own gate/forward declarations, not
+programme runs, so a binding validates and names the entry without
+spending a slot.
 The input is a bounded private JSON `research.Declaration`; the SHA-256 flag
 must match its exact file bytes. The journal is the stable, mode-0700 private
 subscription budget directory used for all calls by this desk. Rotating that
