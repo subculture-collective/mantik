@@ -104,7 +104,7 @@ func (d Schedule13DDocument) Schedule13DActivity(symbol string) (ParsedActivity,
 		return ParsedActivity{}, ErrInvalidInput
 	}
 	shares, ok := ParseDecimalUnits(d.Shares)
-	if !ok || shares <= 0 || shares > 1000000000 {
+	if !ok || shares <= 0 || shares > 100000000000 {
 		return ParsedActivity{}, ErrInvalidInput
 	}
 	person := d.PersonName

@@ -79,6 +79,24 @@ const secTestSchedule13D = `<html><body>
 </table>
 </body></html>`
 
+const secTestSchedule13G = `<?xml version="1.0" encoding="UTF-8"?>
+<edgarSubmission xmlns="http://www.sec.gov/edgar/schedule13g">
+  <formData>
+    <coverPageHeader>
+      <eventDateRequiresFilingThisStatement>10/31/2026</eventDateRequiresFilingThisStatement>
+      <issuerInfo>
+        <issuerCik>0000320193</issuerCik>
+        <issuerName>Apple Inc</issuerName>
+      </issuerInfo>
+    </coverPageHeader>
+    <coverPageHeaderReportingPersonDetails>
+      <reportingPersonName>Example Passive LP</reportingPersonName>
+      <reportingPersonBeneficiallyOwnedAggregateNumberOfShares>2500000</reportingPersonBeneficiallyOwnedAggregateNumberOfShares>
+      <classPercent>0.02</classPercent>
+    </coverPageHeaderReportingPersonDetails>
+  </formData>
+</edgarSubmission>`
+
 func secSubmissionsJSON(cik, name, ticker string, accessions, forms, filingDates, primaryDocs []string) string {
 	quote := func(items []string) string {
 		parts := make([]string, len(items))
@@ -109,13 +127,15 @@ func TestSecCopyWorkerIntakeLinkingAndDedup(t *testing.T) {
 		case "/submissions/CIK0001780525.json":
 			_, _ = w.Write([]byte(secSubmissionsJSON(insiderCIK, "Newstead Jennifer", "", []string{"0001140361-26-046868"}, []string{"4"}, []string{"2026-12-03"}, []string{"xslF345X06/form4.xml"})))
 		case "/submissions/CIK0000320193.json":
-			_, _ = w.Write([]byte(secSubmissionsJSON(issuerCIK, "Apple Inc.", "AAPL", []string{"0001950047-26-011560", "0001193125-26-999999"}, []string{"144", "SC 13D"}, []string{"2026-11-27", "2026-11-20"}, []string{"xsl144X01/primary_doc.xml", "dtest13d.htm"})))
+			_, _ = w.Write([]byte(secSubmissionsJSON(issuerCIK, "Apple Inc.", "AAPL", []string{"0001950047-26-011560", "0001193125-26-999999", "0000315066-26-002692"}, []string{"144", "SC 13D", "SCHEDULE 13G/A"}, []string{"2026-11-27", "2026-11-20", "2026-11-05"}, []string{"xsl144X01/primary_doc.xml", "dtest13d.htm", "xslSCHEDULE_13G_X02/primary_doc.xml"})))
 		case "/Archives/edgar/data/1780525/000114036126046868/form4.xml":
 			_, _ = w.Write([]byte(secTestForm4))
 		case "/Archives/edgar/data/320193/000195004726011560/primary_doc.xml":
 			_, _ = w.Write([]byte(secTestForm144))
 		case "/Archives/edgar/data/320193/000119312526999999/dtest13d.htm":
 			_, _ = w.Write([]byte(secTestSchedule13D))
+		case "/Archives/edgar/data/320193/000031506626002692/primary_doc.xml":
+			_, _ = w.Write([]byte(secTestSchedule13G))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -237,8 +257,8 @@ func TestSecCopyWorkerIntakeLinkingAndDedup(t *testing.T) {
 			claimed = c
 		}
 	}
-	if copyCount != 4 || fill == nil || len(holdings) != 2 || claimed == nil {
-		t.Fatalf("expected fill+2 holdings+claimed captures, got %d (fill=%v holdings=%d claimed=%v)", copyCount, fill != nil, len(holdings), claimed != nil)
+	if copyCount != 5 || fill == nil || len(holdings) != 3 || claimed == nil {
+		t.Fatalf("expected fill+3 holdings+claimed captures, got %d (fill=%v holdings=%d claimed=%v)", copyCount, fill != nil, len(holdings), claimed != nil)
 	}
 	if fill.Source.Activity.State != "reported" || fill.Source.Activity.Side != "sell" || fill.Source.Activity.QuantityUnits != 2398 || fill.Source.Activity.PriceCents != 35093 {
 		t.Fatalf("fill activity = %+v", fill.Source.Activity)
@@ -255,14 +275,18 @@ func TestSecCopyWorkerIntakeLinkingAndDedup(t *testing.T) {
 	}
 	form4Holding := holdingByQty[20404]
 	holding13D := holdingByQty[1500000]
+	holding13G := holdingByQty[2500000]
 	if form4Holding == nil || form4Holding.Source.Activity.Side != "long" || form4Holding.Source.Activity.PriceCents != 0 {
 		t.Fatalf("form4 holding activity = %+v", form4Holding)
 	}
 	if holding13D == nil || holding13D.Source.Activity.Side != "long" || holding13D.Source.Activity.PriceCents != 0 || !strings.Contains(holding13D.Source.Text, "Schedule 13D") || !strings.Contains(holding13D.Source.Text, "Example Capital LP") {
 		t.Fatalf("13D holding activity = %+v", holding13D)
 	}
-	if form4Holding.Source.Activity.MappingVersion != "sec-edgar-form4-v1" || holding13D.Source.Activity.MappingVersion != "sec-edgar-schedule13d-v1" {
-		t.Fatalf("mapping versions = %q / %q", form4Holding.Source.Activity.MappingVersion, holding13D.Source.Activity.MappingVersion)
+	if holding13G == nil || holding13G.Source.Activity.Side != "long" || holding13G.Source.Activity.PriceCents != 0 || !strings.Contains(holding13G.Source.Text, "Schedule 13G") || !strings.Contains(holding13G.Source.Text, "Example Passive LP") {
+		t.Fatalf("13G holding activity = %+v", holding13G)
+	}
+	if form4Holding.Source.Activity.MappingVersion != "sec-edgar-form4-v1" || holding13D.Source.Activity.MappingVersion != "sec-edgar-schedule13d-v1" || holding13G.Source.Activity.MappingVersion != "sec-edgar-schedule13g-v1" {
+		t.Fatalf("mapping versions = %q / %q / %q", form4Holding.Source.Activity.MappingVersion, holding13D.Source.Activity.MappingVersion, holding13G.Source.Activity.MappingVersion)
 	}
 	if claimed.Source.Activity.State != "declared" || claimed.Source.Activity.Side != "sell" || claimed.Source.Activity.QuantityUnits != 55000 || claimed.Source.Source.PostID == "" {
 		t.Fatalf("claimed activity = %+v source=%+v", claimed.Source.Activity, claimed.Source.Source)
@@ -316,8 +340,8 @@ func TestSecCopyWorkerIntakeLinkingAndDedup(t *testing.T) {
 			count2++
 		}
 	}
-	if count2 != 4 {
-		t.Fatalf("expected deduplicated copy captures to stay at 4, got %d", count2)
+	if count2 != 5 {
+		t.Fatalf("expected deduplicated copy captures to stay at 5, got %d", count2)
 	}
 }
 

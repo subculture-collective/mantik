@@ -73,8 +73,9 @@ source identity rather than promoting the earlier claim.
 
 Each activity retains source symbol, requested canonical symbol, asserted
 mapping version, side, quantity units and unit claim (`shares`, `contracts` or
-`provider_native`). Source quantity is at most 1,000,000,000 units (Schedule
-13D aggregate holdings routinely exceed the former 1,000,000 bound).
+`provider_native`). Source quantity is at most 100,000,000,000 units
+(Schedule 13D/13G aggregate holdings routinely exceed the former
+1,000,000 bound; mega-cap passive holdings exceed 1,000,000,000).
 Trade/order/fill
 price claims may be absent as zero, or range up to 100,000,000 cents; holdings
 snapshots have no trade price. The manifest's symbol must match its activity
@@ -147,8 +148,8 @@ Decision 31's filing plan starts from free EDGAR data: Form 144, Form 4 and
 Schedule 13D arrive within days; Form 13F, Schedule 13G and congressional
 reports arrive weeks or months late and stay research-only. This connector
 implements the structured Form 4 and Form 144 part plus Schedule 13D cover
-pages for issuer watches (below); 13F/13G ingestion and congressional-report
-linking remain future #15 work
+pages and structured Schedule 13G cover pages for issuer watches (below);
+13F ingestion and congressional-report linking remain future #15 work
 (see [social and copy sources](../research/social-and-copy-sources.md)).
 
 Enable intake on `mantik serve` with a dedicated private journal and EDGAR's
@@ -192,6 +193,15 @@ and fails closed: a filing whose cover markers are absent (or a filer watch
 whose entity has no single ticker to map the CUSIP-only cover) is retained
 raw in the SEC journal and skipped without failing the watch, rather than
 guessed at. Amendments are retained as distinct sources, as with Form 4.
+
+| Schedule 13G / 13G-A | structured XML filing whose issuer CIK is the watched CIK and its entity has exactly one ticker | `observed_holding` `snapshot` long — first reporting person's aggregate beneficial ownership as of the event date |
+
+Recent 13G filings are structured XML (the parser reads the cover header
+directly and verifies the issuer CIK); older HTML/text 13G filings are
+retained raw and skipped. Fractional aggregate share counts (some filers
+report them) are likewise skipped rather than rounded. 13G holdings arrive
+weeks after quarter-end and are research material: holdings snapshots never
+derive follow proposals.
 
 Other Form 4 transaction codes (grants, gifts, conversions), derivative
 transactions, and fractional share counts are skipped rather than rounded;

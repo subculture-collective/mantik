@@ -224,7 +224,7 @@ func (d Form4Document) Form4Activities(labelCIK string) []ParsedActivity {
 			continue
 		}
 		shares, ok := ParseDecimalUnits(t.Shares)
-		if !ok || shares <= 0 || shares > 1000000000 {
+		if !ok || shares <= 0 || shares > 100000000000 {
 			continue
 		}
 		price, exact := ParsePriceCents(t.PricePerShare)
@@ -246,7 +246,7 @@ func (d Form4Document) Form4Activities(labelCIK string) []ParsedActivity {
 			Side: side, QuantityUnits: shares, PriceCents: price,
 			OccurredAt: t.Date, Index: t.Index, Text: text,
 		})
-		if owned, ok := ParseDecimalUnits(t.SharesOwnedAfter); ok && owned <= 1000000000 {
+		if owned, ok := ParseDecimalUnits(t.SharesOwnedAfter); ok && owned <= 100000000000 {
 			hside, htext := "long", "Form 4 holdings: "+ownerName+" held "+strconv.FormatInt(owned, 10)+
 				" shares of "+d.IssuerSymbol+" ("+d.IssuerName+") after transaction on "+t.Date.Format(time.DateOnly)
 			if owned == 0 {
@@ -340,7 +340,7 @@ func (d Form144Document) Form144Activity(symbol string, filingDate time.Time) (P
 		return ParsedActivity{}, ErrInvalidInput
 	}
 	units, ok := ParseDecimalUnits(d.UnitsSold)
-	if !ok || units <= 0 || units > 1000000000 {
+	if !ok || units <= 0 || units > 100000000000 {
 		return ParsedActivity{}, errors.New("form 144 units not a positive integer within bounds")
 	}
 	occurred := d.NoticeDate

@@ -38,8 +38,9 @@ type SecWatchStatus struct {
 }
 
 // SecCopyWorker polls EDGAR submissions for enabled sec-edgar watches,
-// retains raw responses in its private journal, and maps Form 4, Form 144
-// and Schedule 13D observations into copy captures in the socialwatch store.
+// retains raw responses in its private journal, and maps Form 4, Form 144,
+// Schedule 13D and Schedule 13G observations into copy captures in the
+// socialwatch store.
 // It never requests research at capture time (copy research selection is a
 // separate retained-record operation) and grants no follow, admission or
 // execution authority.
@@ -224,7 +225,7 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 			if attempted >= secCopyMaxFilingsPerCycle {
 				break
 			}
-			if entry.Form != "4" && entry.Form != "4/A" && entry.Form != "144" && entry.Form != "SC 13D" && entry.Form != "SC 13D/A" {
+			if entry.Form != "4" && entry.Form != "4/A" && entry.Form != "144" && entry.Form != "SC 13D" && entry.Form != "SC 13D/A" && entry.Form != "SCHEDULE 13G" && entry.Form != "SCHEDULE 13G/A" && entry.Form != "SC 13G" && entry.Form != "SC 13G/A" {
 				continue
 			}
 			if entry.FilingDate.Before(minFilingDate) || entry.FilingDate.After(now.Add(48*time.Hour)) {
@@ -314,6 +315,26 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 					break
 				}
 				mappingVersion = "sec-edgar-schedule13d-v1"
+				activities = []secfilings.ParsedActivity{act}
+			case "SCHEDULE 13G", "SCHEDULE 13G/A", "SC 13G", "SC 13G/A":
+				doc, parseErr := secfilings.ParseSchedule13G(docRes.Body)
+				if parseErr != nil {
+					// Older HTML/text 13G filings have no structured
+					// cover to parse; the raw document is retained
+					// above, so skip without failing the watch.
+					skipFiling = true
+					break
+				}
+				if doc.IssuerCIK != cik || len(subs.Submissions.Tickers) != 1 {
+					skipFiling = true
+					break
+				}
+				act, actErr := doc.Schedule13GActivity(subs.Submissions.Tickers[0])
+				if actErr != nil {
+					skipFiling = true
+					break
+				}
+				mappingVersion = "sec-edgar-schedule13g-v1"
 				activities = []secfilings.ParsedActivity{act}
 			}
 			if skipFiling {
