@@ -274,6 +274,20 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		socialWatchError(w, socialwatch.ErrNotFound)
 	})
+	mux.HandleFunc("GET /v1/social-delay-profile", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+			socialWatchError(w, socialwatch.ErrInvalid)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		history, err := backend.SocialHistory(ctx)
+		if err != nil {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
+		write(w, http.StatusOK, socialwatch.DelayProfileOf(history))
+	})
 	mux.HandleFunc("GET /v1/social-recordings/{id}", recording)
 	mux.HandleFunc("GET /v1/copy-recordings/{id}", recording)
 	mux.HandleFunc("GET /v1/social-recordings/{id}/applicability", applicability)

@@ -315,6 +315,23 @@ do not prove ordering. Missing timings remain unavailable. These are retained
 post-decision review sources, with `decision_input_verified=false`; the view does
 not derive causal decision inputs or counterfactual copy returns from them.
 
+## Retained-capture delay profile
+
+Decision-review `source_timings` above cover only captures bound to a
+reviewed decision. `GET /v1/social-delay-profile` aggregates *every*
+retained social/copy capture in the replayed social journal by provider,
+source kind (`social`/`copy`), activity kind and evidence class, with
+capture and accepted counts and min/median/mean/max (whole milliseconds) for
+observation delay (claimed occurrence → claimed observation), ingestion
+delay (claimed observation → owner retention) and availability delay
+(occurrence → retention). `mantik social-delay-profile` renders the same
+profile as a table or complete JSON after validating its hash. SEC filing
+captures therefore profile at their natural multi-day availability delays
+(Form 4 transaction → filing → retention), while Bluesky posts profile in
+seconds-to-minutes. These are descriptive latency statistics over retained
+records — not provider attestations (declared observation times remain
+claims), not decision inputs, and not returns or qualification evidence.
+
 The `--analysis` flag selects the strategy and source-delay analysis below.
 Interactive `aa ID` displays the selected row's analysis table, and `aaj ID`
 returns its JSON. Both use the same pinned decision inspection as `a ID`.
