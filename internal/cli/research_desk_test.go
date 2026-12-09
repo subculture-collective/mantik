@@ -12,6 +12,8 @@ func TestResearchDeskFlagsFailBeforeStorageOrModel(t *testing.T) {
 		{"--help"},
 		{"--action", "activate", "--id", "desk", "--database-env", "MANTIK_DESK_FLAG_TEST_URL"},
 		{"--action", "run", "--id", "desk", "--database-env", "MANTIK_DESK_FLAG_TEST_URL", "--input", "missing-private-file"},
+		{"--action", "run", "--id", "desk", "--database-env", "MANTIK_DESK_FLAG_TEST_URL", "--input", "missing-private-file", "--programme-hypothesis", "trend5-sma210"},
+		{"--action", "show", "--id", "desk", "--database-env", "MANTIK_DESK_FLAG_TEST_URL", "--programme-hypothesis", "trend5-sma210"},
 		{"--action", "show"},
 	} {
 		var out, errOut bytes.Buffer

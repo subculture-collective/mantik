@@ -36,6 +36,13 @@ type Summary struct {
 	TrialIDs     []string `json:"trial_ids"`
 	Calls        int      `json:"calls"`
 	EventsSHA256 string   `json:"events_sha256"`
+	// Programme binding, populated by the CLI when the run declared a
+	// registered hypothesis (L11). Empty for unbound historical sessions.
+	Programme           string `json:"programme,omitempty"`
+	ProgrammeHypothesis string `json:"programme_hypothesis,omitempty"`
+	EntrySHA256         string `json:"entry_sha256,omitempty"`
+	RegistryVersion     int    `json:"registry_version,omitempty"`
+	Policy              string `json:"policy,omitempty"`
 }
 
 // Inspect lists declared attempt IDs, including a pending reply. Some starts

@@ -77,6 +77,44 @@ func Calendar(w Window, warmup int, sessions []string) ([]string, error) {
 	return nil, fmt.Errorf("window %s has no month start from %s with %d warm-up sessions before it", w.Name, w.ScoredFrom, warmup)
 }
 
+// RunBinding resolves a registered hypothesis for a non-gate consumer (the
+// research desk, the model analyst): the entry must exist, be runnable (not
+// spent) and satisfy the historical-test citation rule against its first
+// declared window. It returns the entry and the programme budget given the
+// names that already ran. It grants nothing and spends nothing.
+func (r Registry) RunBinding(hypothesis string, ran []string) (Hypothesis, Budget, error) {
+	h, err := r.Hypothesis(hypothesis)
+	if err != nil {
+		return Hypothesis{}, Budget{}, err
+	}
+	if h.Gate == nil {
+		return Hypothesis{}, Budget{}, HistoricalTest(h, Window{})
+	}
+	if err := HistoricalTest(h, h.Gate.Windows[0]); err != nil {
+		return Hypothesis{}, Budget{}, err
+	}
+	return h, r.Budget(ran), nil
+}
+
+// DeskRun validates one research-desk run of a registered hypothesis under
+// the programme's one-shot rule: the entry must bind (RunBinding), must not
+// have run already, and the programme budget must still have an open slot.
+// The caller claims the run (ClaimProgrammeRun) before launching the desk so
+// a crash spends the slot exactly once, as in a gate run.
+func (r Registry) DeskRun(hypothesis string, ran []string) (Hypothesis, Budget, error) {
+	h, budget, err := r.RunBinding(hypothesis, ran)
+	if err != nil {
+		return Hypothesis{}, Budget{}, err
+	}
+	if slices.Contains(ran, hypothesis) {
+		return Hypothesis{}, Budget{}, fmt.Errorf("hypothesis %s already ran in programme %s", hypothesis, r.Programme)
+	}
+	if budget.Open <= 0 {
+		return Hypothesis{}, Budget{}, fmt.Errorf("programme %s budget is exhausted (%d spent, %d ran)", r.Programme, budget.Spent, budget.Ran)
+	}
+	return h, budget, nil
+}
+
 // WalkForward turns a registered hypothesis into its one backtest-gate-v3
 // walk-forward input. Everything about the hypothesis comes from the
 // registry; the run input supplies only data facts. It refuses a spent

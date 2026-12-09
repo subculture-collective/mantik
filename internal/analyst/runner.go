@@ -17,7 +17,9 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/model"
+	"git.subcult.tv/subculture-collective/mantik/internal/programme"
 	"git.subcult.tv/subculture-collective/mantik/internal/research"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	compiled "git.subcult.tv/subculture-collective/mantik/internal/strategy/analyst"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
@@ -38,9 +40,14 @@ type Store interface {
 // research must use the desk's actual family-start/batch accounting instead.
 type Request struct {
 	ID, ForwardDeclarationID string
-	Config                   compiled.Config
-	AsOf                     time.Time
-	Data                     research.Manifest
+	// ProgrammeHypothesis optionally binds this cycle to a registered
+	// programme hypothesis (L11). Analyst cycles are forward observations,
+	// not programme runs: the binding names and validates the entry but
+	// spends no K slot.
+	ProgrammeHypothesis string
+	Config              compiled.Config
+	AsOf                time.Time
+	Data                research.Manifest
 }
 
 // Result is safe to inspect: raw model responses remain in the private journal.
@@ -52,6 +59,13 @@ type Result struct {
 	Receipt                                       compiled.Receipt
 	Target                                        allocation.TargetDecision
 	QualificationCredit                           bool
+	// Programme binding naming the registered hypothesis this cycle
+	// declared (L11); empty when unbound.
+	Programme           string
+	ProgrammeHypothesis string
+	EntrySHA256         string
+	RegistryVersion     int
+	Policy              string
 }
 
 // Runner uses the existing subscription journal for daily budget and custody,
@@ -82,7 +96,7 @@ func (q Request) Validate(now time.Time) error {
 	}
 	cutoff, _ := time.Parse(time.DateOnly, q.Config.Cutoff)
 	start := cutoff.AddDate(0, 0, 1)
-	if !strategytrial.ValidID(q.ID) || len(q.ID) > 64 || !strategytrial.ValidID(q.ForwardDeclarationID) || q.AsOf.IsZero() || q.AsOf.After(now) || now.Sub(q.AsOf) > 10*time.Minute || !q.AsOf.After(start) || q.Config.ReviewedAt.After(q.AsOf) || (q.Data.EvidenceClass != "prospective_market_unqualified" && q.Data.EvidenceClass != "synthetic_fixture") || len(q.Data.Source) == 0 || len(q.Data.Source) > 2048 || len(q.Data.SourceSHA256) != 64 || len(q.Data.Bars) == 0 || len(q.Data.Bars) > 128 || len(marshal(q)) > 1<<20 {
+	if !strategytrial.ValidID(q.ID) || len(q.ID) > 64 || !strategytrial.ValidID(q.ForwardDeclarationID) || (q.ProgrammeHypothesis != "" && !strategytrial.ValidID(q.ProgrammeHypothesis)) || q.AsOf.IsZero() || q.AsOf.After(now) || now.Sub(q.AsOf) > 10*time.Minute || !q.AsOf.After(start) || q.Config.ReviewedAt.After(q.AsOf) || (q.Data.EvidenceClass != "prospective_market_unqualified" && q.Data.EvidenceClass != "synthetic_fixture") || len(q.Data.Source) == 0 || len(q.Data.Source) > 2048 || len(q.Data.SourceSHA256) != 64 || len(q.Data.Bars) == 0 || len(q.Data.Bars) > 128 || len(marshal(q)) > 1<<20 {
 		return errors.New("analyst requires bounded forward-only runtime input")
 	}
 	if b, e := hex.DecodeString(q.Data.SourceSHA256); e != nil || len(b) != 32 {
@@ -252,6 +266,38 @@ func (r Runner) Run(ctx context.Context, q Request) (Result, error) {
 	}
 	if e = q.Validate(r.clock()); e != nil {
 		return out, e
+	}
+	if q.ProgrammeHypothesis != "" {
+		// Naming binding only (L11): resolve the registered entry and the
+		// programme budget from recorded runs. No slot is claimed here;
+		// analyst cycles are forward observations, not programme runs.
+		lister, ok := r.Store.(interface {
+			ProgrammeRuns(context.Context, string) ([]storage.ProgrammeRun, error)
+		})
+		if !ok {
+			return out, errors.New("analyst programme binding requires a programme run store")
+		}
+		reg, e := programme.Load()
+		if e != nil {
+			return out, e
+		}
+		runs, e := lister.ProgrammeRuns(ctx, reg.Programme)
+		if e != nil {
+			return out, e
+		}
+		ran := make([]string, 0, len(runs))
+		for _, run := range runs {
+			ran = append(ran, run.Hypothesis)
+		}
+		entry, _, e := reg.RunBinding(q.ProgrammeHypothesis, ran)
+		if e != nil {
+			return out, e
+		}
+		out.Programme = reg.Programme
+		out.ProgrammeHypothesis = entry.Name
+		out.EntrySHA256 = entry.Digest()
+		out.RegistryVersion = reg.Version
+		out.Policy = reg.Policy
 	}
 	v, e := view(ctx, q)
 	if e != nil {
