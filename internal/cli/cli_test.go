@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -227,5 +228,31 @@ func TestServeAutomaticOutcomeFlag(t *testing.T) {
 		if err == nil || err.Error() != "DATABASE_URL is required for serve" {
 			t.Fatal(flags, err, diag.String())
 		}
+	}
+}
+
+func TestServeRejectsBlueskyOriginWithoutJournal(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	err := Run(context.Background(), []string{"serve", "--social-bluesky-origin", "http://127.0.0.1:9999"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "social-bluesky-journal") {
+		t.Fatal(err)
+	}
+}
+
+func TestSocialBlueskyResolveCommand(t *testing.T) {
+	srv := httptest.NewServer(loopbacktest.GoClientOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/xrpc/app.bsky.actor.getProfile" || r.URL.Query().Get("actor") != "carlquintanilla.bsky.social" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"did":"did:plc:z6rujpf4u56jfie7aqic2nfg","handle":"carlquintanilla.bsky.social","displayName":"Carl"}`))
+	})))
+	defer srv.Close()
+	var out bytes.Buffer
+	if err := Run(context.Background(), []string{"social-bluesky-resolve", "--actor", "carlquintanilla.bsky.social", "--origin", srv.URL}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"did": "did:plc:z6rujpf4u56jfie7aqic2nfg"`) {
+		t.Fatal(out.String())
 	}
 }

@@ -5,6 +5,7 @@ package socialwatch
 import (
 	"encoding/json"
 	"errors"
+	"git.subcult.tv/subculture-collective/mantik/internal/bluesky"
 	"git.subcult.tv/subculture-collective/mantik/internal/paperaccount"
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 	"reflect"
@@ -56,6 +57,9 @@ func validSymbols(a []string, required bool) bool {
 }
 func (p Policy) Validate() error {
 	if !paperaccount.ID.MatchString(p.ID) || !providerPattern.MatchString(p.Provider) || !sourceID.MatchString(p.AccountID) || !validSymbols(p.Symbols, true) || p.MaxObservationDelaySeconds < 1 || p.MaxObservationDelaySeconds > 86400 {
+		return ErrInvalid
+	}
+	if p.Provider == "bluesky" && !bluesky.ValidDID(p.AccountID) {
 		return ErrInvalid
 	}
 	if p.Behavior != "bounded_paper_follow" && p.Follow != nil {
@@ -266,6 +270,9 @@ type WatchView struct {
 	Policy                 PolicyRecord `json:"policy"`
 	ConnectorStatus        string       `json:"connector_status"`
 	ConnectorScope         SourceRef    `json:"connector_scope"`
+	ConnectorHandle        string       `json:"connector_handle,omitempty"`
+	ConnectorError         string       `json:"connector_error,omitempty"`
+	LastCheckedAt          time.Time    `json:"last_checked_at,omitzero"`
 	ProviderAccessVerified bool         `json:"provider_access_verified"`
 	DispatchAvailable      bool         `json:"dispatch_available"`
 }

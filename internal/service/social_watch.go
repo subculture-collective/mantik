@@ -25,7 +25,11 @@ func socialWatchError(w http.ResponseWriter, err error) {
 		write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 	}
 }
-func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock) {
+func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blueskyWorker ...*SocialBlueskyWorker) {
+	var blueskyIntake *SocialBlueskyWorker
+	if len(blueskyWorker) > 0 {
+		blueskyIntake = blueskyWorker[0]
+	}
 	if dispatcher, ok := store.(storage.SocialResearchDispatchStore); ok {
 		mux.HandleFunc("POST /v1/social-research-dispatches", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.RawQuery != "" || r.URL.ForceQuery {
@@ -155,6 +159,11 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock) {
 		if err != nil {
 			socialWatchError(w, err)
 			return
+		}
+		if blueskyIntake != nil {
+			for i := range all.Watches {
+				all.Watches[i] = blueskyIntake.WatchStatus(all.Watches[i])
+			}
 		}
 		if id := r.PathValue("id"); id != "" {
 			for _, v := range all.Watches {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -95,6 +96,27 @@ func (j *Journal) Close() error {
 	b := j.lock.Close()
 	c := j.root.Close()
 	return errors.Join(a, b, c)
+}
+
+// List returns sorted regular leaf names matching prefix inside the journal root.
+func (j *Journal) List(prefix string) ([]string, error) {
+	f, err := j.root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if strings.HasPrefix(name, prefix) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // Read inspects the leaf, then verifies the opened inode matches it, so a link

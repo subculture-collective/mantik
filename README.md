@@ -186,6 +186,7 @@ The background workers are off by default. Each is a `mantik serve` flag:
 | `--automatic-paper-outcomes` | Retains sealed forward quote outcomes ([reference](docs/reference/owned-paper-outcomes.md)) |
 | `--automatic-paper-evaluations` | Retains post-deadline assessments ([reference](docs/reference/paper-evaluation-assessments.md)) |
 | `--automatic-social-research` | Dispatches retained social and copy requests into research cases ([reference](docs/reference/owned-social-watches.md)) |
+| `--social-bluesky-journal` | Enables live Bluesky intake (decision 31, #14) into a dedicated private journal; no account or key needed ([reference](docs/reference/owned-social-watches.md#bluesky-intake-14)) |
 | `--automatic-paper-retention` | Archives and retires sealed decisions and outcomes and rotates feed sources at half of each working limit ([reference](docs/reference/paper-record-archives.md#automatic-retention)) |
 
 Retention does not cover assessments or decision reviews; they keep their

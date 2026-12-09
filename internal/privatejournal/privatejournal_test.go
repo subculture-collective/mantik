@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -27,6 +28,9 @@ func TestJournalKindWriteOnceAndOwnership(t *testing.T) {
 	}
 	if raw, err := j.Read("x.json", 16); err != nil || string(raw) != "one" {
 		t.Fatal(string(raw), err)
+	}
+	if names, err := j.List("x."); err != nil || !reflect.DeepEqual(names, []string{"x.json"}) {
+		t.Fatal(names, err)
 	}
 	if info, err := os.Stat(filepath.Join(dir, "x.json")); err != nil || info.Mode().Perm() != 0600 {
 		t.Fatal("artifact is not private", err)

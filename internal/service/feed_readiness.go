@@ -76,16 +76,32 @@ func HandlerWithCorporateAcquisitions(store storage.Store, token string, clock C
 // HandlerWithJournalReaders adds an optional corporate reference reader; the
 // caller owns both readers' lifetimes.
 func HandlerWithJournalReaders(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy, acquisitions *CorporateAcquisitionReader, references *CorporateReferenceReader, daily ...*DailyBarWorker) (http.Handler, error) {
-	if policy == nil {
-		return handlerWithAcquisitions(store, token, clock, nil, acquisitions, references, daily...), nil
+	var bars *DailyBarWorker
+	if len(daily) > 0 {
+		bars = daily[0]
 	}
-	if err := policy.validate(); err != nil {
+	return HandlerWithOptions(store, token, clock, ServiceOptions{
+		Policy:       policy,
+		Acquisitions: acquisitions,
+		References:   references,
+		Daily:        bars,
+	})
+}
+
+// HandlerWithOptions configures optional feed readiness, journal readers, and
+// real-provider workers while preserving authentication and route isolation.
+func HandlerWithOptions(store storage.Store, token string, clock Clock, opts ServiceOptions) (http.Handler, error) {
+	if opts.Policy == nil {
+		return handlerWithOptions(store, token, clock, opts), nil
+	}
+	if err := opts.Policy.validate(); err != nil {
 		return nil, err
 	}
-	frozen := *policy
-	frozen.RequiredRegistrations = slices.Clone(policy.RequiredRegistrations)
+	frozen := *opts.Policy
+	frozen.RequiredRegistrations = slices.Clone(opts.Policy.RequiredRegistrations)
 	slices.Sort(frozen.RequiredRegistrations)
-	return handlerWithAcquisitions(store, token, clock, &frozen, acquisitions, references, daily...), nil
+	opts.Policy = &frozen
+	return handlerWithOptions(store, token, clock, opts), nil
 }
 
 func feedReadiness(ctx context.Context, store storage.Store, at time.Time, policy *FeedReadinessPolicy, storageOK bool) domain.CapabilityReadiness {

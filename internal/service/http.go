@@ -25,15 +25,20 @@ func HandlerWithClock(store storage.Store, token string, clock Clock) http.Handl
 	return handlerWithPolicy(store, token, clock, nil)
 }
 
-func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy) http.Handler {
-	return handlerWithAcquisitions(store, token, clock, policy, nil, nil)
+type ServiceOptions struct {
+	Policy       *FeedReadinessPolicy
+	Acquisitions *CorporateAcquisitionReader
+	References   *CorporateReferenceReader
+	Daily        *DailyBarWorker
+	Bluesky      *SocialBlueskyWorker
 }
 
-func handlerWithAcquisitions(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy, acquisitions *CorporateAcquisitionReader, references *CorporateReferenceReader, daily ...*DailyBarWorker) http.Handler {
-	var bars *DailyBarWorker
-	if len(daily) > 0 {
-		bars = daily[0]
-	}
+func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy) http.Handler {
+	return handlerWithOptions(store, token, clock, ServiceOptions{Policy: policy})
+}
+
+func handlerWithOptions(store storage.Store, token string, clock Clock, opts ServiceOptions) http.Handler {
+	policy, acquisitions, references, bars, bluesky := opts.Policy, opts.Acquisitions, opts.References, opts.Daily, opts.Bluesky
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/feed-readiness-policy", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, struct {
@@ -65,7 +70,7 @@ func handlerWithAcquisitions(store storage.Store, token string, clock Clock, pol
 	paperEvaluationCapitalReplayRoutes(mux, store, clock)
 	paperEvaluationAssessmentRoutes(mux, store, clock)
 	ownedAdmissionReviewRoutes(mux, store, clock)
-	socialWatchRoutes(mux, store, clock)
+	socialWatchRoutes(mux, store, clock, bluesky)
 	ownedAllocationRoutes(mux, store, clock)
 	paperExecutionRoutes(mux, store, clock)
 	fixtureCapitalRoutes(mux, store)
@@ -108,7 +113,7 @@ func handlerWithAcquisitions(store storage.Store, token string, clock Clock, pol
 	corporateActionSourceRoutes(mux, store, clock)
 	corporateAcquisitionRoutes(mux, acquisitions, store, clock)
 	corporateReferenceRoutes(mux, references, store, clock)
-	operationalRoutes(mux, store, clock, policy, bars)
+	operationalRoutes(mux, store, clock, policy, bars, bluesky)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, map[string]string{"status": "up", "mode": "paper_fixture"})
 	})
@@ -117,7 +122,7 @@ func handlerWithAcquisitions(store storage.Store, token string, clock Clock, pol
 		if scope == "" {
 			scope = "storage"
 		}
-		readinessResponse(w, r, store, clock, policy, bars, scope, true)
+		readinessResponse(w, r, store, clock, policy, bars, bluesky, scope, true)
 	})
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)

@@ -2,10 +2,10 @@
 
 The authenticated service retains watch policies and exact social recording
 originals in one replayed journal. This is a bounded dependency for issue #13,
-not its closeout. Provider connection/authenticity, research/decision/rule
-dispatch and the remaining acceptance checks still need binding. Copy-follow
-execution remains separate under #14/#19/#20/#21. No existing Augr data or
-service is used.
+not its closeout. The Bluesky connector below binds provider acquisition for
+#14; research/decision/rule dispatch and the remaining acceptance checks still
+need binding. Copy-follow execution remains separate under #14/#19/#20/#21. No
+existing Augr data or service is used.
 
 ## Watch ownership and revisions
 
@@ -126,9 +126,12 @@ mapping and provider access remain unverified.
 
 `GET /v1/social-history` returns the actual receiver, journal head, complete
 history and current watches. `GET /v1/social-watches/{id}` selects a watch.
-Each watch reports `connector_not_configured` for its provider/account scope,
-with provider access and dispatch false. It does not change global operational
-readiness. No connector, account availability check or external request runs.
+Without a configured connector, each watch reports `connector_not_configured`
+for its provider/account scope, with provider access and dispatch false. With
+the Bluesky connector configured, a Bluesky watch instead reports its latest
+checked status, handle and error code as described below; other providers keep
+`connector_not_configured`. No account availability check or external request
+runs for a read.
 
 All routes require the service bearer token and reject query strings, duplicate
 or unknown field names and trailing JSON. Policy requests are bounded to 4,096
@@ -344,3 +347,66 @@ scope. The migration changes compatibility metadata without rewriting source or
 dispatch history. Restore a verified pre-upgrade backup into separate resources
 with its matching binary for rollback; do not remove schema markers from a
 running database.
+
+## Bluesky intake (#14)
+
+Decision 31 made Bluesky the first social source: the public AppView at
+`public.api.bsky.app` needs no account or key. X follows once the owner buys
+API credits; see [social and copy sources](../research/social-and-copy-sources.md).
+
+Enable intake on `mantik serve` with a dedicated private journal:
+
+```
+mantik serve --social-bluesky-journal /absolute/private/bluesky-journal \
+  [--social-bluesky-origin https://public.api.bsky.app]
+```
+
+The journal directory is created mode 0700 when absent and must be owned by the
+current user; one process owns it at a time. An origin override must be HTTPS,
+or loopback HTTP for a local test double, and requires the journal flag. With
+no journal flag the connector is not configured and every watch keeps
+`connector_not_configured`.
+
+Resolve a handle once, before creating its watch, and pin the permanent DID
+returned:
+
+```
+mantik social-bluesky-resolve --actor carlquintanilla.bsky.social
+```
+
+A `bluesky` watch policy is rejected unless `account_id` is a valid DID
+(`did:plc:` or `did:web:`); a handle is never accepted as the account identity,
+so a later handle change cannot silently retarget the watch.
+
+The intake worker polls enabled Bluesky watches every 30 seconds. Each cycle
+verifies the profile DID, reads the author feed, and retains every raw provider
+response (including error responses) as a write-once record in the Bluesky
+journal before processing it. Symbol-matched posts and reposts enter the social
+journal above as `recorded_social_unqualified` captures bound to the current
+watch policy: symbols come from tag facets, `$TICKER` cashtags, or uppercase
+whole-word tokens for tickers of two or more characters, so a bare `A` never
+matches single-character ticker A. A repost is retained only with its explicit
+parent reference, and requests research only when that parent is itself an
+active retained source, so cross-watch reposts deduplicate onto the parent
+claim instead of multiplying research. Write-once retained markers in the
+Bluesky journal deduplicate intake across restarts; a crash between the social
+capture and its retained marker replays as an exact command retry.
+
+Deletions are detected, not assumed: retained original posts are rechecked with
+`getPosts` (an omitted URI on a successful response means deleted), and retained
+reposts are checked against the current feed window. A detected deletion is
+retained as revision 2 of the same source, after which applicability reports
+`source_deleted`. Bluesky has no post edits, so #14 edit handling applies only
+to sources that have them (decision 31).
+
+Scoped failures stay scoped. An identity mismatch, a deactivated or not-found
+account, and a connector outage mark only the affected watch
+(`account_identity_mismatch`, `account_unavailable`, or
+`connector_unavailable`), leave other watches verified, and fail the
+`social_bluesky_intake` readiness scope without stopping the process. Inspect
+it with `mantik readiness --scope social_bluesky_intake` and the `operations`
+view; each Bluesky watch view carries the same latest status, handle, error
+code, `last_checked_at`, and provider-access flag. Healthy intake never implies
+dispatch, admission, execution, independent evidence or qualification credit:
+research cases still require `--automatic-social-research` or explicit dispatch
+from retained pending requests, exactly as above.

@@ -337,3 +337,15 @@ func TestSocialCrossAccountRepostAndWatchCapacity(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestBlueskyWatchRequiresPermanentDID(t *testing.T) {
+	p := testPolicy("bsky", "carlquintanilla.bsky.social")
+	p.Policy.Provider = "bluesky"
+	if err := p.Validate(); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for handle-bound bluesky watch, got %v", err)
+	}
+	p.Policy.AccountID = "did:plc:z6rujpf4u56jfie7aqic2nfg"
+	if err := p.Validate(); err != nil {
+		t.Fatalf("expected valid DID-bound bluesky watch, got %v", err)
+	}
+}
