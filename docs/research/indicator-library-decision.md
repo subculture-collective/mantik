@@ -8,6 +8,18 @@ now pins this revision and retains the adjusted-SPY parity fixture and reference
 generator required below. The spike observations in this note remain dated
 evidence of the original selection.
 
+**Superseded 2026-12-09:** the adapter now uses the official pure-Go TA-Lib
+module [`ta-lib.github.io/go`](https://pkg.go.dev/ta-lib.github.io/go) v0.8.4
+(BSD-3, no cgo), which did not exist when this decision was made. The
+maintainer proposed the switch in #226/#227: the official module is generated
+from the same source as the C library and covers the full TA-Lib function set,
+while `markcheno/go-talib` remains pinned at its last commit. Mantik's adapter
+contract (warm-up starts, `ErrInput` checks, parity fixtures) is unchanged and
+still passes against the retained TA-Lib 0.8.3 SPY values. BSD-3 is permissive
+in the same way MIT was, so the licensing reasoning above still holds; the
+AGPL rejection of `cinar/indicator` is unaffected. The comparison below is
+kept as the dated evidence for the original selection.
+
 ## Why
 
 Mantik's daily strategy view supplies an ordered in-memory bar series. `go-talib` takes `[]float64` series directly, returns full-size `[]float64` outputs, and exposes the required functions: `Sma`, `Ema`, `Rsi`, `Atr`, `BBands`, and `StdDev`. That is a direct fit for a deterministic strategy helper that materializes the already point-in-time-filtered bars from `strategy.View`.

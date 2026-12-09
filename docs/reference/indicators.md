@@ -1,17 +1,17 @@
 # Strategy indicators
 
-`internal/indicators` is a pure adapter over `github.com/markcheno/go-talib`
-`v0.0.0-20260617004048-4ff5e103edd9`, commit
-`4ff5e103edd951315cf0e1bafd8602cb20eb247f`, MIT licensed. See the
-[library decision](../research/indicator-library-decision.md) and the
-[pinned upstream license](https://github.com/markcheno/go-talib/blob/4ff5e103edd951315cf0e1bafd8602cb20eb247f/LICENSE).
+`internal/indicators` is a pure adapter over the official
+[`ta-lib.github.io/go`](https://pkg.go.dev/ta-lib.github.io/go) v0.8.4 module
+(BSD-3 licensed, no cgo). It supersedes the earlier `markcheno/go-talib` pin;
+see the [library decision](../research/indicator-library-decision.md), whose
+2026-12-09 supersession note records why.
 
 Each function accepts a `marketdata.Series` of adjusted bars already read
 at the strategy's decision time. For a view, construct that series with its
 stable asset ID, `view.At()` and `view.Bars(asset)`. The adapter validates
 positive finite OHLC inputs, ordering, asset identity and availability clocks;
 it does not fetch data or establish the correctness of upstream adjustments.
-Neither the adapter nor go-talib is an order or clock capability. Strategies
+Neither the adapter nor the library is an order or clock capability. Strategies
 may import the Mantik adapter; importing the dependency directly remains
 outside the strategy audit allowlist.
 
