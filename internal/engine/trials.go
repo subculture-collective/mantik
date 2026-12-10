@@ -78,19 +78,22 @@ func runTrial(ctx context.Context, cfg Config, store strategytrial.Store, trial 
 		calendar = "us-equity-t1-v1"
 	}
 	settings, err := json.Marshal(struct {
-		Assets        []string         `json:"assets"`
-		Start         time.Time        `json:"start"`
-		End           time.Time        `json:"end"`
-		InitialCash   string           `json:"initial_cash"`
-		Cost          CostModel        `json:"cost"`
-		Deposits      *DepositSchedule `json:"deposits"`
-		Account       string           `json:"account"`
-		Calendar      string           `json:"settlement_calendar"`
-		Experiment    json.RawMessage  `json:"experiment,omitempty"`
-		Unlevered     bool             `json:"unlevered"`
-		EngineVersion string           `json:"engine_version"`
-		CashRate      string           `json:"cash_rate,omitempty"`
-	}{assets, cfg.Start, cfg.End, cfg.InitialCash, cfg.Cost, cfg.Deposits, string(cfg.Account), calendar, trial.Experiment, cfg.Unlevered, Version, cashRate(cfg)})
+		Assets           []string          `json:"assets"`
+		Start            time.Time         `json:"start"`
+		End              time.Time         `json:"end"`
+		InitialCash      string            `json:"initial_cash"`
+		Cost             CostModel         `json:"cost"`
+		Deposits         *DepositSchedule  `json:"deposits"`
+		Account          string            `json:"account"`
+		Calendar         string            `json:"settlement_calendar"`
+		Experiment       json.RawMessage   `json:"experiment,omitempty"`
+		Unlevered        bool              `json:"unlevered"`
+		EngineVersion    string            `json:"engine_version"`
+		CashRate         string            `json:"cash_rate,omitempty"`
+		BorrowRates      map[string]string `json:"borrow_rates,omitempty"`
+		FinancingRate    string            `json:"financing_rate,omitempty"`
+		MaxGrossLeverage string            `json:"max_gross_leverage,omitempty"`
+	}{assets, cfg.Start, cfg.End, cfg.InitialCash, cfg.Cost, cfg.Deposits, string(cfg.Account), calendar, trial.Experiment, cfg.Unlevered, Version, cashRate(cfg), cfg.BorrowRates, cfg.FinancingRate, cfg.MaxGrossLeverage})
 	if err != nil {
 		return out, err
 	}

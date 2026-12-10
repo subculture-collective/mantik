@@ -72,6 +72,13 @@ type Declaration struct {
 	// Under v3, Benchmark is "declared" and SPY holds the declared
 	// benchmark's total returns, named by Pooled.Benchmark.Name.
 	Pooled *PooledAlpha `json:",omitempty"`
+	// Shorting economics (#262, Epic L #256/#257): declared borrow rates per
+	// asset, financing rate on debit balances, and the gross leverage
+	// ceiling. Empty keeps older declarations byte-identical and runs with
+	// no borrow/financing accrual beyond the account rules.
+	BorrowRates      map[string]string `json:",omitempty"`
+	FinancingRate    string            `json:",omitempty"`
+	MaxGrossLeverage string            `json:",omitempty"`
 }
 
 // PooledAlpha is the backtest-gate-v3 declaration (#158): fixed rules scored
@@ -229,6 +236,39 @@ type BenchmarkTracking struct {
 
 // Validate checks bounded declaration shape. The backtest evaluator also checks
 // strategy identities and the exact registry experiments before deciding.
+// validateShortingTerms checks the declared shorting economics (#262):
+// borrow rates name declared assets with non-negative decimal rates,
+// financing rate is a non-negative decimal, leverage ceiling is positive
+// and above 1.0 only on margin books. Empty terms are valid (legacy).
+func validateShortingTerms(d Declaration) error {
+	assets := map[string]bool{}
+	for _, a := range d.Assets {
+		assets[a] = true
+	}
+	for asset, rateText := range d.BorrowRates {
+		rate, ok := new(big.Rat).SetString(rateText)
+		if !assets[asset] || !ok || !bound.MatchString(rateText) || rate.Sign() < 0 {
+			return ErrInvalid
+		}
+	}
+	if d.FinancingRate != "" {
+		rate, ok := new(big.Rat).SetString(d.FinancingRate)
+		if !ok || !bound.MatchString(d.FinancingRate) || rate.Sign() < 0 {
+			return ErrInvalid
+		}
+	}
+	if d.MaxGrossLeverage != "" {
+		ceiling, ok := new(big.Rat).SetString(d.MaxGrossLeverage)
+		if !ok || !bound.MatchString(d.MaxGrossLeverage) || ceiling.Sign() <= 0 {
+			return ErrInvalid
+		}
+		if d.Account != "margin" && ceiling.Cmp(big.NewRat(1, 1)) > 0 {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
 func (d Declaration) Validate() error {
 	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidFamily(d.Family) || !strategyHash.MatchString(d.StrategyID) || !json.Valid(d.Spec) || len(d.Spec) > 64<<10 || !digest.MatchString(d.DataSHA256) || len(d.Candidates) > 32 || len(d.Calendar) > 20000 || !ValidPolicy(d.Policy) || (d.Policy == PolicyV3) != (d.Pooled != nil) || (d.Policy == PolicyV3) != (d.Benchmark == "declared") || (d.Policy != PolicyV3 && d.Benchmark != "cash" && d.Benchmark != "spy") || d.PublicationRule != "" && !ruleID.MatchString(d.PublicationRule) {
 		return ErrInvalid
@@ -238,6 +278,9 @@ func (d Declaration) Validate() error {
 		if !ok || !bound.MatchString(d.DailyReturnBound) || b.Sign() <= 0 {
 			return ErrInvalid
 		}
+	}
+	if err := validateShortingTerms(d); err != nil {
+		return err
 	}
 	raw, e := json.Marshal(d)
 	if e != nil || len(raw) > 2<<20 {
