@@ -151,6 +151,13 @@ func (s sessionSource) CashRates(ctx context.Context, at time.Time) (marketdata.
 	}
 	return c.CashRates(ctx, at)
 }
+func (s sessionSource) EarningsDates(ctx context.Context, a string, at time.Time) ([]marketdata.EarningDate, error) {
+	e, ok := s.BarSource.(strategy.EarningsSource)
+	if !ok {
+		return nil, errors.New("earnings dates unavailable")
+	}
+	return e.EarningsDates(ctx, a, at)
+}
 func (s sessionSource) OptionChain(ctx context.Context, a string, at time.Time) (options.Chain, error) {
 	c, ok := s.BarSource.(strategy.ChainSource)
 	if !ok {

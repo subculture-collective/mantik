@@ -38,6 +38,10 @@ const KindStockUniverse = "stock_universe"
 // after the decision.
 const KindCashRates = "cash_rates_dated"
 
+// KindEarningsDates supplies scheduled earnings dates known at the decision
+// time (#259): each date's KnownAt clock must not be after the decision.
+const KindEarningsDates = "earnings_dates"
+
 // KindRTDSM returns the data kind that supplies one accepted RTDSM series
 // (storage.RTDSMSeries): the series' latest monthly vintage known at the
 // decision time under marketdata.RTDSMMonthlyVintage. It reports false for any
@@ -106,6 +110,7 @@ type View struct {
 	chains         map[string]options.Chain
 	macro          map[string]marketdata.RTDSMVintage
 	cash           *marketdata.CashRates
+	earnings       map[string][]marketdata.EarningDate
 	universe       []string
 	universeReport *marketdata.UniverseReport
 	positions      []Position
@@ -165,6 +170,13 @@ func (v View) MacroVintage(series string) (marketdata.RTDSMVintage, bool) {
 	return m, ok
 }
 
+// Earnings returns an asset's scheduled earnings dates known at the
+// decision time, in date order. Empty unless the spec declares
+// KindEarningsDates.
+func (v View) Earnings(asset string) []marketdata.EarningDate {
+	return slices.Clone(v.earnings[asset])
+}
+
 // CashRates returns the run's cash-rate series as known at the decision time
 // and whether it was loaded. It is loaded only when the spec declares
 // KindCashRates. Rates are in date order and copied.
@@ -214,6 +226,14 @@ type CashRateSource interface {
 	CashRates(ctx context.Context, at time.Time) (marketdata.CashRates, error)
 }
 
+// EarningsSource is the additional capability a source must implement when
+// a spec declares KindEarningsDates. It returns the asset's scheduled
+// earnings dates known at the decision time (marketdata.EarningsKnownAt
+// over the retained set).
+type EarningsSource interface {
+	EarningsDates(ctx context.Context, assetID string, at time.Time) ([]marketdata.EarningDate, error)
+}
+
 // UniverseSource supplies the screened universe at the decision clock. Sources
 // must use known reference observations; backdated current listings are refused.
 type UniverseSource interface {
@@ -238,7 +258,7 @@ func Build(ctx context.Context, spec Spec, src BarSource, at time.Time, assets [
 	if len(book.State) > MaxStateBytes {
 		return View{}, errors.New("strategy state is too large")
 	}
-	v := View{at: at.UTC(), assets: assets, bars: map[string][]marketdata.AdjustedBar{}, chains: map[string]options.Chain{}, macro: map[string]marketdata.RTDSMVintage{}, state: slices.Clone(book.State)}
+	v := View{at: at.UTC(), assets: assets, bars: map[string][]marketdata.AdjustedBar{}, chains: map[string]options.Chain{}, macro: map[string]marketdata.RTDSMVintage{}, earnings: map[string][]marketdata.EarningDate{}, state: slices.Clone(book.State)}
 	for _, f := range book.Fills {
 		if f.Time.After(at) {
 			return View{}, fmt.Errorf("%w: fill at %s", ErrFutureData, f.Time.Format(time.RFC3339Nano))
@@ -324,7 +344,46 @@ func Build(ctx context.Context, spec Spec, src BarSource, at time.Time, assets [
 	if err := v.loadCash(ctx, spec, src); err != nil {
 		return View{}, err
 	}
+	if err := v.loadEarnings(ctx, spec, src); err != nil {
+		return View{}, err
+	}
 	return v, nil
+}
+
+// loadEarnings reads each asset's scheduled earnings dates known at the
+// decision time when the spec declares KindEarningsDates. A date known
+// after the decision time, without a clock or source, out of order or
+// duplicated fails the build: no look-ahead, no invented schedule.
+func (v *View) loadEarnings(ctx context.Context, spec Spec, src BarSource) error {
+	if !slices.Contains(spec.Data, KindEarningsDates) {
+		return nil
+	}
+	earnings, ok := src.(EarningsSource)
+	if !ok {
+		return errors.New("earnings dates require an earnings-capable source")
+	}
+	for _, asset := range v.assets {
+		dates, err := earnings.EarningsDates(ctx, asset, v.at)
+		if err != nil {
+			return fmt.Errorf("earnings dates for %s: %w", asset, err)
+		}
+		for i, d := range dates {
+			if d.AssetID != asset || d.SourceID == "" || d.KnownAt.IsZero() {
+				return fmt.Errorf("earnings date for %s is unbound", asset)
+			}
+			if d.KnownAt.After(v.at) {
+				return fmt.Errorf("%w: %s earnings date %s known at %s", ErrFutureData, asset, d.Date, d.KnownAt.Format(time.RFC3339))
+			}
+			if _, err := time.Parse(time.DateOnly, d.Date); err != nil {
+				return fmt.Errorf("earnings date for %s has invalid date %q", asset, d.Date)
+			}
+			if i > 0 && d.Date <= dates[i-1].Date {
+				return fmt.Errorf("earnings dates for %s are not in strictly increasing date order", asset)
+			}
+		}
+		v.earnings[asset] = slices.Clone(dates)
+	}
+	return nil
 }
 
 // loadCash reads the run's cash-rate series when the spec declares

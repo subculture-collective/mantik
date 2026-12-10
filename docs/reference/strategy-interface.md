@@ -21,7 +21,7 @@ type Strategy interface {
 | `Name` | Lower-case name, for example `equal-weight`. |
 | `Version` | The strategy code's version. Bump it whenever the code's behaviour changes. |
 | `Params` | Parameters as text, keyed by lower-case names. |
-| `Data` | Declared reads: `daily_bars_adjusted`, `option_chains_indicative`, `stock_universe`, `rtdsm_vintage_employ`, `rtdsm_vintage_ipt` or `rtdsm_vintage_pcpi` (`strategy.KindRTDSM(series)`), and `cash_rates_dated` (`strategy.KindCashRates`). |
+| `Data` | Declared reads: `daily_bars_adjusted`, `option_chains_indicative`, `stock_universe`, `rtdsm_vintage_employ`, `rtdsm_vintage_ipt` or `rtdsm_vintage_pcpi` (`strategy.KindRTDSM(series)`), `cash_rates_dated` (`strategy.KindCashRates`), and `earnings_dates` (`strategy.KindEarningsDates`, #259). |
 | `Warmup` | Bars needed before the first decision. The engine (#65) waits for them. |
 
 `Spec.ID()` is `strategy-` followed by the SHA-256 of the name, version,
@@ -65,6 +65,17 @@ kinds always give the same ID. Any change to one of them gives a new ID.
   series without a name or rule. `View.CashRates()` returns a copy. The
   walk-forward gate source implements it; the paper and incubation sources do
   not, so Build refuses a definition that declares it there.
+- **Earnings dates:** for declared `earnings_dates`, the source must also
+  implement `EarningsSource`. Each `marketdata.EarningDate` names an asset,
+  its scheduled date and the clock that scheduled date became known
+  (`KnownAt`); Build refuses a date known after `at` with `ErrFutureData`,
+  a missing clock/source, or unordered dates. `View.Earnings(assetID)`
+  returns a copy in date order. The walk-forward gate carries the retained
+  set in its input (`WalkForwardGate.EarningsDates`), validates it at
+  preparation, binds it in the data digest when present, and counts it in
+  the gate evidence; gates without it are unchanged. This is the walking
+  skeleton for event inputs (#259): the expression compiler gaining an
+  earnings field, and news/filing kinds, are follow-ups (#264).
 
 Build fails with `ErrFutureData` when the source returns a bar available after
 `at`, a corporate action known after `at`, a cash rate known after `at`, or a

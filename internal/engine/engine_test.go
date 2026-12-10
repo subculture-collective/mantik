@@ -21,8 +21,9 @@ func closeAt(d int) time.Time { return time.Date(2026, 1, d, 21, 15, 0, 0, time.
 // source stores bars for January 5–9 as [open, close] pairs and reads them
 // with the given corporate actions.
 type source struct {
-	m       *storage.Memory
-	actions []marketdata.CorporateAction
+	m        *storage.Memory
+	actions  []marketdata.CorporateAction
+	earnings []marketdata.EarningDate
 }
 
 func newSource(t *testing.T, prices [][2]string, actions ...marketdata.CorporateAction) source {
@@ -42,7 +43,7 @@ func sourceOn(t *testing.T, days []int, prices [][2]string, actions ...marketdat
 	if _, err := m.RecordDailyBars(context.Background(), bars); err != nil {
 		t.Fatal(err)
 	}
-	return source{m, actions}
+	return source{m: m, actions: actions}
 }
 
 func (s source) AdjustedBars(ctx context.Context, a string, asOf time.Time) (marketdata.Series, error) {
@@ -364,6 +365,54 @@ func TestFinancingInterestAndLeverageCeiling(t *testing.T) {
 		}
 		if len(r.Fills) == 0 || r.Fills[0].Shares != "33" {
 			t.Fatalf("fills within ceiling = %+v", r.Fills)
+		}
+	})
+}
+
+func (s source) EarningsDates(_ context.Context, asset string, at time.Time) ([]marketdata.EarningDate, error) {
+	return marketdata.EarningsKnownAt(s.earnings, asset, at), nil
+}
+
+// earningsBuyer holds the asset only once a scheduled earnings date is known.
+type earningsBuyer struct{}
+
+func (earningsBuyer) Spec() strategy.Spec {
+	return strategy.Spec{Name: "earnings-buyer", Version: "1", Data: []string{strategy.KindDailyBars, strategy.KindEarningsDates}, Warmup: 0}
+}
+func (earningsBuyer) Decide(v strategy.View) (strategy.Decision, error) {
+	if len(v.Earnings(asset)) > 0 {
+		return strategy.Decision{Targets: []strategy.Target{{Asset: asset, Weight: "1"}}}, nil
+	}
+	return strategy.Decision{Targets: []strategy.Target{{Asset: asset, Weight: "0"}}}, nil
+}
+
+func TestEarningsInputTradesOnlyAfterKnownAt(t *testing.T) {
+	flat := [][2]string{{"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}}
+	free := CostModel{Version: "free", FeeBps: "0", SlippageBps: "0"}
+
+	t.Run("known before first decision buys at the next open", func(t *testing.T) {
+		src := newSource(t, flat)
+		src.earnings = []marketdata.EarningDate{{AssetID: asset, Date: "2026-01-08", KnownAt: closeAt(5), SourceID: "synthetic"}}
+		r, err := Run(context.Background(), config(src, earningsBuyer{}, free))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Fills) == 0 || r.Fills[0].Date != "2026-01-06" {
+			t.Fatalf("fills = %+v", r.Fills)
+		}
+	})
+
+	t.Run("known mid window buys only after its clock", func(t *testing.T) {
+		src := newSource(t, flat)
+		// Known after the Jan 6 decision (21:30Z), before Jan 7's: the buy
+		// fills at the Jan 8 open, never before the clock.
+		src.earnings = []marketdata.EarningDate{{AssetID: asset, Date: "2026-01-09", KnownAt: closeAt(7).Add(-time.Hour), SourceID: "synthetic"}}
+		r, err := Run(context.Background(), config(src, earningsBuyer{}, free))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Fills) == 0 || r.Fills[0].Date != "2026-01-08" {
+			t.Fatalf("fills = %+v, want first fill 2026-01-08", r.Fills)
 		}
 	})
 }

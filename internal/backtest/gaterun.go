@@ -43,6 +43,15 @@ type GateSource struct {
 	// Cash is the gate's cash-rate series with its rule applied: the one the
 	// engine pays on idle cash and the data digest covers.
 	Cash marketdata.CashRates
+	// Earnings is the gate input's retained scheduled earnings dates (#259),
+	// known-at filtered per decision. Nil keeps every gate unchanged.
+	Earnings []marketdata.EarningDate
+}
+
+// EarningsDates returns the gate's earnings dates for one asset known at the
+// decision time.
+func (s GateSource) EarningsDates(_ context.Context, asset string, at time.Time) ([]marketdata.EarningDate, error) {
+	return marketdata.EarningsKnownAt(s.Earnings, asset, at), nil
 }
 
 // CashRates returns the gate's cash-rate series holding only the rates known
@@ -388,6 +397,11 @@ type WalkForwardGate struct {
 	// CashSeries names the retained cash-rate series, such as the Board's
 	// RIFSGFSM03_N.B or the earlier DTB3, read at AsOf under its reviewed rule.
 	CashSeries string `json:"cash_series"`
+	// EarningsDates optionally retains scheduled earnings dates the gate's
+	// strategies may read (#259). Each names a declared asset, its
+	// scheduled date and the clock it became known; the data digest covers
+	// the set when present.
+	EarningsDates []marketdata.EarningDate `json:"earnings_dates,omitempty"`
 }
 
 // PooledInput is the backtest-gate-v3 part of a walk-forward input. The power
@@ -429,6 +443,9 @@ type GateEvidence struct {
 	// SingleSource counts the gate's bars that no second close source
 	// covers, with their first and last dates. Set for Tiingo bars only.
 	SingleSource *SingleSource `json:"single_source,omitempty"`
+	// EarningsDates counts the retained scheduled earnings dates in the
+	// gate input (#259); omitted when none were supplied.
+	EarningsDates int `json:"earnings_dates,omitempty"`
 }
 
 // SingleSource labels bars that only one source supplies.
@@ -505,6 +522,30 @@ const cashLead = 31
 // When a candidate reads cash_rate, the cash rates start early enough to
 // serve its window at the first decision (gateCashRates). The strategies read
 // the same derived series the engine pays, which the digest already covers.
+// validateGateEarnings checks the retained scheduled earnings dates (#259):
+// declared assets only, valid dates, known-at clocks and source IDs present,
+// strictly increasing per asset.
+func validateGateEarnings(g WalkForwardGate) error {
+	assets := map[string]bool{}
+	for _, a := range g.Assets {
+		assets[a] = true
+	}
+	last := map[string]string{}
+	for _, d := range g.EarningsDates {
+		if !assets[d.AssetID] || d.SourceID == "" || d.KnownAt.IsZero() {
+			return errors.New("walk-forward gate earnings dates must name a declared asset with a known-at clock and source")
+		}
+		if _, err := time.Parse(time.DateOnly, d.Date); err != nil {
+			return errors.New("walk-forward gate earnings date is invalid")
+		}
+		if prev, ok := last[d.AssetID]; ok && d.Date <= prev {
+			return errors.New("walk-forward gate earnings dates must be strictly increasing per asset")
+		}
+		last[d.AssetID] = d.Date
+	}
+	return nil
+}
+
 func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate, tiingo map[string][]storage.TiingoDaily, rtdsm RTDSMReader) (PreparedGate, error) {
 	var out PreparedGate
 	pooled := walkForwardPolicy(g.Policy) == strategygate.PolicyV3
@@ -520,6 +561,9 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		return out, errors.New("walk-forward gate requires a past read clock, benchmark asset, calendar, daily return bound, base and two neighbours")
 	}
 	if _, err := marketdata.PublicationClock(g.PublicationRule, g.Calendar[0]); err != nil {
+		return out, err
+	}
+	if err := validateGateEarnings(g); err != nil {
 		return out, err
 	}
 	cashRule, ok := marketdata.CashSeriesRules[g.CashSeries]
@@ -609,7 +653,8 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 			Actions  map[string][]marketdata.CorporateAction
 			Cash     marketdata.CashRates
 			Macro    map[string][]marketdata.RTDSMVintage `json:",omitempty"`
-		}{BarSourceTiingo, g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages})
+			Earnings []marketdata.EarningDate             `json:",omitempty"`
+		}{BarSourceTiingo, g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages, g.EarningsDates})
 	} else {
 		raw, err = json.Marshal(struct {
 			Rule     string
@@ -619,14 +664,15 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 			Actions  map[string][]marketdata.CorporateAction
 			Cash     marketdata.CashRates
 			Macro    map[string][]marketdata.RTDSMVintage `json:",omitempty"`
-		}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages})
+			Earnings []marketdata.EarningDate             `json:",omitempty"`
+		}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages, g.EarningsDates})
 	}
 	if err != nil {
 		return out, err
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
-	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}, CashSeries: g.CashSeries, CashRule: cashRule, CashRates: len(out.Cash.Rates), CashRuleClocks: cashFromRule,
+	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}, CashSeries: g.CashSeries, CashRule: cashRule, CashRates: len(out.Cash.Rates), CashRuleClocks: cashFromRule, EarningsDates: len(g.EarningsDates),
 		BarSource: BarSourceAlpaca, ActionSource: ActionSourceAlpaca, PayDateRule: PayDateRuleMedianLag}
 	if useTiingo {
 		out.Evidence.BarSource, out.Evidence.ActionSource = BarSourceTiingo, ActionSourceTiingo
@@ -646,7 +692,7 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 	if len(macroRecord) > 0 {
 		out.Evidence.Measurement.Macro = macroRecord
 	}
-	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour), Macro: vintages, Cash: out.Cash}
+	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour), Macro: vintages, Cash: out.Cash, Earnings: slices.Clone(g.EarningsDates)}
 	for asset, bars := range inRange {
 		derived, rewritten, err := marketdata.ApplyPublicationRule(g.PublicationRule, bars)
 		if err != nil {
