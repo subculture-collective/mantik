@@ -42,6 +42,14 @@ const KindCashRates = "cash_rates_dated"
 // time (#259): each date's KnownAt clock must not be after the decision.
 const KindEarningsDates = "earnings_dates"
 
+// KindNewsEvents supplies retained news recordings known at the decision
+// time (#264): each event's AvailableAt clock must not be after it.
+const KindNewsEvents = "news_events"
+
+// KindFilingEvents supplies retained issuer-document filings known at the
+// decision time (#264): each event's AvailableAt clock must not be after it.
+const KindFilingEvents = "filing_events"
+
 // KindRTDSM returns the data kind that supplies one accepted RTDSM series
 // (storage.RTDSMSeries): the series' latest monthly vintage known at the
 // decision time under marketdata.RTDSMMonthlyVintage. It reports false for any
@@ -111,6 +119,8 @@ type View struct {
 	macro          map[string]marketdata.RTDSMVintage
 	cash           *marketdata.CashRates
 	earnings       map[string][]marketdata.EarningDate
+	news           []marketdata.NewsEvent
+	filings        []marketdata.FilingEvent
 	universe       []string
 	universeReport *marketdata.UniverseReport
 	positions      []Position
@@ -177,6 +187,18 @@ func (v View) Earnings(asset string) []marketdata.EarningDate {
 	return slices.Clone(v.earnings[asset])
 }
 
+// NewsEvents returns retained news events known at the decision time, in
+// causal order. Empty unless the spec declares KindNewsEvents.
+func (v View) NewsEvents() []marketdata.NewsEvent {
+	return slices.Clone(v.news)
+}
+
+// FilingEvents returns retained filing events known at the decision time,
+// in causal order. Empty unless the spec declares KindFilingEvents.
+func (v View) FilingEvents() []marketdata.FilingEvent {
+	return slices.Clone(v.filings)
+}
+
 // CashRates returns the run's cash-rate series as known at the decision time
 // and whether it was loaded. It is loaded only when the spec declares
 // KindCashRates. Rates are in date order and copied.
@@ -232,6 +254,20 @@ type CashRateSource interface {
 // over the retained set).
 type EarningsSource interface {
 	EarningsDates(ctx context.Context, assetID string, at time.Time) ([]marketdata.EarningDate, error)
+}
+
+// NewsSource is the additional capability a source must implement when a
+// spec declares KindNewsEvents. It returns retained news events known at
+// the decision time (marketdata.NewsKnownAt over the retained set).
+type NewsSource interface {
+	NewsEvents(ctx context.Context, at time.Time) ([]marketdata.NewsEvent, error)
+}
+
+// FilingSource is the additional capability a source must implement when a
+// spec declares KindFilingEvents. It returns retained filing events known
+// at the decision time (marketdata.FilingsKnownAt over the retained set).
+type FilingSource interface {
+	FilingEvents(ctx context.Context, at time.Time) ([]marketdata.FilingEvent, error)
 }
 
 // UniverseSource supplies the screened universe at the decision clock. Sources
@@ -347,6 +383,12 @@ func Build(ctx context.Context, spec Spec, src BarSource, at time.Time, assets [
 	if err := v.loadEarnings(ctx, spec, src); err != nil {
 		return View{}, err
 	}
+	if err := v.loadNews(ctx, spec, src); err != nil {
+		return View{}, err
+	}
+	if err := v.loadFilings(ctx, spec, src); err != nil {
+		return View{}, err
+	}
 	return v, nil
 }
 
@@ -384,6 +426,85 @@ func (v *View) loadEarnings(ctx context.Context, spec Spec, src BarSource) error
 		v.earnings[asset] = slices.Clone(dates)
 	}
 	return nil
+}
+
+// loadNews reads retained news events known at the decision time when the
+// spec declares KindNewsEvents. Events available after the decision,
+// without identity or hash, or out of causal order fail the build.
+func (v *View) loadNews(ctx context.Context, spec Spec, src BarSource) error {
+	if !slices.Contains(spec.Data, KindNewsEvents) {
+		return nil
+	}
+	news, ok := src.(NewsSource)
+	if !ok {
+		return errors.New("news events require a news-capable source")
+	}
+	events, err := news.NewsEvents(ctx, v.at)
+	if err != nil {
+		return fmt.Errorf("news events: %w", err)
+	}
+	for i, e := range events {
+		if e.SourceID == "" || e.ArticleID == "" || e.AvailableAt.IsZero() || e.ReceivedAt.IsZero() || e.OriginalSHA256 == "" {
+			return errors.New("news event is unbound")
+		}
+		if e.AvailableAt.After(v.at) {
+			return fmt.Errorf("%w: %s news %s available at %s", ErrFutureData, e.SourceID, e.ArticleID, e.AvailableAt.Format(time.RFC3339))
+		}
+		if i > 0 && newsBefore(e, events[i-1]) {
+			return errors.New("news events are not in causal order")
+		}
+	}
+	v.news = slices.Clone(events)
+	return nil
+}
+
+func newsBefore(a, b marketdata.NewsEvent) bool {
+	if !a.AvailableAt.Equal(b.AvailableAt) {
+		return a.AvailableAt.Before(b.AvailableAt)
+	}
+	if a.SourceID != b.SourceID {
+		return a.SourceID < b.SourceID
+	}
+	if a.ArticleID != b.ArticleID {
+		return a.ArticleID < b.ArticleID
+	}
+	return a.Revision < b.Revision
+}
+
+// loadFilings reads retained filing events known at the decision time when
+// the spec declares KindFilingEvents, with the same PIT refusal as news.
+func (v *View) loadFilings(ctx context.Context, spec Spec, src BarSource) error {
+	if !slices.Contains(spec.Data, KindFilingEvents) {
+		return nil
+	}
+	filings, ok := src.(FilingSource)
+	if !ok {
+		return errors.New("filing events require a filing-capable source")
+	}
+	events, err := filings.FilingEvents(ctx, v.at)
+	if err != nil {
+		return fmt.Errorf("filing events: %w", err)
+	}
+	for i, e := range events {
+		if e.DocumentID == "" || e.AvailableAt.IsZero() || e.ReceivedAt.IsZero() || e.OriginalSHA256 == "" {
+			return errors.New("filing event is unbound")
+		}
+		if e.AvailableAt.After(v.at) {
+			return fmt.Errorf("%w: %s filing available at %s", ErrFutureData, e.DocumentID, e.AvailableAt.Format(time.RFC3339))
+		}
+		if i > 0 && filingBefore(e, events[i-1]) {
+			return errors.New("filing events are not in causal order")
+		}
+	}
+	v.filings = slices.Clone(events)
+	return nil
+}
+
+func filingBefore(a, b marketdata.FilingEvent) bool {
+	if !a.AvailableAt.Equal(b.AvailableAt) {
+		return a.AvailableAt.Before(b.AvailableAt)
+	}
+	return a.DocumentID < b.DocumentID
 }
 
 // loadCash reads the run's cash-rate series when the spec declares

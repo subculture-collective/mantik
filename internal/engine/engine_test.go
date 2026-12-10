@@ -24,6 +24,8 @@ type source struct {
 	m        *storage.Memory
 	actions  []marketdata.CorporateAction
 	earnings []marketdata.EarningDate
+	news     []marketdata.NewsEvent
+	filings  []marketdata.FilingEvent
 }
 
 func newSource(t *testing.T, prices [][2]string, actions ...marketdata.CorporateAction) source {
@@ -485,4 +487,53 @@ func (s hedgedSource) AdjustedBars(ctx context.Context, assetID string, asOf tim
 	}
 	ser.AssetID = assetID
 	return ser, nil
+}
+
+func (s source) NewsEvents(_ context.Context, at time.Time) ([]marketdata.NewsEvent, error) {
+	return marketdata.NewsKnownAt(s.news, at), nil
+}
+func (s source) FilingEvents(_ context.Context, at time.Time) ([]marketdata.FilingEvent, error) {
+	return marketdata.FilingsKnownAt(s.filings, at), nil
+}
+
+// newsBuyer holds the asset only once a news or filing event is known.
+type newsBuyer struct{}
+
+func (newsBuyer) Spec() strategy.Spec {
+	return strategy.Spec{Name: "news-buyer", Version: "1", Data: []string{strategy.KindDailyBars, strategy.KindNewsEvents, strategy.KindFilingEvents}, Warmup: 0}
+}
+func (newsBuyer) Decide(v strategy.View) (strategy.Decision, error) {
+	if len(v.NewsEvents()) > 0 || len(v.FilingEvents()) > 0 {
+		return strategy.Decision{Targets: []strategy.Target{{Asset: asset, Weight: "1"}}}, nil
+	}
+	return strategy.Decision{Targets: []strategy.Target{{Asset: asset, Weight: "0"}}}, nil
+}
+
+func TestNewsAndFilingInputsTradeOnlyAfterAvailableAt(t *testing.T) {
+	flat := [][2]string{{"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}}
+	free := CostModel{Version: "free", FeeBps: "0", SlippageBps: "0"}
+
+	t.Run("news known mid-window buys after its clock", func(t *testing.T) {
+		src := newSource(t, flat)
+		src.news = []marketdata.NewsEvent{{SourceID: "synthetic", ArticleID: "art-1", Revision: 1, PublishedAt: closeAt(7).Add(-2 * time.Hour), AvailableAt: closeAt(7).Add(-time.Hour), ReceivedAt: closeAt(7).Add(-time.Hour), EvidenceClass: "recorded_market_unqualified", OriginalSHA256: "abc"}}
+		r, err := Run(context.Background(), config(src, newsBuyer{}, free))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Fills) == 0 || r.Fills[0].Date != "2026-01-08" {
+			t.Fatalf("fills = %+v, want first fill 2026-01-08", r.Fills)
+		}
+	})
+
+	t.Run("filing known before first decision buys at next open", func(t *testing.T) {
+		src := newSource(t, flat)
+		src.filings = []marketdata.FilingEvent{{DocumentID: "doc-1", PublishedAt: closeAt(5).Add(-time.Hour), AvailableAt: closeAt(5), ReceivedAt: closeAt(5), EvidenceClass: "recorded_market_unqualified", OriginalSHA256: "def"}}
+		r, err := Run(context.Background(), config(src, newsBuyer{}, free))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Fills) == 0 || r.Fills[0].Date != "2026-01-06" {
+			t.Fatalf("fills = %+v, want first fill 2026-01-06", r.Fills)
+		}
+	})
 }
