@@ -23,10 +23,15 @@ func syntheticOptionRecords(underlying string, avail time.Time) []alpacarecord.O
 	}
 	bar := ref
 	bar.Kind = "bar"
-	bar.Key = "2024-06-13"
 	bar.Feed = "indicative"
 	bar.FeedSelection = "provider_default_unverified"
-	bar.OccurredAt = time.Date(2024, 6, 13, 20, 0, 0, 0, time.UTC)
+	// Bar session is the avail session in New York; occurred before avail.
+	ny, _ := time.LoadLocation("America/New_York")
+	bar.Key = avail.In(ny).Format(time.DateOnly)
+	bar.OccurredAt = time.Date(avail.In(ny).Year(), avail.In(ny).Month(), avail.In(ny).Day(), 15, 0, 0, 0, ny).UTC()
+	if bar.OccurredAt.After(avail) {
+		bar.OccurredAt = avail.Add(-time.Hour)
+	}
 	bar.Data = json.RawMessage(`{"o":2,"h":2.1,"l":1.9,"c":2}`)
 	return []alpacarecord.OptionRecord{ref, bar}
 }
