@@ -422,6 +422,17 @@ type Decision struct {
 // view asset at most once, and the absolute weights sum to at most 1. Targets
 // come back sorted by asset. A panic in the strategy becomes an error.
 func Decide(s Strategy, v View) (d Decision, err error) {
+	return DecideBounded(s, v, nil)
+}
+
+// DecideBounded is Decide with an explicit absolute-weight bound: each
+// weight and their absolute sum must lie within bound (nil means the legacy
+// 1). Callers that declare a leverage ceiling pass the account-rules outer
+// bound here and enforce the ceiling itself at fill/admission (#257).
+func DecideBounded(s Strategy, v View, bound *big.Rat) (d Decision, err error) {
+	if bound == nil {
+		bound = big.NewRat(1, 1)
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			d, err = Decision{}, fmt.Errorf("%w: strategy panicked: %v", ErrInvalidDecision, r)
@@ -442,7 +453,7 @@ func Decide(s Strategy, v View) (d Decision, err error) {
 	gross := new(big.Rat)
 	for i, t := range d.Targets {
 		w, ok := new(big.Rat).SetString(t.Weight)
-		if !ok || !weightText.MatchString(t.Weight) || w.Cmp(big.NewRat(-1, 1)) < 0 || w.Cmp(big.NewRat(1, 1)) > 0 {
+		if !ok || !weightText.MatchString(t.Weight) || w.Cmp(new(big.Rat).Neg(bound)) < 0 || w.Cmp(bound) > 0 {
 			return Decision{}, fmt.Errorf("%w: weight %q for %s", ErrInvalidDecision, t.Weight, t.Asset)
 		}
 		if _, ok := slices.BinarySearch(v.assets, t.Asset); !ok || i > 0 && d.Targets[i-1].Asset == t.Asset {
@@ -450,8 +461,8 @@ func Decide(s Strategy, v View) (d Decision, err error) {
 		}
 		gross.Add(gross, w.Abs(w))
 	}
-	if gross.Cmp(big.NewRat(1, 1)) > 0 {
-		return Decision{}, fmt.Errorf("%w: absolute weights sum above 1", ErrInvalidDecision)
+	if gross.Cmp(bound) > 0 {
+		return Decision{}, fmt.Errorf("%w: absolute weights sum above %s", ErrInvalidDecision, bound.FloatString(4))
 	}
 	return d, nil
 }

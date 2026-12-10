@@ -134,6 +134,39 @@ func (c Client) SubmitReserved(ctx context.Context, o account.BookOrder, marks m
 	return c.submit(ctx, o, marks, "reserve")
 }
 
+// checkBorrowTerms refuses an order that would increase a short position in
+// a symbol with no declared borrow terms in the book config. It reads the
+// current snapshot at the order clock; a snapshot failure fails closed here
+// because the reservation path needs the same marks.
+func (c Client) checkBorrowTerms(ctx context.Context, o account.BookOrder, marks map[string]string) error {
+	qty, ok := new(big.Rat).SetString(o.Quantity)
+	if !ok || qty.Sign() <= 0 {
+		return errors.New("invalid order quantity for borrow check")
+	}
+	delta := new(big.Rat).Set(qty)
+	if o.Side == "sell" {
+		delta.Neg(delta)
+	} else if o.Side != "buy" {
+		return errors.New("invalid order side for borrow check")
+	}
+	state, err := c.load(ctx)
+	if err != nil {
+		return err
+	}
+	if _, declared := state.Config.BorrowRates[o.Symbol]; declared {
+		return nil
+	}
+	snap, err := account.SnapshotCapped(state, marks, o.At)
+	if err != nil {
+		return err
+	}
+	current, _ := new(big.Rat).SetString(snap.Positions[o.Symbol])
+	if account.IncreasesShort(current, delta) {
+		return fmt.Errorf("%s: %s has no declared borrow terms", account.BorrowUnavailable, o.Symbol)
+	}
+	return nil
+}
+
 // submit is shared with the low-level ledger contract tests. The only exported
 // submission entry always requires a retained distributor order and risk check.
 func (c Client) submit(ctx context.Context, o account.BookOrder, marks map[string]string, kind string) (alpaca.PaperOrder, error) {
@@ -142,6 +175,13 @@ func (c Client) submit(ctx context.Context, o account.BookOrder, marks map[strin
 		return alpaca.PaperOrder{}, err
 	}
 	if _, err := c.Fund(ctx, o.At); err != nil {
+		return alpaca.PaperOrder{}, err
+	}
+	// Borrow terms gate (Epic L #256): an order that would increase a short
+	// position needs declared borrow terms for its symbol in the book
+	// config. Reductions and long buys are unaffected; replay never refuses
+	// on this rule, so historical books stay readable.
+	if err := c.checkBorrowTerms(ctx, o, marks); err != nil {
 		return alpaca.PaperOrder{}, err
 	}
 	if _, err := c.append(ctx, account.BookCommand{ID: "reserve-" + o.ID, Kind: kind, At: o.At, Order: &o, Marks: marks}); err != nil {

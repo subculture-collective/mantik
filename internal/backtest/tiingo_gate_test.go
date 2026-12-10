@@ -74,7 +74,8 @@ func TestTiingoGateActionsUseRowsAndTheAlpacaPayLag(t *testing.T) {
 }
 
 // A gate without the Tiingo rule keeps the data digest and declaration bytes
-// it had before #160. Both were computed by the code on main before #160.
+// it had before #160. Both were computed by the code on main before #160; the
+// declaration hash moved only with the engine version (v7 #256, v8 #257).
 func TestAlpacaGateDigestIsUnchanged(t *testing.T) {
 	g, retained, pages, rates := pooledFixture(t, 300, .003)
 	p, err := PrepareWalkForwardGate(context.Background(), g, retained, pages, rates, map[string][]storage.TiingoDaily{pooledA: tiingoRows(pooledA, "AAA", time.Now())}, nil)
@@ -83,7 +84,7 @@ func TestAlpacaGateDigestIsUnchanged(t *testing.T) {
 	}
 	raw, _ := json.Marshal(p.Declaration)
 	sum := sha256.Sum256(raw)
-	if p.Evidence.DataSHA256 != "c3a2baa63a5f0074fbe036776c4c3ff2445bdf8284633920006c2d2fe0289df3" || hex.EncodeToString(sum[:]) != "703e6db382381bf19425f8fd8e61103ca0840a95fb3c379f12205fcf0bd3c7e7" {
+	if p.Evidence.DataSHA256 != "c3a2baa63a5f0074fbe036776c4c3ff2445bdf8284633920006c2d2fe0289df3" || hex.EncodeToString(sum[:]) != "32adea7a6a5192b8d17e127e8cab0c3e47ecf30aca4f9c0a55c8b8c11b38f01d" {
 		t.Fatalf("digest %s declaration %x", p.Evidence.DataSHA256, sum)
 	}
 	if p.Evidence.BarSource != BarSourceAlpaca || p.Evidence.ActionSource != ActionSourceAlpaca || p.Evidence.SingleSource != nil {

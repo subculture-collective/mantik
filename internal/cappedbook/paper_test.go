@@ -436,6 +436,14 @@ func TestEverySubsetOfAdmittedPendingOrdersFitsMargin(t *testing.T) {
 
 func TestPendingCoverReservesItsAdversePriceBeforeNewExposure(t *testing.T) {
 	c, b, at := marginPaperFixture(t)
+	// The opening short needs declared borrow terms (#256 admission rule).
+	s := storage.NewMemory()
+	cfg := account.DefaultCappedConfig("book", "paper-account", account.Margin, at)
+	cfg.BorrowRates = map[string]string{"SPY": "0.05"}
+	if _, err := s.CreateCappedBook(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	c.Store = s
 	marks := map[string]string{"SPY": "100", "QQQ": "100"}
 	order := account.BookOrder{ID: "short", Symbol: "SPY", Quantity: "10", Limit: "100", Side: "sell", Fee: "0", At: at}
 	if _, err := c.submitLedgerTest(context.Background(), order, marks); err != nil {
@@ -569,4 +577,39 @@ func TestTerminalOrderBelowItsRecordedFillsHalts(t *testing.T) {
 	if e != nil || !snap.Halted {
 		t.Fatal("recorded fills above the venue's filled quantity did not halt", snap, e)
 	}
+}
+
+func TestSubmitRefusesShortWithoutBorrowTerms(t *testing.T) {
+	marks := map[string]string{"SPY": "100"}
+	sell := func(at time.Time) account.BookOrder {
+		return account.BookOrder{ID: "short", Symbol: "SPY", Quantity: "10", Limit: "100", Side: "sell", Fee: "0", AllocationID: "a", SleeveID: "s", StrategyID: "strat", At: at}
+	}
+
+	t.Run("no terms refused before posting", func(t *testing.T) {
+		c, b, at := marginPaperFixture(t)
+		_, err := c.submitLedgerTest(context.Background(), sell(at), marks)
+		if err == nil || !strings.Contains(err.Error(), "borrow_terms_unavailable") {
+			t.Fatalf("err = %v, want borrow_terms_unavailable", err)
+		}
+		if b.posts != 0 {
+			t.Fatalf("posts = %d, want 0", b.posts)
+		}
+	})
+
+	t.Run("declared terms allow the short", func(t *testing.T) {
+		c, b, at := marginPaperFixture(t)
+		s := storage.NewMemory()
+		cfg := account.DefaultCappedConfig("book", "paper-account", account.Margin, at)
+		cfg.BorrowRates = map[string]string{"SPY": "0.05"}
+		if _, err := s.CreateCappedBook(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		c.Store = s
+		if _, err := c.submitLedgerTest(context.Background(), sell(at), marks); err != nil {
+			t.Fatal(err)
+		}
+		if b.posts != 1 {
+			t.Fatalf("posts = %d, want 1", b.posts)
+		}
+	})
 }

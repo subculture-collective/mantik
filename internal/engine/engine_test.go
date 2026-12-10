@@ -236,3 +236,134 @@ func TestActionsBetweenSessionsApplyInExDateOrder(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 }
+
+// shortAllIn shorts the asset at the declared weight.
+type shortAllIn struct{ weight string }
+
+func (s shortAllIn) Spec() strategy.Spec {
+	return strategy.Spec{Name: "short-all-in", Version: "1", Data: []string{strategy.KindDailyBars}, Warmup: 0}
+}
+func (s shortAllIn) Decide(v strategy.View) (strategy.Decision, error) {
+	return strategy.Decision{Targets: []strategy.Target{{Asset: asset, Weight: s.weight}}}, nil
+}
+
+func TestBorrowFeesAccrueAndRefuseWithoutTerms(t *testing.T) {
+	flat := [][2]string{{"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}}
+	free := CostModel{Version: "free", FeeBps: "0", SlippageBps: "0"}
+
+	t.Run("declared rate accrues daily on the short", func(t *testing.T) {
+		cfg := config(newSource(t, flat), shortAllIn{weight: "-1"}, free)
+		cfg.Account, cfg.InitialCash = account.Margin, "3000"
+		cfg.BorrowRates = map[string]string{asset: "0.365"}
+		r, err := Run(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Fills) == 0 || r.Fills[0].Shares != "-30" {
+			t.Fatalf("fills = %+v", r.Fills)
+		}
+		// Short filled at Jan 6 open; borrow debits before Jan 7/8/9 opens at
+		// 36.5%/365 = 0.1% of the short's value per day. Each debit shrinks
+		// target equity, so the -1 weight re-trims the short slightly.
+		wantFees := []string{"", "", "3", "2.997", "2.994003"}
+		for i, day := range r.Days {
+			if day.BorrowFees != wantFees[i] {
+				t.Fatalf("day %s BorrowFees = %q, want %q", day.Date, day.BorrowFees, wantFees[i])
+			}
+		}
+	})
+
+	t.Run("no terms refuses the short-increasing fill", func(t *testing.T) {
+		cfg := config(newSource(t, flat), shortAllIn{weight: "-1"}, free)
+		cfg.Account, cfg.InitialCash = account.Margin, "3000"
+		cfg.BorrowRates = map[string]string{} // terms mode opted in, no asset covered
+		r, err := Run(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Fills) != 0 {
+			t.Fatalf("fills without borrow terms = %+v", r.Fills)
+		}
+		found := false
+		for _, refusal := range r.Refusals {
+			if refusal.Code == account.BorrowUnavailable {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("refusals = %+v, want borrow_terms_unavailable", r.Refusals)
+		}
+	})
+
+	t.Run("covering a termed short needs no terms question", func(t *testing.T) {
+		cfg := config(newSource(t, flat), shortAllIn{weight: "0"}, free)
+		cfg.Account, cfg.InitialCash = account.Margin, "3000"
+		// A zero target from flat is a no-op, never a refusal.
+		r, err := Run(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Refusals) != 0 {
+			t.Fatalf("refusals = %+v", r.Refusals)
+		}
+	})
+}
+
+func TestFinancingInterestAndLeverageCeiling(t *testing.T) {
+	flat := [][2]string{{"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}}
+	free := CostModel{Version: "free", FeeBps: "0", SlippageBps: "0"}
+
+	t.Run("financing accrues on the debit balance", func(t *testing.T) {
+		cfg := config(newSource(t, flat), shortAllIn{weight: "1.5"}, free)
+		cfg.Account, cfg.InitialCash = account.Margin, "3000"
+		cfg.FinancingRate = "0.365"
+		cfg.MaxGrossLeverage = "2"
+		r, err := Run(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Fills) == 0 || r.Fills[0].Shares != "45" {
+			t.Fatalf("fills = %+v", r.Fills)
+		}
+		// Debit $1,500 after the Jan 6 fill: $1.50/day at 36.5%/365.
+		if got := r.Days[2].FinancingInterest; got != "1.5" {
+			t.Fatalf("Jan 7 financing = %q, want 1.5", got)
+		}
+		if r.Days[0].FinancingInterest != "" || r.Days[1].FinancingInterest != "" {
+			t.Fatalf("financing before debit: %q %q", r.Days[0].FinancingInterest, r.Days[1].FinancingInterest)
+		}
+	})
+
+	t.Run("ceiling refuses fills above it and allows below", func(t *testing.T) {
+		cfg := config(newSource(t, flat), shortAllIn{weight: "1.5"}, free)
+		cfg.Account, cfg.InitialCash = account.Margin, "3000"
+		cfg.MaxGrossLeverage = "1.2"
+		r, err := Run(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Fills) != 0 {
+			t.Fatalf("fills above ceiling = %+v", r.Fills)
+		}
+		found := false
+		for _, refusal := range r.Refusals {
+			if refusal.Code == account.GrossLeverageExceeded {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("refusals = %+v, want gross_leverage_exceeded", r.Refusals)
+		}
+
+		cfg = config(newSource(t, flat), shortAllIn{weight: "1.1"}, free)
+		cfg.Account, cfg.InitialCash = account.Margin, "3000"
+		cfg.MaxGrossLeverage = "1.2"
+		r, err = Run(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Fills) == 0 || r.Fills[0].Shares != "33" {
+			t.Fatalf("fills within ceiling = %+v", r.Fills)
+		}
+	})
+}
