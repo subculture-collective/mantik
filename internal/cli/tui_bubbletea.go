@@ -1,0 +1,749 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/experiment"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+)
+
+// Interactive Bubble Tea TUI (`mantik tui`, and bare `mantik` on a TTY).
+// The line-based `supervise` command remains as the fallback when stdin or
+// stdout is not a terminal, preserving scripted/piped behaviour.
+//
+// Tabs reuse the supervised readbacks (rendered into a viewport). The Runs
+// tab launches existing CLI commands as subprocesses via tea.ExecProcess:
+// the TUI releases the terminal while a run executes, so its full output is
+// visible live, then a result line is recorded in the pane's run log.
+
+type tuiTab struct{ id, title string }
+
+var tuiTabs = []tuiTab{
+	{"overview", "Overview"},
+	{"activity", "Activity"},
+	{"cases", "Cases"},
+	{"exceptions", "Exceptions"},
+	{"portfolio", "Portfolio"},
+	{"decisions", "Decisions"},
+	{"news", "News"},
+	{"library", "Library"},
+	{"runs", "Runs"},
+}
+
+func tuiTabIndex(id string) int {
+	for i, t := range tuiTabs {
+		if t.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// --- launchable runs -------------------------------------------------------
+
+type tuiRunField struct {
+	Key      string
+	Prompt   string
+	Required bool
+	Default  string
+}
+
+type tuiRun struct {
+	Name     string
+	Desc     string
+	Mutating bool
+	Fields   []tuiRunField
+	argv     func(vals map[string]string, base string) ([]string, error)
+}
+
+func flagArg(vals map[string]string, key, flag string, args []string) []string {
+	if v := strings.TrimSpace(vals[key]); v != "" {
+		return append(args, flag, v)
+	}
+	return args
+}
+
+func incubationArgv(action string, vals map[string]string, _ string) ([]string, error) {
+	args := []string{"incubation", "--action", action}
+	args = flagArg(vals, "id", "-id", args)
+	args = flagArg(vals, "input", "-input", args)
+	args = flagArg(vals, "credentials-file", "-credentials-file", args)
+	args = flagArg(vals, "journal", "-journal", args)
+	args = flagArg(vals, "database-env", "-database-env", args)
+	args = flagArg(vals, "account-id", "-account-id", args)
+	return args, nil
+}
+
+var tuiRuns = []tuiRun{
+	{
+		Name: "status", Desc: "Service status snapshot (read-only)",
+		argv: func(_ map[string]string, base string) ([]string, error) {
+			return []string{"status", "--api-url", base}, nil
+		},
+	},
+	{
+		Name: "operations", Desc: "Operations, exceptions and recovery attempts (read-only)",
+		argv: func(_ map[string]string, base string) ([]string, error) {
+			return []string{"operations", "--api-url", base}, nil
+		},
+	},
+	{
+		Name: "readiness", Desc: "Readiness for one capability scope (read-only)",
+		Fields: []tuiRunField{{Key: "scope", Prompt: "scope", Default: "storage"}},
+		argv: func(vals map[string]string, base string) ([]string, error) {
+			scope := strings.TrimSpace(vals["scope"])
+			if scope == "" {
+				scope = "storage"
+			}
+			return []string{"readiness", "--api-url", base, "--scope", scope}, nil
+		},
+	},
+	{
+		Name: "cases", Desc: "Case catalogue (read-only)",
+		argv: func(_ map[string]string, base string) ([]string, error) {
+			return []string{"cases", "--api-url", base}, nil
+		},
+	},
+	{
+		Name: "incubation show", Desc: "Show incubation state for a book (read-only)",
+		Fields: []tuiRunField{
+			{Key: "database-env", Prompt: "database-env (env var name holding PostgreSQL URL)", Required: true},
+			{Key: "id", Prompt: "book/gate id (optional)"},
+		},
+		argv: func(vals map[string]string, base string) ([]string, error) {
+			return incubationArgv("show", vals, base)
+		},
+	},
+	{
+		Name: "incubation run", Desc: "Run one gated incubation cycle (paper orders; confirmation required)",
+		Mutating: true,
+		Fields: []tuiRunField{
+			{Key: "id", Prompt: "book/gate id", Required: true},
+			{Key: "input", Prompt: "reviewed incubation input JSON path", Required: true},
+			{Key: "credentials-file", Prompt: "mode-0600 paper credentials JSON path", Required: true},
+			{Key: "journal", Prompt: "absolute private paper adapter journal dir", Required: true},
+			{Key: "database-env", Prompt: "database-env (env var name holding PostgreSQL URL)", Required: true},
+			{Key: "account-id", Prompt: "expected paper account ID (optional)"},
+		},
+		argv: func(vals map[string]string, base string) ([]string, error) {
+			return incubationArgv("run", vals, base)
+		},
+	},
+	{
+		Name: "demo", Desc: "Synthetic lifecycle demo (no service needed)",
+		argv: func(_ map[string]string, _ string) ([]string, error) {
+			return []string{"demo"}, nil
+		},
+	},
+}
+
+// --- messages --------------------------------------------------------------
+
+type tuiFetchMsg struct {
+	tab   string
+	lines []string
+	err   error
+}
+
+type tuiTickMsg time.Time
+
+type tuiRunDoneMsg struct {
+	name string
+	err  error
+}
+
+// --- form (run parameters) -------------------------------------------------
+
+type tuiForm struct {
+	run     tuiRun
+	fields  []tuiRunField
+	idx     int
+	input   textinput.Model
+	values  map[string]string
+	confirm bool
+	argv    []string
+	err     string
+}
+
+func newTUIForm(run tuiRun) *tuiForm {
+	ti := textinput.New()
+	ti.CharLimit = 512
+	f := &tuiForm{run: run, fields: run.Fields, input: ti, values: map[string]string{}}
+	if len(f.fields) > 0 {
+		f.input.Placeholder = f.fields[0].Prompt
+		if f.fields[0].Default != "" {
+			f.input.SetValue(f.fields[0].Default)
+		}
+	}
+	return f
+}
+
+func (f *tuiForm) focusCmd() tea.Cmd { return textinput.Blink }
+
+func (f *tuiForm) advance() (done bool) {
+	field := f.fields[f.idx]
+	v := strings.TrimSpace(f.input.Value())
+	if field.Required && v == "" {
+		f.err = field.Key + " is required"
+		return false
+	}
+	f.values[field.Key] = v
+	f.err = ""
+	f.idx++
+	if f.idx >= len(f.fields) {
+		return true
+	}
+	nf := f.fields[f.idx]
+	f.input.Reset()
+	f.input.Placeholder = nf.Prompt
+	if nf.Default != "" {
+		f.input.SetValue(nf.Default)
+	}
+	return false
+}
+
+// --- model -----------------------------------------------------------------
+
+type tuiModel struct {
+	base  string
+	limit int
+
+	width, height int
+	tab           int
+
+	spin     spinner.Model
+	viewport viewport.Model
+	loading  bool
+	follow   bool
+	showHelp bool
+	status   string
+
+	contents  map[string][]string
+	runCursor int
+	runLog    []string
+	form      *tuiForm
+
+	binary string
+}
+
+func newTUIModel(base string, limit, tab int) tuiModel {
+	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
+	return tuiModel{
+		base: base, limit: limit, tab: tab,
+		spin: sp, viewport: viewport.New(80, 20),
+		follow: true, contents: map[string][]string{},
+		binary: os.Args[0],
+	}
+}
+
+func (m tuiModel) tabID() string { return tuiTabs[m.tab].id }
+
+func (m tuiModel) Init() tea.Cmd {
+	return tea.Batch(m.spin.Tick, m.fetchCmd(), m.tickCmd())
+}
+
+func (m tuiModel) tickCmd() tea.Cmd {
+	return tea.Tick(5*time.Second, func(t time.Time) tea.Msg { return tuiTickMsg(t) })
+}
+
+func (m tuiModel) fetchCmd() tea.Cmd {
+	tab := m.tabID()
+	if tab == "runs" {
+		return nil
+	}
+	base, limit := m.base, m.limit
+	return func() tea.Msg {
+		lines, err := fetchTUITab(context.Background(), base, limit, tab)
+		return tuiFetchMsg{tab: tab, lines: lines, err: err}
+	}
+}
+
+// fetchTUITab renders one supervised readback to plain lines.
+func fetchTUITab(ctx context.Context, base string, limit int, tab string) ([]string, error) {
+	var buf bytes.Buffer
+	render := func(err error) ([]string, error) {
+		if err != nil {
+			return nil, err
+		}
+		return strings.Split(strings.TrimRight(buf.String(), "\n"), "\n"), nil
+	}
+	switch tab {
+	case "overview":
+		var s domain.Snapshot
+		if err := request(ctx, base, "/v1/status", nil, &s); err != nil {
+			return render(err)
+		}
+		fmt.Fprintf(&buf, "MODE          %s\nCASE          %s\nSTATE         %s\nOBSERVATIONS  %d\nEVENTS        %d\n", s.Mode, s.State.Case.ID, s.State.Case.Status, s.ObservationCount, len(s.Events))
+		start := len(s.Events) - 10
+		if start < 0 {
+			start = 0
+		}
+		for _, e := range s.Events[start:] {
+			fmt.Fprintf(&buf, "%s  %s  %s\n", e.At.Format(time.RFC3339), e.Kind, e.ID)
+		}
+		return render(nil)
+	case "activity":
+		q := storage.ActivityQuery{Limit: limit}
+		v := url.Values{"after": {strconv.FormatInt(0, 10)}, "limit": {strconv.Itoa(limit)}}
+		var page domain.ActivityPage
+		if err := requestWithQuery(ctx, base, "/v1/activity", nil, &page, v, 8<<20); err != nil {
+			return render(err)
+		}
+		if err := validateActivityPage(page, q); err != nil {
+			return render(err)
+		}
+		return render(renderActivity(&buf, page))
+	case "cases":
+		var c domain.CaseCatalog
+		if err := request(ctx, base, "/v1/cases", nil, &c); err != nil {
+			return render(err)
+		}
+		return render(renderCasePage(&buf, c, 0, limit, false))
+	case "exceptions":
+		v := url.Values{"limit": {strconv.Itoa(limit)}}
+		var page domain.ExceptionPage
+		if err := requestWithQuery(ctx, base, "/v1/exceptions", nil, &page, v, 8<<20); err != nil {
+			return render(err)
+		}
+		return render(renderExceptionPage(&buf, page))
+	case "portfolio":
+		p, err := fetchPortfolio(ctx, base)
+		if err != nil {
+			return render(err)
+		}
+		return render(renderPortfolio(&buf, p, 0, limit, false))
+	case "decisions":
+		var c storage.PaperDecisionCatalog
+		if err := requestBounded(ctx, base, "/v1/paper-decisions", nil, &c, nil, 1<<20, true); err != nil {
+			return render(err)
+		}
+		fmt.Fprintf(&buf, "receiver %s · %d finalized decisions\n", c.ReceiverID, len(c.Records))
+		for _, r := range c.Records {
+			fmt.Fprintf(&buf, "%s  strategy=%s  action=%s  reason=%s  at=%s\n",
+				r.Command.ID, r.Command.StrategyID, r.Evaluation.Action, r.Evaluation.ReasonCode, r.FinalizedAt.Format(time.RFC3339))
+		}
+		return render(nil)
+	case "news":
+		c, err := fetchNewsCatalog(ctx, base)
+		if err != nil {
+			return render(err)
+		}
+		return render(renderNewsPage(&buf, c, 0, limit, false))
+	case "library":
+		var c experiment.Catalog
+		if err := request(ctx, base, "/v1/library", nil, &c); err != nil {
+			return render(err)
+		}
+		return render(renderMethodCatalog(&buf, c))
+	}
+	return render(errors.New("unknown tab " + tab))
+}
+
+func (m *tuiModel) applyContent() {
+	lines := m.contents[m.tabID()]
+	m.viewport.SetContent(strings.Join(lines, "\n"))
+	if m.tabID() == "activity" && m.follow {
+		m.viewport.GotoBottom()
+	}
+}
+
+func (m *tuiModel) runsLines() []string {
+	lines := []string{"RUNS — ↑↓ select, Enter to start. Mutating runs ask for confirmation.", ""}
+	for i, r := range tuiRuns {
+		cursor := "  "
+		if i == m.runCursor {
+			cursor = "▸ "
+		}
+		tag := ""
+		if r.Mutating {
+			tag = " [confirm]"
+		}
+		lines = append(lines, fmt.Sprintf("%s%-18s %s%s", cursor, r.Name, r.Desc, tag))
+	}
+	if len(m.runLog) > 0 {
+		lines = append(lines, "", "Recent runs (ran in this pane; full output showed live):")
+		lines = append(lines, m.runLog...)
+	}
+	return lines
+}
+
+func (m *tuiModel) launchCmd(argv []string, name string) tea.Cmd {
+	bin := m.binary
+	if bin == "" {
+		bin = "mantik"
+	}
+	c := exec.Command(bin, argv...)
+	return tea.ExecProcess(c, func(err error) tea.Msg {
+		return tuiRunDoneMsg{name: name, err: err}
+	})
+}
+
+// startFormOrLaunch begins the parameter form for the selected run, or
+// launches immediately when the run has no fields and is read-only.
+func (m *tuiModel) startFormOrLaunch() tea.Cmd {
+	run := tuiRuns[m.runCursor]
+	if len(run.Fields) == 0 && !run.Mutating {
+		argv, err := run.argv(map[string]string{}, m.base)
+		if err != nil {
+			m.status = err.Error()
+			return nil
+		}
+		m.status = "running: " + strings.Join(argv, " ")
+		return m.launchCmd(argv, run.Name)
+	}
+	m.form = newTUIForm(run)
+	if len(run.Fields) == 0 {
+		// Mutating without fields: go straight to confirmation.
+		argv, err := run.argv(map[string]string{}, m.base)
+		if err != nil {
+			m.status = err.Error()
+			m.form = nil
+			return nil
+		}
+		m.form.argv = argv
+		m.form.confirm = true
+		return nil
+	}
+	return textinput.Blink
+}
+
+func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		m.resizeViewport()
+		return m, nil
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		return m, cmd
+	case tuiTickMsg:
+		if m.form == nil && m.tabID() != "runs" {
+			m.loading = true
+			return m, tea.Batch(m.fetchCmd(), m.tickCmd())
+		}
+		return m, m.tickCmd()
+	case tuiFetchMsg:
+		m.loading = false
+		if msg.err != nil {
+			m.status = "STALE: " + msg.tab + " read failed: " + msg.err.Error()
+			return m, nil
+		}
+		isCurrent := msg.tab == m.tabID()
+		m.contents[msg.tab] = msg.lines
+		m.status = ""
+		if isCurrent {
+			m.applyContent()
+		}
+		return m, nil
+	case tuiRunDoneMsg:
+		outcome := "ok"
+		if msg.err != nil {
+			outcome = "error: " + msg.err.Error()
+		}
+		line := fmt.Sprintf("%s  %-18s %s", time.Now().Format("15:04:05"), msg.name, outcome)
+		m.runLog = append([]string{line}, m.runLog...)
+		if len(m.runLog) > 10 {
+			m.runLog = m.runLog[:10]
+		}
+		m.status = "run finished: " + line
+		m.contents["runs"] = m.runsLines()
+		if m.tabID() == "runs" {
+			m.applyContent()
+		}
+		return m, m.fetchCmd()
+	case tea.KeyMsg:
+		if m.form != nil {
+			return m.updateForm(msg)
+		}
+		return m.updateKeys(msg)
+	}
+	// Everything else (mouse wheel etc.) goes to the viewport.
+	var cmd tea.Cmd
+	m.viewport, cmd = m.viewport.Update(msg)
+	return m, cmd
+}
+
+func (m *tuiModel) resizeViewport() {
+	w := m.width - 4
+	h := m.height - 6
+	if w < 10 {
+		w = 10
+	}
+	if h < 3 {
+		h = 3
+	}
+	m.viewport.Width = w
+	m.viewport.Height = h
+}
+
+func (m *tuiModel) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c", "q":
+		return m, tea.Quit
+	case "tab", "right":
+		m.tab = (m.tab + 1) % len(tuiTabs)
+		return m, m.onTabChange()
+	case "shift+tab", "left":
+		m.tab = (m.tab - 1 + len(tuiTabs)) % len(tuiTabs)
+		return m, m.onTabChange()
+	case "r":
+		m.loading = true
+		if m.tabID() == "runs" {
+			m.contents["runs"] = m.runsLines()
+			m.applyContent()
+			return m, nil
+		}
+		return m, m.fetchCmd()
+	case "f":
+		m.follow = !m.follow
+		if m.follow && m.tabID() == "activity" {
+			m.viewport.GotoBottom()
+		}
+		return m, nil
+	case "?":
+		m.showHelp = !m.showHelp
+		return m, nil
+	case "up", "k":
+		if m.tabID() == "runs" {
+			if m.runCursor > 0 {
+				m.runCursor--
+			}
+			m.contents["runs"] = m.runsLines()
+			m.applyContent()
+			return m, nil
+		}
+	case "down", "j":
+		if m.tabID() == "runs" {
+			if m.runCursor < len(tuiRuns)-1 {
+				m.runCursor++
+			}
+			m.contents["runs"] = m.runsLines()
+			m.applyContent()
+			return m, nil
+		}
+	case "enter":
+		if m.tabID() == "runs" {
+			return m, m.startFormOrLaunch()
+		}
+		return m, nil
+	default:
+		if n, err := strconv.Atoi(msg.String()); err == nil && n >= 1 && n <= len(tuiTabs) {
+			m.tab = n - 1
+			return m, m.onTabChange()
+		}
+	}
+	var cmd tea.Cmd
+	m.viewport, cmd = m.viewport.Update(msg)
+	return m, cmd
+}
+
+func (m *tuiModel) onTabChange() tea.Cmd {
+	if m.tabID() == "runs" {
+		m.contents["runs"] = m.runsLines()
+	}
+	m.applyContent()
+	if m.tabID() == "runs" {
+		return nil
+	}
+	m.viewport.GotoTop()
+	m.loading = true
+	return m.fetchCmd()
+}
+
+func (m *tuiModel) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	f := m.form
+	if f.confirm {
+		switch msg.String() {
+		case "esc", "n":
+			m.form = nil
+			m.status = "run cancelled"
+			return m, nil
+		case "y", "enter":
+			m.form = nil
+			m.status = "running: " + strings.Join(f.argv, " ")
+			return m, m.launchCmd(f.argv, f.run.Name)
+		}
+		return m, nil
+	}
+	switch msg.String() {
+	case "esc", "ctrl+c":
+		m.form = nil
+		m.status = "run cancelled"
+		return m, nil
+	case "enter":
+		if f.advance() {
+			argv, err := f.run.argv(f.values, m.base)
+			if err != nil {
+				m.status = err.Error()
+				m.form = nil
+				return m, nil
+			}
+			fm := m.form
+			if fm.run.Mutating {
+				fm.argv = argv
+				fm.confirm = true
+				return m, nil
+			}
+			m.form = nil
+			m.status = "running: " + strings.Join(argv, " ")
+			return m, m.launchCmd(argv, fm.run.Name)
+		}
+		return m, textinput.Blink
+	}
+	var cmd tea.Cmd
+	f.input, cmd = f.input.Update(msg)
+	m.form = f
+	return m, cmd
+}
+
+// --- styling + view --------------------------------------------------------
+
+var (
+	tuiAccent  = lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true)
+	tuiDim     = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	tuiErr     = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
+	tuiTabOn   = lipgloss.NewStyle().Foreground(lipgloss.Color("15")).Background(lipgloss.Color("62")).Padding(0, 1)
+	tuiTabOff  = lipgloss.NewStyle().Foreground(lipgloss.Color("245")).Padding(0, 1)
+	tuiBox     = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("62")).Padding(0, 1)
+	tuiCursorL = lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true)
+)
+
+func (m tuiModel) View() string {
+	if m.width < 40 || m.height < 10 {
+		return fmt.Sprintf("terminal too small (%dx%d); resize to at least 40x10", m.width, m.height)
+	}
+	var b strings.Builder
+
+	// Header: title, tabs, load/follow indicators.
+	b.WriteString(tuiAccent.Render("MANTIK") + "  ")
+	for i, t := range tuiTabs {
+		label := fmt.Sprintf("%d %s", i+1, t.title)
+		if i == m.tab {
+			b.WriteString(tuiTabOn.Render(label))
+		} else {
+			b.WriteString(tuiTabOff.Render(label))
+		}
+		b.WriteString(" ")
+	}
+	if m.loading {
+		b.WriteString(" " + m.spin.View())
+	}
+	if m.tabID() == "activity" {
+		state := "follow"
+		if !m.follow {
+			state = "paused"
+		}
+		b.WriteString(tuiDim.Render("  ["+state+"]") + " ")
+	}
+	b.WriteString("\n")
+
+	// Body.
+	if m.form != nil {
+		b.WriteString(m.formView())
+	} else {
+		b.WriteString(tuiBox.Render(m.viewport.View()))
+	}
+	b.WriteString("\n")
+
+	if m.showHelp {
+		b.WriteString(tuiDim.Render("tab/shift+tab or 1-9 switch view · r refresh · f toggle follow (activity) · ↑↓ select run · enter start run · esc cancel · q quit") + "\n")
+	}
+	footer := m.status
+	if footer == "" {
+		footer = tuiDim.Render(m.base + " · ? help · q quit")
+	} else if strings.HasPrefix(footer, "STALE") {
+		footer = tuiErr.Render(footer)
+	}
+	b.WriteString(footer)
+	return b.String()
+}
+
+func (m tuiModel) formView() string {
+	f := m.form
+	var b strings.Builder
+	if f.confirm {
+		b.WriteString(tuiAccent.Render(f.run.Name+" — confirm run") + "\n\n")
+		b.WriteString("  mantik " + strings.Join(f.argv, " ") + "\n\n")
+		b.WriteString("Press y to run, esc to cancel.\n")
+		return tuiBox.Render(b.String())
+	}
+	b.WriteString(tuiAccent.Render(f.run.Name) + tuiDim.Render(fmt.Sprintf("  (field %d/%d) ", f.idx+1, len(f.fields))) + "\n\n")
+	if f.err != "" {
+		b.WriteString(tuiErr.Render(f.err) + "\n\n")
+	}
+	b.WriteString("  " + f.input.View() + "\n\n")
+	b.WriteString(tuiDim.Render("Enter: next · esc: cancel") + "\n")
+	return tuiBox.Render(b.String())
+}
+
+// --- entry point -----------------------------------------------------------
+
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+func runBubbleTUI(ctx context.Context, args []string, out, errOut io.Writer) error {
+	fs := flag.NewFlagSet("tui", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	base := fs.String("api-url", defaultURL, "service HTTP origin")
+	limit := fs.Int("limit", 10, "items per page, 1..100")
+	view := fs.String("view", "overview", "overview, activity, cases, news, portfolio, decisions, exceptions, library or runs")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	u, err := url.Parse(*base)
+	if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" {
+		return errors.New("api-url must be an HTTP origin without credentials or a path")
+	}
+	tab := tuiTabIndex(*view)
+	if fs.NArg() != 0 || tab < 0 {
+		return errors.New("unexpected tui arguments")
+	}
+	if err := (storage.ActivityQuery{Limit: *limit}).Validate(); err != nil {
+		return err
+	}
+	// Non-interactive use (pipes, tests, scripts) keeps the line-based UI.
+	if !isTerminal(out) || !isTerminal(os.Stdin) {
+		legacy := *view
+		if legacy == "overview" || legacy == "runs" {
+			legacy = "activity"
+		}
+		return runSupervise(ctx, []string{"--api-url", *base, "--limit", strconv.Itoa(*limit), "--view", legacy}, out, errOut)
+	}
+	model := newTUIModel(*base, *limit, tab)
+	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithContext(ctx))
+	if _, err := p.Run(); err != nil {
+		if errors.Is(err, tea.ErrInterrupted) || errors.Is(err, context.Canceled) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}

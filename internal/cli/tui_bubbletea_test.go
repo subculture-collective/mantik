@@ -1,0 +1,176 @@
+package cli
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
+)
+
+func tuiTestServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/status":
+			_, _ = w.Write([]byte(`{"mode":"paper_fixture","observation_count":3,"state":{"case":{"id":"demo-case-v1","status":"waiting"}},"events":[{"id":"e1","kind":"test.event","at":"2026-12-10T00:00:00Z"}]}`))
+		case "/v1/activity":
+			_, _ = w.Write([]byte(`{"mode":"paper_fixture","through":1,"next_after":1,"has_more":false,"items":[{"sequence":1,"event":{"id":"e1","kind":"test.event","at":"2026-12-10T00:00:00Z"}}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	return httptest.NewServer(loopbacktest.GoClientOnly(handler))
+}
+
+// Update may return the model by value or pointer depending on the path.
+func asTUI(t *testing.T, u tea.Model) tuiModel {
+	t.Helper()
+	switch v := u.(type) {
+	case tuiModel:
+		return v
+	case *tuiModel:
+		return *v
+	default:
+		t.Fatalf("Update returned %T", u)
+		return tuiModel{}
+	}
+}
+
+func runFetchCmd(t *testing.T, m tuiModel) tuiModel {
+	t.Helper()
+	cmd := m.fetchCmd()
+	if cmd == nil {
+		t.Fatal("fetchCmd returned nil")
+	}
+	updated, _ := m.Update(cmd())
+	return asTUI(t, updated)
+}
+
+func TestBubbleTUIFetchAndTabs(t *testing.T) {
+	s := tuiTestServer(t)
+	defer s.Close()
+
+	m := newTUIModel(s.URL, 10, 0)
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = asTUI(t, updated)
+	m = runFetchCmd(t, m)
+	view := m.View()
+	for _, want := range []string{"MANTIK", "Overview", "Runs", "paper_fixture", "test.event"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("overview view missing %q:\n%s", want, view)
+		}
+	}
+
+	// Tab key advances to Activity; its fetch renders into the viewport.
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = asTUI(t, updated)
+	if m.tabID() != "activity" {
+		t.Fatalf("tab = %s, want activity", m.tabID())
+	}
+	if cmd == nil {
+		t.Fatal("tab switch returned no fetch cmd")
+	}
+	updated, _ = m.Update(cmd())
+	m = asTUI(t, updated)
+	if !strings.Contains(m.View(), "test.event") {
+		t.Fatalf("activity view missing event:\n%s", m.View())
+	}
+
+	// q quits.
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	if cmd == nil {
+		t.Fatal("q returned no cmd")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("q did not produce QuitMsg")
+	}
+}
+
+func TestTUIRunArgv(t *testing.T) {
+	inc := tuiRuns[5] // incubation run
+	if inc.Name != "incubation run" || !inc.Mutating {
+		t.Fatalf("unexpected run registry entry: %+v", inc)
+	}
+	argv, err := inc.argv(map[string]string{
+		"id": "book-1", "input": "/tmp/in.json", "credentials-file": "/tmp/creds.json",
+		"journal": "/tmp/journal", "database-env": "DATABASE_URL", "account-id": "",
+	}, "http://127.0.0.1:40880")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(argv, " ")
+	for _, want := range []string{"incubation --action run", "-id book-1", "-input /tmp/in.json", "-credentials-file /tmp/creds.json", "-journal /tmp/journal", "-database-env DATABASE_URL"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("argv missing %q: %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "account-id") {
+		t.Fatalf("blank optional field leaked into argv: %s", joined)
+	}
+
+	ready := tuiRuns[2]
+	argv, err = ready.argv(map[string]string{}, "http://127.0.0.1:40880")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(argv, " "), "--scope storage") {
+		t.Fatalf("readiness default scope missing: %v", argv)
+	}
+}
+
+func TestTUIRunFormConfirmFlow(t *testing.T) {
+	m := newTUIModel("http://127.0.0.1:40880", 10, len(tuiTabs)-1) // runs tab
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = asTUI(t, updated)
+	// Select the incubation run entry.
+	for i, r := range tuiRuns {
+		if r.Name == "incubation run" {
+			m.runCursor = i
+		}
+	}
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = asTUI(t, updated)
+	if m.form == nil || cmd == nil {
+		t.Fatal("enter on incubation run did not open form with blink cmd")
+	}
+	// Required field left blank:advance must refuse and surface an error.
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = asTUI(t, updated)
+	if m.form == nil || m.form.err == "" {
+		t.Fatalf("blank required field not rejected: %+v", m.form)
+	}
+	// Fill every field; blank optional account-id is allowed.
+	values := map[string]string{
+		"id": "book-1", "input": "/tmp/in.json", "credentials-file": "/tmp/creds.json",
+		"journal": "/tmp/journal", "database-env": "DATABASE_URL", "account-id": "",
+	}
+	for m.form != nil && !m.form.confirm {
+		key := m.form.fields[m.form.idx].Key
+		m.form.input.SetValue(values[key])
+		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		m = asTUI(t, updated)
+		if m.form != nil && m.form.err != "" {
+			t.Fatalf("field %s rejected: %s", key, m.form.err)
+		}
+	}
+	if m.form == nil || !m.form.confirm {
+		t.Fatalf("form did not reach confirmation: %+v", m.form)
+	}
+	if !strings.Contains(strings.Join(m.form.argv, " "), "-id book-1") {
+		t.Fatalf("confirm argv wrong: %v", m.form.argv)
+	}
+	// y launches (cmd produced, form cleared) — the cmd itself is not run here.
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	m = asTUI(t, updated)
+	if m.form != nil {
+		t.Fatal("form not cleared after confirm")
+	}
+	if cmd == nil {
+		t.Fatal("confirm produced no launch cmd")
+	}
+}
