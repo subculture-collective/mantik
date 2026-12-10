@@ -140,6 +140,23 @@ Replay the fixture at explicit cutoffs, or run the baseline experiment:
 
 ### Run the service
 
+One command installs and starts the long-running service (PostgreSQL +
+`mantik serve`, `restart: unless-stopped`), generates secrets once into a
+mode-0600 `.env` under `~/.local/state/mantik-deploy/`, installs the `mantik`
+CLI on your PATH, and waits for health. Re-running it upgrades in place:
+
+```bash
+./scripts/install.sh        # or: make install-service
+export MANTIK_API_TOKEN="$(sed -n 's/^MANTIK_API_TOKEN=//p' ~/.local/state/mantik-deploy/.env)"
+mantik                      # supervision TUI against the running service
+```
+
+To install from a published release image instead of building from a
+checkout, set `MANTIK_IMAGE=<image-ref>` (for example a digest-pinned
+`ghcr.io/...` reference); no source checkout or Go toolchain is then needed.
+
+Manual equivalent:
+
 ```bash
 cp .env.example .env
 make compose-build
