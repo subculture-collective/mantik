@@ -18,7 +18,9 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/harmonica"
 	"github.com/charmbracelet/lipgloss"
+	zone "github.com/lrstanley/bubblezone"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/experiment"
@@ -170,6 +172,10 @@ type tuiRunDoneMsg struct {
 	err  error
 }
 
+// tuiAnimMsg drives the Harmonica spring one frame (~60fps) while the tab
+// indicator is settling.
+type tuiAnimMsg struct{}
+
 // --- form (run parameters) -------------------------------------------------
 
 type tuiForm struct {
@@ -241,17 +247,71 @@ type tuiModel struct {
 	runLog    []string
 	form      *tuiForm
 
+	// Harmonica spring animating the tab indicator column.
+	spring    harmonica.Spring
+	indPos    float64
+	indVel    float64
+	animating bool
+
+	// BubbleZone mouse targets (tabs, run rows, confirm/cancel).
+	zones *zone.Manager
+
 	binary string
 }
 
 func newTUIModel(base string, limit, tab int) tuiModel {
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
-	return tuiModel{
+	m := tuiModel{
 		base: base, limit: limit, tab: tab,
 		spin: sp, viewport: viewport.New(80, 20),
 		follow: true, contents: map[string][]string{},
+		spring: harmonica.NewSpring(harmonica.FPS(60), 8.0, 0.35),
+		zones:  zone.New(),
 		binary: os.Args[0],
 	}
+	if tab >= 0 && tab < len(tuiTabs) {
+		m.indPos = float64(tuiTabOffsets()[tab])
+	}
+	return m
+}
+
+// renderTabLabel is the single source for tab label styling, shared by the
+// header rendering and the spring indicator offset computation.
+func renderTabLabel(i int, active bool) string {
+	label := fmt.Sprintf("%d %s", i+1, tuiTabs[i].title)
+	if active {
+		return tuiTabOn.Render(label)
+	}
+	return tuiTabOff.Render(label)
+}
+
+// tuiTabOffsets returns the start column of each tab in the header line
+// ("MANTIK" + two spaces, then label + one separator space per tab).
+func tuiTabOffsets() []int {
+	offsets := make([]int, len(tuiTabs))
+	col := lipgloss.Width(tuiAccent.Render("MANTIK")) + 2
+	for i := range tuiTabs {
+		offsets[i] = col
+		col += lipgloss.Width(renderTabLabel(i, false)) + 1
+	}
+	return offsets
+}
+
+// animCmd schedules the next spring frame.
+func (m tuiModel) animCmd() tea.Cmd {
+	return tea.Tick(16*time.Millisecond, func(time.Time) tea.Msg { return tuiAnimMsg{} })
+}
+
+// stepSpring advances the indicator spring one frame toward the active tab.
+// It reports whether the animation is still running.
+func (m *tuiModel) stepSpring() bool {
+	target := float64(tuiTabOffsets()[m.tab])
+	m.indPos, m.indVel = m.spring.Update(m.indPos, m.indVel, target)
+	if diff := m.indPos - target; diff > -0.05 && diff < 0.05 && m.indVel > -0.05 && m.indVel < 0.05 {
+		m.indPos, m.indVel, m.animating = target, 0, false
+		return false
+	}
+	return true
 }
 
 func (m tuiModel) tabID() string { return tuiTabs[m.tab].id }
@@ -269,15 +329,15 @@ func (m tuiModel) fetchCmd() tea.Cmd {
 	if tab == "runs" {
 		return nil
 	}
-	base, limit := m.base, m.limit
+	base, limit, width := m.base, m.limit, m.width
 	return func() tea.Msg {
-		lines, err := fetchTUITab(context.Background(), base, limit, tab)
+		lines, err := fetchTUITab(context.Background(), base, limit, width, tab)
 		return tuiFetchMsg{tab: tab, lines: lines, err: err}
 	}
 }
 
 // fetchTUITab renders one supervised readback to plain lines.
-func fetchTUITab(ctx context.Context, base string, limit int, tab string) ([]string, error) {
+func fetchTUITab(ctx context.Context, base string, limit, width int, tab string) ([]string, error) {
 	var buf bytes.Buffer
 	render := func(err error) ([]string, error) {
 		if err != nil {
@@ -329,7 +389,12 @@ func fetchTUITab(ctx context.Context, base string, limit int, tab string) ([]str
 		if err != nil {
 			return render(err)
 		}
-		return render(renderPortfolio(&buf, p, 0, limit, false))
+		if err := renderPortfolio(&buf, p, 0, limit, false); err != nil {
+			return render(err)
+		}
+		chartLines := portfolioBarChart(p, width-8)
+		textLines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+		return append(chartLines, textLines...), nil
 	case "decisions":
 		var c storage.PaperDecisionCatalog
 		if err := requestBounded(ctx, base, "/v1/paper-decisions", nil, &c, nil, 1<<20, true); err != nil {
@@ -376,7 +441,11 @@ func (m *tuiModel) runsLines() []string {
 		if r.Mutating {
 			tag = " [confirm]"
 		}
-		lines = append(lines, fmt.Sprintf("%s%-18s %s%s", cursor, r.Name, r.Desc, tag))
+		line := fmt.Sprintf("%s%-18s %s%s", cursor, r.Name, r.Desc, tag)
+		if m.zones != nil {
+			line = m.zones.Mark(fmt.Sprintf("run-%d", i), line)
+		}
+		lines = append(lines, line)
 	}
 	if len(m.runLog) > 0 {
 		lines = append(lines, "", "Recent runs (ran in this pane; full output showed live):")
@@ -470,6 +539,18 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.applyContent()
 		}
 		return m, m.fetchCmd()
+	case tuiAnimMsg:
+		if m.animating && m.stepSpring() {
+			return m, m.animCmd()
+		}
+		return m, nil
+	case tea.MouseMsg:
+		if cmd, handled := m.handleMouse(msg); handled {
+			return m, cmd
+		}
+		var cmd tea.Cmd
+		m.viewport, cmd = m.viewport.Update(msg)
+		return m, cmd
 	case tea.KeyMsg:
 		if m.form != nil {
 			return m.updateForm(msg)
@@ -484,7 +565,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *tuiModel) resizeViewport() {
 	w := m.width - 4
-	h := m.height - 6
+	h := m.height - 7
 	if w < 10 {
 		w = 10
 	}
@@ -495,9 +576,58 @@ func (m *tuiModel) resizeViewport() {
 	m.viewport.Height = h
 }
 
+// handleMouse routes left-clicks on BubbleZone targets: tabs switch views,
+// run rows select (click again launches), confirm/cancel buttons act on the
+// form. Everything else (wheel etc.) falls through to the viewport.
+func (m *tuiModel) handleMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
+	if m.zones == nil || msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionRelease {
+		return nil, false
+	}
+	if m.form != nil && m.form.confirm {
+		f := m.form
+		if m.zones.Get("form-confirm").InBounds(msg) {
+			m.form = nil
+			m.status = "running: " + strings.Join(f.argv, " ")
+			return m.launchCmd(f.argv, f.run.Name), true
+		}
+		if m.zones.Get("form-cancel").InBounds(msg) {
+			m.form = nil
+			m.status = "run cancelled"
+			return nil, true
+		}
+		return nil, false
+	}
+	if m.form != nil {
+		return nil, false
+	}
+	for i, t := range tuiTabs {
+		if m.zones.Get("tab-" + t.id).InBounds(msg) {
+			m.tab = i
+			return m.onTabChange(), true
+		}
+	}
+	if m.tabID() == "runs" {
+		for i := range tuiRuns {
+			if m.zones.Get(fmt.Sprintf("run-%d", i)).InBounds(msg) {
+				if m.runCursor != i {
+					m.runCursor = i
+					m.contents["runs"] = m.runsLines()
+					m.applyContent()
+					return nil, true
+				}
+				return m.startFormOrLaunch(), true
+			}
+		}
+	}
+	return nil, false
+}
+
 func (m *tuiModel) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c", "q":
+		if m.zones != nil {
+			m.zones.Close()
+		}
 		return m, tea.Quit
 	case "tab", "right":
 		m.tab = (m.tab + 1) % len(tuiTabs)
@@ -561,12 +691,13 @@ func (m *tuiModel) onTabChange() tea.Cmd {
 		m.contents["runs"] = m.runsLines()
 	}
 	m.applyContent()
+	m.animating = true
 	if m.tabID() == "runs" {
-		return nil
+		return m.animCmd()
 	}
 	m.viewport.GotoTop()
 	m.loading = true
-	return m.fetchCmd()
+	return tea.Batch(m.fetchCmd(), m.animCmd())
 }
 
 func (m *tuiModel) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -636,12 +767,11 @@ func (m tuiModel) View() string {
 	// Header: title, tabs, load/follow indicators.
 	b.WriteString(tuiAccent.Render("MANTIK") + "  ")
 	for i, t := range tuiTabs {
-		label := fmt.Sprintf("%d %s", i+1, t.title)
-		if i == m.tab {
-			b.WriteString(tuiTabOn.Render(label))
-		} else {
-			b.WriteString(tuiTabOff.Render(label))
+		rendered := renderTabLabel(i, i == m.tab)
+		if m.zones != nil {
+			rendered = m.zones.Mark("tab-"+t.id, rendered)
 		}
+		b.WriteString(rendered)
 		b.WriteString(" ")
 	}
 	if m.loading {
@@ -655,6 +785,13 @@ func (m tuiModel) View() string {
 		b.WriteString(tuiDim.Render("  ["+state+"]") + " ")
 	}
 	b.WriteString("\n")
+	// Spring-animated indicator under the active tab.
+	if pad := int(m.indPos); pad > 0 {
+		b.WriteString(strings.Repeat(" ", pad))
+	} else if m.indPos > 0 {
+		b.WriteString(" ")
+	}
+	b.WriteString(tuiAccent.Render("▲") + "\n")
 
 	// Body.
 	if m.form != nil {
@@ -665,7 +802,7 @@ func (m tuiModel) View() string {
 	b.WriteString("\n")
 
 	if m.showHelp {
-		b.WriteString(tuiDim.Render("tab/shift+tab or 1-9 switch view · r refresh · f toggle follow (activity) · ↑↓ select run · enter start run · esc cancel · q quit") + "\n")
+		b.WriteString(tuiDim.Render("tab/shift+tab or 1-9 switch view · r refresh · f toggle follow (activity) · ↑↓ select run · enter start run · click tabs/runs · esc cancel · q quit") + "\n")
 	}
 	footer := m.status
 	if footer == "" {
@@ -674,6 +811,9 @@ func (m tuiModel) View() string {
 		footer = tuiErr.Render(footer)
 	}
 	b.WriteString(footer)
+	if m.zones != nil {
+		return m.zones.Scan(b.String())
+	}
 	return b.String()
 }
 
@@ -683,7 +823,13 @@ func (m tuiModel) formView() string {
 	if f.confirm {
 		b.WriteString(tuiAccent.Render(f.run.Name+" — confirm run") + "\n\n")
 		b.WriteString("  mantik " + strings.Join(f.argv, " ") + "\n\n")
-		b.WriteString("Press y to run, esc to cancel.\n")
+		confirm := "  [ y ] run"
+		cancel := "  [ esc ] cancel"
+		if m.zones != nil {
+			confirm = m.zones.Mark("form-confirm", confirm)
+			cancel = m.zones.Mark("form-cancel", cancel)
+		}
+		b.WriteString(confirm + "   " + cancel + "\n")
 		return tuiBox.Render(b.String())
 	}
 	b.WriteString(tuiAccent.Render(f.run.Name) + tuiDim.Render(fmt.Sprintf("  (field %d/%d) ", f.idx+1, len(f.fields))) + "\n\n")

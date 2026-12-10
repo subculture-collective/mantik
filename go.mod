@@ -3,10 +3,13 @@ module git.subcult.tv/subculture-collective/mantik
 go 1.26.9
 
 require (
+	github.com/NimbleMarkets/ntcharts v0.3.1
 	github.com/charmbracelet/bubbles v1.0.1
 	github.com/charmbracelet/bubbletea v1.3.11
+	github.com/charmbracelet/harmonica v0.2.0
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/jackc/pgx/v5 v5.9.2
+	github.com/lrstanley/bubblezone v1.0.0
 	ta-lib.github.io/go v0.8.4
 )
 

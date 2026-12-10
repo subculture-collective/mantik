@@ -24,9 +24,11 @@ quotes and zero fees or slippage.
 - **Interactive TUI**: bare `mantik` (or `mantik tui`) opens a Bubble Tea
   interface on a TTY — tabbed overview/activity/cases/exceptions/portfolio/
   decisions/news/library views with auto-refresh, a follow-mode log viewport,
-  and a Runs tab that launches CLI runs (status, operations, readiness,
-  incubation show/run with parameter prompts and confirmation) in the same
-  terminal. Off-TTY it falls back to the line-based `supervise` views.
+  spring-animated tab indicator, mouse-clickable tabs/runs, an ntcharts
+  capital-allocation chart on the Portfolio tab, and a Runs tab that launches
+  CLI runs (status, operations, readiness, incubation show/run with parameter
+  prompts and confirmation) in the same terminal. Off-TTY it falls back to
+  the line-based `supervise` views.
 - **Conversational supervision**: `converse` routes operator messages through
   model-selected supervision tools, and `supervision-mcp` serves the same typed
   tools over MCP stdio.
