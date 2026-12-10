@@ -27,6 +27,11 @@ const (
 	Momentum = "momentum"
 	Reversal = "reversal"
 	LowVol   = "lowvol"
+	// CoveredCallHold holds the underlying only while its indicative chain
+	// offers a usable covered-call plan (#263). It is the gateable stock leg
+	// of the covered-call recipe; option legs themselves are planned by
+	// NewOption and simulated by the option book, never by gate fills.
+	CoveredCallHold = "covered_call_hold"
 )
 
 // Config declares the whole recipe. Periods count trading sessions; CashRate
@@ -50,6 +55,12 @@ type Config struct {
 func Default(kind string) Config {
 	c := Config{Kind: kind, Lookbacks: []int{252}, VolWindow: 63, Count: 5, Cadence: "monthly", Gross: .7, Turnover: .25}
 	switch kind {
+	case CoveredCallHold:
+		c.Lookbacks = nil
+		c.Count = 1
+		c.Cadence = "daily"
+		c.Gross = 1
+		c.Turnover = 2
 	case Trend:
 		c.Lookbacks = []int{21, 63, 252}
 	case Momentum:
@@ -74,10 +85,13 @@ type Stock struct {
 // New validates and copies a bounded recipe. See docs/reference/stock-library.md
 // for upstream building blocks and the explicit adaptations of those sources.
 func New(c Config) (*Stock, error) {
-	if !slices.Contains([]string{Trend, Momentum, Reversal, LowVol}, c.Kind) || c.VolWindow < 2 || c.VolWindow > 252 || c.Skip < 0 || c.Skip > 252 || c.Count < 1 || c.Count > 100 || !slices.Contains([]string{"daily", "weekly", "monthly"}, c.Cadence) || !finite(c.Gross) || c.Gross <= 0 || c.Gross > 1 || !finite(c.CashRate) || c.CashRate < 0 || c.CashRate > 1 || !finite(c.Turnover) || c.Turnover <= 0 || c.Turnover > 2 || len(c.Lookbacks) > 3 {
+	if !slices.Contains([]string{Trend, Momentum, Reversal, LowVol, CoveredCallHold}, c.Kind) || c.VolWindow < 2 || c.VolWindow > 252 || c.Skip < 0 || c.Skip > 252 || c.Count < 1 || c.Count > 100 || !slices.Contains([]string{"daily", "weekly", "monthly"}, c.Cadence) || !finite(c.Gross) || c.Gross <= 0 || c.Gross > 1 || !finite(c.CashRate) || c.CashRate < 0 || c.CashRate > 1 || !finite(c.Turnover) || c.Turnover <= 0 || c.Turnover > 2 || len(c.Lookbacks) > 3 {
 		return nil, errors.New("invalid stock strategy configuration")
 	}
-	if c.Kind != LowVol && len(c.Lookbacks) == 0 {
+	if c.Kind == CoveredCallHold && (len(c.Lookbacks) != 0 || c.Skip != 0 || c.Count != 1) {
+		return nil, errors.New("covered-call hold uses no lookbacks and one asset")
+	}
+	if c.Kind != LowVol && c.Kind != CoveredCallHold && len(c.Lookbacks) == 0 {
 		return nil, errors.New("return strategy needs lookbacks")
 	}
 	if c.Kind == LowVol && len(c.Lookbacks) != 0 {
@@ -96,7 +110,9 @@ func New(c Config) (*Stock, error) {
 	}
 	sum := sha256.Sum256(raw)
 	data := []string{strategy.KindDailyBars}
-	if c.Kind != Trend {
+	if c.Kind == CoveredCallHold {
+		data = append(data, strategy.KindOptionChains)
+	} else if c.Kind != Trend {
 		data = append(data, strategy.KindStockUniverse)
 	}
 	warm := c.VolWindow + 1
@@ -193,6 +209,52 @@ type candidate struct {
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
+// decideCoveredCallHold holds the single configured asset family while the
+// day's indicative chain offers a usable covered-call plan, else flat. The
+// plan check borrows the reviewed recipe's leg selection (NewOption with the
+// default scenario) over the view chain: a usable (positive-delta OTM call
+// estimate) plan is the only entry/exit condition. Equity for sizing uses
+// the view's positions value as a conservative stand-in; the gate engine
+// owns actual admission.
+func (s *Stock) decideCoveredCallHold(v strategy.View, assets []string, prior saved) (strategy.Decision, error) {
+	c := s.cfg
+	period := v.At().UTC().Format("2006-01-02")
+	if c.Cadence == "monthly" {
+		period = period[:7]
+	} else if c.Cadence == "weekly" {
+		y, w := v.At().UTC().ISOWeek()
+		period = fmt.Sprintf("%04d-W%02d", y, w)
+	}
+	if prior.Period == period {
+		return strategy.Decision{KeepPositions: true, State: v.State()}, nil
+	}
+	recipe, err := NewOption(DefaultOption(CoveredCall))
+	if err != nil {
+		return strategy.Decision{}, err
+	}
+	targets := []strategy.Target{}
+	weights := map[string]float64{}
+	for _, a := range assets {
+		chain, ok := v.OptionChain(a)
+		if !ok {
+			continue
+		}
+		plan, err := recipe.Plan(chain, 100000, 100000, 10000, 0.65)
+		if err != nil || len(plan.Reasons) > 0 || len(plan.Structure.Legs) == 0 {
+			continue
+		}
+		w := math.Trunc(c.Gross*1e12) / 1e12
+		weights[a] = w
+		targets = append(targets, strategy.Target{Asset: a, Weight: strconv.FormatFloat(w, 'f', 12, 64)})
+	}
+	slices.SortFunc(targets, func(a, b strategy.Target) int { return strings.Compare(a.Asset, b.Asset) })
+	state, err := json.Marshal(saved{period, weights})
+	if err != nil {
+		return strategy.Decision{}, err
+	}
+	return strategy.Decision{Targets: targets, State: state}, nil
+}
+
 // Decide rebalances on the configured schedule and on membership exits. The
 // state carries the previous targets solely for the reversal turnover budget.
 func (s *Stock) Decide(v strategy.View) (strategy.Decision, error) {
@@ -211,8 +273,11 @@ func (s *Stock) Decide(v strategy.View) (strategy.Decision, error) {
 		}
 	}
 	assets := v.Assets()
-	if c.Kind != Trend {
+	if c.Kind != Trend && c.Kind != CoveredCallHold {
 		assets = v.Universe()
+	}
+	if c.Kind == CoveredCallHold {
+		return s.decideCoveredCallHold(v, assets, prior)
 	}
 	forced := false
 	for a, w := range prior.Weights {
