@@ -74,3 +74,19 @@ every price/Greek and recovered IV. See
 QuantLib is a test-reference generator, not an application dependency. Its
 [European option tests](https://github.com/lballabio/QuantLib/blob/v1.40/test-suite/europeanoption.cpp)
 provide the upstream reference implementation context.
+
+## Gate dataset (Epic L #258)
+
+A walk-forward gate input may carry `option_records` (the retained
+indicative contract/bars with availability clocks) plus its pricing
+scenario (`option_rate`, `option_yield`, `option_max_age_seconds`). At
+preparation the gate validates the records (declared underlyings by symbol,
+ordered clocks, no duplicate symbol/kind/key; scenario required iff records
+are present), binds the records into the data digest only when present,
+counts them in `GateEvidence.option_records` with the model version, and
+serves chains through `GateSource.OptionChain`: the spot is the latest
+retained bar available by the decision time (adjusted close, session
+New York close), read through `options.Read` with the declared scenario.
+Reads before the dataset's first availability — and gates without a
+dataset — fail closed rather than serving empty chains. Gates without
+option records are unchanged (same digest, same refusals as before).
