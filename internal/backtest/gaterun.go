@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/alpacarecord"
 	"git.subcult.tv/subculture-collective/mantik/internal/engine"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
+	"git.subcult.tv/subculture-collective/mantik/internal/options"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
@@ -46,12 +48,115 @@ type GateSource struct {
 	// Earnings is the gate input's retained scheduled earnings dates (#259),
 	// known-at filtered per decision. Nil keeps every gate unchanged.
 	Earnings []marketdata.EarningDate
+	// OptionRecords is the gate input's retained indicative option dataset
+	// (#258): contract references and daily bars with availability clocks.
+	// OptionAssumptions names the pricing model scenario the gate declares.
+	OptionRecords     []alpacarecord.OptionRecord
+	OptionAssumptions options.Assumptions
+	OptionRateText    string
+	OptionYieldText   string
 }
 
 // EarningsDates returns the gate's earnings dates for one asset known at the
 // decision time.
 func (s GateSource) EarningsDates(_ context.Context, asset string, at time.Time) ([]marketdata.EarningDate, error) {
 	return marketdata.EarningsKnownAt(s.Earnings, asset, at), nil
+}
+
+// gateOptionStore adapts the gate's retained option records to
+// options.Store, mirroring storage.OptionChainAsOf: availability-filtered,
+// latest revision per (symbol, kind), bars by market date first.
+type gateOptionStore struct{ records []alpacarecord.OptionRecord }
+
+func (s gateOptionStore) OptionChainAsOf(_ context.Context, underlying string, at time.Time) ([]alpacarecord.OptionRecord, error) {
+	latest := map[string]alpacarecord.OptionRecord{}
+	for _, r := range s.records {
+		if r.Underlying != underlying || r.AvailableAt.After(at) || (r.Kind != "contract" && r.Kind != "bar") {
+			continue
+		}
+		key := r.Symbol + "/" + r.Kind
+		old, ok := latest[key]
+		if !ok || newerGateOptionRecord(r, old) {
+			latest[key] = r
+		}
+	}
+	out := make([]alpacarecord.OptionRecord, 0, len(latest))
+	for _, r := range latest {
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(a, b alpacarecord.OptionRecord) int {
+		return strings.Compare(a.Symbol+"/"+a.Kind, b.Symbol+"/"+b.Kind)
+	})
+	return out, nil
+}
+
+func newerGateOptionRecord(a, b alpacarecord.OptionRecord) bool {
+	if a.Kind == "bar" && !a.OccurredAt.Equal(b.OccurredAt) {
+		return a.OccurredAt.After(b.OccurredAt)
+	}
+	if !a.AvailableAt.Equal(b.AvailableAt) {
+		return a.AvailableAt.After(b.AvailableAt)
+	}
+	return a.Key > b.Key
+}
+
+// OptionChain builds the asset's indicative chain as of the decision time
+// from the gate's retained records (#258). The spot is the latest retained
+// bar available by `at` (adjusted close, as the engine marks); assumptions
+// are the gate's declared model scenario. A gate without records or
+// assumptions refuses rather than inventing either.
+func (s GateSource) OptionChain(ctx context.Context, asset string, at time.Time) (options.Chain, error) {
+	if len(s.OptionRecords) == 0 || s.OptionAssumptions.MaxAge <= 0 {
+		return options.Chain{}, errors.New("gate source has no retained option dataset")
+	}
+	known := false
+	for _, r := range s.OptionRecords {
+		if !r.AvailableAt.After(at) {
+			known = true
+			break
+		}
+	}
+	if !known {
+		return options.Chain{}, fmt.Errorf("gate option dataset first available after %s", at.Format(time.RFC3339))
+	}
+	symbol := s.Symbols[asset]
+	if symbol == "" {
+		return options.Chain{}, fmt.Errorf("gate source has no symbol for asset %s", asset)
+	}
+	var spotBar *marketdata.AdjustedBar
+	for i := range s.Series[asset] {
+		b := &s.Series[asset][i]
+		if b.Raw.AvailableAt.After(at) {
+			continue
+		}
+		if spotBar == nil || b.Date > spotBar.Date {
+			spotBar = b
+		}
+	}
+	if spotBar == nil {
+		return options.Chain{}, fmt.Errorf("gate source has no bar for %s available at %s", asset, at.Format(time.RFC3339))
+	}
+	price, err := strconv.ParseFloat(spotBar.Close, 64)
+	if err != nil || !(price > 0) {
+		return options.Chain{}, fmt.Errorf("gate source spot close for %s is invalid", asset)
+	}
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		return options.Chain{}, err
+	}
+	day, err := time.Parse(time.DateOnly, spotBar.Date)
+	if err != nil {
+		return options.Chain{}, fmt.Errorf("gate source spot date for %s is invalid", asset)
+	}
+	// The spot is that session's New York close; its clocks are the bar's,
+	// so a bar published after the close still reads at the close with
+	// availability at publication (options.Spot semantics).
+	spot := options.Spot{
+		AssetID: asset, Underlying: symbol, Date: spotBar.Date, Price: price,
+		At:         time.Date(day.Year(), day.Month(), day.Day(), 16, 0, 0, 0, zone),
+		ObservedAt: spotBar.Raw.ObservedAt, AvailableAt: spotBar.Raw.AvailableAt,
+	}
+	return options.Read(ctx, gateOptionStore{s.OptionRecords}, spot, at, s.OptionAssumptions)
 }
 
 // CashRates returns the gate's cash-rate series holding only the rates known
@@ -402,6 +507,15 @@ type WalkForwardGate struct {
 	// scheduled date and the clock it became known; the data digest covers
 	// the set when present.
 	EarningsDates []marketdata.EarningDate `json:"earnings_dates,omitempty"`
+	// OptionRecords optionally retains the indicative option dataset the
+	// gate's strategies read (#258): contract references and daily bars with
+	// availability clocks, for underlyings among the declared assets.
+	OptionRecords []alpacarecord.OptionRecord `json:"option_records,omitempty"`
+	// OptionRate and OptionYield declare the chain-pricing scenario as
+	// decimal text; OptionMaxAgeSeconds bounds spot staleness.
+	OptionRate          string `json:"option_rate,omitempty"`
+	OptionYield         string `json:"option_yield,omitempty"`
+	OptionMaxAgeSeconds int64  `json:"option_max_age_seconds,omitempty"`
 }
 
 // PooledInput is the backtest-gate-v3 part of a walk-forward input. The power
@@ -446,6 +560,11 @@ type GateEvidence struct {
 	// EarningsDates counts the retained scheduled earnings dates in the
 	// gate input (#259); omitted when none were supplied.
 	EarningsDates int `json:"earnings_dates,omitempty"`
+	// OptionRecords counts retained indicative option records (#258);
+	// omitted when none were supplied. OptionModel names the pricing model
+	// version chains are read under.
+	OptionRecords int    `json:"option_records,omitempty"`
+	OptionModel   string `json:"option_model,omitempty"`
 }
 
 // SingleSource labels bars that only one source supplies.
@@ -546,6 +665,49 @@ func validateGateEarnings(g WalkForwardGate) error {
 	return nil
 }
 
+// validateGateOptions checks the retained indicative option dataset (#258):
+// records name declared underlyings, carry ordered availability clocks and
+// no duplicates per (symbol, kind, key); the pricing scenario (rate, yield,
+// max spot age) is fully declared whenever records are present. Gates
+// without records keep the zero assumptions and never serve chains.
+func validateGateOptions(g WalkForwardGate, retained map[string][]storage.DailyBar) (options.Assumptions, error) {
+	if len(g.OptionRecords) == 0 {
+		if g.OptionRate != "" || g.OptionYield != "" || g.OptionMaxAgeSeconds != 0 {
+			return options.Assumptions{}, errors.New("walk-forward gate option scenario without an option dataset")
+		}
+		return options.Assumptions{}, nil
+	}
+	assets := map[string]bool{}
+	for _, a := range g.GateAssets() {
+		assets[a] = true
+	}
+	// Records name underlyings by symbol; a symbol qualifies when a gate
+	// asset's retained bars carry it.
+	symbols := map[string]bool{}
+	for assetID, bars := range retained {
+		if assets[assetID] && len(bars) > 0 {
+			symbols[bars[len(bars)-1].Symbol] = true
+		}
+	}
+	seen := map[string]bool{}
+	for _, r := range g.OptionRecords {
+		if !symbols[r.Underlying] || r.Symbol == "" || r.Key == "" || r.OccurredAt.IsZero() || r.ObservedAt.IsZero() || r.AvailableAt.Before(r.ObservedAt) || len(r.Data) == 0 {
+			return options.Assumptions{}, errors.New("walk-forward gate option record is unbound")
+		}
+		key := r.Underlying + "/" + r.Symbol + "/" + r.Kind + "/" + r.Key
+		if seen[key] {
+			return options.Assumptions{}, errors.New("walk-forward gate option records duplicate a symbol/kind/key")
+		}
+		seen[key] = true
+	}
+	rate, err := strconv.ParseFloat(g.OptionRate, 64)
+	yieldRate, err2 := strconv.ParseFloat(g.OptionYield, 64)
+	if err != nil || err2 != nil || g.OptionMaxAgeSeconds <= 0 {
+		return options.Assumptions{}, errors.New("walk-forward gate option scenario needs a rate, yield and positive max age")
+	}
+	return options.Assumptions{Rate: rate, Yield: yieldRate, MaxAge: time.Duration(g.OptionMaxAgeSeconds) * time.Second}, nil
+}
+
 func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate, tiingo map[string][]storage.TiingoDaily, rtdsm RTDSMReader) (PreparedGate, error) {
 	var out PreparedGate
 	pooled := walkForwardPolicy(g.Policy) == strategygate.PolicyV3
@@ -564,6 +726,10 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		return out, err
 	}
 	if err := validateGateEarnings(g); err != nil {
+		return out, err
+	}
+	optionAssumptions, err := validateGateOptions(g, retained)
+	if err != nil {
 		return out, err
 	}
 	cashRule, ok := marketdata.CashSeriesRules[g.CashSeries]
@@ -654,7 +820,8 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 			Cash     marketdata.CashRates
 			Macro    map[string][]marketdata.RTDSMVintage `json:",omitempty"`
 			Earnings []marketdata.EarningDate             `json:",omitempty"`
-		}{BarSourceTiingo, g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages, g.EarningsDates})
+			Options  []alpacarecord.OptionRecord          `json:",omitempty"`
+		}{BarSourceTiingo, g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages, g.EarningsDates, g.OptionRecords})
 	} else {
 		raw, err = json.Marshal(struct {
 			Rule     string
@@ -665,14 +832,15 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 			Cash     marketdata.CashRates
 			Macro    map[string][]marketdata.RTDSMVintage `json:",omitempty"`
 			Earnings []marketdata.EarningDate             `json:",omitempty"`
-		}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages, g.EarningsDates})
+			Options  []alpacarecord.OptionRecord          `json:",omitempty"`
+		}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages, g.EarningsDates, g.OptionRecords})
 	}
 	if err != nil {
 		return out, err
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
-	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}, CashSeries: g.CashSeries, CashRule: cashRule, CashRates: len(out.Cash.Rates), CashRuleClocks: cashFromRule, EarningsDates: len(g.EarningsDates),
+	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}, CashSeries: g.CashSeries, CashRule: cashRule, CashRates: len(out.Cash.Rates), CashRuleClocks: cashFromRule, EarningsDates: len(g.EarningsDates), OptionRecords: len(g.OptionRecords), OptionModel: options.ModelVersion,
 		BarSource: BarSourceAlpaca, ActionSource: ActionSourceAlpaca, PayDateRule: PayDateRuleMedianLag}
 	if useTiingo {
 		out.Evidence.BarSource, out.Evidence.ActionSource = BarSourceTiingo, ActionSourceTiingo
@@ -692,7 +860,7 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 	if len(macroRecord) > 0 {
 		out.Evidence.Measurement.Macro = macroRecord
 	}
-	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour), Macro: vintages, Cash: out.Cash, Earnings: slices.Clone(g.EarningsDates)}
+	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour), Macro: vintages, Cash: out.Cash, Earnings: slices.Clone(g.EarningsDates), OptionRecords: slices.Clone(g.OptionRecords), OptionAssumptions: optionAssumptions, OptionRateText: g.OptionRate, OptionYieldText: g.OptionYield}
 	for asset, bars := range inRange {
 		derived, rewritten, err := marketdata.ApplyPublicationRule(g.PublicationRule, bars)
 		if err != nil {
