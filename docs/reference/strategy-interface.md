@@ -21,7 +21,7 @@ type Strategy interface {
 | `Name` | Lower-case name, for example `equal-weight`. |
 | `Version` | The strategy code's version. Bump it whenever the code's behaviour changes. |
 | `Params` | Parameters as text, keyed by lower-case names. |
-| `Data` | Declared reads: `daily_bars_adjusted`, `option_chains_indicative`, `stock_universe`, `rtdsm_vintage_employ`, `rtdsm_vintage_ipt` or `rtdsm_vintage_pcpi` (`strategy.KindRTDSM(series)`), `cash_rates_dated` (`strategy.KindCashRates`), and `earnings_dates` (`strategy.KindEarningsDates`, #259). |
+| `Data` | Declared reads: `daily_bars_adjusted`, `option_chains_indicative`, `stock_universe`, `rtdsm_vintage_employ`, `rtdsm_vintage_ipt` or `rtdsm_vintage_pcpi` (`strategy.KindRTDSM(series)`), `cash_rates_dated` (`strategy.KindCashRates`), `earnings_dates` (`strategy.KindEarningsDates`, #259), `news_events` (`strategy.KindNewsEvents`) and `filing_events` (`strategy.KindFilingEvents`) (#264). |
 | `Warmup` | Bars needed before the first decision. The engine (#65) waits for them. |
 
 `Spec.ID()` is `strategy-` followed by the SHA-256 of the name, version,
@@ -76,6 +76,8 @@ kinds always give the same ID. Any change to one of them gives a new ID.
   the gate evidence; gates without it are unchanged. This is the walking
   skeleton for event inputs (#259): the expression compiler gaining an
   earnings field, and news/filing kinds, are follow-ups (#264).
+
+- **News/filing events:** for declared `news_events`, the source must implement `NewsSource`; for `filing_events`, `FilingSource` (#264). `View.NewsEvents()` / `View.FilingEvents()` return retained events normalised to `marketdata.NewsEvent`/`FilingEvent` (source identity travels with each event) known at the decision time, in causal order. Build refuses look-ahead (`ErrFutureData`), unbound events, and out-of-order sets. The walk-forward gate carries the retained sets in its input, validates them at preparation, binds them into the data digest when present, and counts them in gate evidence.
 
 Build fails with `ErrFutureData` when the source returns a bar available after
 `at`, a corporate action known after `at`, a cash rate known after `at`, or a

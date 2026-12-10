@@ -14,7 +14,7 @@ import (
 var ErrInvalidSpec = errors.New("invalid strategy spec")
 var namePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 var paramPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
-var kinds = []string{"daily_bars_adjusted", "option_chains_indicative", "stock_universe", "rtdsm_vintage_employ", "rtdsm_vintage_ipt", "rtdsm_vintage_pcpi", "cash_rates_dated", "earnings_dates"}
+var kinds = []string{"daily_bars_adjusted", "option_chains_indicative", "stock_universe", "rtdsm_vintage_employ", "rtdsm_vintage_ipt", "rtdsm_vintage_pcpi", "cash_rates_dated", "earnings_dates", "news_events", "filing_events"}
 
 // Spec declares what a strategy is and needs. Version is the strategy code's
 // version; bump it whenever its behaviour changes. Params are the strategy's

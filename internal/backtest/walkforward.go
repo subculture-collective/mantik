@@ -158,6 +158,20 @@ func (s sessionSource) EarningsDates(ctx context.Context, a string, at time.Time
 	}
 	return e.EarningsDates(ctx, a, at)
 }
+func (s sessionSource) NewsEvents(ctx context.Context, at time.Time) ([]marketdata.NewsEvent, error) {
+	n, ok := s.BarSource.(strategy.NewsSource)
+	if !ok {
+		return nil, errors.New("news events unavailable")
+	}
+	return n.NewsEvents(ctx, at)
+}
+func (s sessionSource) FilingEvents(ctx context.Context, at time.Time) ([]marketdata.FilingEvent, error) {
+	f, ok := s.BarSource.(strategy.FilingSource)
+	if !ok {
+		return nil, errors.New("filing events unavailable")
+	}
+	return f.FilingEvents(ctx, at)
+}
 func (s sessionSource) OptionChain(ctx context.Context, a string, at time.Time) (options.Chain, error) {
 	c, ok := s.BarSource.(strategy.ChainSource)
 	if !ok {
