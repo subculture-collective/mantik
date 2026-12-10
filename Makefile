@@ -7,7 +7,7 @@ SHELL := /usr/bin/env bash
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*##"; printf "Commands:\n"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-verify: fmt-check lint test build compose-config open-pilot-check pilot-check backtesting-contract-check recovery-contract-check release-preflight-check rehearsal-check model-outage-check spy-check-contract-check ## Run all checks
+verify: fmt-check lint test build compose-config open-pilot-check pilot-check backtesting-contract-check recovery-contract-check release-preflight-check rehearsal-check model-outage-check spy-check-contract-check install-check ## Run all checks
 
 fmt: ## Format Go files
 	@find cmd internal migrations research/options scripts/testshard scripts/spycheck scripts/gatecheck scripts/capitalcheck scripts/kalshicheck -name '*.go' -print0 | xargs -0 -r gofmt -w
@@ -40,9 +40,18 @@ fmt-check: ## Check formatting without changing sources
 compose-build: ## Build local container images without starting services
 	docker compose build
 
-.PHONY: build demo test-race test-race-cli test-race-other test-race-service test-integration
+.PHONY: build install install-service demo test-race test-race-cli test-race-other test-race-service test-integration
 build: ## Build the Mantik CLI/service
 	go build -trimpath -o bin/mantik ./cmd/mantik
+
+PREFIX ?= $(HOME)/.local
+
+install: build ## Install bin/mantik onto PATH as `mantik` (PREFIX defaults to ~/.local)
+	mkdir -p $(PREFIX)/bin
+	install -m 0755 bin/mantik $(PREFIX)/bin/mantik
+
+install-service: ## One-command install: long-running service + `mantik` CLI (scripts/install.sh)
+	./scripts/install.sh
 
 demo: build ## Run the synthetic paper lifecycle without dependencies
 	./bin/mantik demo
@@ -81,7 +90,11 @@ recovery-contract-check: ## Check restored-owner proof, target guards and recove
 release-preflight-check: ## Check source/image preflight guards without starting Docker
 	python3 -m unittest discover -s scripts -p 'test_release_preflight.py'
 
-.PHONY: rehearsal-check
+.PHONY: rehearsal-check install-check
+install-check: ## Check the one-command installer contract without installing anything
+	python3 -m unittest discover -s scripts -p 'test_install.py'
+	python3 -m unittest discover -s scripts -p 'test_release_workflow.py'
+
 rehearsal-check: ## Check isolated model outage and rehearsal cleanup without external services
 	python3 -m unittest discover -s scripts -p 'test_rehearsal*.py'
 	python3 -m unittest discover -s scripts -p 'test_runtime_rehearsal.py'

@@ -140,6 +140,23 @@ Replay the fixture at explicit cutoffs, or run the baseline experiment:
 
 ### Run the service
 
+One command installs and starts the long-running service (PostgreSQL +
+`mantik serve`, `restart: unless-stopped`), generates secrets once into a
+mode-0600 `.env` under `~/.local/state/mantik-deploy/`, installs the `mantik`
+CLI on your PATH, and waits for health. Re-running it upgrades in place:
+
+```bash
+./scripts/install.sh        # or: make install-service
+export MANTIK_API_TOKEN="$(sed -n 's/^MANTIK_API_TOKEN=//p' ~/.local/state/mantik-deploy/.env)"
+mantik                      # supervision TUI against the running service
+```
+
+To install from a published release image instead of building from a
+checkout, set `MANTIK_IMAGE=<image-ref>` (for example a digest-pinned
+`ghcr.io/...` reference); no source checkout or Go toolchain is then needed.
+
+Manual equivalent:
+
 ```bash
 cp .env.example .env
 make compose-build
@@ -150,7 +167,24 @@ export MANTIK_API_TOKEN=mantik-local-development
 ```
 
 Compose starts PostgreSQL on `127.0.0.1:45432` and the service on
-`127.0.0.1:40880`. Change the ports in `.env` if they are taken.
+`127.0.0.1:40880`. Change the ports in `.env` if they are taken. Both
+containers use `restart: unless-stopped`, so the stack is long-running: it
+survives crashes and host reboots (with Docker enabled at boot) until you run
+`docker compose down`. Use a strong `MANTIK_API_TOKEN` and a strong
+`POSTGRES_PASSWORD` in `.env` for anything beyond a disposable local checkout;
+the `.env.example` defaults are local-development only.
+
+To supervise a running service interactively, install the CLI on your PATH
+and run bare `mantik` (or explicit `mantik tui`); both open the read-only
+supervision TUI against the default service URL (`http://127.0.0.1:40880`):
+
+```bash
+make install          # builds bin/mantik and installs it to ~/.local/bin/mantik
+export MANTIK_API_TOKEN=...   # must match the service token
+mantik                # == mantik tui == mantik supervise
+mantik tui --view portfolio
+mantik help           # full command list with flags
+```
 
 ### Checks
 
@@ -201,6 +235,14 @@ The Dockerfile builds a static `mantik` binary on Alpine and runs `serve` as a
 non-root user. To run it elsewhere, provide PostgreSQL 17, set `DATABASE_URL`
 and a strong `MANTIK_API_TOKEN`, and keep the service on a private network: TLS
 and remote operator access are not built in.
+
+Releases are tag-triggered: push a `vMAJOR.MINOR.PATCH` tag (optional
+prerelease suffix) and `.github/workflows/release.yml` runs `make verify`,
+builds the image through `scripts/release_preflight.py`, pushes it to GHCR
+by version tag (plus `latest` for stable releases), and publishes a GitHub
+release with the CLI binary tarball, image tarball, source tarball, preflight
+receipt, a digest-pinned compose file and `SHA256SUMS`. Install any release
+with `MANTIK_IMAGE=<digest-pinned-ref> ./scripts/install.sh`.
 
 ## Project layout
 

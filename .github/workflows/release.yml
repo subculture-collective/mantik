@@ -1,0 +1,161 @@
+name: Release
+run-name: Release ${{ github.ref_name }}
+
+# Tag-triggered release: push a vX.Y.Z tag (optionally with a prerelease
+# suffix, e.g. v0.2.0-rc.1) on a commit whose `make verify` passes. The
+# release is built only through scripts/release_preflight.py, which pins
+# the exact source archive, image ID and migration hashes in a receipt.
+# Assets: digest-pinned image tarball + GHCR image, CLI binary tarball,
+# source tarball, receipt, SHA256SUMS and a digest-pinned compose file.
+'on':
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to release (must already exist)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release ${{ github.ref_name }}
+    if: github.repository == 'subculture-collective/mantik'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Resolve release tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if ! [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z.-]+))?$ ]]; then
+            echo "tag '$tag' is not vMAJOR.MINOR.PATCH[-prerelease]" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          case "$tag" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Verify Mantik
+        run: make verify
+
+      - name: Build release image through preflight
+        id: preflight
+        run: |
+          out="$RUNNER_TEMP/mantik-release"
+          python3 scripts/release_preflight.py --out-dir "$out"
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          echo "image_id=$(cat "$out/image.id")" >> "$GITHUB_OUTPUT"
+
+      - name: Push image to GHCR by version tag
+        id: image
+        env:
+          IMAGE_ID: ${{ steps.preflight.outputs.image_id }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${{ github.repository }}:$TAG"
+          docker tag "$IMAGE_ID" "$image"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push -q "$image"
+          if [ "$PRERELEASE" = "false" ]; then
+            docker tag "$IMAGE_ID" "ghcr.io/${{ github.repository }}:latest"
+            docker push -q "ghcr.io/${{ github.repository }}:latest"
+          fi
+          digest="$(docker inspect --format='{{range .RepoDigests}}{{.}}{{"\n"}}{{end}}' "$image" \
+            | head -1 | sed 's/.*@//')"
+          test -n "$digest"
+          echo "ref=ghcr.io/${{ github.repository }}@$digest" >> "$GITHUB_OUTPUT"
+          echo "versioned=$image" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble release assets
+        env:
+          IMAGE_ID: ${{ steps.preflight.outputs.image_id }}
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+          OUT: ${{ steps.preflight.outputs.out }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/release-assets"
+          mkdir -p "$assets/bin"
+          # CLI binary, copied out of the verified image (no host Go needed).
+          cid="$(docker create "$IMAGE_ID")"
+          docker cp "$cid:/app/mantik" "$assets/bin/mantik"
+          docker rm -f "$cid" >/dev/null
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64) arch=amd64 ;;
+            aarch64|arm64) arch=arm64 ;;
+          esac
+          cli_tar="mantik-$TAG-linux-$arch.tar.gz"
+          tar -czf "$assets/$cli_tar" -C "$assets" bin
+          # Offline-installable image tarball for the exact verified image.
+          docker save "$IMAGE_ID" -o "$assets/mantik-$TAG-image.tar"
+          cp "$OUT/source.tar" "$assets/mantik-$TAG-source.tar"
+          cp "$OUT/receipt.json" "$assets/receipt.json"
+          # Compose file pinned to the pushed digest.
+          cp docker-compose.yml "$assets/docker-compose.release.yml"
+          sed -i "s|^    build: \.$|    image: $IMAGE_REF|" "$assets/docker-compose.release.yml"
+          grep -q "image: $IMAGE_REF" "$assets/docker-compose.release.yml"
+          (cd "$assets" && sha256sum "$cli_tar" "mantik-$TAG-image.tar" \
+            "mantik-$TAG-source.tar" receipt.json docker-compose.release.yml > SHA256SUMS)
+          ls -la "$assets"
+
+      - name: Create GitHub release and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+          IMAGE_VERSIONED: ${{ steps.image.outputs.versioned }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/release-assets"
+          notes="Mantik $TAG
+
+          Install (service + CLI, one command):
+
+          \`\`\`bash
+          MANTIK_IMAGE=$IMAGE_REF ./scripts/install.sh
+          \`\`\`
+
+          Or with the pinned compose file in this release, then install the
+          CLI tarball onto your PATH and run \`mantik\` / \`mantik tui\`.
+
+          Image: \`$IMAGE_VERSIONED\` (digest \`$IMAGE_REF\`)
+          Verify downloads with \`sha256sum -c SHA256SUMS\`."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$assets"/* --clobber
+          else
+            flags=()
+            [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
+            gh release create "$TAG" "$assets"/* \
+              --title "Mantik $TAG" --notes "$notes" "${flags[@]}"
+          fi
