@@ -104,10 +104,11 @@ jobs:
         run: |
           set -euo pipefail
           assets="$RUNNER_TEMP/release-assets"
-          mkdir -p "$assets/bin"
+          mkdir -p "$assets" "$RUNNER_TEMP/cli"
           # CLI binary, copied out of the verified image (no host Go needed).
+          # Keep it outside the assets dir so the upload glob stays files-only.
           cid="$(docker create "$IMAGE_ID")"
-          docker cp "$cid:/app/mantik" "$assets/bin/mantik"
+          docker cp "$cid:/app/mantik" "$RUNNER_TEMP/cli/mantik"
           docker rm -f "$cid" >/dev/null
           arch="$(uname -m)"
           case "$arch" in
@@ -115,7 +116,7 @@ jobs:
             aarch64|arm64) arch=arm64 ;;
           esac
           cli_tar="mantik-$TAG-linux-$arch.tar.gz"
-          tar -czf "$assets/$cli_tar" -C "$assets" bin
+          tar -czf "$assets/$cli_tar" -C "$RUNNER_TEMP" cli
           # Offline-installable image tarball for the exact verified image.
           docker save "$IMAGE_ID" -o "$assets/mantik-$TAG-image.tar"
           cp "$OUT/source.tar" "$assets/mantik-$TAG-source.tar"
@@ -151,11 +152,14 @@ jobs:
 
           Image: \`$IMAGE_VERSIONED\` (digest \`$IMAGE_REF\`)
           Verify downloads with \`sha256sum -c SHA256SUMS\`."
+          # Files only: a directory in the glob aborts the release upload.
+          mapfile -t asset_files < <(find "$assets" -maxdepth 1 -type f | sort)
+          test "${#asset_files[@]}" -ge 5
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$assets"/* --clobber
+            gh release upload "$TAG" "${asset_files[@]}" --clobber
           else
             flags=()
             [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
-            gh release create "$TAG" "$assets"/* \
+            gh release create "$TAG" "${asset_files[@]}" \
               --title "Mantik $TAG" --notes "$notes" "${flags[@]}"
           fi

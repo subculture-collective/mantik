@@ -32,6 +32,13 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("gh release create", TEXT)
         self.assertIn("receipt.json", TEXT)
 
+    def test_release_upload_is_files_only(self):
+        # Regression guard (v0.1.0): the CLI was extracted into assets/bin,
+        # so the upload glob contained a directory and gh aborted.
+        self.assertNotIn('"$assets/bin"', TEXT)
+        self.assertIn("-type f", TEXT)
+        self.assertNotIn('"$assets"/*', TEXT)
+
     def test_repo_guard_and_no_cancellation(self):
         self.assertIn("github.repository == 'subculture-collective/mantik'", TEXT)
         self.assertIn("cancel-in-progress: false", TEXT)
