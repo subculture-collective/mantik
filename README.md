@@ -150,7 +150,24 @@ export MANTIK_API_TOKEN=mantik-local-development
 ```
 
 Compose starts PostgreSQL on `127.0.0.1:45432` and the service on
-`127.0.0.1:40880`. Change the ports in `.env` if they are taken.
+`127.0.0.1:40880`. Change the ports in `.env` if they are taken. Both
+containers use `restart: unless-stopped`, so the stack is long-running: it
+survives crashes and host reboots (with Docker enabled at boot) until you run
+`docker compose down`. Use a strong `MANTIK_API_TOKEN` and a strong
+`POSTGRES_PASSWORD` in `.env` for anything beyond a disposable local checkout;
+the `.env.example` defaults are local-development only.
+
+To supervise a running service interactively, install the CLI on your PATH
+and run bare `mantik` (or explicit `mantik tui`); both open the read-only
+supervision TUI against the default service URL (`http://127.0.0.1:40880`):
+
+```bash
+make install          # builds bin/mantik and installs it to ~/.local/bin/mantik
+export MANTIK_API_TOKEN=...   # must match the service token
+mantik                # == mantik tui == mantik supervise
+mantik tui --view portfolio
+mantik help           # full command list with flags
+```
 
 ### Checks
 

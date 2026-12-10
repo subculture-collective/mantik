@@ -40,9 +40,15 @@ fmt-check: ## Check formatting without changing sources
 compose-build: ## Build local container images without starting services
 	docker compose build
 
-.PHONY: build demo test-race test-race-cli test-race-other test-race-service test-integration
+.PHONY: build install demo test-race test-race-cli test-race-other test-race-service test-integration
 build: ## Build the Mantik CLI/service
 	go build -trimpath -o bin/mantik ./cmd/mantik
+
+PREFIX ?= $(HOME)/.local
+
+install: build ## Install bin/mantik onto PATH as `mantik` (PREFIX defaults to ~/.local)
+	mkdir -p $(PREFIX)/bin
+	install -m 0755 bin/mantik $(PREFIX)/bin/mantik
 
 demo: build ## Run the synthetic paper lifecycle without dependencies
 	./bin/mantik demo

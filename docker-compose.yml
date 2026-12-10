@@ -3,6 +3,7 @@ name: mantik-dev
 services:
   postgres:
     image: postgres:17
+    restart: unless-stopped
     environment:
       POSTGRES_DB: mantik
       POSTGRES_USER: mantik
@@ -19,6 +20,7 @@ services:
 
   mantik:
     build: .
+    restart: unless-stopped
     command: ["serve", "--listen", "0.0.0.0:40880"]
     environment:
       DATABASE_URL: postgres://mantik:${POSTGRES_PASSWORD:-mantik-local-development}@postgres:5432/mantik?sslmode=disable
