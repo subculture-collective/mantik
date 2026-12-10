@@ -93,6 +93,7 @@ release-preflight-check: ## Check source/image preflight guards without starting
 .PHONY: rehearsal-check install-check
 install-check: ## Check the one-command installer contract without installing anything
 	python3 -m unittest discover -s scripts -p 'test_install.py'
+	python3 -m unittest discover -s scripts -p 'test_release_workflow.py'
 
 rehearsal-check: ## Check isolated model outage and rehearsal cleanup without external services
 	python3 -m unittest discover -s scripts -p 'test_rehearsal*.py'

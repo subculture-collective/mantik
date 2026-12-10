@@ -236,6 +236,14 @@ non-root user. To run it elsewhere, provide PostgreSQL 17, set `DATABASE_URL`
 and a strong `MANTIK_API_TOKEN`, and keep the service on a private network: TLS
 and remote operator access are not built in.
 
+Releases are tag-triggered: push a `vMAJOR.MINOR.PATCH` tag (optional
+prerelease suffix) and `.github/workflows/release.yml` runs `make verify`,
+builds the image through `scripts/release_preflight.py`, pushes it to GHCR
+by version tag (plus `latest` for stable releases), and publishes a GitHub
+release with the CLI binary tarball, image tarball, source tarball, preflight
+receipt, a digest-pinned compose file and `SHA256SUMS`. Install any release
+with `MANTIK_IMAGE=<digest-pinned-ref> ./scripts/install.sh`.
+
 ## Project layout
 
 | Path | Contents |

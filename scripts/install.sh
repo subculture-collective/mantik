@@ -89,7 +89,13 @@ volumes:
   postgres-data:
 EOF
   echo "install: using release image $IMAGE"
-  docker compose pull -q
+  # Skip the pull when the exact image is already local (e.g. loaded from a
+  # release image tarball); a digest-pinned reference cannot be stale.
+  if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    echo "install: image already present locally, skipping pull"
+  else
+    docker compose pull -q
+  fi
   docker compose up -d
   service_image="$IMAGE"
 else
