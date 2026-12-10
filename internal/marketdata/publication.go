@@ -76,6 +76,11 @@ type Coverage struct {
 	Sessions int `json:"sessions"`
 	Assets   int `json:"assets"`
 	Bars     int `json:"bars"`
+	// Delisting accounting (#261), populated only by
+	// CheckCoverageWithDelistings: how many declared assets left mid-window
+	// with an observed terminal return vs an unavailable one.
+	DelistedObserved    int `json:"delisted_observed,omitempty"`
+	DelistedUnavailable int `json:"delisted_unavailable,omitempty"`
 }
 
 // CheckCoverage requires exactly one bar per declared session for every
@@ -118,6 +123,85 @@ func CheckCoverage(calendar, assets []string, bars map[string][]storage.DailyBar
 				problems = append(problems, fmt.Sprintf("%s %s has %d bars", asset, d, n))
 			default:
 				out.Bars++
+			}
+		}
+	}
+	if len(problems) > 0 {
+		shown := problems[:min(len(problems), 10)]
+		return out, fmt.Errorf("coverage failed with %d problems: %s", len(problems), strings.Join(shown, "; "))
+	}
+	return out, nil
+}
+
+// CheckCoverageWithDelistings is CheckCoverage for gates carrying retained
+// delisting facts (#261). An asset with a delisting fact is required to
+// have bars only through its LeaveDate; sessions after LeaveDate are not
+// missing bars. A delisting inside the calendar must carry an observed
+// terminal return (basis cash/stock/cash_stock/zero_recovery) — an
+// unavailable return is counted in DelistedUnavailable and still passes
+// bar coverage, so the gate report can name the gap instead of hiding it.
+// Delistings after the calendar end do not affect coverage. Duplicate or
+// unbound facts fail.
+func CheckCoverageWithDelistings(calendar, assets []string, bars map[string][]storage.DailyBar, delistings []Delisting) (Coverage, error) {
+	out := Coverage{Sessions: len(calendar), Assets: len(assets)}
+	if len(calendar) == 0 || len(assets) == 0 {
+		return out, errors.New("coverage requires a calendar and assets")
+	}
+	sessions := map[string]bool{}
+	for i, d := range calendar {
+		if _, err := time.Parse(time.DateOnly, d); err != nil || i > 0 && d <= calendar[i-1] {
+			return out, errors.New("coverage calendar must contain ordered unique sessions")
+		}
+		sessions[d] = true
+	}
+	first, last := calendar[0], calendar[len(calendar)-1]
+	leave := map[string]Delisting{}
+	for _, d := range delistings {
+		if err := d.Validate(); err != nil {
+			return out, err
+		}
+		if _, dup := leave[d.AssetID]; dup {
+			return out, fmt.Errorf("coverage: duplicate delisting for %s", d.AssetID)
+		}
+		leave[d.AssetID] = d
+	}
+	var problems []string
+	for _, asset := range assets {
+		fact, leaving := leave[asset]
+		seen := map[string]int{}
+		for _, b := range bars[asset] {
+			if b.AssetID != asset {
+				return out, fmt.Errorf("coverage: %s bar belongs to %s", asset, b.AssetID)
+			}
+			if b.Date < first || b.Date > last {
+				continue
+			}
+			seen[b.Date]++
+			if !sessions[b.Date] {
+				problems = append(problems, asset+" "+b.Date+" undeclared session")
+			}
+			if leaving && b.Date > fact.LeaveDate {
+				problems = append(problems, asset+" "+b.Date+" after delisting "+fact.LeaveDate)
+			}
+		}
+		for _, d := range calendar {
+			switch n := seen[d]; {
+			case n == 0:
+				if leaving && d > fact.LeaveDate {
+					continue
+				}
+				problems = append(problems, asset+" "+d+" missing")
+			case n > 1:
+				problems = append(problems, fmt.Sprintf("%s %s has %d bars", asset, d, n))
+			default:
+				out.Bars++
+			}
+		}
+		if leaving && fact.LeaveDate < last {
+			if fact.ReturnBasis == "unavailable" {
+				out.DelistedUnavailable++
+			} else {
+				out.DelistedObserved++
 			}
 		}
 	}

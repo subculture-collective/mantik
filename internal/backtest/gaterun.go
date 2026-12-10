@@ -47,7 +47,8 @@ type GateSource struct {
 	Cash marketdata.CashRates
 	// Earnings is the gate input's retained scheduled earnings dates (#259),
 	// known-at filtered per decision. Nil keeps every gate unchanged.
-	Earnings []marketdata.EarningDate
+	Earnings   []marketdata.EarningDate
+	Delistings []marketdata.Delisting
 	// News and Filings are the gate input's retained event sets (#264).
 	News    []marketdata.NewsEvent
 	Filings []marketdata.FilingEvent
@@ -74,6 +75,11 @@ func (s GateSource) NewsEvents(_ context.Context, at time.Time) ([]marketdata.Ne
 // FilingEvents returns the gate's filing events known at the decision time.
 func (s GateSource) FilingEvents(_ context.Context, at time.Time) ([]marketdata.FilingEvent, error) {
 	return marketdata.FilingsKnownAt(s.Filings, at), nil
+}
+
+// DelistingsKnown returns the gate's delisting facts known at the decision time.
+func (s GateSource) DelistingsKnown(at time.Time) []marketdata.Delisting {
+	return marketdata.DelistingsKnownAt(s.Delistings, at)
 }
 
 // gateOptionStore adapts the gate's retained option records to
@@ -520,6 +526,10 @@ type WalkForwardGate struct {
 	// scheduled date and the clock it became known; the data digest covers
 	// the set when present.
 	EarningsDates []marketdata.EarningDate `json:"earnings_dates,omitempty"`
+	// Delistings optionally retains exchange-removal facts (#261): assets
+	// leaving mid-window need bars only through LeaveDate, with terminal
+	// returns observed or explicitly unavailable in coverage accounting.
+	Delistings []marketdata.Delisting `json:"delistings,omitempty"`
 	// NewsEvents and FilingEvents optionally retain event sets the gate's
 	// strategies may read (#264), validated for identity and causal clocks
 	// at preparation and bound into the data digest when present.
@@ -585,6 +595,10 @@ type GateEvidence struct {
 	// EarningsDates counts the retained scheduled earnings dates in the
 	// gate input (#259); omitted when none were supplied.
 	EarningsDates int `json:"earnings_dates,omitempty"`
+	// DelistedObserved/Unavailable count mid-window leavers by terminal
+	// return availability (#261); omitted when no delistings were supplied.
+	DelistedObserved    int `json:"delisted_observed,omitempty"`
+	DelistedUnavailable int `json:"delisted_unavailable,omitempty"`
 	// Shorting names whether shorting economics were declared (#262).
 	Shorting bool `json:"shorting,omitempty"`
 	// NewsEvents and FilingEvents count retained event records (#264).
@@ -817,6 +831,24 @@ func validateGateEvents(g WalkForwardGate) error {
 	return nil
 }
 
+// validateGateDelistings checks retained removal facts (#261): declared
+// gate assets only, valid facts, one per asset.
+func validateGateDelistings(g WalkForwardGate) error {
+	assets := map[string]bool{}
+	for _, a := range g.GateAssets() {
+		assets[a] = true
+	}
+	for _, d := range g.Delistings {
+		if err := d.Validate(); err != nil {
+			return err
+		}
+		if !assets[d.AssetID] {
+			return errors.New("walk-forward gate delisting names an undeclared asset")
+		}
+	}
+	return nil
+}
+
 func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate, tiingo map[string][]storage.TiingoDaily, rtdsm RTDSMReader) (PreparedGate, error) {
 	var out PreparedGate
 	pooled := walkForwardPolicy(g.Policy) == strategygate.PolicyV3
@@ -835,6 +867,9 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		return out, err
 	}
 	if err := validateGateEarnings(g); err != nil {
+		return out, err
+	}
+	if err := validateGateDelistings(g); err != nil {
 		return out, err
 	}
 	if err := validateGateShorting(g); err != nil {
@@ -892,7 +927,12 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		}
 		inRange[asset] = bars
 	}
-	coverage, err := marketdata.CheckCoverage(g.Calendar, g.GateAssets(), inRange)
+	var coverage marketdata.Coverage
+	if len(g.Delistings) > 0 {
+		coverage, err = marketdata.CheckCoverageWithDelistings(g.Calendar, g.GateAssets(), inRange, g.Delistings)
+	} else {
+		coverage, err = marketdata.CheckCoverage(g.Calendar, g.GateAssets(), inRange)
+	}
 	if err != nil {
 		return out, err
 	}
@@ -926,40 +966,42 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		// The source is part of the data identity. Single-source labels
 		// follow from the dates, which the bars already carry.
 		raw, err = json.Marshal(struct {
-			Source   string
-			Rule     string
-			AsOf     time.Time
-			Calendar []string
-			Bars     map[string][]storage.DailyBar
-			Actions  map[string][]marketdata.CorporateAction
-			Cash     marketdata.CashRates
-			Macro    map[string][]marketdata.RTDSMVintage `json:",omitempty"`
-			Earnings []marketdata.EarningDate             `json:",omitempty"`
-			News     []marketdata.NewsEvent               `json:",omitempty"`
-			Filings  []marketdata.FilingEvent             `json:",omitempty"`
-			Options  []alpacarecord.OptionRecord          `json:",omitempty"`
-		}{BarSourceTiingo, g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages, g.EarningsDates, g.NewsEvents, g.FilingEvents, g.OptionRecords})
+			Source     string
+			Rule       string
+			AsOf       time.Time
+			Calendar   []string
+			Bars       map[string][]storage.DailyBar
+			Actions    map[string][]marketdata.CorporateAction
+			Cash       marketdata.CashRates
+			Macro      map[string][]marketdata.RTDSMVintage `json:",omitempty"`
+			Earnings   []marketdata.EarningDate             `json:",omitempty"`
+			Delistings []marketdata.Delisting               `json:",omitempty"`
+			News       []marketdata.NewsEvent               `json:",omitempty"`
+			Filings    []marketdata.FilingEvent             `json:",omitempty"`
+			Options    []alpacarecord.OptionRecord          `json:",omitempty"`
+		}{BarSourceTiingo, g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages, g.EarningsDates, g.Delistings, g.NewsEvents, g.FilingEvents, g.OptionRecords})
 	} else {
 		raw, err = json.Marshal(struct {
-			Rule     string
-			AsOf     time.Time
-			Calendar []string
-			Bars     map[string][]storage.DailyBar
-			Actions  map[string][]marketdata.CorporateAction
-			Cash     marketdata.CashRates
-			Macro    map[string][]marketdata.RTDSMVintage `json:",omitempty"`
-			Earnings []marketdata.EarningDate             `json:",omitempty"`
-			News     []marketdata.NewsEvent               `json:",omitempty"`
-			Filings  []marketdata.FilingEvent             `json:",omitempty"`
-			Options  []alpacarecord.OptionRecord          `json:",omitempty"`
-		}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages, g.EarningsDates, g.NewsEvents, g.FilingEvents, g.OptionRecords})
+			Rule       string
+			AsOf       time.Time
+			Calendar   []string
+			Bars       map[string][]storage.DailyBar
+			Actions    map[string][]marketdata.CorporateAction
+			Cash       marketdata.CashRates
+			Macro      map[string][]marketdata.RTDSMVintage `json:",omitempty"`
+			Earnings   []marketdata.EarningDate             `json:",omitempty"`
+			Delistings []marketdata.Delisting               `json:",omitempty"`
+			News       []marketdata.NewsEvent               `json:",omitempty"`
+			Filings    []marketdata.FilingEvent             `json:",omitempty"`
+			Options    []alpacarecord.OptionRecord          `json:",omitempty"`
+		}{g.PublicationRule, g.AsOf.UTC(), g.Calendar, inRange, actions, out.Cash, vintages, g.EarningsDates, g.Delistings, g.NewsEvents, g.FilingEvents, g.OptionRecords})
 	}
 	if err != nil {
 		return out, err
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
-	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}, CashSeries: g.CashSeries, CashRule: cashRule, CashRates: len(out.Cash.Rates), CashRuleClocks: cashFromRule, EarningsDates: len(g.EarningsDates), OptionRecords: len(g.OptionRecords), OptionModel: options.ModelVersion, Shorting: len(g.BorrowRates) > 0 || g.FinancingRate != "" || g.MaxGrossLeverage != "", NewsEvents: len(g.NewsEvents), FilingEvents: len(g.FilingEvents),
+	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}, CashSeries: g.CashSeries, CashRule: cashRule, CashRates: len(out.Cash.Rates), CashRuleClocks: cashFromRule, EarningsDates: len(g.EarningsDates), DelistedObserved: coverage.DelistedObserved, DelistedUnavailable: coverage.DelistedUnavailable, OptionRecords: len(g.OptionRecords), OptionModel: options.ModelVersion, Shorting: len(g.BorrowRates) > 0 || g.FinancingRate != "" || g.MaxGrossLeverage != "", NewsEvents: len(g.NewsEvents), FilingEvents: len(g.FilingEvents),
 		BarSource: BarSourceAlpaca, ActionSource: ActionSourceAlpaca, PayDateRule: PayDateRuleMedianLag}
 	if useTiingo {
 		out.Evidence.BarSource, out.Evidence.ActionSource = BarSourceTiingo, ActionSourceTiingo
@@ -979,7 +1021,7 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 	if len(macroRecord) > 0 {
 		out.Evidence.Measurement.Macro = macroRecord
 	}
-	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour), Macro: vintages, Cash: out.Cash, Earnings: slices.Clone(g.EarningsDates), News: slices.Clone(g.NewsEvents), Filings: slices.Clone(g.FilingEvents), OptionRecords: slices.Clone(g.OptionRecords), OptionAssumptions: optionAssumptions, OptionRateText: g.OptionRate, OptionYieldText: g.OptionYield}
+	out.Source = GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}, Members: slices.Sorted(slices.Values(g.Assets)), Reference: start.Add(-time.Hour), Macro: vintages, Cash: out.Cash, Earnings: slices.Clone(g.EarningsDates), News: slices.Clone(g.NewsEvents), Filings: slices.Clone(g.FilingEvents), Delistings: slices.Clone(g.Delistings), OptionRecords: slices.Clone(g.OptionRecords), OptionAssumptions: optionAssumptions, OptionRateText: g.OptionRate, OptionYieldText: g.OptionYield}
 	for asset, bars := range inRange {
 		derived, rewritten, err := marketdata.ApplyPublicationRule(g.PublicationRule, bars)
 		if err != nil {
