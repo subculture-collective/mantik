@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -173,6 +174,9 @@ type pooledConfig struct {
 	InitialCash        string `json:"initial_cash"`
 	SettlementCalendar string `json:"settlement_calendar"`
 	Unlevered          bool
+	BorrowRates        map[string]string `json:"borrow_rates,omitempty"`
+	FinancingRate      string            `json:"financing_rate,omitempty"`
+	MaxGrossLeverage   string            `json:"max_gross_leverage,omitempty"`
 	Deposits           json.RawMessage
 	Assets             []string
 	Cost               engine.CostModel `json:"cost"`
@@ -288,7 +292,7 @@ func evaluatePooled(d strategygate.Declaration, declaredAt time.Time, family []s
 			costHash, _ := strategygate.Hash(cfg.Cost)
 			declaredCostHash, _ := strategygate.Hash(declaredCost)
 			capital, cok := decimal(cfg.InitialCash)
-			settings := cfg.EngineVersion == d.EngineVersion && cfg.Account == d.Account && cok && dok && capital.Cmp(declaredCapital) == 0 && cfg.Unlevered == d.Unlevered && (len(cfg.Deposits) == 0 || string(cfg.Deposits) == "null") && costHash == declaredCostHash && slices.Equal(cfg.Assets, declaredAssets) && cfg.SettlementCalendar == d.SettlementCalendar
+			settings := cfg.EngineVersion == d.EngineVersion && cfg.Account == d.Account && cok && dok && capital.Cmp(declaredCapital) == 0 && cfg.Unlevered == d.Unlevered && (len(cfg.Deposits) == 0 || string(cfg.Deposits) == "null") && costHash == declaredCostHash && slices.Equal(cfg.Assets, declaredAssets) && cfg.SettlementCalendar == d.SettlementCalendar && maps.Equal(cfg.BorrowRates, d.BorrowRates) && cfg.FinancingRate == d.FinancingRate && cfg.MaxGrossLeverage == d.MaxGrossLeverage
 			check(code+"/engine_settings", settings, "engine_account_capital_and_costs_must_match_declaration_without_extra_deposits")
 			runPlanHash, _ := strategygate.Hash(cfg.Experiment.Minimum)
 			planMatches := declaredPlanHash == runPlanHash

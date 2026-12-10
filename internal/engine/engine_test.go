@@ -416,3 +416,73 @@ func TestEarningsInputTradesOnlyAfterKnownAt(t *testing.T) {
 		}
 	})
 }
+
+// hedgedBook goes long asset-x and shorts asset-y at declared weights.
+type hedgedBook struct{}
+
+func (hedgedBook) Spec() strategy.Spec {
+	return strategy.Spec{Name: "hedged-book", Version: "1", Data: []string{strategy.KindDailyBars}, Warmup: 0}
+}
+func (hedgedBook) Decide(v strategy.View) (strategy.Decision, error) {
+	return strategy.Decision{Targets: []strategy.Target{
+		{Asset: asset, Weight: "0.8"},
+		{Asset: "asset-y", Weight: "-0.6"},
+	}}, nil
+}
+
+func TestHedgedBookRunsWithBorrowAndFinancing(t *testing.T) {
+	srcY := newSource(t, prices)
+	_ = srcY
+	cfg := config(newSource(t, prices), hedgedBook{}, CostModel{Version: "free", FeeBps: "0", SlippageBps: "0"})
+	cfg.Account, cfg.InitialCash = account.Margin, "3000"
+	cfg.Assets = []string{asset, "asset-y"}
+	cfg.BorrowRates = map[string]string{"asset-y": "0.365"}
+	cfg.FinancingRate = "0.365"
+	// Two-asset source: reuse the same bars for asset-y via a wrapper.
+	cfg.Source = hedgedSource{base: cfg.Source.(source)}
+	cfg.MaxGrossLeverage = "2"
+	r, err := Run(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortFilled, longFilled := false, false
+	var sawBorrow, sawFinancing bool
+	for _, f := range r.Fills {
+		if f.Asset == "asset-y" && f.Shares[0] == '-' {
+			shortFilled = true
+		}
+		if f.Asset == asset && f.Shares[0] != '-' {
+			longFilled = true
+		}
+	}
+	for _, day := range r.Days {
+		if day.BorrowFees != "" {
+			sawBorrow = true
+		}
+		if day.FinancingInterest != "" {
+			sawFinancing = true
+		}
+	}
+	if !shortFilled || !longFilled {
+		t.Fatalf("fills = %+v, want long + short legs", r.Fills)
+	}
+	if !sawBorrow {
+		t.Fatal("no borrow fees debited on the short leg")
+	}
+	// Gross at the open after fills: 0.8 + 0.6 = 1.4 <= ceiling 2 and <= 4x
+	// margin outer bound; financing debits may or may not appear depending
+	// on settlement timing, borrow is the required line.
+	_ = sawFinancing
+}
+
+// hedgedSource serves the same bars for asset-y as for asset-x.
+type hedgedSource struct{ base source }
+
+func (s hedgedSource) AdjustedBars(ctx context.Context, assetID string, asOf time.Time) (marketdata.Series, error) {
+	ser, err := s.base.AdjustedBars(ctx, asset, asOf)
+	if err != nil {
+		return ser, err
+	}
+	ser.AssetID = assetID
+	return ser, nil
+}

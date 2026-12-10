@@ -456,7 +456,7 @@ func RunGateTrials(ctx context.Context, store GateStore, d strategygate.Declarat
 	}
 	assets := slices.Clone(d.Assets)
 	slices.Sort(assets)
-	cfg := engine.Config{Source: src, Assets: assets, InitialCash: d.Balance, Account: account.Type(d.Account), Cost: base, Unlevered: d.Unlevered, CashRates: rates}
+	cfg := engine.Config{Source: src, Assets: assets, InitialCash: d.Balance, Account: account.Type(d.Account), Cost: base, Unlevered: d.Unlevered, CashRates: rates, BorrowRates: d.BorrowRates, FinancingRate: d.FinancingRate, MaxGrossLeverage: d.MaxGrossLeverage}
 	if d.Policy == strategygate.PolicyV3 {
 		if d.Pooled == nil {
 			return Experiment{}, strategygate.ErrInvalid
@@ -516,6 +516,13 @@ type WalkForwardGate struct {
 	OptionRate          string `json:"option_rate,omitempty"`
 	OptionYield         string `json:"option_yield,omitempty"`
 	OptionMaxAgeSeconds int64  `json:"option_max_age_seconds,omitempty"`
+	// Shorting economics (#262): borrow rates per asset, financing rate and
+	// gross leverage ceiling, carried into the declaration and every run.
+	// Validated against the declared assets at preparation; cash books
+	// refuse short economics entirely.
+	BorrowRates      map[string]string `json:"borrow_rates,omitempty"`
+	FinancingRate    string            `json:"financing_rate,omitempty"`
+	MaxGrossLeverage string            `json:"max_gross_leverage,omitempty"`
 }
 
 // PooledInput is the backtest-gate-v3 part of a walk-forward input. The power
@@ -560,6 +567,8 @@ type GateEvidence struct {
 	// EarningsDates counts the retained scheduled earnings dates in the
 	// gate input (#259); omitted when none were supplied.
 	EarningsDates int `json:"earnings_dates,omitempty"`
+	// Shorting names whether shorting economics were declared (#262).
+	Shorting bool `json:"shorting,omitempty"`
 	// OptionRecords counts retained indicative option records (#258);
 	// omitted when none were supplied. OptionModel names the pricing model
 	// version chains are read under.
@@ -708,6 +717,45 @@ func validateGateOptions(g WalkForwardGate, retained map[string][]storage.DailyB
 	return options.Assumptions{Rate: rate, Yield: yieldRate, MaxAge: time.Duration(g.OptionMaxAgeSeconds) * time.Second}, nil
 }
 
+// validateGateShorting checks declared shorting economics (#262): cash
+// books refuse borrow/financing/leverage terms, borrow rates name declared
+// assets, and every rate/ceiling parses as a non-negative decimal. When
+// borrow rates are declared the gate runs in terms mode downstream.
+func validateGateShorting(g WalkForwardGate) error {
+	declared := len(g.BorrowRates) > 0 || g.FinancingRate != "" || g.MaxGrossLeverage != ""
+	if !declared {
+		return nil
+	}
+	if g.Account == "cash" {
+		return errors.New("walk-forward gate cash account refuses shorting economics")
+	}
+	if g.Account != "margin" {
+		return errors.New("walk-forward gate account must be cash or margin")
+	}
+	assets := map[string]bool{}
+	for _, a := range g.Assets {
+		assets[a] = true
+	}
+	for asset, rateText := range g.BorrowRates {
+		rate, err := strconv.ParseFloat(rateText, 64)
+		if !assets[asset] || err != nil || rate < 0 {
+			return errors.New("walk-forward gate borrow rate names an undeclared asset or is invalid")
+		}
+	}
+	if g.FinancingRate != "" {
+		if rate, err := strconv.ParseFloat(g.FinancingRate, 64); err != nil || rate < 0 {
+			return errors.New("walk-forward gate financing rate is invalid")
+		}
+	}
+	if g.MaxGrossLeverage != "" {
+		ceiling, err := strconv.ParseFloat(g.MaxGrossLeverage, 64)
+		if err != nil || ceiling <= 0 {
+			return errors.New("walk-forward gate gross leverage ceiling is invalid")
+		}
+	}
+	return nil
+}
+
 func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate, tiingo map[string][]storage.TiingoDaily, rtdsm RTDSMReader) (PreparedGate, error) {
 	var out PreparedGate
 	pooled := walkForwardPolicy(g.Policy) == strategygate.PolicyV3
@@ -726,6 +774,9 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		return out, err
 	}
 	if err := validateGateEarnings(g); err != nil {
+		return out, err
+	}
+	if err := validateGateShorting(g); err != nil {
 		return out, err
 	}
 	optionAssumptions, err := validateGateOptions(g, retained)
@@ -840,7 +891,7 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
-	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}, CashSeries: g.CashSeries, CashRule: cashRule, CashRates: len(out.Cash.Rates), CashRuleClocks: cashFromRule, EarningsDates: len(g.EarningsDates), OptionRecords: len(g.OptionRecords), OptionModel: options.ModelVersion,
+	out.Evidence = GateEvidence{PublicationRule: g.PublicationRule, AsOf: g.AsOf.UTC(), DataSHA256: digest, Coverage: coverage, Measurement: strategygate.Measurement{Actions: actionCoverage}, CashSeries: g.CashSeries, CashRule: cashRule, CashRates: len(out.Cash.Rates), CashRuleClocks: cashFromRule, EarningsDates: len(g.EarningsDates), OptionRecords: len(g.OptionRecords), OptionModel: options.ModelVersion, Shorting: len(g.BorrowRates) > 0 || g.FinancingRate != "" || g.MaxGrossLeverage != "",
 		BarSource: BarSourceAlpaca, ActionSource: ActionSourceAlpaca, PayDateRule: PayDateRuleMedianLag}
 	if useTiingo {
 		out.Evidence.BarSource, out.Evidence.ActionSource = BarSourceTiingo, ActionSourceTiingo
@@ -918,7 +969,7 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 	if err != nil {
 		return out, err
 	}
-	d := strategygate.Declaration{SettlementCalendar: "us-equity-t1-v1", EngineVersion: engine.Version, Account: g.Account, BaseCost: baseCost, StressCost: stressCost, Unlevered: g.Unlevered, Assets: slices.Sorted(slices.Values(g.Assets)), ID: g.ID, Family: g.Family, ExperimentID: g.ExperimentID, BaseCandidate: g.BaseCandidate, Balance: g.Balance, Policy: walkForwardPolicy(g.Policy), Benchmark: g.Benchmark, Calendar: slices.Clone(g.Calendar), Train: g.Train, Test: g.Test, Purge: g.Purge, Embargo: g.Embargo, Cash: cashRef, SPY: spy, DataSHA256: digest, PublicationRule: g.PublicationRule, Coverage: coverage.Bars == coverage.Sessions*coverage.Assets && actionCoverage.Complete, Availability: true, DailyReturnBound: g.DailyReturnBound, Measurement: &measurement}
+	d := strategygate.Declaration{SettlementCalendar: "us-equity-t1-v1", EngineVersion: engine.Version, Account: g.Account, BaseCost: baseCost, StressCost: stressCost, Unlevered: g.Unlevered, Assets: slices.Sorted(slices.Values(g.Assets)), ID: g.ID, Family: g.Family, ExperimentID: g.ExperimentID, BaseCandidate: g.BaseCandidate, Balance: g.Balance, Policy: walkForwardPolicy(g.Policy), Benchmark: g.Benchmark, Calendar: slices.Clone(g.Calendar), Train: g.Train, Test: g.Test, Purge: g.Purge, Embargo: g.Embargo, Cash: cashRef, SPY: spy, DataSHA256: digest, PublicationRule: g.PublicationRule, Coverage: coverage.Bars == coverage.Sessions*coverage.Assets && actionCoverage.Complete, Availability: true, DailyReturnBound: g.DailyReturnBound, Measurement: &measurement, BorrowRates: g.BorrowRates, FinancingRate: g.FinancingRate, MaxGrossLeverage: g.MaxGrossLeverage}
 	if pooled {
 		p := g.Pooled
 		d.Benchmark = "declared"
