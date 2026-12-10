@@ -247,10 +247,12 @@ type tuiModel struct {
 	runLog    []string
 	form      *tuiForm
 
-	// Harmonica spring animating the tab indicator column.
+	// Harmonica spring animating the tab indicator column. Near-critical
+	// damping plus clamping to [indFrom, target] keeps it a glide, not a bounce.
 	spring    harmonica.Spring
 	indPos    float64
 	indVel    float64
+	indFrom   float64
 	animating bool
 
 	// BubbleZone mouse targets (tabs, run rows, confirm/cancel).
@@ -265,12 +267,13 @@ func newTUIModel(base string, limit, tab int) tuiModel {
 		base: base, limit: limit, tab: tab,
 		spin: sp, viewport: viewport.New(80, 20),
 		follow: true, contents: map[string][]string{},
-		spring: harmonica.NewSpring(harmonica.FPS(60), 8.0, 0.35),
+		spring: harmonica.NewSpring(harmonica.FPS(60), 10.0, 0.9),
 		zones:  zone.New(),
 		binary: os.Args[0],
 	}
 	if tab >= 0 && tab < len(tuiTabs) {
 		m.indPos = float64(tuiTabOffsets()[tab])
+		m.indFrom = m.indPos
 	}
 	return m
 }
@@ -307,6 +310,15 @@ func (m tuiModel) animCmd() tea.Cmd {
 func (m *tuiModel) stepSpring() bool {
 	target := float64(tuiTabOffsets()[m.tab])
 	m.indPos, m.indVel = m.spring.Update(m.indPos, m.indVel, target)
+	lo, hi := m.indFrom, target
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	if m.indPos < lo {
+		m.indPos = lo
+	} else if m.indPos > hi {
+		m.indPos = hi
+	}
 	if diff := m.indPos - target; diff > -0.05 && diff < 0.05 && m.indVel > -0.05 && m.indVel < 0.05 {
 		m.indPos, m.indVel, m.animating = target, 0, false
 		return false
@@ -691,6 +703,7 @@ func (m *tuiModel) onTabChange() tea.Cmd {
 		m.contents["runs"] = m.runsLines()
 	}
 	m.applyContent()
+	m.indFrom = m.indPos
 	m.animating = true
 	if m.tabID() == "runs" {
 		return m.animCmd()

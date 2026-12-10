@@ -212,10 +212,15 @@ func TestTabIndicatorSpringSettles(t *testing.T) {
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 140, Height: 32})
 	m = asTUI(t, updated)
 	m.tab = 5 // Decisions
+	m.indFrom = m.indPos
 	m.animating = true
+	lo, hi := float64(tuiTabOffsets()[0]), float64(tuiTabOffsets()[5])
 	for i := 0; i < 600 && m.animating; i++ {
 		updated, _ = m.Update(tuiAnimMsg{})
 		m = asTUI(t, updated)
+		if m.indPos < lo || m.indPos > hi {
+			t.Fatalf("indicator overshot range [%f,%f] at pos=%f", lo, hi, m.indPos)
+		}
 	}
 	if m.animating {
 		t.Fatalf("spring did not settle: pos=%f vel=%f", m.indPos, m.indVel)
