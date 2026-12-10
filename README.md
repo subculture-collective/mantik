@@ -21,6 +21,12 @@ quotes and zero fees or slippage.
   `exceptions`, `library` and `operations` read the service state, and
   `supervise` gives interactive read-only views of activity, cases, news,
   portfolio, decisions, exceptions and the method library.
+- **Interactive TUI**: bare `mantik` (or `mantik tui`) opens a Bubble Tea
+  interface on a TTY — tabbed overview/activity/cases/exceptions/portfolio/
+  decisions/news/library views with auto-refresh, a follow-mode log viewport,
+  and a Runs tab that launches CLI runs (status, operations, readiness,
+  incubation show/run with parameter prompts and confirmation) in the same
+  terminal. Off-TTY it falls back to the line-based `supervise` views.
 - **Conversational supervision**: `converse` routes operator messages through
   model-selected supervision tools, and `supervision-mcp` serves the same typed
   tools over MCP stdio.
