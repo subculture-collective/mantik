@@ -18,6 +18,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
+	"git.subcult.tv/subculture-collective/mantik/internal/workhealth"
 	"git.subcult.tv/subculture-collective/mantik/migrations"
 )
 
@@ -679,4 +680,86 @@ func TestForwardAssessmentRejectsLegacyForgedSources(t *testing.T) {
 
 func TestPostgresContractsForwardAssessmentRejectsLegacyForgedSources(t *testing.T) {
 	TestForwardAssessmentRejectsLegacyForgedSources(t)
+}
+
+// #165 AC3: a protective safety exit of the window sleeve is classified
+// (counts as an episode/day) instead of voiding the window, even though
+// the backstop fires past the hard holding limit.
+func TestForwardAssessmentProtectiveExitClassified(t *testing.T) {
+	s := NewMemory()
+	d, p, b := assessmentFixture(t, s, 2)
+	w, _ := s.ForwardDeclaration(context.Background(), d.ID)
+	ctx := context.Background()
+	apply := func(c account.BookCommand) {
+		t.Helper()
+		var e error
+		if c.Kind == "qualification_plan" {
+			b, e = s.CollectQualification(ctx, d.BookID, b.Version, c)
+		} else {
+			b, e = s.ApplyCappedBook(ctx, d.BookID, b.Version, c)
+		}
+		if e != nil {
+			t.Fatalf("%s: %v", c.ID, e)
+		}
+	}
+	quote := func(bid, ask string, at time.Time) account.IncubationQuote {
+		return account.IncubationQuote{Symbol: "SPY", Bid: bid, Ask: ask, BidQuantity: "100", AskQuantity: "100", SourceSHA256: workerplan.Hash("prot"), EvidenceClass: "prospective_market_unqualified", OccurredAt: at, ReceivedAt: at}
+	}
+	leg := func(prefix string, when time.Time, bid, ask, limit string, target allocation.TargetDecision, protective bool) {
+		plan := account.IncubationPlan{
+			ForwardDeclarations: map[string]string{d.SleeveID: d.ID},
+			InputSHA256:         strings.Repeat("c", 64),
+			DecidedAt:           when,
+			Costs:               map[string]executioncost.Model{d.SleeveID: executioncost.Default()},
+			Decisions:           []account.IncubationDecision{{SleeveID: d.SleeveID, StrategyID: d.StrategyID}},
+			Rebalance: allocation.RebalanceRequest{
+				ID: prefix + "-allocation", At: when.Add(time.Second),
+				Sleeves: []allocation.Sleeve{{ID: d.SleeveID, StrategyID: d.StrategyID, GateID: d.GateID, Stage: "forward_only", ModelDriven: true, Risk: "1", Minimum: "1"}},
+				Targets: []allocation.SleeveTarget{{SleeveID: d.SleeveID, Decision: target}},
+				Limits:  map[string]string{"SPY": limit}, Fees: map[string]string{"SPY": "1"},
+			},
+			Quotes: map[string]account.IncubationQuote{"SPY": quote(bid, ask, when.Add(time.Second))},
+		}
+		kind := "incubation_plan"
+		if protective {
+			plan.Health = &workhealth.Report{Checks: map[string]workhealth.Check{"protective_cycle_no_strategy_data": {Code: "protective_cycle_no_strategy_data"}}}
+			plan.InputSHA256 = strings.Repeat("e", 64)
+		} else {
+			kind = "qualification_plan"
+			plan.Qualification = &forward.Collection{PlanID: p.Plan.ID, DecisionSources: []json.RawMessage{json.RawMessage(`{"contract_fixture":true}`)}, Benchmark: benchmarkFixture(t, d, when.Add(time.Second))}
+		}
+		marks := map[string]string{"SPY": "100"}
+		if protective {
+			marks["SPY"] = "90"
+		}
+		apply(account.BookCommand{ID: prefix + "-plan", Kind: kind, At: plan.Rebalance.At, Incubation: &plan})
+		apply(account.BookCommand{ID: plan.Rebalance.ID, Kind: "rebalance", At: plan.Rebalance.At, Rebalance: &plan.Rebalance, Marks: marks})
+		snap, e := account.SnapshotCapped(b, marks, plan.Rebalance.At)
+		if e != nil || len(snap.Distribution.Orders) != 1 {
+			t.Fatalf("%s distribution: %v orders=%v err=%v", prefix, len(snap.Distribution.Orders), snap.Distribution.Orders, e)
+		}
+		o := snap.Distribution.Orders[0]
+		order := account.BookOrder{ID: o.ID, Symbol: o.Symbol, Quantity: o.Quantity, Limit: o.Limit, Side: o.Side, Fee: o.Fee, At: o.At, AllocationID: o.AllocationID, SleeveID: o.SleeveID, StrategyID: o.StrategyID, ReduceOnly: o.ReduceOnly}
+		apply(account.BookCommand{ID: prefix + "-reserve", Kind: "portfolio_reserve", At: o.At, Order: &order, Marks: marks})
+		apply(account.BookCommand{ID: prefix + "-bind", Kind: "bind", At: o.At, OrderID: o.ID, VenueOrderID: prefix + "-venue"})
+		f := account.BookFill{ID: prefix + "-fill", OrderID: o.ID, VenueOrderID: prefix + "-venue", Symbol: o.Symbol, Quantity: o.Quantity, Price: marks["SPY"], Fee: "0.001", Side: o.Side, SourceSHA256: workerplan.Hash(prefix + "-raw-fill"), At: o.At.Add(time.Second)}
+		model, e := account.ModelIncubationFill(b, f)
+		if e != nil {
+			t.Fatal(e)
+		}
+		apply(account.BookCommand{ID: f.ID, Kind: "fill", At: f.At, Fill: &f, ModelFill: model, Marks: marks})
+	}
+	entryAt := p.Plan.HoldoutStart.Add(48 * time.Hour)
+	leg("prot-entry", entryAt, "99.99", "100.01", "101", allocation.TargetDecision{Targets: []allocation.WeightTarget{{Asset: "SPY", Weight: "1"}}}, false)
+	// Protective backstop 2 minutes after entry (holding limit is 60s).
+	leg("prot-exit", entryAt.Add(2*time.Minute), "89.99", "90.01", "89", allocation.TargetDecision{}, true)
+
+	starts := []strategytrial.Start{registryStart("failed"), registryStart("unfinished")}
+	a := evaluateForward(p, w, b, starts, false, d.OutcomeDeadline)
+	if a.Status == "unavailable" {
+		t.Fatalf("protective exit voided the window: %s (%s)", a.Status, a.Reason)
+	}
+	if a.Sessions != 3 || a.PositiveDays != 2 {
+		t.Fatalf("protective episode not counted as a (losing) day: sessions=%d positive=%d status=%s reason=%s", a.Sessions, a.PositiveDays, a.Status, a.Reason)
+	}
 }

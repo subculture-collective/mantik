@@ -95,3 +95,44 @@ func TestForwardExitLeadBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestForwardExpectedMaxCycleGapBounds(t *testing.T) {
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	spec := strategyidentity.Spec{Name: "trend", Version: "1", Data: []string{"daily_bars_adjusted"}}
+	bench := strategyidentity.Spec{Name: "cash", Version: "1", Data: []string{"daily_bars_adjusted"}}
+	sid, e1 := spec.ID()
+	bid, e2 := bench.ID()
+	if e1 != nil || e2 != nil {
+		t.Fatal(e1, e2)
+	}
+	d := Declaration{ID: "j4-window", Family: "j4-family", GateID: "j4-gate", BookID: "book", SleeveID: "j4", StrategyID: sid, Spec: spec, Benchmark: Benchmark{StrategyID: bid, Spec: bench}, WindowStart: start, WindowEnd: start.Add(30 * 24 * time.Hour), OutcomeDeadline: start.Add(40 * 24 * time.Hour), MaxHoldingSeconds: 7 * 86400, EligibilityTTLSeconds: 28 * 86400, MinSessions: 2, MinIndependentDecisions: 2, MinimumNetExcess: "0", MaximumDrawdown: "0.05", MaxSearchTrials: 18}
+	for _, tc := range []struct {
+		lead, gap int64
+		ok        bool
+	}{
+		{0, 0, true},     // legacy: no gap declared, no lead required
+		{86400, 0, true}, // v2 behaviour unchanged
+		{2 * 86400, 86400, true},
+		{86400, 86400, false}, // lead must exceed the longest expected gap
+		{3600, 86400, false},
+		{86400, -1, false},
+	} {
+		d.ExitLeadSeconds = tc.lead
+		d.ExpectedMaxCycleGapSeconds = tc.gap
+		if (d.Validate() == nil) != tc.ok {
+			t.Fatalf("lead=%d gap=%d ok=%v err=%v", tc.lead, tc.gap, tc.ok, d.Validate())
+		}
+	}
+	d.ExitLeadSeconds, d.ExpectedMaxCycleGapSeconds = 2*86400, 86400
+	if d.RecordSchema() != SchemaV3 {
+		t.Fatal(d.RecordSchema())
+	}
+	d.ExpectedMaxCycleGapSeconds = 0
+	if d.RecordSchema() != SchemaV2 {
+		t.Fatal("zero gap keeps v2", d.RecordSchema())
+	}
+	raw, e := json.Marshal(d)
+	if e != nil || strings.Contains(string(raw), "expected_max_cycle_gap") {
+		t.Fatal("zero gap must keep v2 bytes", string(raw), e)
+	}
+}

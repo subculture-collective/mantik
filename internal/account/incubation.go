@@ -312,3 +312,22 @@ func checkIncubationRebalance(s CappedState, c BookCommand) error {
 func IsStrategyPlan(c BookCommand) bool {
 	return c.Kind == "incubation_plan" || c.Kind == "qualification_plan"
 }
+
+// Protective reports whether this plan was retained by a protective safety
+// run (its admission health carries the protective-cycle check). Protective
+// exits are safety backstops, not strategy decisions: they must not void a
+// qualification window, and their fills are classified by the assessor
+// instead of being treated as unclassified incubation fills.
+func (p *IncubationPlan) Protective() bool {
+	if p == nil || p.Health == nil {
+		return false
+	}
+	for _, checks := range []map[string]workhealth.Check{p.Health.Checks, p.Health.Work} {
+		for _, c := range checks {
+			if c.Code == "protective_cycle_no_strategy_data" {
+				return true
+			}
+		}
+	}
+	return false
+}

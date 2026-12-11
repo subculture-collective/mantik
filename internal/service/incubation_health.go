@@ -425,6 +425,16 @@ func (r IncubationRunner) protectivePlan(state account.CappedState, req Incubati
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
+	// ProtectiveSleeves selects which sleeves flatten. Unselected sleeves
+	// stay in the plan with a hold target: the roster invariant requires
+	// every active sleeve to appear, and a hold changes nothing (#165 AC2).
+	flatten := map[string]bool{}
+	for _, id := range req.ProtectiveSleeves {
+		if _, ok := roster[id]; !ok {
+			return p, fmt.Errorf("protective sleeve %q is not a retained owner", id)
+		}
+		flatten[id] = true
+	}
 	for _, id := range ids {
 		sleeve := roster[id]
 		book, e := incubationStrategyBook(state, id, sleeve.StrategyID, req.DecidedAt)
@@ -442,7 +452,11 @@ func (r IncubationRunner) protectivePlan(state account.CappedState, req Incubati
 			return p, fmt.Errorf("protective cost provenance unavailable")
 		}
 		p.Rebalance.Sleeves = append(p.Rebalance.Sleeves, sleeve)
-		p.Rebalance.Targets = append(p.Rebalance.Targets, allocation.SleeveTarget{SleeveID: id, Decision: allocation.TargetDecision{}})
+		target := allocation.TargetDecision{}
+		if len(flatten) > 0 && !flatten[id] {
+			target.HoldExposure = true
+		}
+		p.Rebalance.Targets = append(p.Rebalance.Targets, allocation.SleeveTarget{SleeveID: id, Decision: target})
 		p.Decisions = append(p.Decisions, account.IncubationDecision{SleeveID: id, StrategyID: sleeve.StrategyID, State: book.State})
 	}
 	if len(ids) == 0 {

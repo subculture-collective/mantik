@@ -26,12 +26,17 @@ import (
 // These are isolated contract fixtures, not real market admissions or evidence.
 type incubationTestStrategy struct {
 	model  bool
+	name   string
 	calls  int
 	decide func(strategy.View) (strategy.Decision, error)
 }
 
 func (s *incubationTestStrategy) Spec() strategy.Spec {
-	return strategy.Spec{Name: "incubation-fixture", Version: "1", Data: []string{strategy.KindDailyBars}, ModelDriven: s.model}
+	name := s.name
+	if name == "" {
+		name = "incubation-fixture"
+	}
+	return strategy.Spec{Name: name, Version: "1", Data: []string{strategy.KindDailyBars}, ModelDriven: s.model}
 }
 func (s *incubationTestStrategy) Decide(v strategy.View) (strategy.Decision, error) {
 	s.calls++

@@ -243,7 +243,10 @@ func checkQualificationCollection(s account.CappedState, c account.BookCommand, 
 	for _, event := range s.Events {
 		if event.Incubation != nil {
 			for _, owner := range event.Incubation.Rebalance.Sleeves {
-				if owner.ID == d.SleeveID && (event.Kind != "qualification_plan" || event.Incubation.Qualification == nil || event.Incubation.Qualification.PlanID != p.Plan.ID) {
+				// A protective safety exit is a backstop, not a competing
+				// incubation decision (#165): it must not void the window.
+				// Its fills are classified by the assessor instead.
+				if owner.ID == d.SleeveID && !event.Incubation.Protective() && (event.Kind != "qualification_plan" || event.Incubation.Qualification == nil || event.Incubation.Qualification.PlanID != p.Plan.ID) {
 					return errors.New("qualification_requires_separate_new_window_owner")
 				}
 			}

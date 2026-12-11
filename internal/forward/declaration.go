@@ -18,6 +18,10 @@ const Schema = "mantik-forward-declaration-v1"
 // SchemaV2 marks a declaration with a positive ExitLeadSeconds. Declarations
 // without an exit lead keep the v1 schema and their original bytes and hashes.
 const SchemaV2 = "mantik-forward-declaration-v2"
+
+// SchemaV3 marks a declaration that declares ExpectedMaxCycleGapSeconds.
+// Declarations without it keep their v1/v2 schema, bytes and hashes.
+const SchemaV3 = "mantik-forward-declaration-v3"
 const MaxSeconds int64 = 90 * 24 * 60 * 60
 
 var (
@@ -60,10 +64,18 @@ type Declaration struct {
 	// before the holding limit, so the exit can fill inside the declared bound.
 	// Zero keeps the v1 behaviour: the exit is requested at the limit itself.
 	ExitLeadSeconds int64 `json:"exit_lead_seconds,omitempty"`
+	// ExpectedMaxCycleGapSeconds is the longest expected gap between runner
+	// cycles. When positive, ExitLeadSeconds must exceed it, so at least one
+	// cycle is expected to land inside the lead window before the hard limit
+	// (#165). Zero declares no gap expectation (legacy behaviour).
+	ExpectedMaxCycleGapSeconds int64 `json:"expected_max_cycle_gap_seconds,omitempty"`
 }
 
 // RecordSchema names the schema a record of this declaration carries.
 func (d Declaration) RecordSchema() string {
+	if d.ExpectedMaxCycleGapSeconds > 0 {
+		return SchemaV3
+	}
 	if d.ExitLeadSeconds > 0 {
 		return SchemaV2
 	}
@@ -78,7 +90,7 @@ func (d Declaration) Validate() error {
 	bid, be := d.Benchmark.Spec.ID()
 	excess, ex := new(big.Rat).SetString(d.MinimumNetExcess)
 	drawdown, dd := new(big.Rat).SetString(d.MaximumDrawdown)
-	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidID(d.GateID) || !strategytrial.ValidID(d.BookID) || !strategytrial.ValidID(d.SleeveID) || len(d.SleeveID) > 64 || !strategytrial.ValidFamily(d.Family) || se != nil || be != nil || sid != d.StrategyID || bid != d.Benchmark.StrategyID || !validTime(d.WindowStart) || !validTime(d.WindowEnd) || !validTime(d.OutcomeDeadline) || !d.WindowEnd.After(d.WindowStart) || d.WindowEnd.Sub(d.WindowStart) > time.Duration(MaxSeconds)*time.Second || d.MaxHoldingSeconds < 1 || d.MaxHoldingSeconds > MaxSeconds || d.EligibilityTTLSeconds < 1 || d.EligibilityTTLSeconds > MaxSeconds || !d.OutcomeDeadline.After(d.WindowEnd) || d.OutcomeDeadline.Before(d.WindowEnd.Add(time.Duration(d.MaxHoldingSeconds)*time.Second)) || d.OutcomeDeadline.Sub(d.WindowEnd) > time.Duration(MaxSeconds)*time.Second || d.MinSessions < 2 || d.MinSessions > 1000000 || d.MinIndependentDecisions < 2 || d.MinIndependentDecisions > 1000000 || d.MaxSearchTrials < 1 || d.MaxSearchTrials > 1000000 || len(d.MinimumNetExcess) > 32 || len(d.MaximumDrawdown) > 32 || !decimal.MatchString(d.MinimumNetExcess) || !decimal.MatchString(d.MaximumDrawdown) || !ex || !dd || excess.Cmp(big.NewRat(-1, 1)) < 0 || excess.Cmp(big.NewRat(1, 1)) > 0 || drawdown.Sign() < 0 || drawdown.Cmp(big.NewRat(1, 1)) > 0 || d.ExitLeadSeconds < 0 || d.ExitLeadSeconds >= d.MaxHoldingSeconds {
+	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidID(d.GateID) || !strategytrial.ValidID(d.BookID) || !strategytrial.ValidID(d.SleeveID) || len(d.SleeveID) > 64 || !strategytrial.ValidFamily(d.Family) || se != nil || be != nil || sid != d.StrategyID || bid != d.Benchmark.StrategyID || !validTime(d.WindowStart) || !validTime(d.WindowEnd) || !validTime(d.OutcomeDeadline) || !d.WindowEnd.After(d.WindowStart) || d.WindowEnd.Sub(d.WindowStart) > time.Duration(MaxSeconds)*time.Second || d.MaxHoldingSeconds < 1 || d.MaxHoldingSeconds > MaxSeconds || d.EligibilityTTLSeconds < 1 || d.EligibilityTTLSeconds > MaxSeconds || !d.OutcomeDeadline.After(d.WindowEnd) || d.OutcomeDeadline.Before(d.WindowEnd.Add(time.Duration(d.MaxHoldingSeconds)*time.Second)) || d.OutcomeDeadline.Sub(d.WindowEnd) > time.Duration(MaxSeconds)*time.Second || d.MinSessions < 2 || d.MinSessions > 1000000 || d.MinIndependentDecisions < 2 || d.MinIndependentDecisions > 1000000 || d.MaxSearchTrials < 1 || d.MaxSearchTrials > 1000000 || len(d.MinimumNetExcess) > 32 || len(d.MaximumDrawdown) > 32 || !decimal.MatchString(d.MinimumNetExcess) || !decimal.MatchString(d.MaximumDrawdown) || !ex || !dd || excess.Cmp(big.NewRat(-1, 1)) < 0 || excess.Cmp(big.NewRat(1, 1)) > 0 || drawdown.Sign() < 0 || drawdown.Cmp(big.NewRat(1, 1)) > 0 || d.ExitLeadSeconds < 0 || d.ExitLeadSeconds >= d.MaxHoldingSeconds || d.ExpectedMaxCycleGapSeconds < 0 || d.ExpectedMaxCycleGapSeconds > 0 && d.ExitLeadSeconds <= d.ExpectedMaxCycleGapSeconds {
 		return ErrInvalid
 	}
 	return nil

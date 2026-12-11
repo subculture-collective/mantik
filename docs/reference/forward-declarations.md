@@ -127,15 +127,24 @@ A positive `exit_lead_seconds` makes eligibility report `exit_due` from
 and the qualification collector request an explicit flat target without
 calling the strategy, and no new entry or add is admitted. `hold_expired` still
 marks the hard limit itself. The independent safety worker keeps flattening
-only at that hard limit, as a backstop. A backstop exit is an unclassified fill
-for the assessment, so it makes the assessment `unavailable`. The runner only
+only at that hard limit, as a backstop. A backstop exit of the window sleeve
+is now classified by the assessor (#165): it closes the episode (benchmarked
+from the protective execution quote) and counts as a day — usually a losing
+one — instead of voiding the window, and it no longer blocks later
+qualification collections for the plan. Safety triggers are per-sleeve: a
+breaker, retirement, review exit, or expired clock flattens only its own
+sleeve (unexposed sleeves are skipped, as in readiness); only book-wide
+breakers (halt/kill/pause/reduce-only) flatten everything. The runner only
 acts when it is invoked, so choose a lead longer than the interval between
-runner cycles plus the expected time to fill.
+runner cycles plus the expected time to fill. Declaring
+`expected_max_cycle_gap_seconds` makes that enforceable: validation refuses
+a lead that does not exceed the longest expected cycle gap.
 
 A declaration with a positive lead is retained under schema
-`mantik-forward-declaration-v2`. A declaration without one omits the field and
-keeps schema `mantik-forward-declaration-v1`, with its original bytes and
-hashes.
+`mantik-forward-declaration-v2`; with a positive expected cycle gap, under
+`mantik-forward-declaration-v3`. A declaration without either omits both
+fields and keeps schema `mantik-forward-declaration-v1`, with its original
+bytes and hashes.
 
 ## Compatibility and qualification boundary
 
