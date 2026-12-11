@@ -169,6 +169,8 @@ func (p *Postgres) loadCappedBounded(ctx context.Context, q cappedQuery, id stri
 func advanceCappedReplay(ctx context.Context, state account.CappedState, modern bool, version int64,
 	read func(int64, int) ([]CappedHistoryRecord, error), publish func(int64, bool, []byte)) (account.CappedState, error) {
 	var err error
+	// digest is the state's hash, once a record has proved it.
+	digest := ""
 	for state.Version < version {
 		if err = ctx.Err(); err != nil {
 			return account.CappedState{}, err
@@ -224,11 +226,14 @@ func advanceCappedReplay(ctx context.Context, state account.CappedState, modern 
 					return account.CappedState{}, err
 				}
 			}
-			before, err := json.Marshal(state)
-			if err != nil {
-				return account.CappedState{}, err
+			if digest == "" {
+				before, err := json.Marshal(state)
+				if err != nil {
+					return account.CappedState{}, err
+				}
+				digest = cappedDigest(before)
 			}
-			if cappedDigest(before) != r.PreviousSHA256 {
+			if digest != r.PreviousSHA256 {
 				return account.CappedState{}, account.ErrBookConflict
 			}
 			next, err := account.ApplyCappedCommand(state, r.Command)
@@ -242,7 +247,7 @@ func advanceCappedReplay(ctx context.Context, state account.CappedState, modern 
 			if next.Version != r.Sequence || cappedDigest(after) != r.StateSHA256 {
 				return account.CappedState{}, account.ErrBookConflict
 			}
-			state, modern = next, true
+			state, modern, digest = next, true, r.StateSHA256
 			if publish != nil {
 				publish(state.Version, true, after)
 			}

@@ -584,10 +584,8 @@ func (c Client) SyncState(ctx context.Context, at time.Time, marks map[string]st
 		if !owned {
 			continue
 		}
+		// Alpaca's stock fills carry no commission field, because it charges none.
 		if v.Fee == "" {
-			if qualificationOrder(s, id) {
-				return fail(errors.New("qualification venue activity has no observed commission"))
-			}
 			v.Fee = "0"
 		}
 		sum := sha256.Sum256(raw)
@@ -714,19 +712,4 @@ func (c Client) SyncState(ctx context.Context, at time.Time, marks map[string]st
 		return account.CappedState{}, account.ErrBookConflict
 	}
 	return s, nil
-}
-
-func qualificationOrder(s account.CappedState, id string) bool {
-	allocationID := ""
-	for _, e := range s.Events {
-		if e.Order != nil && e.Order.ID == id {
-			allocationID = e.Order.AllocationID
-		}
-	}
-	for _, e := range s.Events {
-		if e.Kind == "qualification_plan" && e.Incubation != nil && e.Incubation.Rebalance.ID == allocationID {
-			return true
-		}
-	}
-	return false
 }

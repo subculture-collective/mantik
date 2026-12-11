@@ -215,9 +215,10 @@ be regular files owned by the invoking user with mode 0600; symlinks are refused
 They are service configuration, never strategy or model output.
 
 The independent quote file is a JSON map from each configured symbol to its
-`IncubationQuote`. A trusted collector or operator must refresh it, preserve the
-original source/receipt clocks and hash, and retain the source material outside
-Git. Selecting this file does not attest its provenance. The supervisor does not
+`IncubationQuote`. `mantik safety-quotes` refreshes it from Alpaca every five
+seconds and keeps the original responses in its `--journal`. Another trusted
+collector must also preserve the original source/receipt clocks and hash, and
+retain the source material outside Git. Selecting this file does not attest its provenance. The supervisor does not
 fetch, invent, backdate or approve quotes. Missing, stale, future or misbound
 observations leave new entries unavailable. The cycle's own quotes cannot renew
 worker evidence.
@@ -228,7 +229,12 @@ runner repeats all checks at execution. Cancellation stops and joins the worker.
 It does not claim to flatten remaining venue positions. Keep supervision running
 while exposure requires protection, and use the retained ledger and original
 adapter IDs for restart reconciliation. No host timer or unattended deployment is
-installed by this command.
+installed by this command; `scripts/systemd/` holds
+[example units](../runbooks/qual-collector.md#install-owner-step).
+
+A new process rechecks the book's whole history before its first safety cycle,
+and that takes longer as the book grows. Until it finishes, nothing protects the
+book's positions, so do not restart a supervisor without need.
 
 The paper adapter must implement `SubmitChecked`. The service repeats admission,
 owner controls, exact distributor-order checks, forward clocks and quote age

@@ -39,8 +39,8 @@ type qualMissed string
 
 func (m qualMissed) Error() string { return "missed cycle: " + string(m) }
 
-// qual-collect (#168): build one qualification cycle's input from retained bars
-// and rates, corporate actions and live quotes, and stage it for the book's
+// qual-collect (#168): build one qualification cycle's input from daily bars,
+// bill rates, corporate actions and live quotes, and stage it for the book's
 // running supervisor. Only a process with the safety worker may add risk, so
 // this command never trades itself. Every attempt leaves one journal record.
 func runQualCollect(ctx context.Context, args []string, out, errOut io.Writer) error {
@@ -128,6 +128,11 @@ func collectQualCycle(ctx context.Context, c qualCollectConfig) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	// Recent trades on the consolidated tape are paid data; whole past days are not.
+	barClient, err := alpaca.NewReadClient(creds, "sip")
+	if err != nil {
+		return "", err
+	}
 	if err = os.MkdirAll(c.journal, 0o700); err != nil {
 		return "", err
 	}
@@ -146,11 +151,18 @@ func collectQualCycle(ctx context.Context, c qualCollectConfig) (string, error) 
 		return "", qualMissed("outside_session")
 	}
 
+	fetchBars := func(ctx context.Context, symbol string, start, end time.Time) (alpaca.DailyBars, error) {
+		return reads.CollectDailyBars(ctx, barClient, []string{symbol}, start, end)
+	}
+	from, err := time.Parse(time.DateOnly, calendar.From)
+	if err != nil {
+		return "", err
+	}
 	// A probe ignores prices, so only other strategies need splits and dividends.
 	// Each symbol needs the ones since its first bar.
 	bars, since := map[string][]storage.DailyBar{}, map[string]string{}
 	for _, asset := range tmpl.Assets {
-		all, err := qualBars(ctx, store, creds, asset, now)
+		all, err := qualBars(ctx, store, creds, fetchBars, asset, from, now)
 		if err != nil {
 			return "", err
 		}
@@ -162,7 +174,10 @@ func collectQualCycle(ctx context.Context, c qualCollectConfig) (string, error) 
 	}
 	var benchBars []storage.DailyBar
 	if benchmark != "" {
-		if benchBars, err = qualBars(ctx, store, creds, benchmark, now); err != nil {
+		if before := decl.Declaration.WindowStart.AddDate(0, 0, -10); before.Before(from) {
+			from = before
+		}
+		if benchBars, err = qualBars(ctx, store, creds, fetchBars, benchmark, from, now); err != nil {
 			return "", err
 		}
 		if benchBars, err = service.QualBaseBars(benchBars, decl.Declaration.WindowStart); err != nil {
@@ -181,12 +196,14 @@ func collectQualCycle(ctx context.Context, c qualCollectConfig) (string, error) 
 	}
 	var index, source string
 	if benchmark == "" {
-		rates, _, err := marketdata.ReadCashRates(ctx, store, marketdata.H15TB3, now)
-		if err != nil {
-			return "", qualMissed("benchmark_index: " + err.Error())
+		// Earlier rates still serve for a few days when the release cannot be read.
+		_, fetchErr := marketdata.RetainBoard(ctx, store, marketdata.Board{}, marketdata.H15TB3)
+		rates, _, err := marketdata.ReadCashRates(ctx, store, marketdata.H15TB3, time.Now().UTC())
+		if err == nil {
+			index, err = service.QualCashIndex(rates, decl.Declaration.WindowStart, now)
 		}
-		if index, err = service.QualCashIndex(rates, decl.Declaration.WindowStart, now); err != nil {
-			return "", qualMissed("benchmark_index: " + err.Error())
+		if err != nil {
+			return "", qualMissed("benchmark_index: " + errors.Join(err, fetchErr).Error())
 		}
 		source = marketdata.H15TB3 + " bill yield compounded daily since the window start"
 	}
@@ -207,7 +224,9 @@ func collectQualCycle(ctx context.Context, c qualCollectConfig) (string, error) 
 	if benchmark != "" {
 		symbols = append(symbols, benchmark)
 	}
-	quotes, err := fetchQualQuotes(ctx, readClient, symbols, decidedAt)
+	quotes, err := fetchQualQuotes(ctx, func(ctx context.Context, q alpaca.Query) (alpaca.Response, error) {
+		return reads.CollectDailyRead(ctx, readClient, q)
+	}, symbols, decidedAt)
 	if err != nil {
 		return "", qualMissed(err.Error())
 	}
@@ -247,7 +266,7 @@ func collectQualCycle(ctx context.Context, c qualCollectConfig) (string, error) 
 	if _, err = service.IncubationRequestFromInput(input); err != nil {
 		return "", err
 	}
-	if err = stageQualCycle(c.stage, input); err != nil {
+	if err = replaceJSON(c.stage, input); err != nil {
 		return "", err
 	}
 	// The runner refuses a cycle a minute after its execution clock.
@@ -346,18 +365,25 @@ func qualActions(ctx context.Context, reads *alpaca.Journal, client *alpaca.Clie
 	return out, nil
 }
 
-// qualBars reads an asset's retained bars, bound to its symbol as incubation
-// sources require. Backfilled bars are keyed by Alpaca's asset ID.
-func qualBars(ctx context.Context, store *storage.Postgres, creds alpaca.PaperCredentials, symbol string, at time.Time) ([]storage.DailyBar, error) {
-	bars, err := store.DailyBarsAsOf(ctx, symbol, at)
-	if err != nil || len(bars) > 0 {
-		return bars, err
-	}
-	id, err := resolveAssetID(ctx, creds, symbol)
+// qualBars retains a symbol's daily bars from the given date through yesterday,
+// then reads every retained one, bound to the symbol as incubation sources
+// require. Bars are keyed by Alpaca's asset ID unless older ones use the symbol.
+func qualBars(ctx context.Context, store *storage.Postgres, creds alpaca.PaperCredentials, fetch marketdata.HistoricalBars, symbol string, from, now time.Time) ([]storage.DailyBar, error) {
+	key := symbol
+	bars, err := store.DailyBarsAsOf(ctx, symbol, now)
 	if err != nil {
-		return nil, qualMissed("retained_bars_missing: " + err.Error())
+		return nil, err
 	}
-	if bars, err = store.DailyBarsAsOf(ctx, id, at); err != nil {
+	if len(bars) == 0 {
+		if key, err = resolveAssetID(ctx, creds, symbol); err != nil {
+			return nil, qualMissed("daily_bars: " + err.Error())
+		}
+	}
+	day := 24 * time.Hour
+	if err = marketdata.BackfillDaily(ctx, store, fetch, []marketdata.BackfillAsset{{Symbol: symbol, AssetID: key}}, from.UTC().Truncate(day), now.UTC().Truncate(day), io.Discard); err != nil {
+		return nil, qualMissed("daily_bars: " + err.Error())
+	}
+	if bars, err = store.DailyBarsAsOf(ctx, key, time.Now().UTC()); err != nil {
 		return nil, err
 	}
 	if len(bars) == 0 {
@@ -370,14 +396,14 @@ func qualBars(ctx context.Context, store *storage.Postgres, creds alpaca.PaperCr
 	return bars, nil
 }
 
-// stageQualCycle replaces the supervisor's input file in one step, so it never
-// reads half a cycle.
-func stageQualCycle(path string, input service.IncubationInput) error {
-	raw, err := json.Marshal(input)
+// replaceJSON replaces a private JSON file in one step, so a process that polls
+// it never reads half of it.
+func replaceJSON(path string, value any) error {
+	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".qual-cycle-*")
+	f, err := os.CreateTemp(filepath.Dir(path), ".mantik-*")
 	if err != nil {
 		return err
 	}
@@ -391,17 +417,21 @@ func stageQualCycle(path string, input service.IncubationInput) error {
 	return err
 }
 
+// qualCycleStore looks one event up. Loading the whole book instead would
+// replay its history, which takes minutes once a window has run for weeks.
+type qualCycleStore interface {
+	CappedBookCommand(ctx context.Context, book, event string) (account.BookCommand, bool, error)
+}
+
 // waitQualCycle returns once the book retains the cycle as qualification
 // evidence, which only its supervisor can do.
-func waitQualCycle(ctx context.Context, store storage.CappedBookStore, book, cycleID string, every time.Duration) error {
+func waitQualCycle(ctx context.Context, store qualCycleStore, book, cycleID string, every time.Duration) error {
 	for {
-		state, err := store.CappedBook(ctx, book)
+		event, found, err := store.CappedBookCommand(ctx, book, cycleID)
 		if err != nil && ctx.Err() == nil {
 			return err
 		}
-		if slices.ContainsFunc(state.Events, func(e account.BookCommand) bool {
-			return e.ID == cycleID && e.Kind == "qualification_plan"
-		}) {
+		if err == nil && found && event.Kind == "qualification_plan" {
 			return nil
 		}
 		select {
@@ -416,12 +446,32 @@ func waitQualCycle(ctx context.Context, store storage.CappedBookStore, book, cyc
 // than the decision. The whole cycle must still execute within a minute.
 const qualQuoteAttempts = 16
 
+// quoteFetch reads one page of market data.
+type quoteFetch func(context.Context, alpaca.Query) (alpaca.Response, error)
+
+// latestQuotes reads each symbol's latest quote, ten symbols a request.
+func latestQuotes(ctx context.Context, fetch quoteFetch, symbols []string) (map[string]account.IncubationQuote, []alpaca.Response, error) {
+	symbols = slices.Clone(symbols)
+	slices.Sort(symbols)
+	quotes, pages := map[string]account.IncubationQuote{}, []alpaca.Response{}
+	for batch := range slices.Chunk(slices.Compact(symbols), 10) {
+		resp, err := fetch(ctx, alpaca.Query{Capability: "latest_quotes", Symbols: batch})
+		if err != nil {
+			return nil, nil, fmt.Errorf("latest_quotes: %w", err)
+		}
+		page, err := parseQualQuotes(resp.Original, resp.ReceivedAt)
+		if err != nil {
+			return nil, nil, err
+		}
+		maps.Copy(quotes, page)
+		pages = append(pages, resp)
+	}
+	return quotes, pages, nil
+}
+
 // fetchQualQuotes reads the latest quotes until every one is newer than the
 // decision clock.
-func fetchQualQuotes(ctx context.Context, client *alpaca.Client, assets []string, decidedAt time.Time) (map[string]account.IncubationQuote, error) {
-	symbols := slices.Clone(assets)
-	slices.Sort(symbols)
-	symbols = slices.Compact(symbols)
+func fetchQualQuotes(ctx context.Context, fetch quoteFetch, symbols []string, decidedAt time.Time) (map[string]account.IncubationQuote, error) {
 	for attempt := range qualQuoteAttempts {
 		if attempt > 0 {
 			select {
@@ -430,17 +480,9 @@ func fetchQualQuotes(ctx context.Context, client *alpaca.Client, assets []string
 			case <-time.After(time.Second):
 			}
 		}
-		quotes := map[string]account.IncubationQuote{}
-		for batch := range slices.Chunk(symbols, 10) {
-			resp, err := client.Fetch(ctx, alpaca.Query{Capability: "latest_quotes", Symbols: batch})
-			if err != nil {
-				return nil, fmt.Errorf("latest_quotes: %w", err)
-			}
-			page, err := parseQualQuotes(resp.Original, resp.ReceivedAt)
-			if err != nil {
-				return nil, err
-			}
-			maps.Copy(quotes, page)
+		quotes, _, err := latestQuotes(ctx, fetch, symbols)
+		if err != nil {
+			return nil, err
 		}
 		if !slices.ContainsFunc(symbols, func(symbol string) bool { return !quotes[symbol].OccurredAt.After(decidedAt) }) {
 			return quotes, nil

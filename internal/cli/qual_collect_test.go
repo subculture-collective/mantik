@@ -14,7 +14,6 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
-	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy/probe"
 )
@@ -38,12 +37,12 @@ func TestQualCollectJournalsEveryFailure(t *testing.T) {
 }
 
 // The supervisor polls the stage file, so it must only ever see whole cycles.
-func TestStageQualCycleReplacesTheSupervisorsInput(t *testing.T) {
+func TestReplaceJSONWritesWholePrivateFiles(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cycle.json")
 	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := stageQualCycle(path, service.IncubationInput{ID: "qual-one", SellLimits: map[string]string{"MSFT": "99"}}); err != nil {
+	if err := replaceJSON(path, service.IncubationInput{ID: "qual-one", SellLimits: map[string]string{"MSFT": "99"}}); err != nil {
 		t.Fatal(err)
 	}
 	var got service.IncubationInput
@@ -54,29 +53,31 @@ func TestStageQualCycleReplacesTheSupervisorsInput(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatal(info.Mode(), err)
 	}
-	left, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".qual-cycle-*"))
+	left, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".mantik-*"))
 	if err != nil || len(left) != 0 {
 		t.Fatal("temporary file left behind", left, err)
 	}
-	if err = stageQualCycle(filepath.Join(filepath.Dir(path), "missing", "cycle.json"), got); err == nil {
+	if err = replaceJSON(filepath.Join(filepath.Dir(path), "missing", "cycle.json"), got); err == nil {
 		t.Fatal("missing directory accepted")
 	}
 }
 
-type qualCycleBook struct {
-	storage.CappedBookStore
-	events []account.BookCommand
-}
+type qualCycleBook []account.BookCommand
 
-func (s qualCycleBook) CappedBook(context.Context, string) (account.CappedState, error) {
-	return account.CappedState{Events: s.events}, nil
+func (s qualCycleBook) CappedBookCommand(_ context.Context, _, id string) (account.BookCommand, bool, error) {
+	for _, e := range s {
+		if e.ID == id {
+			return e, true, nil
+		}
+	}
+	return account.BookCommand{}, false, nil
 }
 
 // Only evidence the supervisor retained counts as collected.
 func TestWaitQualCycleNeedsRetainedEvidence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	book := qualCycleBook{events: []account.BookCommand{{ID: "qual-one", Kind: "incubation_plan"}, {ID: "qual-two", Kind: "qualification_plan"}}}
+	book := qualCycleBook{{ID: "qual-one", Kind: "incubation_plan"}, {ID: "qual-two", Kind: "qualification_plan"}}
 	var missed qualMissed
 	if err := waitQualCycle(ctx, book, "book", "qual-one", time.Millisecond); !errors.As(err, &missed) || missed != "supervisor_did_not_collect" {
 		t.Fatal(err)

@@ -439,7 +439,9 @@ func TestForwardAssessmentHTTPRejectsImportedOutcomes(t *testing.T) {
 	}
 }
 
-func TestQualificationRejectsMissingVenueFee(t *testing.T) {
+// Alpaca charges no stock commission, so its stock fills carry no commission
+// field. A qualification cycle books them at no fee, as any other cycle does.
+func TestQualificationFillWithoutCommissionHasNoFee(t *testing.T) {
 	ctx := context.Background()
 	r, req, _, b, d, p := qualificationRunnerFixture(t)
 	next := nextForwardCycle(req, "missing-fee", p.HoldoutStart)
@@ -468,8 +470,17 @@ func TestQualificationRejectsMissingVenueFee(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = r.Sync(ctx, next.ExecuteAt.Add(2*time.Second), next.Quotes); e == nil || !strings.Contains(e.Error(), "no observed commission") {
-		t.Fatal("missing fee became invented zero", e)
+	if _, e = r.Sync(ctx, next.ExecuteAt.Add(2*time.Second), next.Quotes); e != nil {
+		t.Fatal(e)
+	}
+	state, e := r.Store.CappedBook(ctx, r.BookID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !slices.ContainsFunc(state.Events, func(c account.BookCommand) bool {
+		return c.Fill != nil && c.Fill.OrderID == o.ID && c.Fill.Fee == "0"
+	}) {
+		t.Fatal("fill was not booked at no fee")
 	}
 }
 
