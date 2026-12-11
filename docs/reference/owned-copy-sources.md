@@ -176,9 +176,20 @@ mantik sec-cik-resolve --ticker AAPL --user-agent "Mantik Research mantik@exampl
 
 An `sec-edgar` watch requires `account_id` to be a zero-padded ten-digit CIK.
 The worker polls that CIK's EDGAR submissions feed every five minutes,
-retains every raw submissions and document response in the SEC journal, and
-processes at most 16 new filings per watch per cycle, newest first. Filing
-and retained-observation markers in the journal make restarts idempotent.
+retains raw submissions and document responses in the SEC journal, and
+processes at most 16 new filings per watch per cycle, newest first. A raw
+record is named by its body's SHA-256 and the request that returned it, so an
+unchanged answer is retained once, with the times it was first received;
+earlier `raw-<time>-<random>.json` records are kept. Filing and
+retained-observation markers in the journal make restarts idempotent.
+
+A filing that cannot be read gets a filing marker with a `failure` reason, a
+warning in the service log, and no further fetches. That covers a document that
+does not parse, one over the 4 MiB limit, and an HTTP 4xx other than 403 and
+429. Network failures, 5xx, 429 and 403 (EDGAR's rate-limit answer) fail the
+watch and are retried; no marker is written while any document of the filing,
+including a 13F information table, is unfetched. A filing with an activity
+dated after the current time is also left unmarked and read again later.
 
 What becomes a copy observation:
 
@@ -187,9 +198,13 @@ What becomes a copy observation:
 | Form 4 / 4-A, code P | reporting-owner or issuer CIK is the watched CIK | `observed_fill` `reported` buy, plus `observed_holding` `snapshot` long/flat from post-transaction shares |
 | Form 4 / 4-A, code S | same | `observed_fill` `reported` sell, plus holdings snapshot as above |
 | Form 144 | issuer CIK is the watched CIK and its entity has exactly one ticker | `claimed_trade` `declared` sell — a proposed sale, not a fill |
-| Schedule 13D / 13D-A | watched entity has exactly one ticker (issuer watch) and the HTML cover page carries issuer, event date and aggregate shares | `observed_holding` `snapshot` long — first reporting person's aggregate beneficial ownership as of the event date |
+| Schedule 13D / 13D-A (`SC 13D`, before December 2024) | watched entity has exactly one ticker (issuer watch) and the HTML cover page carries issuer, event date and aggregate shares | `observed_holding` `snapshot` long — first reporting person's aggregate beneficial ownership as of the event date |
 
-Schedule 13D filings are HTML, so the parser works on extracted cover text
+**13D filings made since December 2024 are not read.** EDGAR now names them
+`SCHEDULE 13D` and `SCHEDULE 13D/A` and files them as structured XML, which
+this connector does not parse.
+
+Older Schedule 13D filings are HTML, so the parser works on extracted cover text
 and fails closed: a filing whose cover markers are absent (or a filer watch
 whose entity has no single ticker to map the CUSIP-only cover) is retained
 raw in the SEC journal and skipped without failing the watch, rather than
@@ -213,7 +228,8 @@ mapping is by issuer name: both the 13F name and directory titles are
 normalized (case, punctuation, corporate-form words) and only an exact
 unique match counts — multi-class issuers sharing a name (Alphabet
 GOOG/GOOGL) and abbreviation variants (ALLY FINL) are skipped, with the raw
-table retained. Option rows and fractional share rows are skipped. 13F
+table retained. Only share rows (`sshPrnamtType` `SH`) are read: principal
+amounts (`PRN`), option rows and fractional share rows are skipped. 13F
 holdings are reported up to 45 days after quarter-end and are research
 material only.
 

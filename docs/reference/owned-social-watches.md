@@ -379,9 +379,14 @@ A `bluesky` watch policy is rejected unless `account_id` is a valid DID
 so a later handle change cannot silently retarget the watch.
 
 The intake worker polls enabled Bluesky watches every 30 seconds. Each cycle
-verifies the profile DID, reads the author feed, and retains every raw provider
-response (including error responses) as a write-once record in the Bluesky
-journal before processing it. Symbol-matched posts and reposts enter the social
+verifies the profile DID, reads the author feed, and retains raw provider
+responses (including error responses) as write-once records in the Bluesky
+journal before processing them. A raw record is named by its body's SHA-256
+and the request that returned it, so an identical answer to the same request is
+retained once, with the times it was first received. Any change in the body,
+including a like or follower count, is a new record. Records written under the
+earlier `raw-<time>-<random>.json` names are kept. A retained post's marker
+records when its response was received and that body's SHA-256. Symbol-matched posts and reposts enter the social
 journal above as `recorded_social_unqualified` captures bound to the current
 watch policy: symbols come from tag facets, `$TICKER` cashtags, or uppercase
 whole-word tokens for tickers of two or more characters, so a bare `A` never
@@ -393,8 +398,12 @@ Bluesky journal deduplicate intake across restarts; a crash between the social
 capture and its retained marker replays as an exact command retry.
 
 Deletions are detected, not assumed: retained original posts are rechecked with
-`getPosts` (an omitted URI on a successful response means deleted), and retained
-reposts are checked against the current feed window. A detected deletion is
+`getPosts`, and retained reposts are checked against the current feed window. An
+item counts as deleted only when two consecutive polls omit it, so one empty or
+partial response deletes nothing; a restart starts the count again. The
+`getPosts` recheck covers posts first received in the last 30 days (for markers
+without a receive time, posted in the last 30 days). A deletion after that is
+not detected. A detected deletion is
 retained as revision 2 of the same source, after which applicability reports
 `source_deleted`. Bluesky has no post edits, so #14 edit handling applies only
 to sources that have them (decision 31).

@@ -23,6 +23,9 @@ const SecCopyWorkerCapability = "sec_copy_intake"
 const SecCopyWorkerInterval = 5 * time.Minute
 const secCopyMaxFilingsPerCycle = 16
 
+// secCopyMaxDeferral is the furthest future activity date worth waiting for.
+const secCopyMaxDeferral = 30 * 24 * time.Hour
+
 // SecSource is the EDGAR surface the intake worker polls.
 type SecSource interface {
 	GetSubmissions(ctx context.Context, cik string) (secfilings.SubmissionsResult, error)
@@ -245,6 +248,25 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 				continue
 			}
 			attempted++
+			mark := func(emitted int, failure string) error {
+				if failure != "" {
+					slog.Warn("sec filing given up", "watch", p.ID, "accession", entry.Accession, "form", entry.Form, "reason", failure)
+				}
+				return w.journal.RecordFiling(secfilings.FilingItem{
+					WatchID: p.ID, CIK: cik, Accession: entry.Accession, Form: entry.Form,
+					ProcessedAt: now, EmittedCount: emitted, Failure: failure,
+				})
+			}
+			// permanent reports a fetch that is not worth repeating; any
+			// other failure fails the watch and leaves the filing unmarked.
+			permanent := func(what string, cause error) bool {
+				if errors.Is(cause, secfilings.ErrPermanent) || errors.Is(cause, secfilings.ErrInvalidInput) {
+					return true
+				}
+				st, code := classifySecError(cause)
+				markFailed(p.ID, st, code, fmt.Errorf("watch %s filing %s%s: %w", p.ID, entry.Accession, what, cause))
+				return false
+			}
 
 			docRes, docErr := w.source.GetDocument(ctx, cik, entry.Accession, entry.PrimaryDocument)
 			if recErr := w.journal.RecordRaw(p.ID, cik, docRes.Capture, docErr); recErr != nil {
@@ -252,21 +274,26 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 				return recErr
 			}
 			if docErr != nil {
-				st, code := classifySecError(docErr)
-				markFailed(p.ID, st, code, fmt.Errorf("watch %s filing %s: %w", p.ID, entry.Accession, docErr))
+				if permanent("", docErr) {
+					if recErr := mark(0, "primary document: "+docErr.Error()); recErr != nil {
+						lastCode = "sec_journal_unavailable"
+						return recErr
+					}
+				}
 				continue
 			}
 
 			var activities []secfilings.ParsedActivity
 			var mappingVersion string
 			skipFiling := false
+			failure := ""
+			unreadable := "primary document did not parse as form " + entry.Form
 			switch entry.Form {
 			case "4", "4/A":
 				doc, parseErr := secfilings.ParseForm4(docRes.Body)
 				if parseErr != nil {
-					markFailed(p.ID, "connector_unavailable", "connector_unavailable",
-						fmt.Errorf("watch %s filing %s parse: %w", p.ID, entry.Accession, parseErr))
-					continue
+					skipFiling, failure = true, unreadable
+					break
 				}
 				identityOK := doc.IssuerCIK == cik
 				for _, owner := range doc.OwnerCIKs {
@@ -283,9 +310,8 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 			case "144":
 				doc, parseErr := secfilings.ParseForm144(docRes.Body)
 				if parseErr != nil {
-					markFailed(p.ID, "connector_unavailable", "connector_unavailable",
-						fmt.Errorf("watch %s filing %s parse: %w", p.ID, entry.Accession, parseErr))
-					continue
+					skipFiling, failure = true, unreadable
+					break
 				}
 				if doc.IssuerCIK != cik || len(subs.Submissions.Tickers) != 1 {
 					skipFiling = true
@@ -304,7 +330,7 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 					// An unsupported HTML layout is permanent for this
 					// document; the raw response is retained above, so
 					// skip without failing the watch or refetching.
-					skipFiling = true
+					skipFiling, failure = true, unreadable
 					break
 				}
 				// A 13D cover page carries a CUSIP, not a ticker or CIK,
@@ -327,7 +353,7 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 					// Older HTML/text 13G filings have no structured
 					// cover to parse; the raw document is retained
 					// above, so skip without failing the watch.
-					skipFiling = true
+					skipFiling, failure = true, unreadable
 					break
 				}
 				if doc.IssuerCIK != cik || len(subs.Submissions.Tickers) != 1 {
@@ -344,7 +370,7 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 			case "13F-HR", "13F-HR/A":
 				cover, parseErr := secfilings.ParseForm13FCover(docRes.Body)
 				if parseErr != nil {
-					skipFiling = true
+					skipFiling, failure = true, unreadable
 					break
 				}
 				if !tickerDirectoryFetched {
@@ -367,12 +393,15 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 					return recErr
 				}
 				if idxErr != nil {
-					st, code := classifySecError(idxErr)
-					markFailed(p.ID, st, code, fmt.Errorf("watch %s filing %s index: %w", p.ID, entry.Accession, idxErr))
-					continue
+					if !permanent(" index", idxErr) {
+						continue
+					}
+					skipFiling, failure = true, "filing index: "+idxErr.Error()
+					break
 				}
 				merged := map[string]secfilings.Form13FHolding{}
 				parsedAny := false
+				var tableErr error
 				for _, name := range files {
 					if name == "primary_doc.xml" || !strings.HasSuffix(strings.ToLower(name), ".xml") {
 						continue
@@ -383,7 +412,10 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 						return recErr
 					}
 					if ferr != nil {
-						continue
+						// A table missing from the sum would understate
+						// holdings, so stop at the first failed fetch.
+						tableErr = ferr
+						break
 					}
 					rows, perr := secfilings.ParseInformationTable(info.Body)
 					if perr != nil {
@@ -399,8 +431,15 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 						}
 					}
 				}
+				if tableErr != nil {
+					if !permanent(" information table", tableErr) {
+						continue
+					}
+					skipFiling, failure = true, "information table: "+tableErr.Error()
+					break
+				}
 				if !parsedAny {
-					skipFiling = true
+					skipFiling, failure = true, "no readable information table"
 					break
 				}
 				cusips := make([]string, 0, len(merged))
@@ -423,10 +462,7 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 				}
 			}
 			if skipFiling {
-				if recErr := w.journal.RecordFiling(secfilings.FilingItem{
-					WatchID: p.ID, CIK: cik, Accession: entry.Accession, Form: entry.Form,
-					ProcessedAt: now, EmittedCount: 0,
-				}); recErr != nil {
+				if recErr := mark(0, failure); recErr != nil {
 					lastCode = "sec_journal_unavailable"
 					return recErr
 				}
@@ -434,7 +470,7 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 			}
 
 			emitted := 0
-			filingFailed := false
+			filingFailed, deferred := false, false
 			for _, act := range activities {
 				if !slices.Contains(p.Symbols, act.Symbol) {
 					continue
@@ -449,7 +485,14 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 					lastCode = "sec_journal_unavailable"
 					return hasErr
 				}
-				if retained || act.OccurredAt.After(now) {
+				if retained {
+					continue
+				}
+				if act.OccurredAt.After(now) {
+					// Not emittable yet: leave the filing unmarked. A date
+					// further out is a filer's mistake, and waiting for it
+					// would spend a fetch on this filing every cycle.
+					deferred = deferred || act.OccurredAt.Sub(now) <= secCopyMaxDeferral
 					continue
 				}
 				announcement := candidateAnnouncement(announcements, act.Symbol, act.OccurredAt, now)
@@ -506,13 +549,10 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 					emitted++
 				}
 			}
-			if filingFailed {
+			if filingFailed || deferred {
 				continue
 			}
-			if recErr := w.journal.RecordFiling(secfilings.FilingItem{
-				WatchID: p.ID, CIK: cik, Accession: entry.Accession, Form: entry.Form,
-				ProcessedAt: now, EmittedCount: emitted,
-			}); recErr != nil {
+			if recErr := mark(emitted, ""); recErr != nil {
 				lastCode = "sec_journal_unavailable"
 				return recErr
 			}

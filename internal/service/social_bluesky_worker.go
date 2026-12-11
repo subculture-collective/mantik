@@ -22,6 +22,10 @@ const SocialBlueskyWorkerCapability = "social_bluesky_intake"
 const SocialBlueskyWorkerInterval = 30 * time.Second
 const socialBlueskyFeedLimit = 25
 
+// getPosts rechecks only posts first received this recently, so the request
+// does not grow with every post ever retained. A later deletion goes unseen.
+const socialBlueskyDeletionRecheck = 30 * 24 * time.Hour
+
 type BlueskySource interface {
 	GetProfile(context.Context, string) (bluesky.ProfileResult, error)
 	GetAuthorFeed(context.Context, string, int) (bluesky.FeedResult, error)
@@ -50,6 +54,8 @@ type SocialBlueskyWorker struct {
 	failure           bool
 	lastErrorCode     string
 	failedWatches     []string
+	// missing holds the items absent from the previous poll; only Cycle uses it.
+	missing map[string]bool
 }
 
 func NewSocialBlueskyWorker(source BlueskySource, journal *bluesky.Journal, automaticDispatch bool) (*SocialBlueskyWorker, error) {
@@ -76,6 +82,8 @@ type blueskyCandidate struct {
 	text         string
 	symbols      []string
 	repostOf     *socialwatch.SourceRef
+	receivedAt   time.Time
+	bodySHA256   string
 }
 
 func classifyBlueskyError(err error) (status, code string) {
@@ -172,6 +180,16 @@ func (w *SocialBlueskyWorker) Cycle(ctx context.Context, store storage.SocialWat
 		item         bluesky.RetainedItem
 	}
 	var deletions []deletionCandidate
+	// One 200 response with an empty list is not proof of deletion: an item
+	// must be absent from two consecutive polls.
+	missing := map[string]bool{}
+	absent := func(d deletionCandidate) {
+		key := d.watchID + "\x00" + d.item.PostURI
+		missing[key] = true
+		if w.missing[key] {
+			deletions = append(deletions, d)
+		}
+	}
 
 	for _, view := range history.Watches {
 		p := view.Policy.Command.Policy
@@ -227,9 +245,13 @@ func (w *SocialBlueskyWorker) Cycle(ctx context.Context, store storage.SocialWat
 		var postURIs []string
 		var activeReposts []bluesky.RetainedItem
 		for _, item := range watchActive {
+			firstReceived := item.ReceivedAt
+			if firstReceived.IsZero() {
+				firstReceived = item.OccurredAt
+			}
 			if item.Kind == "repost" {
 				activeReposts = append(activeReposts, item)
-			} else {
+			} else if now.Sub(firstReceived) <= socialBlueskyDeletionRecheck {
 				postURIs = append(postURIs, item.PostURI)
 			}
 		}
@@ -249,8 +271,8 @@ func (w *SocialBlueskyWorker) Cycle(ctx context.Context, store storage.SocialWat
 				failures = append(failures, fmt.Errorf("watch %s getPosts: %w", p.ID, postsErr))
 			} else {
 				for _, item := range watchActive {
-					if item.Kind != "repost" && !postsRes.Present[item.PostURI] {
-						deletions = append(deletions, deletionCandidate{
+					if slices.Contains(postURIs, item.PostURI) && !postsRes.Present[item.PostURI] {
+						absent(deletionCandidate{
 							watchID:      p.ID,
 							policySHA256: view.Policy.SHA256,
 							did:          p.AccountID,
@@ -276,7 +298,7 @@ func (w *SocialBlueskyWorker) Cycle(ctx context.Context, store storage.SocialWat
 			}
 			for _, item := range activeReposts {
 				if !presentReposts[item.PostURI] && (len(feed.Items) == 0 || item.OccurredAt.After(oldestFeedAt)) {
-					deletions = append(deletions, deletionCandidate{
+					absent(deletionCandidate{
 						watchID:      p.ID,
 						policySHA256: view.Policy.SHA256,
 						did:          p.AccountID,
@@ -329,11 +351,14 @@ func (w *SocialBlueskyWorker) Cycle(ctx context.Context, store storage.SocialWat
 				text:         item.Text,
 				symbols:      symbols,
 				repostOf:     repostOf,
+				receivedAt:   feed.Capture.CompletedAt,
+				bodySHA256:   workerplan.Digest(feed.Capture.Body),
 			})
 		}
 
 		statuses[p.ID] = watchStatus
 	}
+	w.missing = missing
 
 	// Sort chronologically with original posts before reposts so cross-watch
 	// reposts resolve against parents committed in the same poll cycle.
@@ -411,6 +436,8 @@ func (w *SocialBlueskyWorker) Cycle(ctx context.Context, store storage.SocialWat
 				OccurredAt:    c.occurredAt,
 				CaptureID:     capID,
 				CaptureSHA256: receipt.Entry.Capture.SHA256,
+				ReceivedAt:    c.receivedAt,
+				BodySHA256:    c.bodySHA256,
 			}); recErr != nil {
 				lastCode = "bluesky_journal_unavailable"
 				return recErr
