@@ -19,6 +19,15 @@ class ReleaseWorkflowTest(unittest.TestCase):
         # Preflight must run before any push/release step.
         self.assertLess(TEXT.index("release_preflight.py"), TEXT.index("docker push"))
 
+    def test_image_is_stamped_with_the_tag(self):
+        self.assertIn("MANTIK_VERSION: ${{ steps.tag.outputs.tag }}", TEXT)
+        root = Path(__file__).resolve().parents[1]
+        preflight = (root / "scripts/release_preflight.py").read_text()
+        dockerfile = (root / "Dockerfile").read_text()
+        for name, symbol in (("VERSION", "cli.Version"), ("REVISION", "cli.Revision")):
+            self.assertIn('"%s=" +' % name, preflight)
+            self.assertIn("%s=$%s" % (symbol, name), dockerfile)
+
     def test_permissions_scoped(self):
         self.assertIn("packages: write", TEXT)
         self.assertIn("contents: write", TEXT)
