@@ -26,10 +26,12 @@ zero_recovery|unavailable`. Validation: observed bases require a return
 ## Gate binding
 
 `WalkForwardGate.Delistings` validated at preparation (declared gate
-assets, valid facts, one per asset). Coverage uses
-`CheckCoverageWithDelistings`: a mid-window leaver needs bars only through
-`LeaveDate`; post-leave bars refuse; coverage counts
-`DelistedObserved`/`DelistedUnavailable` in evidence. Gates without
+assets, valid facts, one per asset). **Terminal returns are not applied yet**,
+so preparation refuses an asset that leaves before the gate's last session: its
+missing sessions would fail the evaluation's coverage check only after the
+trials ran.
+`CheckCoverageWithDelistings` can already count a mid-window leaver
+(`DelistedObserved`/`DelistedUnavailable`). Gates without
 delistings keep the legacy `CheckCoverage` and identical digests (pinned
 test passes). `GateSource.DelistingsKnown(at)` serves known-at filtered
 facts; `DelistingSetSource` adapts the retained set for strategy reads.

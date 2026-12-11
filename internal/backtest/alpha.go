@@ -129,7 +129,7 @@ func DeclaredPower(sessions, k int) strategygate.Power {
 // the close before the first session of each calendar month. Every component
 // needs a bar on every session.
 func CompositeReturns(series map[string][]marketdata.AdjustedBar, calendar []string, b strategygate.BenchmarkDeclaration) ([]strategygate.ReferenceReturn, error) {
-	if err := validBenchmark(b); err != nil {
+	if err := ValidBenchmark(b); err != nil {
 		return nil, err
 	}
 	closes := make([][]float64, len(b.Components))
@@ -174,9 +174,9 @@ func CompositeReturns(series map[string][]marketdata.AdjustedBar, calendar []str
 	return out, nil
 }
 
-// validBenchmark requires 1 to 32 distinct assets with positive decimal
+// ValidBenchmark requires 1 to 32 distinct assets with positive decimal
 // weights summing to exactly 1, a name and a known rebalance rule.
-func validBenchmark(b strategygate.BenchmarkDeclaration) error {
+func ValidBenchmark(b strategygate.BenchmarkDeclaration) error {
 	if !strategygateName(b.Name) || len(b.Components) == 0 || len(b.Components) > 32 || b.Rebalance != "monthly" && b.Rebalance != "none" {
 		return errors.New("benchmark needs a name, 1 to 32 components and a monthly or none rebalance")
 	}

@@ -36,6 +36,15 @@ a registered entry fails `make verify`. Adding a hypothesis adds a pin and
 raises the registry version. Each run records the registry version and the
 entry digest it used.
 
+Validation also checks what the gate would refuse: each entry's benchmark
+(1 to 32 components, weights summing to 1, a `monthly` or `none` rebalance),
+its recipes, and the citation rule below for every window. A recipe that reads
+option chains is refused, because a run input cannot supply them.
+
+An entry with a `hold` may not run, and its recipes, benchmark and citation are
+not checked. The hold states the reason. It is not part of the entry's digest,
+so lifting it leaves the frozen hypothesis unchanged.
+
 Entries that ran before the registry existed are **spent**. They record their
 gate, family, policy, date and result, count toward K and never run again.
 
@@ -185,7 +194,10 @@ mise exec -- go run ./cmd/mantik programme --action show --hypothesis trend5-sma
 
 A second programme, `k4-2026-12` (K=4: cross-sectional momentum, covered-call
 hold, a hedged momentum/reversal pair, and cross-sectional low volatility;
-see `docs/plans/k2-candidates.md`), is selected explicitly:
+see `docs/plans/k2-candidates.md`), is selected explicitly. All four entries
+are on hold since 2026-12-11, because the gate cannot run any of them; the
+registry gives each entry's reason. No slot is spent, and the owner decides
+what replaces them.
 
 ```sh
 mise exec -- go run ./cmd/mantik programme --action show --programme k4-2026-12
@@ -211,12 +223,12 @@ The run input holds only data facts, never hypothesis settings:
 
 The command:
 
-1. refuses a spent, unregistered or already-run hypothesis, and an agent or
-   model hypothesis without an earlier citation;
+1. refuses a spent, held, unregistered or already-run hypothesis, and an agent
+   or model hypothesis without an earlier citation;
 2. reads the retained bars, checks each asset still carries its registered
    symbol, and picks the window's sessions from the calendar;
 3. builds the `backtest-gate-v3` walk-forward input from the registry and runs
-   the computed source review of
+   the same computed source review as
    [`strategy-gate --action walk-forward`](portfolio-gates-and-risk.md#walk-forward-from-retained-backfill-bars);
 4. claims the run in `mantik_programme_runs`, then declares the gate, runs
    every attempt and evaluates it;

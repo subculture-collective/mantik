@@ -64,7 +64,7 @@ type Expr struct {
 //     week ("weekly") or month ("monthly"), and holds positions between
 //     them. Empty or "daily" re-targets on every decision.
 //   - Top holds the Top highest-scoring assets at score 1 each instead of
-//     using the scores as weights. RankBand, which needs Top, keeps an asset
+//     using the scores as weights, so it needs LongOnly. RankBand, which needs Top, keeps an asset
 //     selected at the previous re-target while it still ranks within
 //     Top+RankBand; free places go to the best-ranked other assets.
 //   - FixedWeight sets each asset's target to its score times FixedWeight,
@@ -121,6 +121,9 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 	}
 	if d.Top < 0 || d.Top > strategy.MaxAssets || d.RankBand < 0 || d.RankBand > strategy.MaxAssets || d.RankBand > 0 && d.Top == 0 {
 		return nil, errors.New("top and rank band must be in [0,1000]; a rank band needs top")
+	}
+	if d.Top > 0 && !d.LongOnly {
+		return nil, errors.New("top holds only long positions; it needs long_only")
 	}
 	if !finite(d.FixedWeight) || d.FixedWeight < 0 || d.FixedWeight > d.Gross {
 		return nil, errors.New("fixed weight must be finite in [0,gross]")

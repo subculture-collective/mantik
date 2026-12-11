@@ -2,6 +2,7 @@ package backtest
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,48 +62,41 @@ func delistingGateFixture(t *testing.T, leaveIdx int) (WalkForwardGate, map[stri
 	return g, retained, pages, rates
 }
 
-// TestGateDelistingsBindCoverage covers Epic L #261 gate plumbing: retained
-// removal facts validate at preparation, a mid-window leaver needs bars
-// only through LeaveDate, and coverage/evidence name observed vs
-// unavailable terminal returns. Gates without delistings are unchanged.
-func TestGateDelistingsBindCoverage(t *testing.T) {
-	g, retained, pages, rates := delistingGateFixture(t, 200)
-	leaveDate := g.Calendar[200]
+// The engine does not apply terminal returns, so a gate with an asset that
+// leaves before its last session is refused at preparation, before any
+// one-shot claim. An asset that leaves on the last session has every bar.
+func TestGateRefusesMidWindowLeaver(t *testing.T) {
+	prepare := func(g WalkForwardGate, retained map[string][]storage.DailyBar, pages []alpacarecord.CorporateActionSnapshot, rates []storage.CashRate) (PreparedGate, error) {
+		return PrepareWalkForwardGate(context.Background(), g, retained, pages, rates, nil, nil)
+	}
 	known := time.Date(2024, 3, 1, 1, 0, 0, 0, time.UTC)
-	g.Delistings = []marketdata.Delisting{{
-		AssetID: pooledA, LeaveDate: leaveDate, KnownAt: known,
-		SourceID: "sec-edgar-form25/0000000329-26-000001", TerminalReturn: "-0.5", ReturnBasis: "cash",
-	}}
+	leaver := func(date string) marketdata.Delisting {
+		return marketdata.Delisting{AssetID: pooledA, LeaveDate: date, KnownAt: known, SourceID: "sec-edgar-form25/0000000329-26-000001", TerminalReturn: "-0.5", ReturnBasis: "cash"}
+	}
 
-	p, err := PrepareWalkForwardGate(context.Background(), g, retained, pages, rates, map[string][]storage.TiingoDaily{}, nil)
-	if err != nil {
-		t.Fatal(err)
+	g, retained, pages, rates := delistingGateFixture(t, 200)
+	g.Delistings = []marketdata.Delisting{leaver(g.Calendar[200])}
+	if _, err := prepare(g, retained, pages, rates); err == nil || !strings.Contains(err.Error(), "terminal returns are not applied") {
+		t.Fatal("observed mid-window leaver accepted", err)
 	}
-	if p.Evidence.DelistedObserved != 1 || p.Evidence.DelistedUnavailable != 0 {
-		t.Fatalf("evidence = %+v", p.Evidence)
+	g.Delistings[0].ReturnBasis, g.Delistings[0].TerminalReturn = "unavailable", ""
+	if _, err := prepare(g, retained, pages, rates); err == nil || !strings.Contains(err.Error(), "terminal returns are not applied") {
+		t.Fatal("unavailable mid-window leaver accepted", err)
 	}
-	got := p.Source.DelistingsKnown(known)
-	if len(got) != 1 || got[0].LeaveDate != leaveDate {
+
+	g, retained, pages, rates = delistingGateFixture(t, 299)
+	g.Delistings = []marketdata.Delisting{leaver(g.Calendar[299])}
+	p, err := prepare(g, retained, pages, rates)
+	if err != nil || !p.Declaration.Coverage {
+		t.Fatal("last-session leaver refused", err)
+	}
+	if got := p.Source.DelistingsKnown(known); len(got) != 1 || len(p.Source.DelistingsKnown(known.Add(-time.Hour))) != 0 {
 		t.Fatalf("known = %+v", got)
-	}
-	if got := p.Source.DelistingsKnown(known.Add(-time.Hour)); len(got) != 0 {
-		t.Fatalf("before known = %+v", got)
-	}
-
-	// Unavailable terminal return: still binds, counted separately.
-	g.Delistings[0].ReturnBasis = "unavailable"
-	g.Delistings[0].TerminalReturn = ""
-	p, err = PrepareWalkForwardGate(context.Background(), g, retained, pages, rates, map[string][]storage.TiingoDaily{}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.Evidence.DelistedUnavailable != 1 {
-		t.Fatalf("unavailable evidence = %+v", p.Evidence)
 	}
 
 	// Undeclared asset refused.
 	g.Delistings[0].AssetID = "not-an-asset"
-	if _, err := PrepareWalkForwardGate(context.Background(), g, retained, pages, rates, map[string][]storage.TiingoDaily{}, nil); err == nil {
+	if _, err := prepare(g, retained, pages, rates); err == nil {
 		t.Fatal("undeclared-asset delisting accepted")
 	}
 }

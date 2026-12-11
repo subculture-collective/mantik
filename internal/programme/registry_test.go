@@ -16,7 +16,9 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
 	strategyspec "git.subcult.tv/subculture-collective/mantik/internal/strategy/spec"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 )
 
 // frozen pins the registry header and every registered entry. An entry is
@@ -351,10 +353,27 @@ func TestRegistryRefusesInvalidEntries(t *testing.T) {
 			c := r.Hypotheses[2].Gate.Candidates
 			c[0], c[1] = c[1], c[0]
 		},
-		"undated basis":   func(r *Registry) { r.Hypotheses[2].Citation.DateBasis = "" },
-		"cheaper stress":  func(r *Registry) { r.Hypotheses[2].Gate.StressCost.FeeBps = "0" },
-		"no statement":    func(r *Registry) { r.Hypotheses[2].Statement = "" },
-		"bad recipe":      func(r *Registry) { r.Hypotheses[2].Gate.Candidates[0].Expression.Gross = 2 },
+		"undated basis":  func(r *Registry) { r.Hypotheses[2].Citation.DateBasis = "" },
+		"cheaper stress": func(r *Registry) { r.Hypotheses[2].Gate.StressCost.FeeBps = "0" },
+		"no statement":   func(r *Registry) { r.Hypotheses[2].Statement = "" },
+		"bad recipe":     func(r *Registry) { r.Hypotheses[2].Gate.Candidates[0].Expression.Gross = 2 },
+		"no rebalance":   func(r *Registry) { r.Hypotheses[2].Gate.Benchmark.Rebalance = "" },
+		"benchmark above the component limit": func(r *Registry) {
+			b := &r.Hypotheses[2].Gate.Benchmark
+			b.Components = nil
+			for i := range 40 {
+				b.Components = append(b.Components, strategygate.Component{Asset: fmt.Sprint("A", i), Weight: "0.025"})
+			}
+		},
+		"agent citation undated": func(r *Registry) {
+			r.Hypotheses[2].Citation.Date, r.Hypotheses[2].Citation.DateBasis = "", ""
+		},
+		"agent citation inside the window": func(r *Registry) { r.Hypotheses[2].Citation.Date = "2012-01-31" },
+		"option chains": func(r *Registry) {
+			cfg := library.Default(library.CoveredCallHold)
+			c := &r.Hypotheses[2].Gate.Candidates[0]
+			c.Expression = strategyspec.Definition{Name: c.Name, Library: &cfg, Gross: 1}
+		},
 		"window reversed": func(r *Registry) { r.Hypotheses[2].Gate.Windows[0].To = "2007-01-01" },
 	} {
 		if mutate(t, f) == nil {

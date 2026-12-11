@@ -153,6 +153,7 @@
       "open": [
         "Retained SIP bars for all 100 pool symbols from 2016 must land before any run; the coverage check refuses missing sessions rather than scoring them."
       ],
+      "hold": "On hold since 2026-12-11: the gate cannot run this entry. The benchmark has 100 components (the limit is 32) and no rebalance rule. Its window sets no history_from, so no month start has the warm-up before it. Its pool is the constituents of 2026-12-11, which favours survivors, and the delisting returns it relies on are not applied. The owner decides what replaces it.",
       "gate": {
         "account": "cash",
         "unlevered": true,
@@ -734,6 +735,7 @@
       "open": [
         "Indicative options history depth before 2020 is unverified; the gate coverage check refuses missing sessions. If coverage forces a shorter window, re-register the window before any run."
       ],
+      "hold": "On hold since 2026-12-11: the gate cannot run this entry. It was proposed by an agent and its citation has no date, so it may not use historical data. Its recipe reads option chains, which a run input cannot supply, and that recipe's reserve limit cannot fund one contract at SPY's price, so it would never trade. The benchmark has no rebalance rule. Its window sets no history_from, so no month start has the warm-up before it. The owner decides what replaces it.",
       "gate": {
         "account": "cash",
         "unlevered": true,
@@ -981,6 +983,7 @@
       "open": [
         "Short-sale borrow availability per name comes from the retained borrow data (#256); names without borrow terms are refused new shorts by the account rules."
       ],
+      "hold": "On hold since 2026-12-11: the gate cannot run this entry. It is registered as long and short, but its gate is an unlevered cash account and its recipe's top 20 holds only long positions. The benchmark has 100 components (the limit is 32) and no rebalance rule. Its window sets no history_from, so no month start has the warm-up before it. Its pool is the constituents of 2026-12-11, which favours survivors, and the delisting returns it relies on are not applied. The owner decides what replaces it.",
       "gate": {
         "account": "cash",
         "unlevered": true,
@@ -1720,6 +1723,7 @@
       "open": [
         "Distinct from the spent K=8 lowvol-sector3 hypothesis: this is stock-level cross-sectional selection on the point-in-time pool, not sector rotation."
       ],
+      "hold": "On hold since 2026-12-11: the gate cannot run this entry. The benchmark has 100 components (the limit is 32) and no rebalance rule. Its window sets no history_from, so no month start has the warm-up before it. Its pool is the constituents of 2026-12-11, which favours survivors, and the delisting returns it relies on are not applied. The owner decides what replaces it.",
       "gate": {
         "account": "cash",
         "unlevered": true,

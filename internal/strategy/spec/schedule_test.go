@@ -59,6 +59,9 @@ func TestExistingDefinitionIDsAreUnchanged(t *testing.T) {
 		} {
 			changed := d
 			change(&changed)
+			if changed.Top > 0 && !changed.LongOnly {
+				continue // refused: top holds no shorts
+			}
 			c, err := spec.Compile(changed)
 			if err != nil {
 				t.Fatal(err)
@@ -74,7 +77,8 @@ func TestScheduleAndWeightDeclarationsAreBounded(t *testing.T) {
 	for reason, d := range map[string]spec.Definition{
 		"unknown cadence":            {Name: "x", Score: constant(1), Gross: 1, Cadence: "yearly"},
 		"band without top":           {Name: "x", Score: constant(1), Gross: 1, RankBand: 1},
-		"negative top":               {Name: "x", Score: constant(1), Gross: 1, Top: -1},
+		"negative top":               {Name: "x", Score: constant(1), Gross: 1, LongOnly: true, Top: -1},
+		"top without long only":      {Name: "x", Score: constant(1), Gross: 1, Top: 1},
 		"fixed weight above gross":   {Name: "x", Score: constant(1), Gross: .5, FixedWeight: .6},
 		"negative fixed weight":      {Name: "x", Score: constant(1), Gross: .5, FixedWeight: -.1},
 		"library with cadence":       {Name: "x", Library: ptr(trendConfig()), Gross: trendConfig().Gross, Cadence: "monthly"},
@@ -161,7 +165,7 @@ func TestTopAndRankBand(t *testing.T) {
 		return out
 	}
 	// On January 9, A closes at 9 and B at 5.
-	top := spec.Definition{Name: "x", Score: field("close"), Gross: .9, Top: 1}
+	top := spec.Definition{Name: "x", Score: field("close"), Gross: .9, LongOnly: true, Top: 1}
 	if d := decide(top, nil); !slices.Equal(d.Targets, []strategy.Target{{Asset: "A", Weight: "0.900000000000"}}) || d.State != nil {
 		t.Fatalf("top: %+v", d)
 	}
@@ -178,10 +182,10 @@ func TestTopAndRankBand(t *testing.T) {
 	if d := decide(band, nil); len(d.Targets) != 2 {
 		t.Fatalf("top two: %+v", d)
 	}
-	if _, err := spec.Compile(spec.Definition{Name: "x", Score: field("close"), Gross: 1, Top: 1, RankBand: 1}); err != nil {
+	if _, err := spec.Compile(spec.Definition{Name: "x", Score: field("close"), Gross: 1, LongOnly: true, Top: 1, RankBand: 1}); err != nil {
 		t.Fatal(err)
 	}
-	c, _ := spec.Compile(spec.Definition{Name: "x", Score: field("close"), Gross: 1, Top: 1, RankBand: 1})
+	c, _ := spec.Compile(spec.Definition{Name: "x", Score: field("close"), Gross: 1, LongOnly: true, Top: 1, RankBand: 1})
 	v, _ := strategy.Build(context.Background(), c.Spec(), source{}, time.Date(2026, 1, 9, 22, 0, 0, 0, time.UTC), []string{"A", "B"}, strategy.Book{State: []byte("not json")})
 	if _, err := strategy.Decide(c, v); err == nil {
 		t.Fatal("accepted malformed state")
