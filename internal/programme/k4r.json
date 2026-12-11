@@ -1,0 +1,989 @@
+{
+  "programme": "k4r-2026-12",
+  "version": 1,
+  "decided": "2026-12-11",
+  "k": 4,
+  "family": "k4r-2026-12",
+  "policy": "backtest-gate-v3",
+  "lag": 5,
+  "cash_series": "RIFSGFSM03_N.B",
+  "daily_return_bound": "0.25",
+  "hypotheses": [
+    {
+      "number": 1,
+      "name": "country-momentum",
+      "registered": "2026-12-11",
+      "source": "docs/plans/k4r-candidates.md",
+      "statement": "Holding the four country funds that rose most over the past year earns positive alpha over an equal mix of all 17.",
+      "citation": {
+        "text": "Clifford S. Asness, John M. Liew and Ross L. Stevens, \"Parallels Between the Cross-Sectional Predictability of Stock and Country Returns\", *Journal of Portfolio Management* 23(3), Spring 1997.",
+        "date": "1997-06-30",
+        "date_basis": "The journal issue is dated Spring 1997. The last day of that quarter is recorded, so the date is not earlier than publication."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Claude",
+        "note": "agent (Claude), as a runnable replacement for xs-momentum in k4-2026-12; on 2026-12-11 the owner asked for every idea to be tested"
+      },
+      "universe": {
+        "rule": "The 17 country funds iShares (then WEBS) launched together in March 1996. All 17 still trade, so picking them favours no survivor.",
+        "symbols": [
+          "EWA",
+          "EWC",
+          "EWD",
+          "EWG",
+          "EWH",
+          "EWI",
+          "EWJ",
+          "EWK",
+          "EWL",
+          "EWM",
+          "EWN",
+          "EWO",
+          "EWP",
+          "EWQ",
+          "EWS",
+          "EWU",
+          "EWW"
+        ]
+      },
+      "signal": "Score = 252-session return, lagged 21 sessions; hold the top four at equal weight, keeping a held fund while it ranks in the top six",
+      "cadence": "monthly",
+      "benchmark": "Equal weight in all 17 country funds, rebalanced monthly, total return",
+      "neighbours": [
+        {
+          "name": "ctry-mom252-21",
+          "change": "252-session return lagged 21 sessions"
+        },
+        {
+          "name": "ctry-mom252-1",
+          "change": "252-session return lagged 1 session"
+        },
+        {
+          "name": "ctry-mom126-21",
+          "change": "126-session return lagged 21 sessions"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "2000-01-03 to 2026-11-30, 6,768 sessions",
+      "forward_plan": "None yet. If it passes, its forward plan is written before it trades, in fractional shares that fit the incubation budget (#166).",
+      "gate": {
+        "account": "cash",
+        "unlevered": true,
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "10"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "20"
+        },
+        "benchmark": {
+          "name": "country17-equal-weight",
+          "components": [
+            {
+              "asset": "EWA",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWC",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWD",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWG",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWH",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWI",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWJ",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWK",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWL",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWM",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWN",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWO",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWP",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWQ",
+              "weight": "0.058823529411"
+            },
+            {
+              "asset": "EWS",
+              "weight": "0.058823529411"
+            },
+            {
+              "asset": "EWU",
+              "weight": "0.058823529411"
+            },
+            {
+              "asset": "EWW",
+              "weight": "0.058823529411"
+            }
+          ],
+          "rebalance": "monthly"
+        },
+        "candidates": [
+          {
+            "name": "ctry-mom252-21",
+            "expression": {
+              "name": "ctry-mom252-21",
+              "score": {
+                "op": "lag",
+                "window": 21,
+                "args": [
+                  {
+                    "op": "return",
+                    "window": 252,
+                    "args": [
+                      {
+                        "op": "field",
+                        "field": "close"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 4,
+              "rank_band": 2
+            }
+          },
+          {
+            "name": "ctry-mom252-1",
+            "expression": {
+              "name": "ctry-mom252-1",
+              "score": {
+                "op": "lag",
+                "window": 1,
+                "args": [
+                  {
+                    "op": "return",
+                    "window": 252,
+                    "args": [
+                      {
+                        "op": "field",
+                        "field": "close"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 4,
+              "rank_band": 2
+            }
+          },
+          {
+            "name": "ctry-mom126-21",
+            "expression": {
+              "name": "ctry-mom126-21",
+              "score": {
+                "op": "lag",
+                "window": 21,
+                "args": [
+                  {
+                    "op": "return",
+                    "window": 126,
+                    "args": [
+                      {
+                        "op": "field",
+                        "field": "close"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 4,
+              "rank_band": 2
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-2000",
+            "condition": "Each fund's Tiingo rows from 1996 and the H.15 bill rate are retained. Bars before 2016 come from that one source.",
+            "scored_from": "2000-01-03",
+            "to": "2026-11-30",
+            "planned_sessions": 6768,
+            "power": {
+              "sessions": 6768,
+              "level": "0.0125",
+              "critical_t": "2.2414",
+              "appraisal_0_3": "0.2461",
+              "appraisal_1_0": "0.9984"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "number": 2,
+      "name": "covered-call-fund",
+      "registered": "2026-12-11",
+      "source": "docs/plans/k4r-candidates.md",
+      "statement": "A fund that holds the S&P 500 and sells monthly call options on it earns positive alpha over SPY.",
+      "citation": {
+        "text": "Robert E. Whaley, \"Return and Risk of CBOE Buy Write Monthly Index\", *Journal of Derivatives* 10(2), Winter 2002.",
+        "date": "2002-12-31",
+        "date_basis": "The journal issue is dated Winter 2002. The last day of that year is recorded, so the date is not earlier than publication."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Claude",
+        "note": "agent (Claude), as a runnable replacement for covered-call-spy in k4-2026-12; on 2026-12-11 the owner asked for every idea to be tested"
+      },
+      "universe": {
+        "rule": "PBP, the Invesco S&P 500 BuyWrite ETF, which tracks the Cboe S&P 500 BuyWrite index and has traded since December 2007",
+        "symbols": [
+          "PBP"
+        ]
+      },
+      "signal": "Hold PBP at a constant weight, the rest in cash. PBP's returns include its fee.",
+      "cadence": "monthly",
+      "benchmark": "SPY, bought and held, total return",
+      "neighbours": [
+        {
+          "name": "cc-fund-100",
+          "change": "weight 1.00"
+        },
+        {
+          "name": "cc-fund-85",
+          "change": "weight 0.85"
+        },
+        {
+          "name": "cc-fund-70",
+          "change": "weight 0.70"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "2008-01-02 to 2026-11-30, 4,758 sessions; PBP's first weeks set the start",
+      "forward_plan": "None yet. If it passes, its forward plan is written before it trades, in fractional shares that fit the incubation budget (#166).",
+      "gate": {
+        "account": "cash",
+        "unlevered": true,
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "10"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "20"
+        },
+        "benchmark": {
+          "name": "spy-total-return",
+          "components": [
+            {
+              "asset": "SPY",
+              "weight": "1"
+            }
+          ],
+          "rebalance": "none"
+        },
+        "candidates": [
+          {
+            "name": "cc-fund-100",
+            "expression": {
+              "name": "cc-fund-100",
+              "score": {
+                "op": "const",
+                "value": 1
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly"
+            }
+          },
+          {
+            "name": "cc-fund-85",
+            "expression": {
+              "name": "cc-fund-85",
+              "score": {
+                "op": "const",
+                "value": 1
+              },
+              "gross": 0.85,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly"
+            }
+          },
+          {
+            "name": "cc-fund-70",
+            "expression": {
+              "name": "cc-fund-70",
+              "score": {
+                "op": "const",
+                "value": 1
+              },
+              "gross": 0.7,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly"
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-2008",
+            "condition": "PBP's and SPY's Tiingo rows from 2007 and the H.15 bill rate are retained. Bars before 2016 come from that one source.",
+            "scored_from": "2008-01-02",
+            "to": "2026-11-30",
+            "planned_sessions": 4758,
+            "power": {
+              "sessions": 4758,
+              "level": "0.0125",
+              "critical_t": "2.2414",
+              "appraisal_0_3": "0.1742",
+              "appraisal_1_0": "0.9823"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "number": 3,
+      "name": "country-long-short",
+      "registered": "2026-12-11",
+      "source": "docs/plans/k4r-candidates.md",
+      "statement": "Buying country funds that rose over the past year but fell last month, and shorting the opposite in equal size, earns positive alpha over an equal mix of all 17.",
+      "citation": {
+        "text": "Clifford S. Asness, John M. Liew and Ross L. Stevens, \"Parallels Between the Cross-Sectional Predictability of Stock and Country Returns\", *Journal of Portfolio Management* 23(3), Spring 1997. Also Narasimhan Jegadeesh, \"Evidence of Predictable Behavior of Security Returns\", *Journal of Finance* 45(3), July 1990.",
+        "date": "1997-06-30",
+        "date_basis": "The journal issue is dated Spring 1997. The last day of that quarter is recorded, so the date is not earlier than publication. The July 1990 paper is earlier."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Claude",
+        "note": "agent (Claude), as a runnable replacement for hedged-pair in k4-2026-12; on 2026-12-11 the owner asked for every idea to be tested"
+      },
+      "universe": {
+        "rule": "The 17 country funds iShares (then WEBS) launched together in March 1996. All 17 still trade, so picking them favours no survivor.",
+        "symbols": [
+          "EWA",
+          "EWC",
+          "EWD",
+          "EWG",
+          "EWH",
+          "EWI",
+          "EWJ",
+          "EWK",
+          "EWL",
+          "EWM",
+          "EWN",
+          "EWO",
+          "EWP",
+          "EWQ",
+          "EWS",
+          "EWU",
+          "EWW"
+        ]
+      },
+      "signal": "Score = rank(252-session return, lagged 21 sessions) − rank(21-session return); weights are the scores normalised to gross 1.0, so long and short are equal",
+      "cadence": "monthly",
+      "benchmark": "Equal weight in all 17 country funds, rebalanced monthly, total return",
+      "neighbours": [
+        {
+          "name": "ctry-ls252-21",
+          "change": "252-session return against 21-session return"
+        },
+        {
+          "name": "ctry-ls126-21",
+          "change": "126-session return against 21-session return"
+        },
+        {
+          "name": "ctry-ls252-5",
+          "change": "252-session return against 5-session return"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "2000-01-03 to 2026-11-30, 6,768 sessions",
+      "forward_plan": "None yet. If it passes, its forward plan is written before it trades, in fractional shares that fit the incubation budget (#166).",
+      "open": [
+        "A 3% yearly borrow rate for every fund and an 8% margin rate are assumptions, not quotes from a broker.",
+        "The test shorts fractions of a share, which Alpaca does not allow."
+      ],
+      "gate": {
+        "account": "margin",
+        "unlevered": false,
+        "borrow_rate": "0.03",
+        "financing_rate": "0.08",
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "10"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "20"
+        },
+        "benchmark": {
+          "name": "country17-equal-weight",
+          "components": [
+            {
+              "asset": "EWA",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWC",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWD",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWG",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWH",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWI",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWJ",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWK",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWL",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWM",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWN",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWO",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWP",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWQ",
+              "weight": "0.058823529411"
+            },
+            {
+              "asset": "EWS",
+              "weight": "0.058823529411"
+            },
+            {
+              "asset": "EWU",
+              "weight": "0.058823529411"
+            },
+            {
+              "asset": "EWW",
+              "weight": "0.058823529411"
+            }
+          ],
+          "rebalance": "monthly"
+        },
+        "candidates": [
+          {
+            "name": "ctry-ls252-21",
+            "expression": {
+              "name": "ctry-ls252-21",
+              "score": {
+                "op": "sub",
+                "args": [
+                  {
+                    "op": "rank",
+                    "args": [
+                      {
+                        "op": "lag",
+                        "window": 21,
+                        "args": [
+                          {
+                            "op": "return",
+                            "window": 252,
+                            "args": [
+                              {
+                                "op": "field",
+                                "field": "close"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "rank",
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 21,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": false,
+              "universe": true,
+              "cadence": "monthly"
+            }
+          },
+          {
+            "name": "ctry-ls126-21",
+            "expression": {
+              "name": "ctry-ls126-21",
+              "score": {
+                "op": "sub",
+                "args": [
+                  {
+                    "op": "rank",
+                    "args": [
+                      {
+                        "op": "lag",
+                        "window": 21,
+                        "args": [
+                          {
+                            "op": "return",
+                            "window": 126,
+                            "args": [
+                              {
+                                "op": "field",
+                                "field": "close"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "rank",
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 21,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": false,
+              "universe": true,
+              "cadence": "monthly"
+            }
+          },
+          {
+            "name": "ctry-ls252-5",
+            "expression": {
+              "name": "ctry-ls252-5",
+              "score": {
+                "op": "sub",
+                "args": [
+                  {
+                    "op": "rank",
+                    "args": [
+                      {
+                        "op": "lag",
+                        "window": 21,
+                        "args": [
+                          {
+                            "op": "return",
+                            "window": 252,
+                            "args": [
+                              {
+                                "op": "field",
+                                "field": "close"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "rank",
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 5,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": false,
+              "universe": true,
+              "cadence": "monthly"
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-2000",
+            "condition": "Each fund's Tiingo rows from 1996 and the H.15 bill rate are retained. Bars before 2016 come from that one source.",
+            "scored_from": "2000-01-03",
+            "to": "2026-11-30",
+            "planned_sessions": 6768,
+            "power": {
+              "sessions": 6768,
+              "level": "0.0125",
+              "critical_t": "2.2414",
+              "appraisal_0_3": "0.2461",
+              "appraisal_1_0": "0.9984"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "number": 4,
+      "name": "country-lowvol",
+      "registered": "2026-12-11",
+      "source": "docs/plans/k4r-candidates.md",
+      "statement": "Holding the four calmest country funds earns positive alpha over an equal mix of all 17.",
+      "citation": {
+        "text": "Robert A. Haugen and Nardin L. Baker, \"The Efficient Market Inefficiency of Capitalization-Weighted Stock Portfolios\", *Journal of Portfolio Management* 17(3), Spring 1991.",
+        "date": "1991-06-30",
+        "date_basis": "The journal issue is dated Spring 1991. The last day of that quarter is recorded, so the date is not earlier than publication."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Claude",
+        "note": "agent (Claude), as a runnable replacement for xs-lowvol in k4-2026-12; on 2026-12-11 the owner asked for every idea to be tested"
+      },
+      "universe": {
+        "rule": "The 17 country funds iShares (then WEBS) launched together in March 1996. All 17 still trade, so picking them favours no survivor.",
+        "symbols": [
+          "EWA",
+          "EWC",
+          "EWD",
+          "EWG",
+          "EWH",
+          "EWI",
+          "EWJ",
+          "EWK",
+          "EWL",
+          "EWM",
+          "EWN",
+          "EWO",
+          "EWP",
+          "EWQ",
+          "EWS",
+          "EWU",
+          "EWW"
+        ]
+      },
+      "signal": "Score = −std(daily return, 63 sessions); hold the top four at equal weight, keeping a held fund while it ranks in the top six",
+      "cadence": "monthly",
+      "benchmark": "Equal weight in all 17 country funds, rebalanced monthly, total return",
+      "neighbours": [
+        {
+          "name": "ctry-lowvol63",
+          "change": "63 sessions"
+        },
+        {
+          "name": "ctry-lowvol126",
+          "change": "126 sessions"
+        },
+        {
+          "name": "ctry-lowvol252",
+          "change": "252 sessions"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "2000-01-03 to 2026-11-30, 6,768 sessions",
+      "forward_plan": "None yet. If it passes, its forward plan is written before it trades, in fractional shares that fit the incubation budget (#166).",
+      "gate": {
+        "account": "cash",
+        "unlevered": true,
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "10"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "20"
+        },
+        "benchmark": {
+          "name": "country17-equal-weight",
+          "components": [
+            {
+              "asset": "EWA",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWC",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWD",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWG",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWH",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWI",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWJ",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWK",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWL",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWM",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWN",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWO",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWP",
+              "weight": "0.058823529412"
+            },
+            {
+              "asset": "EWQ",
+              "weight": "0.058823529411"
+            },
+            {
+              "asset": "EWS",
+              "weight": "0.058823529411"
+            },
+            {
+              "asset": "EWU",
+              "weight": "0.058823529411"
+            },
+            {
+              "asset": "EWW",
+              "weight": "0.058823529411"
+            }
+          ],
+          "rebalance": "monthly"
+        },
+        "candidates": [
+          {
+            "name": "ctry-lowvol63",
+            "expression": {
+              "name": "ctry-lowvol63",
+              "score": {
+                "op": "mul",
+                "args": [
+                  {
+                    "op": "const",
+                    "value": -1
+                  },
+                  {
+                    "op": "std",
+                    "window": 63,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 1,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 4,
+              "rank_band": 2
+            }
+          },
+          {
+            "name": "ctry-lowvol126",
+            "expression": {
+              "name": "ctry-lowvol126",
+              "score": {
+                "op": "mul",
+                "args": [
+                  {
+                    "op": "const",
+                    "value": -1
+                  },
+                  {
+                    "op": "std",
+                    "window": 126,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 1,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 4,
+              "rank_band": 2
+            }
+          },
+          {
+            "name": "ctry-lowvol252",
+            "expression": {
+              "name": "ctry-lowvol252",
+              "score": {
+                "op": "mul",
+                "args": [
+                  {
+                    "op": "const",
+                    "value": -1
+                  },
+                  {
+                    "op": "std",
+                    "window": 252,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 1,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 4,
+              "rank_band": 2
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-2000",
+            "condition": "Each fund's Tiingo rows from 1996 and the H.15 bill rate are retained. Bars before 2016 come from that one source.",
+            "scored_from": "2000-01-03",
+            "to": "2026-11-30",
+            "planned_sessions": 6768,
+            "power": {
+              "sessions": 6768,
+              "level": "0.0125",
+              "critical_t": "2.2414",
+              "appraisal_0_3": "0.2461",
+              "appraisal_1_0": "0.9984"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

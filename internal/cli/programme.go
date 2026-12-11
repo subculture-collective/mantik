@@ -6,6 +6,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
@@ -48,7 +49,7 @@ func runProgramme(ctx context.Context, args []string, out, errOut io.Writer) err
 	fs := flag.NewFlagSet("programme", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	action := fs.String("action", "show", "show or run")
-	prog := fs.String("programme", "k8-2026-12", "registered programme (k8-2026-12 or k4-2026-12)")
+	prog := fs.String("programme", "k8-2026-12", "registered programme ("+strings.Join(programme.Programmes, ", ")+")")
 	hypothesis := fs.String("hypothesis", "", "show only: one registered hypothesis")
 	input := fs.String("input", "", "run only: run input JSON naming the hypothesis, window, read clock, asset IDs, balance and minimum plans")
 	db := fs.String("database-env", "", "environment variable holding the explicit PostgreSQL URL (optional for show)")

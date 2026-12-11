@@ -550,7 +550,7 @@ func loadIdeas(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		return tuiPane{}, err
 	}
 	pane := tuiPane{columns: []tuiColumn{{title: "Idea", width: 18}, {title: "State", width: 16}, {title: "Claim"}}, empty: "No strategy idea is registered."}
-	for _, name := range []string{"k8-2026-12", "k4-2026-12"} {
+	for _, name := range programme.Programmes {
 		registry, err := programme.LoadProgramme(name)
 		if err != nil {
 			return tuiPane{}, err
@@ -574,6 +574,10 @@ func loadIdeas(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 			case h.Spent != nil:
 				state, t = "tested", toneDim
 				facts = append(facts, [2]string{"Result", h.Spent.Result}, [2]string{"Tested on", h.Spent.Ran})
+			case h.ReplacedBy != "":
+				state, t = "replaced", toneDim
+				_, by, _ := strings.Cut(h.ReplacedBy, "/")
+				facts = append(facts, [2]string{"Replaced by", by}, [2]string{"Why", h.Hold})
 			case h.Hold != "":
 				state, t = "on hold", toneWarn
 				facts = append(facts, [2]string{"On hold", h.Hold})

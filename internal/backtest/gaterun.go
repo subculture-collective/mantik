@@ -349,8 +349,15 @@ func (s GateSource) AdjustedBars(_ context.Context, asset string, at time.Time) 
 	if !ok {
 		return marketdata.Series{}, errors.New("gate source has no bars for asset")
 	}
-	out := marketdata.Series{AssetID: asset, AsOf: at, Bars: []marketdata.AdjustedBar{}, Applied: []marketdata.CorporateAction{}}
-	for _, b := range bars {
+	out := marketdata.Series{AssetID: asset, AsOf: at, Applied: []marketdata.CorporateAction{}}
+	// A bar that is not available yet is usually the first of many, so the
+	// visible history is a prefix and needs no copy.
+	n := 0
+	for n < len(bars) && !bars[n].Raw.AvailableAt.After(at) {
+		n++
+	}
+	out.Bars = bars[:n:n]
+	for _, b := range bars[n:] {
 		if !b.Raw.AvailableAt.After(at) {
 			out.Bars = append(out.Bars, b)
 		}

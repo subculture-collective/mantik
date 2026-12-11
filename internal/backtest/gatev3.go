@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/engine"
@@ -108,12 +110,15 @@ func RunPooled(ctx context.Context, store strategytrial.Store, cfg engine.Config
 	m := pooledManifest(calendar, warmup)
 	start, _ := time.Parse(time.DateOnly, m.Start)
 	end, _ := time.Parse(time.DateOnly, m.End)
-	var failures []error
+	type attempt struct {
+		candidate, role string
+		config          engine.Config
+		index           int
+		trial           engine.Trial
+	}
+	attempts := []attempt{}
 	for ci, c := range candidates {
 		for _, role := range pooledRoles {
-			if err := ctx.Err(); err != nil {
-				return out, errors.Join(append(failures, err)...)
-			}
 			id := pooledRunID(trial.ID, c.Name, role)
 			rc := cfg
 			rc.Start = start
@@ -132,15 +137,30 @@ func RunPooled(ctx context.Context, store strategytrial.Store, cfg engine.Config
 			if err != nil {
 				return out, err
 			}
-			result, runErr := runAttempt(ctx, store, rc, c, specs[ci], t)
-			r := Run{TrialID: id, Candidate: c.Name, Role: role, Result: result}
-			if runErr != nil {
-				r.Error = "run_failed"
-				failures = append(failures, fmt.Errorf("experiment %s: %w", id, runErr))
-			}
-			out.Runs = append(out.Runs, r)
+			attempts = append(attempts, attempt{c.Name, role, rc, ci, t})
 		}
 	}
+	// Attempts share only the read-only source and the trial store, so they
+	// run side by side. Results keep their declared order.
+	runs, failures := make([]Run, len(attempts)), make([]error, len(attempts))
+	slots := make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
+	var wait sync.WaitGroup
+	for i, a := range attempts {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			result, err := runAttempt(ctx, store, a.config, candidates[a.index], specs[a.index], a.trial)
+			runs[i] = Run{TrialID: a.trial.ID, Candidate: a.candidate, Role: a.role, Result: result}
+			if err != nil {
+				runs[i].Error = "run_failed"
+				failures[i] = fmt.Errorf("experiment %s: %w", a.trial.ID, err)
+			}
+		}()
+	}
+	wait.Wait()
+	out.Runs = runs
 	return out, errors.Join(failures...)
 }
 
