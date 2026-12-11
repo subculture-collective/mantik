@@ -93,6 +93,21 @@ the positions matched that snapshot. It does not establish ledger equity,
 cash, pending-order or fee reconciliation. Other books in the same paper
 account must be included explicitly; they are never canceled or adjusted.
 
+## Account view
+
+`mantik serve --paper-account-credentials-file FILE --paper-account-id ID`
+shows the paper account in the TUI: equity, cash, buying power, positions and
+the latest orders, on the Overview and Portfolio tabs and in the sidebar. The
+Overview also says which live data sources are on. The synthetic demo stays
+hidden while an account is configured.
+
+The service reads the account with GET requests only, at most once every 15
+seconds, and refuses an account whose ID differs. It cannot place or cancel an
+order. The endpoint is fixed to Alpaca paper, so live-account credentials do
+not work. `GET /v1/broker-account` returns the same reading: 404 when no
+account is configured, 502 when Alpaca could not be read. Readings are not
+retained and are not evidence for a decision, a fill or qualification.
+
 ## Evidence limits
 
 Loopback tests exercise ambiguous transport/HTTP results, restart recovery,

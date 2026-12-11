@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -48,13 +47,17 @@ func colorizeLines(tab string, lines []string) []string {
 func colorizeOverviewLine(line string) string {
 	key := line
 	rest := ""
-	if idx := strings.IndexFunc(line, unicode.IsSpace); idx >= 0 {
+	if idx := strings.Index(line, "  "); idx >= 0 { // keys may hold one space
 		key = line[:idx]
 		rest = line[idx:]
 	}
 	value := strings.TrimSpace(rest)
 	switch key {
-	case "MODE", "CASE", "STATE", "OBSERVATIONS", "EVENTS":
+	case "ALPACA PAPER ACCOUNT", "LATEST ORDERS", "LIVE DATA":
+		return tuiKeyStyle.Render(line)
+	case "UNAVAILABLE":
+		return tuiErrStyle.Render(line)
+	case "MODE", "CASE", "STATE", "OBSERVATIONS", "EVENTS", "ACCOUNT", "MARKET", "EQUITY", "CASH", "BUYING POWER", "POSITIONS", "ORDERS":
 		styled := value
 		switch {
 		case key == "STATE" && strings.Contains(value, "waiting"):
@@ -116,6 +119,13 @@ type tuiSidebarMsg struct {
 }
 
 func fetchSidebar(ctx context.Context, base string) ([]string, error) {
+	broker, err := fetchBrokerAccount(ctx, base)
+	if err != nil {
+		return nil, err
+	}
+	if broker.Configured {
+		return brokerAccountSidebar(broker), nil
+	}
 	var s domain.Snapshot
 	if err := request(ctx, base, "/v1/status", nil, &s); err != nil {
 		return nil, err

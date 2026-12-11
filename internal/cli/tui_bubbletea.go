@@ -443,6 +443,17 @@ func fetchTUITab(ctx context.Context, base string, limit, width int, bookID, tab
 	}
 	switch tab {
 	case "overview":
+		broker, err := fetchBrokerAccount(ctx, base)
+		if err != nil {
+			return render(err)
+		}
+		if broker.Configured {
+			feeds, err := liveFeedLines(ctx, base)
+			if err != nil {
+				return render(err)
+			}
+			return append(brokerAccountLines(broker), feeds...), nil
+		}
 		var s domain.Snapshot
 		if err := request(ctx, base, "/v1/status", nil, &s); err != nil {
 			return render(err)
@@ -476,17 +487,28 @@ func fetchTUITab(ctx context.Context, base string, limit, width int, bookID, tab
 		}
 		return render(renderExceptionPage(&buf, page))
 	case "portfolio":
+		broker, err := fetchBrokerAccount(ctx, base)
+		if err != nil {
+			return render(err)
+		}
 		p, err := fetchPortfolio(ctx, base)
 		if err != nil {
 			return render(err)
+		}
+		bookLines, _ := appendBookSection(ctx, base, bookID)
+		if broker.Configured && p.Unbound { // the fixture portfolio is not in use
+			return append(brokerAccountLines(broker), bookLines...), nil
 		}
 		if err := renderPortfolio(&buf, p, 0, limit, false); err != nil {
 			return render(err)
 		}
 		chartLines := portfolioBarChart(p, width-8)
 		textLines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
-		bookLines, _ := appendBookSection(ctx, base, bookID)
-		return append(append(chartLines, textLines...), bookLines...), nil
+		lines := append(append(chartLines, textLines...), bookLines...)
+		if broker.Configured {
+			lines = append(append(brokerAccountLines(broker), ""), lines...)
+		}
+		return lines, nil
 	case "decisions":
 		var c storage.PaperDecisionCatalog
 		if err := requestBounded(ctx, base, "/v1/paper-decisions", nil, &c, nil, 1<<20, true); err != nil {

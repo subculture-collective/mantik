@@ -378,6 +378,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	var secCopy secCopyFlags
 	var followPaper followPaperFlags
 	var followExit followExitFlags
+	var paperAccount paperAccountFlags
 	var exportDataset, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool
 	switch args[0] {
 	case "serve":
@@ -390,6 +391,8 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		fs.StringVar(&secCopy.journal, "sec-copy-journal", "", "dedicated absolute private SEC acquisition journal; enables live EDGAR copy intake")
 		fs.StringVar(&secCopy.userAgent, "sec-edgar-user-agent", "", "EDGAR declared User-Agent in the form \"Name contact@example.com\" (required with sec-copy-journal)")
 		fs.StringVar(&secCopy.origin, "sec-edgar-origin", "", "optional EDGAR HTTP origin override for both data.sec.gov and www.sec.gov (defaults to production)")
+		fs.StringVar(&paperAccount.credentials, "paper-account-credentials-file", "", "mode-0600 Alpaca paper credentials JSON for the read-only account view")
+		fs.StringVar(&paperAccount.account, "paper-account-id", "", "expected paper account ID for the read-only account view")
 		fs.StringVar(&followPaper.journal, "follow-paper-journal", "", "dedicated absolute private paper journal for placing retained follow intents")
 		fs.StringVar(&followPaper.credentials, "follow-paper-credentials-file", "", "mode-0600 Alpaca paper credentials JSON for follow placement")
 		fs.StringVar(&followPaper.account, "follow-paper-account-id", "", "expected paper account ID for follow placement")
@@ -434,7 +437,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return errors.New("unexpected positional arguments")
 	}
 	if args[0] == "serve" {
-		return serve(ctx, listen, feedPolicyPath, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention, corporateJournalPath, corporateJournalID, references, daily, socialBluesky, secCopy, followPaper, followExit)
+		return serve(ctx, listen, feedPolicyPath, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention, corporateJournalPath, corporateJournalID, references, daily, socialBluesky, secCopy, followPaper, followExit, paperAccount)
 	}
 	if args[0] == "replay" {
 		if exportDataset {
@@ -558,13 +561,17 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 
 type referenceJournals struct{ polygonPath, polygonID, issuerPath, issuerID string }
 
-func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool, corporateJournalPath, corporateJournalID string, references referenceJournals, daily dailyBarFlags, socialBluesky socialBlueskyFlags, secCopyFlags secCopyFlags, followPaper followPaperFlags, followExit followExitFlags) error {
+func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool, corporateJournalPath, corporateJournalID string, references referenceJournals, daily dailyBarFlags, socialBluesky socialBlueskyFlags, secCopyFlags secCopyFlags, followPaper followPaperFlags, followExit followExitFlags, paperAccount paperAccountFlags) error {
 	bars, dailyJournal, err := openDailyBars(daily)
 	if err != nil {
 		return err
 	}
 	if dailyJournal != nil {
 		defer func() { _ = dailyJournal.Close() }()
+	}
+	accountReader, err := openPaperAccount(paperAccount)
+	if err != nil {
+		return err
 	}
 	blueskyWorker, blueskyJournal, err := openSocialBluesky(socialBluesky, automaticSocialResearch)
 	if err != nil {
@@ -683,7 +690,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	default:
 		return errors.New("MANTIK_PAPER_EXECUTION must be empty or on")
 	}
-	handler, err := service.HandlerWithOptions(store, token, service.WallClock{}, service.ServiceOptions{
+	options := service.ServiceOptions{
 		Policy:       policy,
 		Acquisitions: acquisitions,
 		References:   referenceReader,
@@ -692,7 +699,11 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 		SecCopy:      secWorker,
 		PaperBroker:  followBroker,
 		FollowExit:   followExitWorker,
-	})
+	}
+	if accountReader != nil { // a nil pointer in the interface would not be nil
+		options.PaperAccount = accountReader
+	}
+	handler, err := service.HandlerWithOptions(store, token, service.WallClock{}, options)
 	if err != nil {
 		return err
 	}

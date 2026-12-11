@@ -50,6 +50,27 @@ type PaperCredentials struct {
 	OAuthToken string `json:"oauth_token,omitempty"`
 }
 
+const paperOrigin = "https://paper-api.alpaca.markets"
+
+func newPaperHTTP() *http.Client {
+	return &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+func (c PaperCredentials) valid() bool {
+	keys := c.Key != "" && c.Secret != "" && c.OAuthToken == ""
+	bearer := c.Key == "" && c.Secret == "" && c.OAuthToken != ""
+	return keys || bearer
+}
+
+func (c PaperCredentials) authorize(h http.Header) {
+	if c.OAuthToken != "" {
+		h.Set("Authorization", "Bearer "+c.OAuthToken)
+		return
+	}
+	h.Set("APCA-API-KEY-ID", c.Key)
+	h.Set("APCA-API-SECRET-KEY", c.Secret)
+}
+
 // StockOrder is deliberately limited to simple day stock orders.
 type StockOrder struct {
 	ClientOrderID string `json:"client_order_id"`
@@ -125,12 +146,10 @@ func (p *PaperTrader) Order(ctx context.Context, clientID string) (PaperOrder, e
 
 // NewPaperTrader requires an explicitly expected paper account ID and durable journal.
 func NewPaperTrader(c PaperCredentials, account string, j *Journal) (*PaperTrader, error) {
-	keys := c.Key != "" && c.Secret != "" && c.OAuthToken == ""
-	bearer := c.Key == "" && c.Secret == "" && c.OAuthToken != ""
-	if (!keys && !bearer) || !paperID.MatchString(account) || j == nil {
+	if !c.valid() || !paperID.MatchString(account) || j == nil {
 		return nil, errors.New("paper trader requires one credential mode, account ID and journal")
 	}
-	return &PaperTrader{credentials: c, account: account, journal: j, origin: "https://paper-api.alpaca.markets", gate: make(chan struct{}, 1), http: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &PaperTrader{credentials: c, account: account, journal: j, origin: paperOrigin, gate: make(chan struct{}, 1), http: newPaperHTTP()}, nil
 }
 
 var paperID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -192,12 +211,7 @@ func (p *PaperTrader) request(ctx context.Context, method, path string, body []b
 	if err != nil {
 		return nil, 0, errors.New("invalid paper request")
 	}
-	if p.credentials.OAuthToken != "" {
-		req.Header.Set("Authorization", "Bearer "+p.credentials.OAuthToken)
-	} else {
-		req.Header.Set("APCA-API-KEY-ID", p.credentials.Key)
-		req.Header.Set("APCA-API-SECRET-KEY", p.credentials.Secret)
-	}
+	p.credentials.authorize(req.Header)
 	req.Header.Set("Content-Type", "application/json")
 	pending, err := p.startOptionReply(method, path, body)
 	if err != nil {
