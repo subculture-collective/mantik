@@ -233,7 +233,7 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 			if attempted >= secCopyMaxFilingsPerCycle {
 				break
 			}
-			if entry.Form != "4" && entry.Form != "4/A" && entry.Form != "144" && entry.Form != "SC 13D" && entry.Form != "SC 13D/A" && entry.Form != "SCHEDULE 13G" && entry.Form != "SCHEDULE 13G/A" && entry.Form != "SC 13G" && entry.Form != "SC 13G/A" && entry.Form != "13F-HR" && entry.Form != "13F-HR/A" {
+			if entry.Form != "4" && entry.Form != "4/A" && entry.Form != "144" && entry.Form != "SC 13D" && entry.Form != "SC 13D/A" && entry.Form != "SCHEDULE 13D" && entry.Form != "SCHEDULE 13D/A" && entry.Form != "SCHEDULE 13G" && entry.Form != "SCHEDULE 13G/A" && entry.Form != "SC 13G" && entry.Form != "SC 13G/A" && entry.Form != "13F-HR" && entry.Form != "13F-HR/A" {
 				continue
 			}
 			if entry.FilingDate.Before(minFilingDate) || entry.FilingDate.After(now.Add(48*time.Hour)) {
@@ -346,6 +346,23 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 					break
 				}
 				mappingVersion = "sec-edgar-schedule13d-v1"
+				activities = []secfilings.ParsedActivity{act}
+			case "SCHEDULE 13D", "SCHEDULE 13D/A":
+				doc, parseErr := secfilings.ParseSchedule13DXML(docRes.Body)
+				if parseErr != nil {
+					skipFiling, failure = true, unreadable
+					break
+				}
+				if doc.IssuerCIK != cik || len(subs.Submissions.Tickers) != 1 {
+					skipFiling = true
+					break
+				}
+				act, actErr := doc.Schedule13DActivity(subs.Submissions.Tickers[0])
+				if actErr != nil {
+					skipFiling = true
+					break
+				}
+				mappingVersion = "sec-edgar-schedule13d-xml-v1"
 				activities = []secfilings.ParsedActivity{act}
 			case "SCHEDULE 13G", "SCHEDULE 13G/A", "SC 13G", "SC 13G/A":
 				doc, parseErr := secfilings.ParseSchedule13G(docRes.Body)

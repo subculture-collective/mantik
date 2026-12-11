@@ -199,10 +199,15 @@ What becomes a copy observation:
 | Form 4 / 4-A, code S | same | `observed_fill` `reported` sell, plus holdings snapshot as above |
 | Form 144 | issuer CIK is the watched CIK and its entity has exactly one ticker | `claimed_trade` `declared` sell — a proposed sale, not a fill |
 | Schedule 13D / 13D-A (`SC 13D`, before December 2024) | watched entity has exactly one ticker (issuer watch) and the HTML cover page carries issuer, event date and aggregate shares | `observed_holding` `snapshot` long — first reporting person's aggregate beneficial ownership as of the event date |
+| Schedule 13D / 13D-A (`SCHEDULE 13D`, since December 2024) | structured XML filing whose issuer CIK is the watched CIK and its entity has exactly one ticker | the same snapshot, with mapping version `sec-edgar-schedule13d-xml-v1` |
 
-**13D filings made since December 2024 are not read.** EDGAR now names them
-`SCHEDULE 13D` and `SCHEDULE 13D/A` and files them as structured XML, which
-this connector does not parse.
+In a joint or group filing only the first reporting person is recorded, by name.
+Others often report the same amount, but a parent or the group can report more.
+"Beneficially owned" is the filer's cover-page figure: it can include shares
+from warrants not yet exercised, or shares the filer may only vote under an
+agreement. A zero or fractional amount is skipped. An XML filing without an
+issuer CIK, event date or first person's amount is marked as unreadable and not
+fetched again.
 
 Older Schedule 13D filings are HTML, so the parser works on extracted cover text
 and fails closed: a filing whose cover markers are absent (or a filer watch

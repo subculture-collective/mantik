@@ -509,3 +509,126 @@ func TestSecCopyWorkerScopedFailuresAndReconnect(t *testing.T) {
 	}
 	checkReady(http.StatusOK, true, "sec_copy_current")
 }
+
+const secTestSchedule13DXML = `<?xml version="1.0" encoding="UTF-8"?>
+<edgarSubmission xmlns="http://www.sec.gov/edgar/schedule13D">
+  <formData>
+    <coverPageHeader>
+      <dateOfEvent>11/16/2026</dateOfEvent>
+      <issuerInfo><issuerCIK>0000320193</issuerCIK><issuerName>Apple Inc.</issuerName></issuerInfo>
+    </coverPageHeader>
+    <reportingPersons>
+      <reportingPersonInfo>
+        <reportingPersonName>Example Activist LP</reportingPersonName>
+        <aggregateAmountOwned>3000000.00</aggregateAmountOwned>
+        <percentOfClass>0.02</percentOfClass>
+      </reportingPersonInfo>
+    </reportingPersons>
+  </formData>
+</edgarSubmission>`
+
+func TestSecCopyWorkerStructuredSchedule13D(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, 12, 3, 15, 0, 0, 0, time.UTC)
+	cik := "0000320193"
+	accessions := []string{"0000000000-26-000001", "0000000000-26-000002", "0000000000-26-000003", "0000000000-26-000004"}
+	docs := map[string]string{
+		"/Archives/edgar/data/320193/000000000026000001/primary_doc.xml": secTestSchedule13DXML,
+		"/Archives/edgar/data/320193/000000000026000002/primary_doc.xml": strings.Replace(secTestSchedule13DXML, "3000000.00", "3500000", 1),
+		// Filed about another company, so not this watch's holding.
+		"/Archives/edgar/data/320193/000000000026000003/primary_doc.xml": strings.Replace(secTestSchedule13DXML, "<issuerCIK>0000320193", "<issuerCIK>0000789019", 1),
+		"/Archives/edgar/data/320193/000000000026000004/primary_doc.xml": secTestSchedule13D,
+	}
+	var mu sync.Mutex
+	fetched := map[string]int{}
+	edgar := httptest.NewServer(loopbacktest.GoClientOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/submissions/CIK0000320193.json" {
+			primary := "xslSCHEDULE_13D_X01/primary_doc.xml"
+			_, _ = w.Write([]byte(secSubmissionsJSON(cik, "Apple Inc.", "AAPL", accessions,
+				[]string{"SCHEDULE 13D", "SCHEDULE 13D/A", "SCHEDULE 13D", "SCHEDULE 13D"},
+				[]string{"2026-12-01", "2026-12-02", "2026-12-02", "2026-12-02"},
+				[]string{primary, primary, primary, primary})))
+			return
+		}
+		doc, ok := docs[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		mu.Lock()
+		fetched[r.URL.Path]++
+		mu.Unlock()
+		_, _ = w.Write([]byte(doc))
+	})))
+	defer edgar.Close()
+
+	store := storage.NewMemory()
+	hist, err := store.SocialHistory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := socialwatch.PolicyCommand{ID: "create-watch", ReceiverID: hist.ReceiverID, Policy: socialwatch.Policy{
+		ID: "watch", Provider: "sec-edgar", AccountID: cik, Symbols: []string{"AAPL"},
+		Behavior: "research", MaxObservationDelaySeconds: 86400, Enabled: true,
+	}}
+	if _, err := store.ApplySocialCommand(ctx, socialwatch.Command{Policy: &cmd}, func() time.Time { return at.AddDate(0, 0, -1) }); err != nil {
+		t.Fatal(err)
+	}
+	client, err := secfilings.NewClientWithOrigins(edgar.URL, edgar.URL, secTestUA, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := secfilings.OpenJournal(filepath.Join(t.TempDir(), "sec-intake"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = j.Close() }()
+	worker, err := NewSecCopyWorker(client, j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if err := worker.Cycle(ctx, store, at.Add(time.Duration(i)*SecCopyWorkerInterval)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	hist, err = store.SocialHistory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, e := range hist.History {
+		if e.Capture == nil {
+			continue
+		}
+		s := e.Capture.Source
+		if !e.Capture.SourceAccepted || s.Activity.Kind != "observed_holding" || s.Activity.State != "snapshot" || s.Activity.Side != "long" ||
+			s.Activity.MappingVersion != "sec-edgar-schedule13d-xml-v1" || !s.OccurredAt.Equal(time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)) ||
+			!strings.Contains(s.Text, "Example Activist LP") || !strings.Contains(s.Text, "(0.02% of class)") {
+			t.Fatalf("capture = %+v", e.Capture)
+		}
+		got[s.Source.PostID] = s.Activity.QuantityUnits
+	}
+	if len(got) != 2 || got[accessions[0]+"-h1"] != 3000000 || got[accessions[1]+"-h1"] != 3500000 {
+		t.Fatalf("holdings = %v", got)
+	}
+	for path := range docs {
+		if fetched[path] != 1 {
+			t.Fatalf("%s fetched %d times", path, fetched[path])
+		}
+	}
+	markers := (&secDefectFixture{t: t, j: j}).markers()
+	failures := 0
+	for _, m := range markers {
+		if m.Failure != "" {
+			failures++
+			if m.Accession != accessions[3] {
+				t.Fatalf("unexpected failure marker %+v", m)
+			}
+		}
+	}
+	if len(markers) != 4 || failures != 1 {
+		t.Fatalf("markers = %+v", markers)
+	}
+}

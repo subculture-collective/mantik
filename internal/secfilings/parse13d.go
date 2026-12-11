@@ -11,11 +11,14 @@ import (
 
 // Schedule13DDocument is the cover-page subset of a Schedule 13D beneficial
 // ownership statement: issuer, first reporting person, event date, and that
-// person's aggregate beneficial ownership. 13D filings are HTML, not XML, so
-// parsing works on extracted cover text and fails closed (ErrConnectorUnavailable
-// from the caller, who records the raw document and skips the filing) when the
-// expected cover markers are absent.
+// person's aggregate beneficial ownership. Filings before December 2024 are
+// HTML, so ParseSchedule13D works on extracted cover text and fails closed
+// (ErrConnectorUnavailable from the caller, who records the raw document and
+// skips the filing) when the expected cover markers are absent. Later filings
+// are XML and are read by ParseSchedule13DXML.
 type Schedule13DDocument struct {
+	// IssuerCIK is set only by the XML path; an HTML cover has none.
+	IssuerCIK  string
 	IssuerName string
 	PersonName string
 	Percent    string
@@ -96,8 +99,9 @@ func ParseSchedule13D(body []byte) (Schedule13DDocument, error) {
 // snapshot: the aggregate shares beneficially owned by the first reporting
 // person as of the event date. The symbol comes from the watched issuer
 // entity's ticker list, which the caller supplies after verifying it is
-// unambiguous; a 13D cover page itself carries only a CUSIP. Joint filers
-// report the same aggregate per person, so one snapshot per filing is emitted.
+// unambiguous. One snapshot per filing is emitted. Joint filers often report
+// the same aggregate, but not always: a group member listed later can hold
+// more than the first, which the snapshot does not claim to cover.
 func (d Schedule13DDocument) Schedule13DActivity(symbol string) (ParsedActivity, error) {
 	symbol = strings.ToUpper(strings.TrimSpace(symbol))
 	if !tickerPattern.MatchString(symbol) || d.EventDate.IsZero() {
