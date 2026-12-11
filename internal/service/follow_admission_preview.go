@@ -15,6 +15,19 @@ import (
 // service constructor and HTTP handlers on one definition.
 type FollowAdmissionPreview = socialwatch.FollowAdmissionPreview
 
+// followSleeve owns every copy-follow order in a capped book.
+const followSleeve = "copy-follow"
+
+// followBookShared reports whether something other than copy-follow trades the
+// book. Each paper journal knows only its own orders, so two traders on one book
+// make both reconciliations fail with alpaca.ErrJournalBehindVenue, and then
+// protective exits stop.
+func followBookShared(state account.CappedState) bool {
+	return slices.ContainsFunc(state.Events, func(e account.BookCommand) bool {
+		return e.Order != nil && e.Order.SleeveID != followSleeve || e.Rebalance != nil || e.Incubation != nil
+	})
+}
+
 func truncCents(dollars *big.Rat) (*int64, bool) {
 	cents := new(big.Rat).Mul(dollars, big.NewRat(100, 1))
 	q := new(big.Int).Quo(cents.Num(), cents.Denom())
@@ -63,6 +76,9 @@ func PreviewFollowAdmission(acceptance socialwatch.FollowAcceptance, state accou
 	if snap.Halted || snap.Risk.Halted || snap.Risk.Kill || snap.Risk.Paused || snap.Risk.ReduceOnly {
 		preview.Reasons = append(preview.Reasons, "book_not_admitting")
 	}
+	if followBookShared(state) {
+		preview.Reasons = append(preview.Reasons, "book_not_dedicated_to_follow")
+	}
 	qty := new(big.Rat)
 	if held, present := snap.Positions[acceptance.Symbol]; present {
 		q, qok := new(big.Rat).SetString(held)
@@ -105,13 +121,17 @@ func PreviewFollowAdmission(acceptance socialwatch.FollowAcceptance, state accou
 		projected = new(big.Rat).Add(currentValue, pendingBuy)
 		projected.Add(projected, proposed)
 	case "sell":
-		remaining := new(big.Rat).Sub(currentValue, proposed)
-		if remaining.Sign() < 0 {
-			preview.Reasons = append(preview.Reasons, "insufficient_long_position")
-			projected = new(big.Rat).Neg(remaining)
-		} else {
-			projected = remaining
+		available, err := account.SleeveAvailable(state, followSleeve, acceptance.Symbol)
+		if err != nil {
+			preview.Reasons = append(preview.Reasons, "position_unavailable")
+			return finish()
 		}
+		// Only shares the follow sleeve bought itself can cover a copied sale.
+		if available.Mul(available, mark).Cmp(proposed) < 0 {
+			preview.Reasons = append(preview.Reasons, "insufficient_long_position")
+		}
+		projected = new(big.Rat).Sub(currentValue, proposed)
+		projected.Abs(projected)
 		// Pending buys would re-add exposure the sell must cover first.
 		if pendingBuy.Sign() > 0 {
 			projected = new(big.Rat).Add(projected, pendingBuy)

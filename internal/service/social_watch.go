@@ -15,8 +15,13 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"sync"
 	"time"
 )
+
+// followIntentLife bounds the age of an execution intent at placement, and so of
+// the price it was sized from. It is the exit worker's quote freshness bound.
+const followIntentLife = time.Minute
 
 var followFeePattern = regexp.MustCompile(`^\d+(\.\d+)?$`)
 
@@ -572,6 +577,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		write(w, code, receipt)
 	})
+	var placing sync.Mutex
 	mux.HandleFunc("POST /v1/copy-follow-execution-intents/{id}/place", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if !paperaccount.ID.MatchString(id) || r.URL.RawQuery != "" || r.URL.ForceQuery {
@@ -596,6 +602,10 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
+		// Only this process can open the paper journal, so one lock makes the
+		// one-placement-per-acceptance check hold through the POST.
+		placing.Lock()
+		defer placing.Unlock()
 		history, err := backend.SocialHistory(ctx)
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
@@ -643,12 +653,8 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		clientID := socialwatch.FollowClientOrderID(intent.ID)
 		now := clock.Now()
-		recordPlacement := func(order alpaca.PaperOrder) {
-			cmd := socialwatch.FollowPlacementCommand{
-				ID: input.ID, ReceiverID: intent.ReceiverID, IntentID: intent.ID, IntentSHA256: intent.SHA256,
-				ClientOrderID: clientID, VenueOrderID: order.ID, VenueStatus: order.Status, PlacedAt: now,
-			}
-			receipt, aerr := backend.ApplySocialCommand(ctx, socialwatch.Command{FollowPlacement: &cmd}, clock.Now)
+		recordPlacement := func(order alpaca.PaperOrder, placedAt time.Time) {
+			receipt, aerr := retainFollowPlacement(ctx, backend, *intent, input.ID, order, placedAt, clock.Now)
 			if aerr != nil {
 				socialWatchError(w, aerr)
 				return
@@ -659,11 +665,24 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 			}
 			write(w, code, receipt)
 		}
+		state, err := bookStore.CappedBook(ctx, intent.BookID)
+		if errors.Is(err, account.ErrBookNotFound) {
+			write(w, 404, map[string]string{"error": err.Error()})
+			return
+		}
+		if err != nil {
+			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			return
+		}
 		// Recovery first: a prior POST whose placement record was lost is
 		// looked up by the deterministic client ID and never reposted.
 		if existing, oerr := paperBroker.Order(ctx, clientID); oerr == nil {
 			if existing.ClientOrderID == clientID && existing.Symbol == intent.Symbol && existing.Side == intent.Side {
-				recordPlacement(existing)
+				placedAt := now
+				if reserve := followReserve(state, clientID); reserve != nil {
+					placedAt = reserve.At
+				}
+				recordPlacement(existing, placedAt)
 				return
 			}
 			write(w, http.StatusConflict, map[string]string{"error": "venue order for follow client ID differs from intent"})
@@ -672,13 +691,35 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 			write(w, 503, map[string]string{"error": "venue lookup unavailable"})
 			return
 		}
-		state, err := bookStore.CappedBook(ctx, intent.BookID)
-		if errors.Is(err, account.ErrBookNotFound) {
-			write(w, 404, map[string]string{"error": err.Error()})
+		// One acceptance authorizes one order. Every later preview has a new
+		// hash, so admissions and intents do not deduplicate it themselves.
+		for _, other := range history.FollowExecutionIntents {
+			if other.ID == intent.ID || other.AcceptanceID != acceptance.ID {
+				continue
+			}
+			otherState, err := bookStore.CappedBook(ctx, other.BookID)
+			if err != nil {
+				write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+				return
+			}
+			if followReserve(otherState, socialwatch.FollowClientOrderID(other.ID)) != nil {
+				write(w, http.StatusConflict, map[string]any{"error": "follow acceptance already placed", "reasons": []string{"acceptance_already_placed"}})
+				return
+			}
+		}
+		if age := now.Sub(intent.EvaluatedAt); age < 0 || age > followIntentLife {
+			write(w, http.StatusConflict, map[string]any{"error": "execution intent expired", "reasons": []string{"intent_expired"}})
 			return
 		}
+		// The order is posted before it can be recorded, so the source must be
+		// current now.
+		source, err := socialwatch.InspectApplicability(socialwatch.Journal{Schema: socialwatch.Schema, ReceiverID: history.ReceiverID, Entries: history.History}, acceptance.CaptureID, now)
 		if err != nil {
-			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
+			socialWatchError(w, err)
+			return
+		}
+		if source.Status != "copy_source_mapping_and_admission_unavailable" {
+			write(w, http.StatusConflict, map[string]any{"error": "follow source is no longer current", "reasons": []string{source.Status}})
 			return
 		}
 		preview := PreviewFollowAdmission(*acceptance, state, input.Marks, now)
@@ -694,7 +735,9 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		limit := fmt.Sprintf("%d.%02d", intent.LimitPriceCents/100, intent.LimitPriceCents%100)
 		order := account.BookOrder{
 			ID: clientID, Symbol: intent.Symbol, Quantity: intent.Quantity, Limit: limit, Side: intent.Side,
-			Fee: input.Fee, AllocationID: intent.ID, SleeveID: "copy-follow", StrategyID: "copy_follow", At: now,
+			Fee: input.Fee, AllocationID: intent.ID, SleeveID: followSleeve, StrategyID: "copy_follow",
+			// A copied sale may only sell shares the follow sleeve holds.
+			ReduceOnly: intent.Side == "sell", At: now,
 		}
 		placed, serr := cappedbook.Client{Store: bookStore, Broker: paperBroker, BookID: intent.BookID}.SubmitReserved(ctx, order, input.Marks)
 		if serr != nil {
@@ -702,10 +745,14 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 				write(w, http.StatusConflict, map[string]any{"error": "venue rejected follow order", "venue_status": placed.Status})
 				return
 			}
+			if errors.Is(serr, cappedbook.ErrRiskRefused) {
+				write(w, http.StatusConflict, map[string]any{"error": "book refused follow order", "reasons": []string{serr.Error()}})
+				return
+			}
 			write(w, 503, map[string]string{"error": "follow placement unavailable"})
 			return
 		}
-		recordPlacement(placed)
+		recordPlacement(placed, now)
 	})
 	mux.HandleFunc("POST /v1/copy-follow-placements/{id}/sync", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -798,10 +845,10 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 			socialWatchError(w, socialwatch.ErrNotFound)
 			return
 		}
-		for _, existing := range history.FollowExits {
-			if existing.PlacementID == placement.ID {
-				write(w, http.StatusOK, existing)
-				return
+		var latest *socialwatch.FollowExit
+		for i, existing := range history.FollowExits {
+			if existing.PlacementID == placement.ID && (latest == nil || existing.Attempt > latest.Attempt) {
+				latest = &history.FollowExits[i]
 			}
 		}
 		var intent *socialwatch.FollowExecutionIntent
@@ -821,15 +868,11 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 			return
 		}
 		now := clock.Now()
-		_, receipt, ferr := placeFollowExit(ctx, backend, bookStore, paperBroker, *placement, *intent, input.ID, input.Fee, input.Marks, now)
+		exit, receipt, ferr := placeFollowExit(ctx, backend, bookStore, paperBroker, *placement, *intent, history.FollowExits, input.ID, input.Fee, input.Marks, now)
 		if ferr != nil {
 			var failure *followExitFailure
 			if errors.As(ferr, &failure) {
 				switch failure.Code {
-				case "venue_exit_differs":
-					write(w, http.StatusConflict, map[string]string{"error": "venue exit order differs from placement"})
-				case "exit_trigger_unavailable":
-					write(w, http.StatusConflict, map[string]any{"error": "existing exit cannot be attributed to a current trigger", "reasons": []string{"exit_trigger_unavailable"}})
 				case "lookup_unavailable":
 					write(w, 503, map[string]string{"error": "venue lookup unavailable"})
 				case "mark_missing_or_invalid":
@@ -837,6 +880,10 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 				case "sync_unavailable":
 					write(w, 503, map[string]string{"error": "follow placement sync unavailable"})
 				case "no_remaining_position":
+					if latest != nil {
+						write(w, http.StatusOK, latest)
+						return
+					}
 					write(w, http.StatusConflict, map[string]any{"error": failure.Message, "reasons": []string{"no_remaining_position"}, "view": failure.View})
 				case "exit_not_due":
 					write(w, http.StatusConflict, map[string]any{
@@ -855,6 +902,10 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 				return
 			}
 			socialWatchError(w, ferr)
+			return
+		}
+		if receipt.Entry.FollowExit == nil {
+			write(w, http.StatusOK, exit)
 			return
 		}
 		code := 201

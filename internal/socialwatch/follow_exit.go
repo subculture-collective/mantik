@@ -2,6 +2,7 @@ package socialwatch
 
 import (
 	"math/big"
+	"strconv"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/paperaccount"
@@ -9,9 +10,15 @@ import (
 )
 
 // FollowExitClientOrderID derives the deterministic venue client order ID
-// for the (single) exit of one placement.
-func FollowExitClientOrderID(placementID string) string {
-	return "followexit-" + workerplan.Digest([]byte("exit\x00" + placementID))[:27]
+// for one exit attempt of a placement. A venue rejection or an unfilled day
+// order spends its ID, so a later attempt gets the next number. Zero names the
+// first attempt, whose ID predates attempt numbers.
+func FollowExitClientOrderID(placementID string, attempt int) string {
+	seed := "exit\x00" + placementID
+	if attempt > 1 {
+		seed += "\x00" + strconv.Itoa(attempt)
+	}
+	return "followexit-" + workerplan.Digest([]byte(seed))[:27]
 }
 
 // FollowExitCommand records one exit placement outcome. Trigger facts
@@ -32,10 +39,12 @@ type FollowExitCommand struct {
 	Quantity        string    `json:"quantity"`
 	LimitPriceCents int64     `json:"limit_price_cents"`
 	PlacedAt        time.Time `json:"placed_at"`
+	// Attempt numbers a second or later exit order; the first omits it.
+	Attempt int `json:"attempt,omitempty"`
 }
 
 func (c FollowExitCommand) Validate() error {
-	if !paperaccount.ID.MatchString(c.ID) || !receiverPattern.MatchString(c.ReceiverID) || !paperaccount.ID.MatchString(c.PlacementID) || !pin.MatchString(c.PlacementSHA256) || FollowExitClientOrderID(c.PlacementID) != c.ClientOrderID || c.VenueOrderID == "" || len(c.VenueOrderID) > 128 || !venueStatusPattern.MatchString(c.VenueStatus) || (c.Reason != "holding_deadline" && c.Reason != "stop_triggered") || c.MarkPrice == "" || c.DeadlineAt.IsZero() || c.Quantity == "" || c.LimitPriceCents < 1 || c.PlacedAt.IsZero() {
+	if !paperaccount.ID.MatchString(c.ID) || !receiverPattern.MatchString(c.ReceiverID) || !paperaccount.ID.MatchString(c.PlacementID) || !pin.MatchString(c.PlacementSHA256) || c.Attempt < 0 || c.Attempt == 1 || FollowExitClientOrderID(c.PlacementID, c.Attempt) != c.ClientOrderID || c.VenueOrderID == "" || len(c.VenueOrderID) > 128 || !venueStatusPattern.MatchString(c.VenueStatus) || (c.Reason != "holding_deadline" && c.Reason != "stop_triggered") || c.MarkPrice == "" || c.DeadlineAt.IsZero() || c.Quantity == "" || c.LimitPriceCents < 1 || c.PlacedAt.IsZero() {
 		return ErrInvalid
 	}
 	q, ok := new(big.Rat).SetString(c.Quantity)
@@ -64,8 +73,7 @@ func (c FollowExitCommand) Validate() error {
 }
 
 // FollowExit is one retained exit placement: a reduce-only sell closing the
-// remaining filled quantity of its placement. One exit exists per placement
-// in this version.
+// remaining filled quantity of its placement. One exit exists per attempt.
 type FollowExit struct {
 	Schema              string    `json:"schema"`
 	ID                  string    `json:"id"`
@@ -86,6 +94,7 @@ type FollowExit struct {
 	Symbol              string    `json:"symbol"`
 	Quantity            string    `json:"quantity"`
 	LimitPriceCents     int64     `json:"limit_price_cents"`
+	Attempt             int       `json:"attempt,omitempty"`
 	PlacedAt            time.Time `json:"placed_at"`
 	RecordedAt          time.Time `json:"recorded_at"`
 	Status              string    `json:"status"`
@@ -166,14 +175,6 @@ func (p *projection) exitForPlacement(c FollowExitCommand, at time.Time, method 
 	if proposal == nil || proposal.SHA256 != acceptance.ProposalSHA256 {
 		return FollowExitSelection{}, ErrConflict
 	}
-	watch, ok := p.policies[acceptance.WatchID]
-	if !ok || watch.SHA256 != acceptance.PolicySHA256 || watch.Command.Policy.Behavior != "bounded_paper_follow" {
-		return FollowExitSelection{}, ErrConflict
-	}
-	head, ok := p.sources[sourceKey(proposal.Source)]
-	if !ok || head.Command.ID != proposal.CaptureID {
-		return FollowExitSelection{}, ErrConflict
-	}
 	deadline := placement.PlacedAt.Add(time.Duration(intent.MaxHoldingSeconds) * time.Second)
 	if !c.DeadlineAt.Equal(deadline) || !sameInt64Ptr(c.StopPriceCents, intent.StopPriceCents) {
 		return FollowExitSelection{}, ErrConflict
@@ -188,6 +189,12 @@ func (p *projection) exitForPlacement(c FollowExitCommand, at time.Time, method 
 		return FollowExitSelection{}, ErrConflict
 	}
 	key := workerplan.Hash(struct{ Method, ReceiverID, PlacementID string }{followExitSourceMethod, c.ReceiverID, c.PlacementID})
+	if c.Attempt > 1 {
+		key = workerplan.Hash(struct {
+			Method, ReceiverID, PlacementID string
+			Attempt                         int
+		}{followExitSourceMethod, c.ReceiverID, c.PlacementID, c.Attempt})
+	}
 	exit, duplicate := p.followExits[key]
 	if !duplicate {
 		exit = FollowExit{
@@ -196,7 +203,7 @@ func (p *projection) exitForPlacement(c FollowExitCommand, at time.Time, method 
 			IntentID: intent.ID, AdmissionID: intent.AdmissionID, CaptureID: intent.CaptureID,
 			BookID: intent.BookID, ClientOrderID: c.ClientOrderID, VenueOrderID: c.VenueOrderID, VenueStatus: c.VenueStatus,
 			Reason: c.Reason, MarkPrice: c.MarkPrice, DeadlineAt: c.DeadlineAt, StopPriceCents: c.StopPriceCents,
-			Symbol: intent.Symbol, Quantity: c.Quantity, LimitPriceCents: c.LimitPriceCents,
+			Symbol: intent.Symbol, Quantity: c.Quantity, LimitPriceCents: c.LimitPriceCents, Attempt: c.Attempt,
 			PlacedAt: c.PlacedAt, RecordedAt: at, Status: "exit_placed_pending_fill",
 			Authority: "service_owned_recorded_copy_follow_exit_only",
 		}
@@ -208,7 +215,7 @@ func (p *projection) exitForPlacement(c FollowExitCommand, at time.Time, method 
 	return result, nil
 }
 
-func validateFollowExitSource(j Journal, e Entry) error {
+func validateFollowExitSource(_ Journal, e Entry) error {
 	if e.FollowExitMethod == "" {
 		if e.FollowExit != nil {
 			return ErrInvalid
@@ -218,13 +225,7 @@ func validateFollowExitSource(j Journal, e Entry) error {
 	if e.FollowExitMethod != followExitSourceMethod || e.FollowExit == nil {
 		return ErrInvalid
 	}
-	// An exit legitimately happens after the watch's observation-delay bound
-	// (the holding deadline is later still), so freshness is not required:
-	// the source must only still be the current accepted head — not
-	// superseded by an edit or deleted — at exit time.
-	view, err := inspectApplicability(j, e.FollowExit.Exit.CaptureID, e.At, e.SHA256)
-	if err != nil || view.Current == nil || view.Current.CaptureID != e.FollowExit.Exit.CaptureID {
-		return ErrConflict
-	}
+	// The exit order already reached the venue. An edited, deleted or stale
+	// source must not keep that fact out of the journal.
 	return nil
 }

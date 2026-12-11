@@ -22,13 +22,13 @@ func previewTestState(t *testing.T, at time.Time, pendingBuy bool) account.Cappe
 			t.Fatal(c.Kind, err)
 		}
 	}
-	buy := account.BookOrder{ID: "buy-1", Symbol: "AAPL", Quantity: "2", Limit: "101", Fee: "0.1", Side: "buy", AllocationID: "alloc", SleeveID: "sleeve", StrategyID: "strategy", At: at}
+	buy := account.BookOrder{ID: "buy-1", Symbol: "AAPL", Quantity: "2", Limit: "101", Fee: "0.1", Side: "buy", AllocationID: "alloc", SleeveID: followSleeve, StrategyID: "strategy", At: at}
 	apply(account.BookCommand{ID: buy.ID, Kind: "reserve", At: at, Order: &buy, Marks: map[string]string{"AAPL": "100"}})
 	apply(account.BookCommand{ID: "bind-buy", Kind: "bind", At: at, OrderID: buy.ID, VenueOrderID: "venue-buy"})
 	fill := account.BookFill{ID: "buy-fill", OrderID: buy.ID, VenueOrderID: "venue-buy", Symbol: "AAPL", Quantity: "2", Price: "100", Fee: "0.01", Side: "buy", SourceSHA256: strings.Repeat("a", 64), At: at.Add(time.Second)}
 	apply(account.BookCommand{ID: fill.ID, Kind: "fill", At: at.Add(3 * time.Second), Fill: &fill, Marks: map[string]string{"AAPL": "100"}})
 	if pendingBuy {
-		pend := account.BookOrder{ID: "buy-2", Symbol: "AAPL", Quantity: "1", Limit: "100", Fee: "0.1", Side: "buy", AllocationID: "alloc", SleeveID: "sleeve", StrategyID: "strategy", At: at.Add(4 * time.Second)}
+		pend := account.BookOrder{ID: "buy-2", Symbol: "AAPL", Quantity: "1", Limit: "100", Fee: "0.1", Side: "buy", AllocationID: "alloc", SleeveID: followSleeve, StrategyID: "strategy", At: at.Add(4 * time.Second)}
 		apply(account.BookCommand{ID: pend.ID, Kind: "reserve", At: pend.At, Order: &pend, Marks: map[string]string{"AAPL": "100"}})
 	}
 	return s

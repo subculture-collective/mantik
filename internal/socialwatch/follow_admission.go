@@ -37,7 +37,7 @@ type FollowAdmissionPreview struct {
 }
 
 var followAdmissionReasons = map[string]bool{
-	"book_not_admitting": true, "exposure_overflow": true, "insufficient_long_position": true,
+	"book_not_admitting": true, "book_not_dedicated_to_follow": true, "exposure_overflow": true, "insufficient_long_position": true,
 	"mark_missing_or_invalid": true, "pending_exposure_unavailable": true, "position_unavailable": true,
 	"projected_exposure_exceeds_max": true, "snapshot_unavailable": true, "unsupported_side": true,
 }

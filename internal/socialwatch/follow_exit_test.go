@@ -26,7 +26,7 @@ func exitCommand(id string, placement FollowPlacement, intent FollowExecutionInt
 	_, limit, _, _ := DeriveExecutionTerms("sell", "100", intent.ProposedNotionalCents, intent.StopDistanceBPS)
 	return FollowExitCommand{
 		ID: id, ReceiverID: testOwner, PlacementID: placement.ID, PlacementSHA256: placement.SHA256,
-		ClientOrderID: FollowExitClientOrderID(placement.ID), VenueOrderID: "venue-exit-1", VenueStatus: "new",
+		ClientOrderID: FollowExitClientOrderID(placement.ID, 0), VenueOrderID: "venue-exit-1", VenueStatus: "new",
 		Reason: reason, MarkPrice: "100", DeadlineAt: deadline, StopPriceCents: intent.StopPriceCents,
 		Quantity: intent.Quantity, LimitPriceCents: limit, PlacedAt: placedAt,
 	}
@@ -61,6 +61,34 @@ func TestFollowExitRecordingAndDedup(t *testing.T) {
 	_, dup, err := Append(f.j, Command{FollowExit: &alias}, func() time.Time { return placedAt })
 	if err != nil || !dup.Entry.FollowExit.FollowExitDuplicate || dup.Entry.FollowExit.Exit.ID != x.ID {
 		t.Fatal(dup, err)
+	}
+}
+
+// A second attempt is its own record; the first keeps its original identity.
+func TestFollowExitAttemptsAreSeparateRecords(t *testing.T) {
+	f := newFollowFixture(t)
+	_, _, _, intent, placement := f.placedRecord(t)
+	placedAt := placement.PlacedAt.Add(time.Duration(intent.MaxHoldingSeconds) * time.Second)
+	first := exitCommand("follow-exit", placement, intent, "holding_deadline", placedAt)
+	second := exitCommand("follow-exit-2", placement, intent, "holding_deadline", placedAt)
+	second.Attempt, second.ClientOrderID, second.VenueOrderID = 2, FollowExitClientOrderID(placement.ID, 2), "venue-exit-2"
+	for _, cmd := range []FollowExitCommand{first, second} {
+		next, receipt, err := Append(f.j, Command{FollowExit: &cmd}, func() time.Time { return placedAt })
+		if err != nil || receipt.Entry.FollowExit.FollowExitDuplicate {
+			t.Fatal(receipt, err)
+		}
+		f.j = next
+	}
+	cat, err := Read(f.j)
+	if err != nil || len(cat.FollowExits) != 2 || cat.FollowExits[0].ClientOrderID == cat.FollowExits[1].ClientOrderID {
+		t.Fatalf("exits = %+v, %v", cat.FollowExits, err)
+	}
+	for _, attempt := range []int{0, 1, 3, -2} {
+		bad := second
+		bad.ID, bad.Attempt = "follow-exit-bad", attempt
+		if err := bad.Validate(); !errors.Is(err, ErrInvalid) {
+			t.Fatal("attempt number does not match its order ID", attempt, err)
+		}
 	}
 }
 
