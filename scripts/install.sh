@@ -37,17 +37,22 @@ cd "$STATE_DIR"
 # --- configuration (generated once, never overwritten) ---
 if [ ! -f .env ]; then
   umask 077
+  # Assign before writing: a missing or failing openssl stops the script here
+  # instead of leaving an .env with empty secrets.
+  db_password="${POSTGRES_PASSWORD:-$(openssl rand -hex 24)}"
+  api_token="${MANTIK_API_TOKEN:-$(openssl rand -hex 32)}"
   {
-    printf 'POSTGRES_PASSWORD=%s\n' "${POSTGRES_PASSWORD:-$(openssl rand -hex 24)}"
+    printf 'POSTGRES_PASSWORD=%s\n' "$db_password"
     printf 'POSTGRES_PORT=%s\n' "$PGPORT"
     printf 'MANTIK_PORT=%s\n' "$PORT"
-    printf 'MANTIK_API_TOKEN=%s\n' "${MANTIK_API_TOKEN:-$(openssl rand -hex 32)}"
+    printf 'MANTIK_API_TOKEN=%s\n' "$api_token"
     printf 'MANTIK_TIMER_INTERVAL=1s\n'
   } > .env
   chmod 600 .env
   echo "install: wrote $STATE_DIR/.env (mode 0600)"
 fi
 set -a; . ./.env; set +a
+PORT="${MANTIK_PORT:-$PORT}" # an existing .env wins, as it does for Compose
 
 # --- compose file (pinned by image digest in release mode) ---
 if [ -n "$IMAGE" ]; then
@@ -169,7 +174,7 @@ Done. Supervise it with:
   export MANTIK_API_TOKEN="\$(sed -n 's/^MANTIK_API_TOKEN=//p' "$STATE_DIR/.env")"
   mantik            # supervision TUI (or: mantik tui)
 
-State lives in $STATE_DIR (.env mode 0600, database in the $PROJECT_NAME_postgres-data volume).
+State lives in $STATE_DIR (.env mode 0600, database in the ${PROJECT_NAME}_postgres-data volume).
 Logs: docker compose -f "$STATE_DIR/docker-compose.yml" logs -f
 Stop: docker compose -f "$STATE_DIR/docker-compose.yml" down
 EOF
