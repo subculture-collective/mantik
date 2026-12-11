@@ -1,0 +1,159 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/routing"
+	"git.subcult.tv/subculture-collective/mantik/internal/service"
+)
+
+// researchService has an open case about POST, a holding in TEST, and a
+// followed account that names TEST. It counts the cases it closes.
+func researchService(t *testing.T, closed *[]string) string {
+	t.Helper()
+	at := time.Now().UTC().Add(-time.Hour)
+	c := domain.RoutingCase{ID: "case-1", Owner: routing.OwnedSocialResearchSource, Behavior: "research", Status: "open", UpdatedAt: at}
+	return tuiService(t, map[string]any{
+		"/v1/cases": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			now := c
+			if len(*closed) > 0 {
+				now.Status = "closed"
+			}
+			_ = json.NewEncoder(w).Encode(domain.CaseCatalog{Routing: []domain.RoutingCase{now, {ID: "case-2", Owner: "someone-else", Behavior: "research", Status: "open"}}})
+		}),
+		"/v1/cases/case-1":       domain.CaseInspection{Routing: &c, LastDefinition: &domain.TriggerDefinition{Requirements: domain.SourceRequirements{Symbol: "POST"}}},
+		"/v1/market/stocks/POST": testStock("POST"),
+		"/v1/market/quotes":      service.MarketQuotes{Quotes: []alpaca.StockQuote{{Symbol: "TEST", Price: 110, PreviousClose: 100}}},
+		"/v1/routing-cases/case-1/close": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			*closed = append(*closed, "case-1")
+			_, _ = w.Write([]byte(`{"status":"closed"}`))
+		}),
+	})
+}
+
+func TestResearchInvestigatesWhatIsDue(t *testing.T) {
+	var closed []string
+	var out bytes.Buffer
+	asked := map[string]string{}
+	env := &tuiEnv{ctx: t.Context(), base: researchService(t, &closed), dir: t.TempDir()}
+	r := autoResearch{env: env, again: 20 * time.Hour, max: 1, now: time.Now, out: &out, write: func(_ context.Context, v stockNote) (noteWriteUp, error) {
+		asked[v.Symbol] = v.Question
+		return noteWriteUp{Summary: "Fine."}, nil
+	}}
+	// The stock a post asked about comes first, and answering closes its case.
+	if err := r.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || !strings.Contains(asked["POST"], "posted about") || len(closed) != 1 {
+		t.Fatal(asked, closed)
+	}
+	// Then the one held and followed, which moved 10%.
+	r.max = 5
+	notes, err := env.notes()
+	if err != nil || len(notes) != 1 || notes[0].WriteUp == nil {
+		t.Fatal(notes, err)
+	}
+	env.forget()
+	if err := r.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked["TEST"], "+10.00%") || !strings.Contains(out.String(), "Investigated TEST") {
+		t.Fatal(asked, out.String())
+	}
+	// A stock with a fresh note is not due again.
+	due, err := researchDue(t.Context(), env, time.Now(), 20*time.Hour)
+	if err != nil || len(due) != 0 {
+		t.Fatal(due, err)
+	}
+	if due, err = researchDue(t.Context(), env, time.Now().Add(21*time.Hour), 20*time.Hour); err != nil || len(due) != 1 || due[0].Symbol != "TEST" {
+		t.Fatal(due, err)
+	}
+}
+
+func TestResearchSavesNoNoteWhenTheModelCannotBeCalled(t *testing.T) {
+	var closed []string
+	var out bytes.Buffer
+	fail := errors.New("not signed in")
+	env := &tuiEnv{ctx: t.Context(), base: researchService(t, &closed), dir: t.TempDir()}
+	r := autoResearch{env: env, again: 20 * time.Hour, max: 5, now: time.Now, out: &out, write: func(context.Context, stockNote) (noteWriteUp, error) { return noteWriteUp{}, fail }}
+	if err := r.run(t.Context()); !errors.Is(err, fail) {
+		t.Fatal(err)
+	}
+	fail = errCallsUsedUp // not a fault: the next day has more
+	if err := r.run(t.Context()); err != nil || !strings.Contains(out.String(), "used up") {
+		t.Fatal(err, out.String())
+	}
+	if list, err := loadInvestigations(filepath.Join(env.dir, "investigations"), 9); err != nil || len(list) != 0 || len(closed) != 0 {
+		t.Fatal(list, closed, err)
+	}
+	// An unusable reply is saved, so it is not asked for again at once.
+	fail = &replyError{"the model's reply cited no evidence"}
+	if err := r.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := env.notes(); len(list) != 2 || list[0].WriteUpFailure == "" {
+		t.Fatal(list)
+	}
+}
+
+func TestResearchCommand(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var closed []string
+	var out, diag bytes.Buffer
+	base := researchService(t, &closed)
+	if err := Run(t.Context(), []string{"research", "--api-url", base, "--dir", t.TempDir(), "--show"}, &out, &diag); err != nil || !strings.Contains(out.String(), "POST") || !strings.Contains(out.String(), "TEST") || len(closed) != 0 {
+		t.Fatal(out.String(), closed, err)
+	}
+	for _, args := range [][]string{{"--max", "0"}, {"--writer", "nobody"}, {"--again", "1s"}, {"extra"}} {
+		if err := Run(t.Context(), append([]string{"research"}, args...), &out, &diag); err == nil || !strings.Contains(err.Error(), "usage") {
+			t.Error(args, err)
+		}
+	}
+}
+
+// A collector run before its window opened is not a missed one.
+func TestCycleState(t *testing.T) {
+	opens := time.Date(2026, 12, 14, 14, 30, 0, 0, time.UTC)
+	windows := []forward.Record{{Declaration: forward.Declaration{ID: "window-1", WindowStart: opens}}}
+	for _, c := range []struct {
+		record service.QualCycleRecord
+		want   string
+	}{
+		{service.QualCycleRecord{Status: "missed", DeclarationID: "window-1", At: opens.Add(-time.Hour)}, "too early"},
+		{service.QualCycleRecord{Status: "early", DeclarationID: "window-1", At: opens.Add(-time.Hour)}, "too early"},
+		{service.QualCycleRecord{Status: "missed", DeclarationID: "window-1", At: opens.Add(time.Hour)}, "missed"},
+		{service.QualCycleRecord{Status: "missed", DeclarationID: "window-2", At: opens.Add(-time.Hour)}, "missed"},
+		{service.QualCycleRecord{Status: "failed", DeclarationID: "window-1", At: opens.Add(time.Hour)}, "failed"},
+	} {
+		if got, _, _ := cycleState(c.record, windows); got != c.want {
+			t.Errorf("%+v is %q, want %q", c.record, got, c.want)
+		}
+	}
+}
+
+func TestUnitState(t *testing.T) {
+	next := time.Now().Add(time.Hour)
+	for want, u := range map[string]tuiUnit{
+		"waits for its next run": {Unit: "mantik-qual-collect.service", Active: "inactive", Sub: "dead", Timed: true, Next: next},
+		"inactive (dead)":        {Unit: "mantik-other.service", Active: "inactive", Sub: "dead"},
+		"failed (failed)":        {Unit: "mantik-qual-collect.service", Active: "failed", Sub: "failed", Timed: true},
+		"running":                {Unit: supervisorUnit, Active: "active", Sub: "running"},
+		"next run " + next.Local().Format(localClock): {Unit: "mantik-qual-collect.timer", Active: "active", Sub: "waiting", Timed: true, Next: next},
+		"up 2 hours (healthy)":                        {Unit: "mantik-dev-postgres-1", Active: "active", Sub: "Up 2 hours (healthy)", Docker: true},
+	} {
+		if got, _ := u.state(); got != want {
+			t.Errorf("%s is %q, want %q", u.Unit, got, want)
+		}
+	}
+}

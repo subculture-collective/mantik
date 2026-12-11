@@ -674,6 +674,9 @@ func tuiRuns() []tuiRun {
 	}
 	return []tuiRun{
 		{"Investigate a stock", "Collects prices, news, corporate actions and posts about one stock, and has a model write them up as a private note.", func(m *tuiModel) tea.Cmd { return m.askInvestigate("") }},
+		{"Research what is due", "Investigates up to two stocks that your followed accounts posted about, or that you hold, watch or follow.", func(m *tuiModel) tea.Cmd {
+			return m.startMantik("Researching what is due", nil, "research", "--api-url", m.env.base, "--dir", m.env.dir)
+		}},
 		{"Follow a Bluesky account", "Keeps its posts about the stocks you choose, and starts research from them.", func(m *tuiModel) tea.Cmd { return m.askBluesky("", nil) }},
 		{"Run the collector now", "Takes one set of prices for the open trading window, as the timer does every weekday.", runCollector},
 		{"Write today's brief", "Writes the paper book's daily report and keeps it in Mantik's private files.", func(m *tuiModel) tea.Cmd {

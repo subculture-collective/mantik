@@ -64,7 +64,7 @@ func loadStocks(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		problem = historyErr
 	}
 	pane := tuiPane{columns: []tuiColumn{
-		{title: "Stock", width: 7}, {title: "Price", width: 10, right: true}, {title: "Today", width: 8, right: true}, {title: "3 months", width: 14, optional: true},
+		{title: "Stock", width: 7}, {title: "Price", width: 10, right: true}, {title: "Move", width: 8, right: true}, {title: "3 months", width: 14, optional: true},
 		{title: "Held", width: 8, right: true, optional: true}, {title: "1 week", width: 8, right: true, optional: true}, {title: "1 month", width: 8, right: true, optional: true},
 		{title: "1 year", width: 8, right: true, optional: true}, {title: "RSI", width: 4, right: true, optional: true}, {title: "vs 200d", width: 8, right: true, optional: true},
 	}, empty: "No stocks yet. Press g to look one up."}

@@ -29,7 +29,7 @@ import (
 // their reason and are never back-filled.
 type QualCycleRecord struct {
 	At            time.Time `json:"at"`
-	Status        string    `json:"status"` // collected | missed | failed
+	Status        string    `json:"status"` // collected | missed | failed | early
 	Reason        string    `json:"reason,omitempty"`
 	DeclarationID string    `json:"declaration_id"`
 	PlanID        string    `json:"plan_id"`

@@ -107,3 +107,31 @@ func TestNextOpenAndMonthPositions(t *testing.T) {
 		t.Fatal("a holiday has no position")
 	}
 }
+
+func TestPhaseAt(t *testing.T) {
+	for at, want := range map[string]Phase{
+		"2026-12-13 20:59": Closed, // Sunday
+		"2026-12-13 21:00": Overnight,
+		"2026-12-14 03:59": Overnight,
+		"2026-12-14 04:00": PreMarket,
+		"2026-12-14 09:29": PreMarket,
+		"2026-12-14 09:30": Regular,
+		"2026-12-14 15:59": Regular,
+		"2026-12-14 16:00": AfterHours,
+		"2026-12-14 20:00": Closed,
+		"2026-12-14 21:00": Overnight,
+		"2026-12-18 19:59": AfterHours, // Friday
+		"2026-12-18 21:00": Closed,
+		"2026-12-19 12:00": Closed,
+		"2026-12-24 21:00": Closed, // Christmas is the next day
+		"2026-12-25 10:00": Closed,
+	} {
+		local, err := time.ParseInLocation("2006-01-02 15:04", at, newYork)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := PhaseAt(local); got != want {
+			t.Errorf("%s is %s, want %s", at, got, want)
+		}
+	}
+}

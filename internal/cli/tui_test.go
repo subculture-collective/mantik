@@ -285,7 +285,7 @@ func TestTUIHomeSafety(t *testing.T) {
 	wantOnScreen(t, load(nil, old), alarm)
 	wantOnScreen(t, load(map[string]any{"/v1/broker-account": 502}, old), alarm)
 	m := load(map[string]any{"/v1/broker-account": alpaca.PaperAccountStatus{Status: "ACTIVE"}}, old)
-	wantOnScreen(t, m, "waits for the market to open")
+	wantOnScreen(t, m, "waits for regular hours")
 	if strings.Contains(m.screen(), alarm) {
 		t.Error("an alarm while the market is closed")
 	}
