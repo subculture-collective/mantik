@@ -74,7 +74,9 @@ type PaperEconomicAttribution struct {
 	ReleasedCents    *int64                   `json:"released_cents,omitempty"`
 	// Mark fields are set only for an open position with complete retained
 	// fill details and a later observed assessment to mark from. The mark is
-	// that assessment's forward quote, never a live price or a valuation.
+	// that assessment's forward quote, never a live price or a valuation. The
+	// quote is an ask while a close sells at the bid, so the unrealized result
+	// is too high by the spread.
 	MarkPriceCents     *int64     `json:"mark_price_cents,omitempty"`
 	MarkAt             *time.Time `json:"mark_at,omitempty"`
 	MarkOutcomeID      string     `json:"mark_outcome_id,omitempty"`
@@ -147,7 +149,8 @@ func PaperAttributionBaseline(e PaperEconomicAttribution, observations []PaperOu
 // forward assessment retained for the same decision (by evaluation time,
 // then greatest ID). Unrealized PnL is the remaining position's mark value
 // less its remaining cost basis (filled cost less closed cost, fees staying
-// inside each transaction as retained). It returns nil fields unless the
+// inside each transaction as retained). The mark is an ask, so the result
+// leaves out the spread a close would pay. It returns nil fields unless the
 // position is open, every financial effect retains explicit fill details,
 // the net quantity is positive, and an observed mark exists. The CLI calls
 // it too, so a display cannot show a mark the row does not support.

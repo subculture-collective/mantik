@@ -21,7 +21,9 @@ decision the allocation owner reserved now carries its paper execution in
   fill details, the latest observed forward assessment for the same decision
   marks the remaining shares (entry quantity less closed quantity); the
   unrealized result is that mark value less the remaining cost basis
-  (filled cost less closed cost, fees staying inside each transaction).
+  (filled cost less closed cost, fees staying inside each transaction). The
+  mark is the assessment's ask, but a close sells at the bid, so the
+  unrealized result is too high by the spread.
   Without a later observed assessment the fields are absent, never zero —
   there is no live price and no valuation. A closed position keeps only the
   realized result.
