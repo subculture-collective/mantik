@@ -183,6 +183,14 @@ mise exec -- go run ./cmd/mantik programme --action show
 mise exec -- go run ./cmd/mantik programme --action show --hypothesis trend5-sma210 --database-env MANTIK_GATE_DATABASE_URL
 ```
 
+A second programme, `k4-2026-12` (K=4: cross-sectional momentum, covered-call
+hold, a hedged momentum/reversal pair, and cross-sectional low volatility;
+see `docs/plans/k2-candidates.md`), is selected explicitly:
+
+```sh
+mise exec -- go run ./cmd/mantik programme --action show --programme k4-2026-12
+```
+
 Run one hypothesis once:
 
 ```sh
