@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/harmonica"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/term"
 	zone "github.com/lrstanley/bubblezone"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
@@ -33,22 +35,23 @@ import (
 // stdout is not a terminal, preserving scripted/piped behaviour.
 //
 // Tabs reuse the supervised readbacks (rendered into a viewport). The Runs
-// tab launches existing CLI commands as subprocesses via tea.ExecProcess:
-// the TUI releases the terminal while a run executes, so its full output is
-// visible live, then a result line is recorded in the pane's run log.
+// tab launches existing CLI commands as subprocesses via tea.Exec: the TUI
+// releases the terminal while a run executes, keeps its output on screen until
+// Enter, then records a result line in the pane's run log.
 
-type tuiTab struct{ id, title string }
+// short is the title used when the full tab bar would not fit.
+type tuiTab struct{ id, title, short string }
 
 var tuiTabs = []tuiTab{
-	{"overview", "Overview"},
-	{"activity", "Activity"},
-	{"cases", "Cases"},
-	{"exceptions", "Exceptions"},
-	{"portfolio", "Portfolio"},
-	{"decisions", "Decisions"},
-	{"news", "News"},
-	{"library", "Library"},
-	{"runs", "Runs"},
+	{"overview", "Overview", "Home"},
+	{"activity", "Activity", "Activity"},
+	{"cases", "Cases", "Cases"},
+	{"exceptions", "Exceptions", "Alerts"},
+	{"portfolio", "Portfolio", "Book"},
+	{"decisions", "Decisions", "Decide"},
+	{"news", "News", "News"},
+	{"library", "Library", "Lib"},
+	{"runs", "Runs", "Runs"},
 }
 
 func tuiTabIndex(id string) int {
@@ -129,7 +132,7 @@ var tuiRuns = []tuiRun{
 		Name: "incubation show", Desc: "Show incubation state for a book (read-only)",
 		Fields: []tuiRunField{
 			{Key: "database-env", Prompt: "database-env (env var name holding PostgreSQL URL)", Required: true},
-			{Key: "id", Prompt: "book/gate id (optional)"},
+			{Key: "id", Prompt: "book/gate id", Required: true},
 		},
 		argv: func(vals map[string]string, base string) ([]string, error) {
 			return incubationArgv("show", vals, base)
@@ -144,7 +147,7 @@ var tuiRuns = []tuiRun{
 			{Key: "credentials-file", Prompt: "mode-0600 paper credentials JSON path", Required: true},
 			{Key: "journal", Prompt: "absolute private paper adapter journal dir", Required: true},
 			{Key: "database-env", Prompt: "database-env (env var name holding PostgreSQL URL)", Required: true},
-			{Key: "account-id", Prompt: "expected paper account ID (optional)"},
+			{Key: "account-id", Prompt: "expected paper account ID", Required: true},
 		},
 		argv: func(vals map[string]string, base string) ([]string, error) {
 			return incubationArgv("run", vals, base)
@@ -266,7 +269,7 @@ type tuiModel struct {
 
 func newTUIModel(base string, limit, tab int) tuiModel {
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
-	m := tuiModel{
+	return tuiModel{
 		base: base, limit: limit, tab: tab,
 		spin: sp, viewport: viewport.New(80, 20),
 		follow: true, contents: map[string][]string{},
@@ -274,33 +277,41 @@ func newTUIModel(base string, limit, tab int) tuiModel {
 		zones:  zone.New(),
 		binary: os.Args[0],
 	}
-	if tab >= 0 && tab < len(tuiTabs) {
-		m.indPos = float64(tuiTabOffsets()[tab])
-		m.indFrom = m.indPos
-	}
-	return m
 }
 
 // renderTabLabel is the single source for tab label styling, shared by the
 // header rendering and the spring indicator offset computation.
-func renderTabLabel(i int, active bool) string {
-	label := fmt.Sprintf("%d %s", i+1, tuiTabs[i].title)
+func renderTabLabel(i int, active, compact bool) string {
+	style, title := tuiTabOff, tuiTabs[i].title
 	if active {
-		return tuiTabOn.Render(label)
+		style = tuiTabOn
 	}
-	return tuiTabOff.Render(label)
+	if compact {
+		style, title = style.Padding(0), tuiTabs[i].short
+	}
+	return style.Render(fmt.Sprintf("%d %s", i+1, title))
 }
 
-// tuiTabOffsets returns the start column of each tab in the header line
-// (" MANTIK " title segment + one space, then label + one separator per tab).
-func tuiTabOffsets() []int {
+// tuiTabOffsets returns the start column of each tab in the header line. The
+// full bar starts after " MANTIK " and one space; the compact bar drops the
+// brand and the label padding so every tab fits 80 columns.
+func tuiTabOffsets(compact bool) []int {
 	offsets := make([]int, len(tuiTabs))
 	col := len(" MANTIK ") + 1
+	if compact {
+		col = 0
+	}
 	for i := range tuiTabs {
 		offsets[i] = col
-		col += lipgloss.Width(renderTabLabel(i, false)) + 1
+		col += lipgloss.Width(renderTabLabel(i, false, compact)) + 1
 	}
 	return offsets
+}
+
+// tuiCompact reports whether the full tab bar would be cut off at width.
+func tuiCompact(width int) bool {
+	last := len(tuiTabs) - 1
+	return width < tuiTabOffsets(false)[last]+lipgloss.Width(renderTabLabel(last, false, false))
 }
 
 // animCmd schedules the next spring frame.
@@ -311,7 +322,7 @@ func (m tuiModel) animCmd() tea.Cmd {
 // stepSpring advances the indicator spring one frame toward the active tab.
 // It reports whether the animation is still running.
 func (m *tuiModel) stepSpring() bool {
-	target := float64(tuiTabOffsets()[m.tab])
+	target := float64(tuiTabOffsets(tuiCompact(m.width))[m.tab])
 	m.indPos, m.indVel = m.spring.Update(m.indPos, m.indVel, target)
 	lo, hi := m.indFrom, target
 	if lo > hi {
@@ -393,6 +404,34 @@ func appendBookSection(ctx context.Context, base, bookID string) ([]string, erro
 	return append(lines, strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")...), nil
 }
 
+// fetchActivityTail returns the newest limit events. The API only pages
+// forward, so one read finds the current history boundary and a second reads
+// the window that ends there. The window is the API's page maximum, which
+// leaves room for gaps in the event sequence.
+func fetchActivityTail(ctx context.Context, base string, limit int) (domain.ActivityPage, error) {
+	read := func(q storage.ActivityQuery) (domain.ActivityPage, error) {
+		v := url.Values{"after": {strconv.FormatInt(q.After, 10)}, "limit": {strconv.Itoa(q.Limit)}}
+		if q.Through != nil {
+			v.Set("through", strconv.FormatInt(*q.Through, 10))
+		}
+		var page domain.ActivityPage
+		if err := requestWithQuery(ctx, base, "/v1/activity", nil, &page, v, 8<<20); err != nil {
+			return page, err
+		}
+		return page, validateActivityPage(page, q)
+	}
+	head, err := read(storage.ActivityQuery{Limit: 1})
+	if err != nil {
+		return head, err
+	}
+	const window = 100
+	page, err := read(storage.ActivityQuery{After: max(0, head.Through-window), Through: &head.Through, Limit: window})
+	if err == nil && len(page.Items) > limit {
+		page.Items = page.Items[len(page.Items)-limit:]
+	}
+	return page, err
+}
+
 // fetchTUITab renders one supervised readback to plain lines.
 func fetchTUITab(ctx context.Context, base string, limit, width int, bookID, tab string) ([]string, error) {
 	var buf bytes.Buffer
@@ -418,13 +457,8 @@ func fetchTUITab(ctx context.Context, base string, limit, width int, bookID, tab
 		}
 		return render(nil)
 	case "activity":
-		q := storage.ActivityQuery{Limit: limit}
-		v := url.Values{"after": {strconv.FormatInt(0, 10)}, "limit": {strconv.Itoa(limit)}}
-		var page domain.ActivityPage
-		if err := requestWithQuery(ctx, base, "/v1/activity", nil, &page, v, 8<<20); err != nil {
-			return render(err)
-		}
-		if err := validateActivityPage(page, q); err != nil {
+		page, err := fetchActivityTail(ctx, base, limit)
+		if err != nil {
 			return render(err)
 		}
 		return render(renderActivity(&buf, page))
@@ -506,7 +540,7 @@ func (m *tuiModel) runsLines() []string {
 		lines = append(lines, line)
 	}
 	if len(m.runLog) > 0 {
-		lines = append(lines, "", "Recent runs (ran in this pane; full output showed live):")
+		lines = append(lines, "", "Recent runs:")
 		lines = append(lines, m.runLog...)
 	}
 	return lines
@@ -517,10 +551,27 @@ func (m *tuiModel) launchCmd(argv []string, name string) tea.Cmd {
 	if bin == "" {
 		bin = "mantik"
 	}
-	c := exec.Command(bin, argv...)
-	return tea.ExecProcess(c, func(err error) tea.Msg {
+	return tea.Exec(&tuiExec{exec.Command(bin, argv...)}, func(err error) tea.Msg {
 		return tuiRunDoneMsg{name: name, err: err}
 	})
+}
+
+// tuiExec runs a child on the released terminal and waits for Enter, because
+// the alt screen covers the child's output as soon as Run returns.
+type tuiExec struct{ *exec.Cmd }
+
+func (e *tuiExec) SetStdin(r io.Reader)  { e.Stdin = r }
+func (e *tuiExec) SetStdout(w io.Writer) { e.Stdout = w }
+func (e *tuiExec) SetStderr(w io.Writer) { e.Stderr = w }
+
+func (e *tuiExec) Run() error {
+	err := e.Cmd.Run()
+	if err != nil {
+		_, _ = fmt.Fprintln(e.Stderr, "run failed:", err)
+	}
+	_, _ = fmt.Fprint(e.Stdout, "\nPress Enter to return to the TUI. ")
+	_, _ = bufio.NewReader(e.Stdin).ReadString('\n')
+	return err
 }
 
 // startFormOrLaunch begins the parameter form for the selected run, or
@@ -556,6 +607,8 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.indPos = float64(tuiTabOffsets(tuiCompact(m.width))[m.tab])
+		m.indFrom, m.indVel, m.animating = m.indPos, 0, false
 		m.resizeViewport()
 		return m, nil
 	case spinner.TickMsg:
@@ -564,6 +617,9 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	case tuiTickMsg:
 		if m.form == nil {
+			if m.tabID() == "activity" && !m.follow {
+				return m, tea.Batch(m.sidebarCmd(), m.tickCmd()) // paused: keep these events
+			}
 			m.loading = true
 			return m, tea.Batch(m.fetchCmd(), m.sidebarCmd(), m.tickCmd())
 		}
@@ -718,6 +774,7 @@ func (m *tuiModel) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.follow = !m.follow
 		if m.follow && m.tabID() == "activity" {
 			m.viewport.GotoBottom()
+			return m, m.fetchCmd()
 		}
 		return m, nil
 	case "?":
@@ -781,7 +838,7 @@ func (m *tuiModel) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.form = nil
 			m.status = "run cancelled"
 			return m, nil
-		case "y", "enter":
+		case "y": // not Enter: a double Enter on the last field must not launch
 			m.form = nil
 			m.status = "running: " + strings.Join(f.argv, " ")
 			return m, m.launchCmd(f.argv, f.run.Name)
@@ -844,10 +901,13 @@ func (m tuiModel) View() string {
 	// Header bar: title, tabs, right-aligned status cluster — all on the
 	// same indigo background so the bar reads as one strip.
 	var left strings.Builder
-	left.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#f9a8d4")).Background(lipgloss.Color("#312e81")).Bold(true).Render(" MANTIK "))
-	left.WriteString(tuiHeadBg.Render(" "))
+	compact := tuiCompact(m.width)
+	if !compact {
+		left.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("#f9a8d4")).Background(lipgloss.Color("#312e81")).Bold(true).Render(" MANTIK "))
+		left.WriteString(tuiHeadBg.Render(" "))
+	}
 	for i, t := range tuiTabs {
-		rendered := renderTabLabel(i, i == m.tab)
+		rendered := renderTabLabel(i, i == m.tab, compact)
 		if m.zones != nil {
 			rendered = m.zones.Mark("tab-"+t.id, rendered)
 		}
@@ -855,6 +915,7 @@ func (m tuiModel) View() string {
 		left.WriteString(tuiHeadBg.Render(" "))
 	}
 	var rightParts []string
+	followPill := ""
 	if m.loading {
 		rightParts = append(rightParts, tuiHeadBg.Render(m.spin.View()))
 	}
@@ -864,11 +925,15 @@ func (m tuiModel) View() string {
 			state, bg = "paused", "#fbbf24"
 		}
 		pill := lipgloss.NewStyle().Foreground(lipgloss.Color("#312e81")).Background(lipgloss.Color(bg)).Bold(true)
-		rightParts = append(rightParts, pill.Render(" "+state+" "))
+		followPill = pill.Render(" " + state + " ")
+		rightParts = append(rightParts, followPill)
 	}
 	host := strings.TrimPrefix(m.base, "http://")
 	rightParts = append(rightParts, tuiHeadBg.Render(" "+host+" · "+time.Now().Format("15:04:05")+" "))
 	right := strings.Join(rightParts, tuiHeadBg.Render(" "))
+	if lipgloss.Width(left.String())+1+lipgloss.Width(right) > m.width {
+		right = followPill // the footer already names the host
+	}
 	spacer := m.width - lipgloss.Width(left.String()) - lipgloss.Width(right)
 	if spacer < 1 {
 		spacer = 1
@@ -971,11 +1036,7 @@ func (m tuiModel) formView() string {
 
 func isTerminal(w io.Writer) bool {
 	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
+	return ok && term.IsTerminal(f.Fd()) // /dev/null is a character device too
 }
 
 func runBubbleTUI(ctx context.Context, args []string, out, errOut io.Writer) error {
