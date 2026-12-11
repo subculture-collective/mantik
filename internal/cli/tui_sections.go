@@ -451,7 +451,7 @@ func loadWindows(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	pane := tuiPane{columns: []tuiColumn{{title: "Window"}, {title: "State", width: 20}, {title: "Closes", width: 12}, {title: "Strategy", width: 18, optional: true}, {title: "Opens", width: 12, optional: true}, {title: "Kind", width: 10, optional: true}}, empty: "No trading window is declared."}
 	for _, w := range r.Windows {
 		d := w.Declaration
-		state, t := windowState(d, now)
+		state, t := windowState(w, r.Windows, now)
 		kind := "qualifying"
 		if d.Rehearsal {
 			kind = "rehearsal"

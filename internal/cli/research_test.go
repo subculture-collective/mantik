@@ -157,3 +157,24 @@ func TestUnitState(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowState(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	window := func(id string, declared, start time.Duration) forward.Record {
+		return forward.Record{DeclaredAt: now.Add(declared), Declaration: forward.Declaration{ID: id, BookID: "book", SleeveID: "sleeve", StrategyID: "strategy", WindowStart: now.Add(start), WindowEnd: now.Add(start + 90*24*time.Hour), EligibilityTTLSeconds: 365 * 24 * 3600, OutcomeDeadline: now.Add(start + 120*24*time.Hour)}}
+	}
+	old, next := window("old", -2*time.Hour, -time.Hour), window("next", -time.Hour, 72*time.Hour)
+	for name, c := range map[string]struct {
+		window forward.Record
+		all    []forward.Record
+		want   string
+	}{
+		"alone":    {old, []forward.Record{old}, "open"},
+		"replaced": {old, []forward.Record{next, old}, "replaced"},
+		"newest":   {next, []forward.Record{next, old}, "opens in 3 days"},
+	} {
+		if got, _ := windowState(c.window, c.all, now); got != c.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}

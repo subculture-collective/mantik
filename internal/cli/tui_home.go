@@ -491,9 +491,16 @@ func trimDecimal(s string) string {
 	return plainText(s)
 }
 
-// windowState says where a forward window is in its life.
-func windowState(d forward.Declaration, now time.Time) (string, tone) {
+// windowState says where a forward window is in its life. A later window for
+// the same book, strategy and share of the book replaces it.
+func windowState(w forward.Record, all []forward.Record, now time.Time) (string, tone) {
+	d := w.Declaration
 	switch {
+	case slices.ContainsFunc(all, func(o forward.Record) bool {
+		n := o.Declaration
+		return n.BookID == d.BookID && n.SleeveID == d.SleeveID && n.StrategyID == d.StrategyID && o.DeclaredAt.After(w.DeclaredAt)
+	}):
+		return "replaced", toneDim
 	case now.Before(d.WindowStart):
 		return "opens " + until(d.WindowStart.Sub(now)), toneWarn
 	case now.Before(windowEntryEnd(d)):
@@ -517,7 +524,7 @@ func (h *homeData) windowCard(width int) []string {
 	var lines []string
 	for _, w := range h.records.Windows {
 		d := w.Declaration
-		state, t := windowState(d, h.at)
+		state, t := windowState(w, h.records.Windows, h.at)
 		if t == toneDim {
 			continue
 		}
