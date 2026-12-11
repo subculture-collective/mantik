@@ -1,9 +1,9 @@
 package secfilings
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -48,9 +48,9 @@ type RetainedItem struct {
 	SHA256        string    `json:"sha256"`
 }
 
-// FilingItem marks one filing document fully processed for one watch
-// (including filings that produced no observations), so later cycles do
-// not refetch it.
+// FilingItem marks one filing document finished for one watch (including
+// filings that produced no observations or can never be read), so later
+// cycles do not refetch it.
 type FilingItem struct {
 	Schema       string    `json:"schema"`
 	JournalID    string    `json:"journal_id"`
@@ -60,7 +60,9 @@ type FilingItem struct {
 	Form         string    `json:"form"`
 	ProcessedAt  time.Time `json:"processed_at"`
 	EmittedCount int       `json:"emitted_count"`
-	SHA256       string    `json:"sha256"`
+	// Failure says why a filing was given up on; it is not fetched again.
+	Failure string `json:"failure,omitempty"`
+	SHA256  string `json:"sha256"`
 }
 
 // Journal retains raw EDGAR responses and write-once processing markers
@@ -107,7 +109,13 @@ func (j *Journal) RecordRaw(watchID, cik string, cap RawCapture, err error) erro
 	if marshalErr != nil {
 		return marshalErr
 	}
-	name := "raw-" + rec.RequestedAt.Format("20060102T150405Z") + "-" + rand.Text() + ".json"
+	// Content-addressed: the same answer to the same request is retained
+	// once, with the times it was first received. Earlier raw-<time>-<random>
+	// leaves stay as they are.
+	name := "raw-" + workerplan.Digest(cap.Body) + "-" + itemKey(watchID, cap.URL, fmt.Sprint(cap.HTTPStatus), rec.Error) + ".json"
+	if _, err := j.Read(name, maxLeafBytes); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return j.WriteOnce(name, raw, maxLeafBytes)
 }
 

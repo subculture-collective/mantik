@@ -38,6 +38,9 @@ var (
 	ErrFilingUnavailable    = errors.New("sec filing or account unavailable")
 	ErrConnectorUnavailable = errors.New("sec connector unavailable")
 	ErrIdentityMismatch     = errors.New("sec filing identity mismatch")
+	// ErrPermanent marks a fetch that asking again cannot fix. Network
+	// failures, 5xx, 429 and EDGAR's rate-limit 403 are not permanent.
+	ErrPermanent = errors.New("permanent sec fetch failure")
 )
 
 var (
@@ -234,8 +237,11 @@ func (c *Client) get(ctx context.Context, origin, endpoint string, maxBytes int6
 		BodySHA256:  workerplan.Digest(body),
 		Body:        body,
 	}
-	if readErr != nil || int64(len(body)) > maxBytes {
+	if readErr != nil {
 		return cap, ErrConnectorUnavailable
+	}
+	if int64(len(body)) > maxBytes {
+		return cap, fmt.Errorf("%w: %w: response exceeds %d bytes", ErrConnectorUnavailable, ErrPermanent, maxBytes)
 	}
 	if res.StatusCode != http.StatusOK {
 		return cap, classifyHTTPError(res.StatusCode, body)
@@ -249,10 +255,14 @@ func classifyHTTPError(status int, body []byte) error {
 	}
 	_ = json.Unmarshal(body, &wire)
 	code := strings.ToLower(wire.Message)
+	kind := ErrConnectorUnavailable
 	if status == http.StatusNotFound || strings.Contains(code, "not found") {
-		return fmt.Errorf("%w: http %d", ErrFilingUnavailable, status)
+		kind = ErrFilingUnavailable
 	}
-	return fmt.Errorf("%w: http %d", ErrConnectorUnavailable, status)
+	if status >= 400 && status < 500 && status != http.StatusForbidden && status != http.StatusTooManyRequests {
+		return fmt.Errorf("%w: %w: http %d", kind, ErrPermanent, status)
+	}
+	return fmt.Errorf("%w: http %d", kind, status)
 }
 
 func parseDate(s string) (time.Time, error) {
@@ -404,7 +414,7 @@ func (c *Client) FilingIndexFiles(ctx context.Context, cik, accession string) ([
 		} `json:"directory"`
 	}
 	if err := json.Unmarshal(cap.Body, &wire); err != nil || wire.Directory.Item == nil {
-		return nil, cap, ErrConnectorUnavailable
+		return nil, cap, fmt.Errorf("%w: %w: unreadable filing index", ErrConnectorUnavailable, ErrPermanent)
 	}
 	names := make([]string, 0, len(wire.Directory.Item))
 	for _, item := range wire.Directory.Item {

@@ -78,13 +78,15 @@ type informationTableWire struct {
 		PutCall string `xml:"putCall"`
 		Shares  struct {
 			ShareCount string `xml:"sshPrnamt"`
+			Type       string `xml:"sshPrnamtType"`
 		} `xml:"shrsOrPrnAmt"`
 	} `xml:"infoTable"`
 }
 
 // ParseInformationTable aggregates one 13F information table by CUSIP,
 // summing share rows across managers/discretion lines. Option rows
-// (putCall) and rows without an integer share amount are skipped.
+// (putCall), principal amounts (sshPrnamtType other than SH) and rows without
+// an integer share amount are skipped.
 func ParseInformationTable(body []byte) ([]Form13FHolding, error) {
 	var wire informationTableWire
 	if err := xml.Unmarshal(body, &wire); err != nil {
@@ -93,7 +95,7 @@ func ParseInformationTable(body []byte) ([]Form13FHolding, error) {
 	byCusip := map[string]*Form13FHolding{}
 	order := []string{}
 	for _, r := range wire.Rows {
-		if strings.TrimSpace(r.PutCall) != "" {
+		if strings.TrimSpace(r.PutCall) != "" || strings.TrimSpace(r.Shares.Type) != "SH" {
 			continue
 		}
 		shares, ok := ParseDecimalUnits(r.Shares.ShareCount)
