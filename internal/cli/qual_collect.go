@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -149,25 +150,45 @@ func runQualCollect(ctx context.Context, args []string, out, errOut io.Writer) e
 	}
 
 	bars := map[string][]storage.DailyBar{}
-	for _, asset := range tmpl.Assets {
+	loadBars := func(asset string) error {
 		bb, err := store.DailyBarsAsOf(ctx, asset, decidedAt)
 		if err != nil {
 			return err
 		}
 		if len(bb) == 0 {
-			return missed("retained_bars_missing:" + asset)
+			// Retained bars are keyed by broker asset ID; resolve the
+			// symbol and rebind the copies to the symbol for the input
+			// (incubation sources bind bars by symbol).
+			uuid, rerr := resolveAssetID(ctx, creds, asset)
+			if rerr != nil {
+				return missed("retained_bars_missing:" + asset)
+			}
+			bb, err = store.DailyBarsAsOf(ctx, uuid, decidedAt)
+			if err != nil {
+				return err
+			}
+			if len(bb) == 0 {
+				return missed("retained_bars_missing:" + asset)
+			}
+			rebound := make([]storage.DailyBar, len(bb))
+			for i, b := range bb {
+				b.AssetID = asset
+				rebound[i] = b
+			}
+			bb = rebound
 		}
 		bars[asset] = bb
+		return nil
 	}
-	if _, ok := bars[benchSymbol]; !ok {
-		bb, err := store.DailyBarsAsOf(ctx, benchSymbol, decidedAt)
-		if err != nil {
+	for _, asset := range tmpl.Assets {
+		if err := loadBars(asset); err != nil {
 			return err
 		}
-		if len(bb) == 0 {
-			return missed("retained_bars_missing:" + benchSymbol)
+	}
+	if _, ok := bars[benchSymbol]; !ok {
+		if err := loadBars(benchSymbol); err != nil {
+			return err
 		}
-		bars[benchSymbol] = bb
 	}
 
 	quotes, err := fetchQualQuotes(ctx, readClient, tmpl.Assets, benchSymbol, decidedAt)
@@ -334,4 +355,37 @@ func qualBenchmarkIndex(symbol string, bars []storage.DailyBar, live account.Inc
 	mid := new(big.Rat).Quo(new(big.Rat).Add(bid, ask), big.NewRat(2, 1))
 	index := new(big.Rat).Mul(baseRat, new(big.Rat).Quo(mid, lastClose))
 	return index.FloatString(9), nil
+}
+
+// resolveAssetID maps a symbol to its Alpaca asset ID via the paper assets
+// endpoint, using the same credentials as the collector.
+func resolveAssetID(ctx context.Context, creds alpaca.PaperCredentials, symbol string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://paper-api.alpaca.markets/v2/assets/"+symbol, nil)
+	if err != nil {
+		return "", err
+	}
+	if creds.OAuthToken != "" {
+		req.Header.Set("Authorization", "Bearer "+creds.OAuthToken)
+	} else {
+		req.Header.Set("APCA-API-KEY-ID", creds.Key)
+		req.Header.Set("APCA-API-SECRET-KEY", creds.Secret)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("asset lookup %s: %s", symbol, resp.Status)
+	}
+	var asset struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&asset); err != nil {
+		return "", err
+	}
+	if asset.ID == "" {
+		return "", fmt.Errorf("asset lookup %s: empty id", symbol)
+	}
+	return asset.ID, nil
 }
