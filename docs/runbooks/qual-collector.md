@@ -11,7 +11,7 @@ Each attempt adds one line to `<journal>/qual-cycles.jsonl`:
 | --- | --- |
 | `collected` | The book retained the cycle. |
 | `missed` | No cycle happened; `reason` says why. The timer's service tries again ten minutes later, at most five attempts a session, each with a new decision. A session without a cycle is **never** back-filled. |
-| `early` | The window has not opened yet, so the collector did nothing. |
+| `early` | The window opens on a later day, so the collector did nothing. A window that opens later the same day is waited for. |
 | `failed` | A setting or input is wrong, or a read failed. Fix it before the next session. |
 
 ## Limits
@@ -106,8 +106,10 @@ in which a position may still be open. A restarted supervisor first rechecks the
 book's history, and protects nothing until it has. With `MANTIK_REPLAY_DIR` it
 starts from the state that one of these services last verified, at most 64
 events back, which takes seconds. The database must still record that exact
-state, or the recheck starts over. Without the variable, or after its files are
-lost, the recheck takes over half an hour once the book holds five months.
+state, or the recheck starts over. Without the variable, after its files are
+lost, or when the folder cannot be created (the service logs `book replay is
+not saved`), the recheck takes over half an hour once the book holds five
+months.
 
 The timer fires on weekdays 15 minutes after the open. On a holiday the attempts
 are recorded as missed.

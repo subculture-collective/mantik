@@ -122,7 +122,15 @@ func collectQualCycle(ctx context.Context, c qualCollectConfig) (string, error) 
 		return "", errors.New("assessment plan does not belong to the declaration")
 	}
 	if opens := decl.Declaration.WindowStart; time.Now().Before(opens) {
-		return "", qualEarly{opens}
+		// A window that opens later the same New York day is waited for, so a
+		// timer that fires first does not lose the day's cycle.
+		zone, err := time.LoadLocation("America/New_York")
+		if err != nil || time.Now().In(zone).Format(time.DateOnly) != opens.In(zone).Format(time.DateOnly) {
+			return "", qualEarly{opens}
+		}
+		if err := waitContext(ctx, time.Until(opens)); err != nil {
+			return "", err
+		}
 	}
 	benchmark, err := service.QualBenchmark(decl.Declaration.Benchmark.Spec)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -32,9 +33,12 @@ func OpenPostgres(ctx context.Context, url string) (*Postgres, error) {
 	if config.ConnConfig.Database != "mantik" && !strings.HasPrefix(config.ConnConfig.Database, "mantik_test_") {
 		return nil, errors.New("bootstrap requires database mantik or mantik_test_*; existing Augr databases are not supported")
 	}
+	// The saved replay is only a shortcut, so a folder that cannot be used
+	// turns it off rather than stopping the process.
 	replayDir := os.Getenv(ReplayDirEnv)
 	if err := openReplayDir(replayDir); err != nil {
-		return nil, err
+		slog.Warn("book replay is not saved", "error", err)
+		replayDir = ""
 	}
 	config.MaxConns = 4
 	pool, err := pgxpool.NewWithConfig(ctx, config)

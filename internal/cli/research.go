@@ -155,12 +155,14 @@ func (r autoResearch) run(ctx context.Context) error {
 		if done == r.max {
 			break
 		}
-		done++
+		// A stock whose facts cannot be gathered costs no model call, so it
+		// does not count against max.
 		note, err := gatherInvestigation(ctx, r.env.base, task.Symbol, task.Question, r.now())
 		if err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", task.Symbol, err))
 			continue
 		}
+		done++
 		if r.write != nil {
 			w, err := r.write(ctx, note)
 			unusable := (*replyError)(nil)
