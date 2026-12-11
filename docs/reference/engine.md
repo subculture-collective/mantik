@@ -107,7 +107,9 @@ When a run is given a dated cash-rate series (`Config.CashRates`), positive
 settled cash earns it before each session's open: the rate known at the
 previous session's 16:30 decision time, converted from the bill rate's discount basis
 to a money-market yield, simple ACT/360 over the calendar days
-since that session. The day records `cash_interest`; the result and trial
+since that session. Short-sale proceeds stay collateral, as in the
+[account rules](account-rules.md): the market value of any shorts is taken off
+the settled cash first. The day records `cash_interest`; the result and trial
 settings record `cash_rate`. Margin debits are not charged. A run without a
 series earns nothing. A flat book's daily return then equals the gate's cash
 reference, up to rounding at 12 decimal places. See [Dated cash rates](cash-rates.md).
@@ -124,6 +126,10 @@ short positions before each session's open (ACT/365 over the gap, at the
 previous close) and, in terms mode (non-nil `BorrowRates`), refuses
 short-increasing fills in assets without terms with
 `borrow_terms_unavailable` (#256); each `Day` reports its `borrow_fees`.
+v8 was corrected in place for #267: cash interest leaves out short proceeds,
+and financing stops on the day sale proceeds settle. Neither can change a cash
+or unlevered long-only run, and a new version would have stopped their declared
+gates from running.
 A run without borrow rates accrues and refuses exactly as
 v6. v6 pays the T-bill rate as the bill's
 money-market yield, y = 360·d/(360 − 91·d), instead of its discount rate d

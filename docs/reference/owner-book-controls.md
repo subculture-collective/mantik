@@ -52,8 +52,10 @@ Each row shows gross quantity times price and its signed cash movement: a buy
 debits gross plus fee, while a sell credits gross less fee. Exact decimal
 arithmetic keeps up to 18 places for the product of nine-place quantity and
 price. This is USD, not integer cents or rounded share counts. The aggregate
-checks opening cash plus retained deposits plus all fill movements against
-the replayed book's exact cash. `Cash` retains its existing nine-place display;
+checks opening cash plus retained deposits plus all fill movements, less any
+borrow fees and financing interest, against the replayed book's exact cash.
+`CashDelta` covers the fills alone; `BorrowFees` and `FinancingInterest` appear
+when the book has charged them. `Cash` retains its existing nine-place display;
 `ReconciledCash` preserves the complete exact amount.
 
 `Status` is `no_fills` or `fills_reconciled`. New empty books report an empty

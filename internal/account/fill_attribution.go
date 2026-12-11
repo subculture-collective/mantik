@@ -18,12 +18,16 @@ type BookFillEconomics struct {
 	Gross, CashDelta                   string
 }
 
-// BookExecutionAttribution reconciles only original fills and retained deposits.
-// It grants no current order admission, benchmark or qualification credit.
+// BookExecutionAttribution reconciles original fills, retained deposits and the
+// carry the book charged. CashDelta covers the fills alone. It grants no current
+// order admission, benchmark or qualification credit.
 type BookExecutionAttribution struct {
 	Method, Status, GrossBuys, GrossSells, Fees, CashDelta string
 	OpeningCash, Deposits, ReconciledCash                  string
-	Fills                                                  []BookFillEconomics
+	// BorrowFees and FinancingInterest are omitted when nothing was charged.
+	BorrowFees        string `json:",omitempty"`
+	FinancingInterest string `json:",omitempty"`
+	Fills             []BookFillEconomics
 }
 
 var attributionAmount = regexp.MustCompile(`^(0|[1-9][0-9]{0,23})(\.[0-9]{1,18})?$`)
@@ -75,6 +79,16 @@ func (e BookExecutionAttribution) Validate(cash string) error {
 	delta.Sub(delta, fees)
 	reconciled := new(big.Rat).Add(opening, deposits)
 	reconciled.Add(reconciled, delta)
+	for _, charge := range []string{e.BorrowFees, e.FinancingInterest} {
+		if charge == "" {
+			continue
+		}
+		amount, err := bookRat(charge)
+		if err != nil {
+			return invalid
+		}
+		reconciled.Sub(reconciled, amount)
+	}
 	status := "no_fills"
 	if len(e.Fills) > 0 {
 		status = "fills_reconciled"
@@ -97,7 +111,7 @@ func exactBookDecimal(r *big.Rat) string {
 
 // bookFillAttribution runs only after the original capped journal was replayed.
 // Every row keeps both the actual fill clock and local application clock.
-func bookFillAttribution(s CappedState, orders map[string]*openOrder, currentCash *big.Rat) (BookExecutionAttribution, error) {
+func bookFillAttribution(s CappedState, r *bookReplay) (BookExecutionAttribution, error) {
 	out := BookExecutionAttribution{Method: "retained-broker-fill-cash-v1", Status: "no_fills", OpeningCash: s.Config.OpeningCash, Fills: []BookFillEconomics{}}
 	buys, sells, fees, deposits := new(big.Rat), new(big.Rat), new(big.Rat), new(big.Rat)
 	for _, c := range s.Events {
@@ -112,7 +126,7 @@ func bookFillAttribution(s CappedState, orders map[string]*openOrder, currentCas
 			continue
 		}
 		f := *c.Fill
-		o := orders[f.OrderID]
+		o := r.orders[f.OrderID]
 		q, qe := bookRat(f.Quantity)
 		p, pe := bookRat(f.Price)
 		fee, fe := bookRat(f.Fee)
@@ -140,7 +154,15 @@ func bookFillAttribution(s CappedState, orders map[string]*openOrder, currentCas
 	}
 	cash := new(big.Rat).Add(opening, deposits)
 	cash.Add(cash, delta)
-	if cash.Cmp(currentCash) != 0 {
+	if r.borrowFees.Sign() > 0 {
+		cash.Sub(cash, r.borrowFees)
+		out.BorrowFees = exactBookDecimal(r.borrowFees)
+	}
+	if r.financingFees.Sign() > 0 {
+		cash.Sub(cash, r.financingFees)
+		out.FinancingInterest = exactBookDecimal(r.financingFees)
+	}
+	if cash.Cmp(r.funds.Cash()) != 0 {
 		return BookExecutionAttribution{}, errors.New("fill economics do not reconcile to book cash")
 	}
 	if len(out.Fills) > 0 {

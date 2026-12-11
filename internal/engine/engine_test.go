@@ -371,6 +371,37 @@ func TestFinancingInterestAndLeverageCeiling(t *testing.T) {
 	})
 }
 
+// rotate holds asset-x after its first decision and asset-y from the second on.
+type rotate struct{}
+
+func (rotate) Spec() strategy.Spec { return allIn{}.Spec() }
+func (rotate) Decide(v strategy.View) (strategy.Decision, error) {
+	switch len(v.State()) {
+	case 0:
+		return strategy.Decision{Targets: []strategy.Target{{Asset: asset, Weight: "1"}}, State: []byte("1")}, nil
+	case 1:
+		return strategy.Decision{Targets: []strategy.Target{{Asset: "asset-y", Weight: "1"}}, State: []byte("22")}, nil
+	}
+	return strategy.Decision{KeepPositions: true, State: []byte("22")}, nil
+}
+
+// Sale proceeds that settle between two sessions are financed until then.
+func TestFinancingStopsWhenProceedsSettleBetweenSessions(t *testing.T) {
+	level := [][2]string{{"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}}
+	cfg := config(source{}, rotate{}, CostModel{Version: "free", FeeBps: "0", SlippageBps: "0"})
+	cfg.Source = hedgedSource{base: sourceOn(t, []int{5, 6, 7, 14}, level)}
+	cfg.Assets, cfg.End = []string{asset, "asset-y"}, closeAt(14).Add(time.Hour)
+	cfg.Account, cfg.InitialCash, cfg.FinancingRate = account.Margin, "3000", "0.365"
+	r, err := Run(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The Jan 7 sale settles on Jan 8, so its $3,000 debit costs one day.
+	if last := r.Days[len(r.Days)-1]; len(r.Fills) != 3 || last.FinancingInterest != "3" {
+		t.Fatalf("fills = %+v, financing = %q, want 3", r.Fills, last.FinancingInterest)
+	}
+}
+
 func (s source) EarningsDates(_ context.Context, asset string, at time.Time) ([]marketdata.EarningDate, error) {
 	return marketdata.EarningsKnownAt(s.earnings, asset, at), nil
 }

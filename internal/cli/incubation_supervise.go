@@ -63,8 +63,15 @@ type incubationSupervisionEvent struct {
 // restampStagedCycle moves a staged cycle's decision clock to just after the
 // last retained book event, refreshing quotes that predate the new decision
 // clock from the safety quote source. The cycle ID and strategy inputs are
-// unchanged; only DecidedAt, ExecuteAt and (when stale) Quotes move.
+// unchanged; only DecidedAt, ExecuteAt and (when stale) Quotes move. A universe
+// must be as of the decision clock, so a cycle with one is not restamped: its
+// strategy could not build and the cycle would become a hold.
 func restampStagedCycle(ctx context.Context, runner service.IncubationRunner, source incubationSafetyFile, input incubationInput) (incubationInput, error) {
+	for _, entry := range input.Strategies {
+		if entry.Universe != nil {
+			return incubationInput{}, errors.New("universe is pinned to the staged decision clock")
+		}
+	}
 	state, err := runner.Store.CappedBook(ctx, runner.BookID)
 	if err != nil {
 		return incubationInput{}, err
@@ -151,6 +158,13 @@ func runIncubationSupervision(ctx context.Context, runner service.IncubationRunn
 			<-done
 		}
 	}()
+	// A cycle holds the turn on the safety worker's paper client; a stalled one
+	// must not keep protective work waiting longer than a safety cycle may run.
+	run := func(req service.IncubationRequest) (service.IncubationResult, error) {
+		runCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		return runner.Run(runCtx, req)
+	}
 	var lastInput, lastHealth string
 	for ctx.Err() == nil {
 		at := time.Now().UTC()
@@ -195,7 +209,7 @@ func runIncubationSupervision(ctx context.Context, runner service.IncubationRunn
 				}
 			} else if req.InputSHA256 != lastInput {
 				originalHash := req.InputSHA256
-				result, runErr := runner.Run(ctx, req)
+				result, runErr := run(req)
 				// A staged cycle decided just before a safety sync event was
 				// retained is refused by design: the decision did not see
 				// that state (#225). Restamp the staged clocks just after
@@ -218,7 +232,7 @@ func runIncubationSupervision(ctx context.Context, runner service.IncubationRunn
 					}
 					restampedReq.InputSHA256 = hash
 					req = restampedReq
-					result, runErr = runner.Run(ctx, req)
+					result, runErr = run(req)
 				}
 				event := incubationSupervisionEvent{Kind: "cycle", At: time.Now().UTC(), CycleID: req.ID, Result: &result}
 				if runErr != nil {

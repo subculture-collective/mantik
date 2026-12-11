@@ -131,6 +131,25 @@ func (b *Book) Settled() *big.Rat {
 	return r
 }
 
+// DebitDays sums the debit (negative settled) balance over the civil days from
+// from up to until, in dollar-days. A sale credit counts from its own settlement
+// date, so proceeds that settle inside the window are financed only until then.
+func (b *Book) DebitDays(from, until time.Time) *big.Rat {
+	total := new(big.Rat)
+	for day := from; day.Before(until); day = day.AddDate(0, 0, 1) {
+		settled := b.Cash()
+		for _, c := range b.credits {
+			if c.date.After(day) {
+				settled.Sub(settled, c.amount)
+			}
+		}
+		if settled.Sign() < 0 {
+			total.Sub(total, settled)
+		}
+	}
+	return total
+}
+
 // Advance releases credits whose settlement date has arrived. Dates are UTC
 // civil dates supplied by the caller, rather than a wall clock.
 func (b *Book) Advance(date time.Time) {
