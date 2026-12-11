@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -15,13 +16,14 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 )
 
 // Qualification-cycle collector (#168): assembles one cycle's reviewed
-// incubation input from retained bars, live quotes and a cash benchmark index,
-// for a running supervisor to execute. Assembly is pure; all I/O (bars, rates,
-// quotes, calendar, staging) lives in the CLI wiring so this stays
-// unit-testable.
+// incubation input from retained bars, corporate actions, live quotes and a
+// benchmark index, for a running supervisor to execute. Assembly is pure; all
+// I/O (bars, actions, rates, quotes, calendar, staging) lives in the CLI wiring
+// so this stays unit-testable.
 
 // QualCycleRecord is one collector attempt. Missed cycles are recorded with
 // their reason and are never back-filled.
@@ -78,6 +80,83 @@ func QualCashIndex(rates marketdata.CashRates, start, at time.Time) (string, err
 	return index.FloatString(18), nil
 }
 
+// QualBenchmark names the stock a declared benchmark holds, or "" for cash. A
+// stock benchmark is named "hold" and gives its symbol as the "asset" parameter.
+func QualBenchmark(spec strategy.Spec) (string, error) {
+	switch asset := spec.Params["asset"]; {
+	case spec.Name == "cash" && len(spec.Params) == 0:
+		return "", nil
+	case spec.Name == "hold" && len(spec.Params) == 1 && asset != "":
+		return asset, nil
+	}
+	return "", fmt.Errorf("collector knows no %q benchmark: use cash, or hold with one asset parameter", spec.Name)
+}
+
+// QualActions reads one symbol's splits and cash dividends that went ex after
+// its first bar, through at's New York date. A record it cannot apply in that
+// range is an error, so prices are never left silently unadjusted.
+func QualActions(snapshots []alpaca.CorporateActionSnapshot, symbol, first string, at time.Time) ([]marketdata.CorporateAction, error) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		return nil, err
+	}
+	reads, err := marketdata.ReadAlpacaActions(snapshots, symbol)
+	if err != nil {
+		return nil, err
+	}
+	out, today := []marketdata.CorporateAction{}, at.In(zone).Format(time.DateOnly)
+	for _, r := range reads {
+		if ex := r.Action.ExDate; ex != "" && (ex <= first || ex > today) {
+			continue
+		}
+		if r.Err != nil {
+			return nil, r.Err
+		}
+		out = append(out, r.Action)
+	}
+	return out, nil
+}
+
+// QualBaseBars returns a benchmark stock's bars from the last session before the
+// window. That base session never changes during the window.
+func QualBaseBars(bars []storage.DailyBar, start time.Time) ([]storage.DailyBar, error) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		return nil, err
+	}
+	first := start.In(zone).Format(time.DateOnly)
+	base := -1
+	for i, b := range bars {
+		if b.Date < first {
+			base = i
+		}
+	}
+	if base < 0 {
+		return nil, errors.New("benchmark has no bar before the window")
+	}
+	return bars[base:], nil
+}
+
+// QualStockIndex is a stock's total-return index: the quote's midpoint over the
+// adjusted close of the base session, which bars must start at. The ratio of
+// two cycles' indices is the return between them, with each dividend reinvested
+// when the stock goes ex.
+func QualStockIndex(symbol string, bars []storage.DailyBar, actions []marketdata.CorporateAction, q account.IncubationQuote, at time.Time) (string, error) {
+	series, err := marketdata.Adjust(symbol, bars, actions, at)
+	if err != nil {
+		return "", err
+	}
+	if len(series.Bars) == 0 {
+		return "", errors.New("benchmark has no base bar")
+	}
+	mid, mok := new(big.Rat).SetString(incubationMarks(map[string]account.IncubationQuote{symbol: q})[symbol])
+	base, bok := new(big.Rat).SetString(series.Bars[0].Close)
+	if !mok || !bok || mid.Sign() <= 0 || base.Sign() <= 0 {
+		return "", fmt.Errorf("benchmark %s has no usable price", symbol)
+	}
+	return mid.Quo(mid, base).FloatString(18), nil
+}
+
 // QualOrderLimits prices each side to execute now: buys up to the ask plus the
 // gate's slippage, sells down to the bid less it.
 func QualOrderLimits(quotes map[string]account.IncubationQuote, slippage *big.Rat) (buys, sells map[string]string, err error) {
@@ -99,6 +178,7 @@ func QualOrderLimits(quotes map[string]account.IncubationQuote, slippage *big.Ra
 // BenchmarkAt is when BenchmarkIndex was read; BenchmarkSource says from what.
 type QualCycleData struct {
 	Bars               map[string][]storage.DailyBar
+	Actions            map[string][]marketdata.CorporateAction
 	Quotes             map[string]account.IncubationQuote
 	Calendar           *IncubationCalendar
 	BenchmarkIndex     string
@@ -147,7 +227,7 @@ func AssembleQualificationCycle(planID, benchStrategyID string, tmpl IncubationS
 	}
 	entry := tmpl
 	entry.Bars = data.Bars
-	entry.Actions = nil
+	entry.Actions = data.Actions
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%d", planID, tmpl.SleeveID, decidedAt.Unix())))
 	cycleID := fmt.Sprintf("qual-%s-%s", hex.EncodeToString(sum[:])[:12], decidedAt.UTC().Format("20060102T150405Z"))
 	return IncubationInput{

@@ -366,7 +366,8 @@ run before the POST, and each refusal returns 409:
   has no distributor rebalance, incubation record or order from another
   sleeve. The follow broker keeps its own paper journal, and two journals
   trading one book make both fail with `ErrJournalBehindVenue`, which stops
-  protective exits. Do not start incubation on a follow book.
+  protective exits. Incubation likewise refuses a book with copy-follow
+  orders.
 - The portfolio risk check passes: the loss brakes, the halt, and the
   position, sleeve and cash limits. Copy follow is not a declared sleeve, so
   it shares the 5% incubation pool, about $100 on a $2,000 book. A copied

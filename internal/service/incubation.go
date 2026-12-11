@@ -157,6 +157,9 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 	}
 	client := cappedbook.Client{Store: r.Store, Broker: r.Broker, BookID: r.BookID}
 	if plan == nil {
+		if followBookOnly(state) || followBookUsed(state) && !req.Protective {
+			return out, errBookFollows
+		}
 		now := time.Now().UTC()
 		if r.now != nil {
 			now = r.now()
@@ -506,8 +509,15 @@ func (r IncubationRunner) Sync(ctx context.Context, at time.Time, quotes map[str
 		return account.IncubationPerformance{}, e
 	}
 	defer release()
+	state, e := r.Store.CappedBook(ctx, r.BookID)
+	if e != nil {
+		return account.IncubationPerformance{}, e
+	}
+	if followBookOnly(state) {
+		return account.IncubationPerformance{}, errBookFollows
+	}
 	c := cappedbook.Client{Store: r.Store, Broker: r.Broker, BookID: r.BookID}
-	state, e := c.SyncState(ctx, at, marks)
+	state, e = c.SyncState(ctx, at, marks)
 	if e != nil {
 		return account.IncubationPerformance{}, e
 	}
