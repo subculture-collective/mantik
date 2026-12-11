@@ -23,6 +23,9 @@ const SecCopyWorkerCapability = "sec_copy_intake"
 const SecCopyWorkerInterval = 5 * time.Minute
 const secCopyMaxFilingsPerCycle = 16
 
+// secCopyMaxDeferral is the furthest future activity date worth waiting for.
+const secCopyMaxDeferral = 30 * 24 * time.Hour
+
 // SecSource is the EDGAR surface the intake worker polls.
 type SecSource interface {
 	GetSubmissions(ctx context.Context, cik string) (secfilings.SubmissionsResult, error)
@@ -486,8 +489,10 @@ func (w *SecCopyWorker) Cycle(ctx context.Context, store storage.SocialWatchStor
 					continue
 				}
 				if act.OccurredAt.After(now) {
-					// Not emittable yet: leave the filing unmarked.
-					deferred = true
+					// Not emittable yet: leave the filing unmarked. A date
+					// further out is a filer's mistake, and waiting for it
+					// would spend a fetch on this filing every cycle.
+					deferred = deferred || act.OccurredAt.Sub(now) <= secCopyMaxDeferral
 					continue
 				}
 				announcement := candidateAnnouncement(announcements, act.Symbol, act.OccurredAt, now)

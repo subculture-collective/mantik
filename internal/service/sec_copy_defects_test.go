@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,5 +173,18 @@ func TestSecCopyFutureDatedActivityDefersTheMarker(t *testing.T) {
 	}
 	if m := f.markers(); len(m) != 1 || m[0].EmittedCount != 2 {
 		t.Fatalf("markers = %+v", m)
+	}
+}
+
+func TestSecCopyMistakenFutureDateIsNotRetriedForever(t *testing.T) {
+	f := newSecDefectFixture(t, "0001780525", "4", "doc.xml")
+	f.source.docs["doc.xml"] = strings.ReplaceAll(secTestForm4, "2026-12-01", "2062-12-01")
+	for range 2 {
+		if err := f.cycle(f.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m := f.markers(); f.source.fetched["doc.xml"] != 1 || len(m) != 1 || m[0].EmittedCount != 0 {
+		t.Fatalf("fetched=%d markers=%+v", f.source.fetched["doc.xml"], m)
 	}
 }
