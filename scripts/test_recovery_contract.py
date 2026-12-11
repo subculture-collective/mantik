@@ -1,5 +1,6 @@
 """Reject empty/skipped readback proofs and non-owned replay targets."""
 import json
+import re
 from pathlib import Path
 import runpy
 import unittest
@@ -37,11 +38,19 @@ class OwnerReplayProofTests(unittest.TestCase):
                 self.assertIn('-index=' + str(shard), command)
                 self.assertIn('-race', command)
                 self.assertIn('-parts=2', command)
-                self.assertIn('-run=^TestPostgresContracts', command)
+                self.assertIn('-run=^TestPostgresContracts|Postgres$', command)
                 self.assertEqual(dedicated in command, package == 'storage')
                 if producer:
                     producers.append((package, shard))
         self.assertEqual(producers, [('storage', 0)])
+
+    def test_every_postgres_named_test_is_selected(self):
+        selected = re.compile(MODULE['POSTGRES_TESTS'])
+        root = Path(__file__).resolve().parents[1] / 'internal'
+        names = [name for path in root.rglob('*_test.go')
+                 for name in re.findall(r'^func (Test\w*Postgres\w*)\(', path.read_text(), re.M)]
+        self.assertIn('TestReview92RejectForgedCollectionPostgres', names)
+        self.assertEqual([name for name in names if not selected.search(name)], [])
 
     def test_four_part_ci_scope_covers_each_test_and_storage_capacity_group(self):
         scope = MODULE['test_scope']

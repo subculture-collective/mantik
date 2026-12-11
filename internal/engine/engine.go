@@ -41,7 +41,10 @@ const Scale = 12
 // leverage ceiling at fills (#257); v7 debits declared
 // borrow rates on short positions before each session's open and refuses
 // short-increasing fills in symbols without terms (#256); a run without
-// rates behaves exactly as v6 for long books.
+// rates behaves exactly as v6 for long books. v8 was corrected in place (#267)
+// for books with shorts or debits: cash interest excludes short proceeds, and
+// financing stops when sale proceeds settle. Cash and unlevered long runs are
+// unaffected, and a new version would stop their declared gates from running.
 const Version = "daily-equity-receivables-v8"
 
 var (
@@ -88,10 +91,11 @@ type Config struct {
 	// SettlementDate overrides the default US equity T+1 calendar, for
 	// exceptional clearing closures. It must return a later UTC civil date.
 	SettlementDate func(time.Time) time.Time
-	// CashRates, when set, credits positive settled cash with interest before
-	// each session's open: the rate known at the previous session's decision
-	// time, simple ACT/360 over the calendar days since that session. Margin
-	// debits are not charged. A run without it earns no interest.
+	// CashRates, when set, credits positive settled cash, less the value of
+	// any shorts, with interest before each session's open: the rate known at
+	// the previous session's decision time, simple ACT/360 over the calendar
+	// days since that session. Margin debits are not charged. A run without
+	// it earns no interest.
 	CashRates *marketdata.CashRates
 	// BorrowRates declares an annual borrow rate (decimal fraction) per
 	// asset for short positions (#256): ACT/365 over the calendar days since
@@ -355,7 +359,15 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 			if err != nil {
 				return Result{}, fmt.Errorf("cash interest for %s: %w", s.date, err)
 			}
-			if base := funds.Settled(); base.Sign() > 0 {
+			// Short proceeds are collateral, as in the account rules. Until
+			// they settle, this holds back as much of the book's own cash.
+			base := funds.Settled()
+			for _, a := range assets {
+				if held := shares[a]; held != nil && held.Sign() < 0 && last[a] != nil {
+					base.Add(base, new(big.Rat).Mul(held, last[a]))
+				}
+			}
+			if base.Sign() > 0 {
 				interest = quantize(base.Mul(base, rate))
 				funds.AddCash(interest)
 			}
@@ -391,17 +403,12 @@ func run(ctx context.Context, cfg Config, record func(Day) error) (Result, error
 		// gap since the previous session, after borrow debits (#257).
 		var financingFee *big.Rat
 		if financingRate != nil && prior != nil {
-			if days := int(s.day.Sub(*prior).Hours() / 24); days > 0 {
-				if settled := funds.Settled(); settled.Sign() < 0 {
-					fee := new(big.Rat).Mul(new(big.Rat).Abs(settled), financingRate)
-					fee.Mul(fee, big.NewRat(int64(days), 365))
-					financingFee = quantize(fee)
-					if financingFee.Sign() > 0 {
-						funds.AddCash(new(big.Rat).Neg(financingFee))
-					} else {
-						financingFee = nil
-					}
-				}
+			fee := new(big.Rat).Mul(funds.DebitDays(*prior, s.day), financingRate)
+			fee.Mul(fee, big.NewRat(1, 365))
+			if financingFee = quantize(fee); financingFee.Sign() > 0 {
+				funds.AddCash(new(big.Rat).Neg(financingFee))
+			} else {
+				financingFee = nil
 			}
 		}
 		funds.Advance(s.day)

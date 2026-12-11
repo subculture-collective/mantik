@@ -193,7 +193,7 @@ discount rate):
   earns the dated rate.
 
 Before each session's open, positive settled cash (cash excluding unsettled
-sale proceeds) is credited with the accrual above, as settled cash. The day
+sale proceeds and the market value of any shorts) is credited with the accrual above, as settled cash. The day
 records it as `cash_interest`, and the result and trial settings record
 `cash_rate` as `<series>/<rule>`. Margin debits are not charged interest; that
 needs its own policy. A run without rates earns nothing, exactly as v4 did.

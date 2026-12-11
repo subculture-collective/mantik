@@ -51,10 +51,20 @@ func (c Client) load(ctx context.Context) (account.CappedState, error) {
 	return s, e
 }
 func (c Client) append(ctx context.Context, cmd account.BookCommand) (account.CappedState, error) {
+	return c.appendChecked(ctx, cmd, nil)
+}
+
+// appendChecked runs check on the exact book version the command is fenced to.
+func (c Client) appendChecked(ctx context.Context, cmd account.BookCommand, check func(account.CappedState) error) (account.CappedState, error) {
 	for i := 0; i < 8; i++ {
 		s, e := c.load(ctx)
 		if e != nil {
 			return s, e
+		}
+		if check != nil {
+			if e = check(s); e != nil {
+				return s, e
+			}
 		}
 		s, e = c.Store.ApplyCappedBook(ctx, c.BookID, s.Version, cmd)
 		if !errors.Is(e, account.ErrBookConflict) {
@@ -115,23 +125,44 @@ func (c Client) Submit(ctx context.Context, o account.BookOrder, marks map[strin
 	if _, err := c.append(ctx, account.BookCommand{ID: "observe-" + o.ID, Kind: "risk_observe", At: o.At, Marks: marks}); err != nil {
 		return alpaca.PaperOrder{}, err
 	}
-	return c.submit(ctx, o, marks, "portfolio_reserve")
+	return c.submit(ctx, o, marks, "portfolio_reserve", nil)
 }
+
+// ErrRiskRefused means the portfolio risk check refused a reserved order. The
+// book reserved nothing and no order was posted.
+var ErrRiskRefused = errors.New("portfolio risk check refused the order")
 
 // SubmitReserved submits an order admitted outside the distributor (the
 // retained copy-follow chain) under the plain ledger reservation. The caller
 // owns admission: it must have recomputed applicability and exposure
 // immediately before calling. The book still applies funding slots, the
-// risk observation, reservation cash checks, intent-before-POST journaling,
-// rejection fencing and bind-on-response exactly as Submit does.
+// risk observation, the portfolio risk check, reservation cash checks,
+// intent-before-POST journaling, rejection fencing and bind-on-response
+// exactly as Submit does. A ReduceOnly order may only reduce its own sleeve's
+// holding, and is not stopped by the brakes or by a halt.
 func (c Client) SubmitReserved(ctx context.Context, o account.BookOrder, marks map[string]string) (alpaca.PaperOrder, error) {
 	if _, err := c.Fund(ctx, o.At); err != nil {
 		return alpaca.PaperOrder{}, err
 	}
-	if _, err := c.append(ctx, account.BookCommand{ID: "observe-" + o.ID, Kind: "risk_observe", At: o.At, Marks: marks}); err != nil {
+	// The observation ID binds its clock and marks: an order refused before its
+	// reservation can be tried again later, under the same order ID.
+	raw, err := json.Marshal(struct {
+		At    time.Time
+		Marks map[string]string
+	}{o.At.UTC(), marks})
+	if err != nil {
 		return alpaca.PaperOrder{}, err
 	}
-	return c.submit(ctx, o, marks, "reserve")
+	h := sha256.Sum256(raw)
+	if _, err := c.append(ctx, account.BookCommand{ID: "observe-" + o.ID + "-" + hex.EncodeToString(h[:8]), Kind: "risk_observe", At: o.At, Marks: marks}); err != nil {
+		return alpaca.PaperOrder{}, err
+	}
+	return c.submit(ctx, o, marks, "reserve", func(s account.CappedState) error {
+		if err := account.CheckReservedOrder(s, o, marks); err != nil {
+			return fmt.Errorf("%w: %w", ErrRiskRefused, err)
+		}
+		return nil
+	})
 }
 
 // checkBorrowTerms refuses an order that would increase a short position in
@@ -169,7 +200,7 @@ func (c Client) checkBorrowTerms(ctx context.Context, o account.BookOrder, marks
 
 // submit is shared with the low-level ledger contract tests. The only exported
 // submission entry always requires a retained distributor order and risk check.
-func (c Client) submit(ctx context.Context, o account.BookOrder, marks map[string]string, kind string) (alpaca.PaperOrder, error) {
+func (c Client) submit(ctx context.Context, o account.BookOrder, marks map[string]string, kind string, check func(account.CappedState) error) (alpaca.PaperOrder, error) {
 	order := alpaca.StockOrder{ClientOrderID: o.ID, Symbol: o.Symbol, Qty: o.Quantity, Side: o.Side, Type: "limit", TimeInForce: "day", LimitPrice: o.Limit}
 	if err := order.Validate(); err != nil {
 		return alpaca.PaperOrder{}, err
@@ -184,7 +215,7 @@ func (c Client) submit(ctx context.Context, o account.BookOrder, marks map[strin
 	if err := c.checkBorrowTerms(ctx, o, marks); err != nil {
 		return alpaca.PaperOrder{}, err
 	}
-	if _, err := c.append(ctx, account.BookCommand{ID: "reserve-" + o.ID, Kind: kind, At: o.At, Order: &o, Marks: marks}); err != nil {
+	if _, err := c.appendChecked(ctx, account.BookCommand{ID: "reserve-" + o.ID, Kind: kind, At: o.At, Order: &o, Marks: marks}, check); err != nil {
 		return alpaca.PaperOrder{}, fmt.Errorf("capped book refusal: %w", err)
 	}
 	if kind == "portfolio_reserve" {
@@ -393,8 +424,8 @@ func (c Client) halt(ctx context.Context, kind string, at time.Time, marks map[s
 }
 
 // ErrFillsBehindOrder means the venue reports a terminal order with more
-// filled quantity than its listed fill activities. The order stays pending and
-// a later sync retries; it does not halt the book.
+// filled quantity than its fill activities listed up to the sync clock. The
+// order stays pending and a later sync retries; it does not halt the book.
 var ErrFillsBehindOrder = errors.New("venue fill activities are behind a terminal order; retry sync")
 
 func sameDecimal(a, b string) bool {
@@ -407,8 +438,9 @@ func sameDecimal(a, b string) bool {
 // each activity hash and refuses changed IDs, overfills, fees/price breaches or
 // a terminal order with fewer filled shares than its recorded fills. Any such
 // discrepancy halts new admission; raw venue responses remain in the broker
-// journal for inspection. A terminal order whose fill activities are not
-// listed yet returns ErrFillsBehindOrder without halting.
+// journal for inspection. A fill newer than at waits for a later sync. A
+// terminal order whose fills are not all recorded yet returns
+// ErrFillsBehindOrder without halting.
 func (c Client) Sync(ctx context.Context, at time.Time, marks map[string]string) (account.CappedSnapshot, error) {
 	s, err := c.SyncState(ctx, at, marks)
 	if err != nil {
@@ -456,11 +488,13 @@ func (c Client) SyncState(ctx context.Context, at time.Time, marks map[string]st
 		return account.CappedState{}, errors.Join(err, haltErr)
 	}
 	orders := map[string]account.BookOrder{}
-	rejected := map[string]bool{}
+	closed := map[string]bool{}
 	bound := map[string]string{}
 	for _, v := range s.Events {
-		if v.Kind == "reject" {
-			rejected[v.OrderID] = true
+		// A release already matched the venue's final filled quantity, so the
+		// order needs no further lookup. Its activities are still read below.
+		if v.Kind == "reject" || v.Kind == "release" {
+			closed[v.OrderID] = true
 		}
 		if v.Kind == "reserve" || v.Kind == "portfolio_reserve" {
 			orders[v.Order.ID] = *v.Order
@@ -476,7 +510,7 @@ func (c Client) SyncState(ctx context.Context, at time.Time, marks map[string]st
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		if rejected[id] {
+		if closed[id] {
 			continue
 		}
 		v, err := c.Broker.Order(ctx, id)
@@ -588,6 +622,11 @@ func (c Client) SyncState(ctx context.Context, at time.Time, marks map[string]st
 			if string(a) != string(b) {
 				return fail(errors.New("retained venue fill changed"))
 			}
+			continue
+		}
+		// The venue can fill after this sync's clock was read. The journal
+		// cannot hold a fill from its own future; the next sync records it.
+		if f.At.After(at) {
 			continue
 		}
 		model, modelErr := account.ModelIncubationFill(s, f)

@@ -89,9 +89,9 @@ func runStrategyGate(ctx context.Context, args []string, out, errOut io.Writer) 
 			return errors.New("gate ID differs from input")
 		}
 		// A v3 benchmark and cash series are built from retained bars and
-		// rates, never typed in, so only walk-forward may declare one.
+		// rates, never typed in, so only a programme run may declare one.
 		if d.Policy == strategygate.PolicyV3 {
-			return errors.New("backtest-gate-v3 gates are declared only by --action walk-forward")
+			return errors.New("backtest-gate-v3 gates are declared only by programme --action run")
 		}
 		r, e = backtest.DeclareGate(ctx, s, d)
 	case "evaluate":
@@ -141,8 +141,13 @@ func gateBars(ctx context.Context, bars gateData, rule, asset string, asOf time.
 // rates as of the declared clock, refuses unless computed coverage,
 // availability and the benchmark self-check pass, then declares the gate and
 // registers every walk-forward attempt. It refuses an experiment that already
-// has registered attempts, because a rerun would add starts to the family.
+// has registered attempts, because a rerun would add starts to the family. It
+// also refuses backtest-gate-v3: a hand-typed K and family would let a failed
+// hypothesis be tested again at an easier level.
 func gateWalkForward(ctx context.Context, store backtest.GateStore, bars gateData, pages []alpacarecord.CorporateActionSnapshot, g backtest.WalkForwardGate) (walkForwardReport, error) {
+	if g.Policy == strategygate.PolicyV3 {
+		return walkForwardReport{}, errors.New("backtest-gate-v3 gates run only from the programme registry: use programme --action run")
+	}
 	return gateWalkForwardClaimed(ctx, store, bars, pages, g, nil)
 }
 

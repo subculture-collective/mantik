@@ -62,7 +62,7 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 		Policy: socialwatch.Policy{
 			ID: "follow-watch", Provider: "recorded", AccountID: "account-a",
 			Symbols: []string{"SPY"}, Behavior: "bounded_paper_follow",
-			Follow:                     &socialwatch.FollowBounds{MaxOrderNotionalCents: 10000, MaxExposureCents: 50000, StopDistanceBPS: 500, MaxHoldingSeconds: 3600},
+			Follow:                     &socialwatch.FollowBounds{MaxOrderNotionalCents: 5000, MaxExposureCents: 50000, StopDistanceBPS: 500, MaxHoldingSeconds: 3600},
 			MaxObservationDelaySeconds: 3600, Enabled: true,
 		},
 	}
@@ -109,7 +109,7 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 		t.Fatalf("receipt = %+v", receipt.Entry)
 	}
 	proposal := receipt.Entry.Follow.Proposal
-	if proposal.Status != "pending_owner_admission" || proposal.ProposedNotionalCents != 10000 || proposal.MaxExposureCents != 50000 || proposal.StopDistanceBPS != 500 || proposal.MaxHoldingSeconds != 3600 || proposal.SourceQuantityUsed || proposal.DispatchAvailable || proposal.AdmissionAvailable || proposal.ExecutionAvailable || proposal.QualificationCredit {
+	if proposal.Status != "pending_owner_admission" || proposal.ProposedNotionalCents != 5000 || proposal.MaxExposureCents != 50000 || proposal.StopDistanceBPS != 500 || proposal.MaxHoldingSeconds != 3600 || proposal.SourceQuantityUsed || proposal.DispatchAvailable || proposal.AdmissionAvailable || proposal.ExecutionAvailable || proposal.QualificationCredit {
 		t.Fatalf("proposal = %+v", proposal)
 	}
 
@@ -140,7 +140,7 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 		t.Fatalf("accept receipt = %+v", acceptReceipt.Entry)
 	}
 	acceptance := acceptReceipt.Entry.FollowAccept.Acceptance
-	if acceptance.Status != "owner_accepted_pending_paper_admission" || acceptance.ProposedNotionalCents != 10000 || acceptance.AdmissionAvailable || acceptance.ExecutionAvailable || acceptance.QualificationCredit {
+	if acceptance.Status != "owner_accepted_pending_paper_admission" || acceptance.ProposedNotionalCents != 5000 || acceptance.AdmissionAvailable || acceptance.ExecutionAvailable || acceptance.QualificationCredit {
 		t.Fatalf("acceptance = %+v", acceptance)
 	}
 	var acceptRetry socialwatch.Receipt
@@ -153,7 +153,7 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 	}
 
 	// Admission preview against a fresh capped book with no positions: the
-	// proposed $100 notional is within the $500 exposure bound.
+	// proposed $50 notional is within the $500 exposure bound.
 	if _, err := store.CreateCappedBook(ctx, account.DefaultCappedConfig("preview-book", "broker", account.Cash, at.Add(-time.Hour))); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 	if e := json.Unmarshal(request("POST", "/v1/copy-follow-acceptances/"+acceptance.ID+"/admission-preview", previewBody, 200), &preview); e != nil {
 		t.Fatal(e)
 	}
-	if !preview.WithinBounds || preview.ProjectedExposureCents == nil || *preview.ProjectedExposureCents != 10000 || preview.AdmissionAvailable || preview.ExecutionAvailable || preview.SHA256 == "" {
+	if !preview.WithinBounds || preview.ProjectedExposureCents == nil || *preview.ProjectedExposureCents != 5000 || preview.AdmissionAvailable || preview.ExecutionAvailable || preview.SHA256 == "" {
 		t.Fatalf("preview = %+v", preview)
 	}
 	request("POST", "/v1/copy-follow-acceptances/missing-acceptance/admission-preview", previewBody, 404)
@@ -189,7 +189,7 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 	if e := json.Unmarshal(request("POST", "/v1/copy-follow-admissions/"+admission.ID+"/execution-preview", map[string]any{"marks": map[string]string{"SPY": "100"}}, 200), &execution); e != nil {
 		t.Fatal(e)
 	}
-	if !execution.ReadyForExecution || execution.Quantity != "0.999500249" || execution.LimitPriceCents == nil || *execution.LimitPriceCents != 10005 || execution.StopPriceCents == nil || *execution.StopPriceCents != 9500 || execution.ExecutionAvailable {
+	if !execution.ReadyForExecution || execution.Quantity != "0.499750124" || execution.LimitPriceCents == nil || *execution.LimitPriceCents != 10005 || execution.StopPriceCents == nil || *execution.StopPriceCents != 9500 || execution.ExecutionAvailable {
 		t.Fatalf("execution preview = %+v", execution)
 	}
 	request("POST", "/v1/copy-follow-admissions/missing-admission/execution-preview", map[string]any{"marks": map[string]string{"SPY": "100"}}, 404)
@@ -203,7 +203,7 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 		t.Fatalf("execute receipt = %+v", executeReceipt.Entry)
 	}
 	intent := executeReceipt.Entry.FollowExecutionIntent.Intent
-	if intent.Status != "execution_intent_pending_placement" || intent.Quantity != "0.999500249" || intent.LimitPriceCents != 10005 || intent.StopPriceCents == nil || *intent.StopPriceCents != 9500 || intent.ExecutionAvailable {
+	if intent.Status != "execution_intent_pending_placement" || intent.Quantity != "0.499750124" || intent.LimitPriceCents != 10005 || intent.StopPriceCents == nil || *intent.StopPriceCents != 9500 || intent.ExecutionAvailable {
 		t.Fatalf("intent = %+v", intent)
 	}
 	var executeRetry socialwatch.Receipt
@@ -271,7 +271,7 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 	if e := json.Unmarshal(request("GET", "/v1/copy-follow-placements/"+placement.ID, nil, 200), &filledView); e != nil {
 		t.Fatal(e)
 	}
-	if filledView.DerivedStatus != "filled" || filledView.FilledQuantity != "0.999500249" {
+	if filledView.DerivedStatus != "filled" || filledView.FilledQuantity != "0.499750124" {
 		t.Fatalf("filled view = %+v", filledView)
 	}
 
@@ -292,7 +292,7 @@ func TestOwnedCopyFollowProposalHTTP(t *testing.T) {
 		t.Fatalf("exit receipt = %+v", exitReceipt.Entry)
 	}
 	exit := exitReceipt.Entry.FollowExit.Exit
-	if exit.Status != "exit_placed_pending_fill" || exit.Reason != "holding_deadline" || exit.Quantity != "0.999500249" || exit.LimitPriceCents != 9995 || exit.ExecutionAvailable {
+	if exit.Status != "exit_placed_pending_fill" || exit.Reason != "holding_deadline" || exit.Quantity != "0.499750124" || exit.LimitPriceCents != 9995 || exit.ExecutionAvailable {
 		t.Fatalf("exit = %+v", exit)
 	}
 	if broker.posts != 2 {

@@ -1,17 +1,19 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/cappedbook"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
@@ -29,22 +31,23 @@ type followExitStore interface {
 	storage.CappedBookStore
 }
 
-// FollowExitWorker polls retained buy placements that have no exit yet,
-// syncs their books through the shared exit core, and places the reduce-only
-// exit only when a trigger holds (holding deadline passed, or the current
-// bid is at or below the intent's stop). It never reposts: the core recovers
-// by deterministic client order ID first, and a retained exit excludes the
-// placement from later cycles. Quotes come from the independently collected
-// safety quote source; the bid is the mark, so stops trigger conservatively
-// and sell limits derive from the sellable price. The worker grants nothing
-// beyond the already-recorded placement/intent chain it exits.
+// FollowExitWorker polls retained buy placements that still have something to
+// protect, syncs their books through the shared exit core, and places the
+// reduce-only exit only when a trigger holds (holding deadline passed, or the
+// current bid is at or below the intent's stop). It also retains a placement
+// for an entry order that reached the venue without one. It never reposts: the
+// core reads each placement's exit attempts from its book. Quotes come from the
+// independently collected safety quote source, one symbol at a time, so a
+// missing quote holds back only its own follows; the bid is the mark, so stops
+// trigger conservatively and sell limits derive from the sellable price. The
+// worker grants nothing beyond the already-recorded placement/intent chain it
+// exits.
 type FollowExitWorker struct {
 	source IncubationSafetySource
 	broker cappedbook.Broker
 	fee    string
 
 	mu            sync.RWMutex
-	at            time.Time
 	completed     time.Time
 	failure       bool
 	lastErrorCode string
@@ -59,36 +62,73 @@ func NewFollowExitWorker(source IncubationSafetySource, broker cappedbook.Broker
 }
 
 // followExitSelectionID derives the deterministic retained-selection ID for
-// the worker's exit of one placement, so a lost response retries onto the
-// same journal command instead of a competing alias.
-func followExitSelectionID(placementID string) string {
-	return "follow-exit-auto-" + workerplan.Digest([]byte("follow-exit-worker\x00" + placementID))[:32]
+// one exit attempt of one placement, so a lost response retries onto the same
+// journal command instead of a competing alias.
+func followExitSelectionID(placementID string, attempt int) string {
+	seed := "follow-exit-worker\x00" + placementID
+	if attempt > 1 {
+		seed += "\x00" + strconv.Itoa(attempt)
+	}
+	return "follow-exit-auto-" + workerplan.Digest([]byte(seed))[:32]
 }
 
-func (w *FollowExitWorker) Cycle(ctx context.Context, store followExitStore, now time.Time) (err error) {
+// followExitRetryDelay spaces new attempts after failed ones, doubling from one
+// worker interval to an hour. Each attempt adds events to a book that holds a
+// limited number of them.
+func followExitRetryDelay(attempt int) time.Duration {
+	return min(FollowExitWorkerInterval<<min(attempt-1, 7), time.Hour)
+}
+
+// followBookMarks completes the fresh bids with the book's own last retained
+// price for every other symbol it has traded. A book cannot be valued without
+// all of them, and a missing quote for one holding must not stop the exit of
+// another.
+func followBookMarks(state account.CappedState, bids map[string]string) map[string]string {
+	marks := map[string]string{}
+	for _, e := range state.Events {
+		if e.Order != nil && marks[e.Order.Symbol] == "" {
+			marks[e.Order.Symbol] = e.Order.Limit
+		}
+		observed := e.Marks
+		if e.RiskCheckpoint != nil {
+			observed = e.RiskCheckpoint.Last.Marks
+		}
+		for symbol := range marks {
+			if price := observed[symbol]; price != "" {
+				marks[symbol] = price
+			}
+		}
+	}
+	for symbol := range marks {
+		if bid := bids[symbol]; bid != "" {
+			marks[symbol] = bid
+		}
+	}
+	return marks
+}
+
+func (w *FollowExitWorker) Cycle(ctx context.Context, store followExitStore, clock Clock) (err error) {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	now = now.UTC()
 	ctx, cancel := context.WithTimeout(ctx, 50*time.Second)
 	defer cancel()
 
 	var failures []error
 	var failedRefs []string
 	var lastCode string
-	markFailed := func(placementID, code string, cause error) {
+	markFailed := func(ref, code string, cause error) {
 		if lastCode == "" {
 			lastCode = code
 		}
-		failedRefs = append(failedRefs, "placement:"+placementID)
-		failures = append(failures, fmt.Errorf("placement %s (%s): %w", placementID, code, cause))
+		failedRefs = append(failedRefs, ref)
+		failures = append(failures, fmt.Errorf("%s (%s): %w", ref, code, cause))
 	}
 
 	defer func() {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		w.at = now
-		w.completed = now
+		w.completed = clock.Now().UTC()
 		w.failure = len(failures) > 0 || err != nil
 		if lastCode != "" {
 			w.lastErrorCode = lastCode
@@ -109,127 +149,137 @@ func (w *FollowExitWorker) Cycle(ctx context.Context, store followExitStore, now
 	for _, intent := range history.FollowExecutionIntents {
 		intents[intent.ID] = intent
 	}
-	exited := make(map[string]bool, len(history.FollowExits))
-	for _, exit := range history.FollowExits {
-		exited[exit.PlacementID] = true
+	placements := history.FollowPlacements
+	placed := make(map[string]bool, len(placements))
+	for _, placement := range placements {
+		placed[placement.IntentID] = true
 	}
-	type candidate struct {
-		placement socialwatch.FollowPlacement
-		intent    socialwatch.FollowExecutionIntent
+	books := map[string]account.CappedState{}
+	book := func(id string) (account.CappedState, error) {
+		if state, ok := books[id]; ok {
+			return state, nil
+		}
+		state, err := store.CappedBook(ctx, id)
+		if err == nil {
+			books[id] = state
+		}
+		return state, err
 	}
-	var candidates []candidate
-	for _, placement := range history.FollowPlacements {
-		intent, ok := intents[placement.IntentID]
-		if !ok || intent.Side != "buy" || exited[placement.ID] {
+	// An order whose placement was never recorded has no stop or deadline.
+	for _, intent := range history.FollowExecutionIntents {
+		if placed[intent.ID] {
 			continue
 		}
-		candidates = append(candidates, candidate{placement, intent})
-	}
-	if len(candidates) == 0 {
-		return nil
-	}
-	slices.SortFunc(candidates, func(a, b candidate) int {
-		if !a.placement.PlacedAt.Equal(b.placement.PlacedAt) {
-			if a.placement.PlacedAt.Before(b.placement.PlacedAt) {
-				return -1
-			}
-			return 1
+		state, berr := book(intent.BookID)
+		if berr != nil {
+			markFailed("intent:"+intent.ID, "follow_exit_book_unavailable", berr)
+			continue
 		}
-		return strings.Compare(a.placement.ID, b.placement.ID)
+		reserve := followReserve(state, socialwatch.FollowClientOrderID(intent.ID))
+		if reserve == nil {
+			continue
+		}
+		order, oerr := w.broker.Order(ctx, reserve.ID)
+		if errors.Is(oerr, alpaca.ErrPaperNotSubmitted) || errors.Is(oerr, alpaca.ErrPaperRejected) {
+			continue
+		}
+		if oerr != nil {
+			markFailed("intent:"+intent.ID, "follow_exit_lookup_unavailable", oerr)
+			continue
+		}
+		selectionID := "follow-placement-auto-" + workerplan.Digest([]byte("follow-exit-worker\x00" + intent.ID))[:32]
+		receipt, rerr := retainFollowPlacement(ctx, store, intent, selectionID, order, reserve.At, clock.Now)
+		if rerr != nil {
+			markFailed("intent:"+intent.ID, "follow_exit_recording_conflict", rerr)
+			continue
+		}
+		placements = append(placements, receipt.Entry.FollowPlacement.Placement)
+	}
+	slices.SortFunc(placements, func(a, b socialwatch.FollowPlacement) int {
+		return cmp.Or(a.PlacedAt.Compare(b.PlacedAt), strings.Compare(a.ID, b.ID))
 	})
 
-	// One quote fetch per cycle for every symbol the candidate books can
-	// need: the placements' symbols and every reserve/fill symbol already
-	// in their books (sync snapshots reject missing marks).
-	books := map[string]account.CappedState{}
-	symbolSet := map[string]bool{}
-	for _, c := range candidates {
-		symbolSet[c.placement.Symbol] = true
-		if _, loaded := books[c.placement.BookID]; loaded {
+	// Only a placement with something left to protect needs a quote.
+	progressOf := func(placement socialwatch.FollowPlacement) (account.CappedState, followExitProgress, error) {
+		state, err := book(placement.BookID)
+		if err != nil {
+			return state, followExitProgress{}, err
+		}
+		progress, err := followExitProgressOf(state, placement)
+		return state, progress, err
+	}
+	var candidates []socialwatch.FollowPlacement
+	quotes := map[string]account.IncubationQuote{}
+	quoteErrors := map[string]error{}
+	for _, placement := range placements {
+		if intent, ok := intents[placement.IntentID]; !ok || intent.Side != "buy" {
 			continue
 		}
-		state, berr := store.CappedBook(ctx, c.placement.BookID)
+		_, progress, berr := progressOf(placement)
 		if berr != nil {
-			continue // handled per placement below
-		}
-		books[c.placement.BookID] = state
-		for _, e := range state.Events {
-			if e.Order != nil {
-				symbolSet[e.Order.Symbol] = true
-			}
-			if e.Fill != nil {
-				symbolSet[e.Fill.Symbol] = true
-			}
-		}
-	}
-	symbols := make([]string, 0, len(symbolSet))
-	for symbol := range symbolSet {
-		symbols = append(symbols, symbol)
-	}
-	slices.Sort(symbols)
-
-	quotes, qerr := w.source.Quotes(ctx, symbols, now)
-	if qerr != nil {
-		lastCode = "follow_exit_quotes_unavailable"
-		for _, c := range candidates {
-			failedRefs = append(failedRefs, "placement:"+c.placement.ID)
-		}
-		return qerr
-	}
-	marks := make(map[string]string, len(symbols))
-	invalidSymbol := map[string]bool{}
-	for _, symbol := range symbols {
-		q, ok := quotes[symbol]
-		if !ok || q.Symbol != symbol || account.ValidateIncubationQuote(q, now.Add(-time.Minute-time.Nanosecond), now) != nil {
-			invalidSymbol[symbol] = true
+			markFailed("placement:"+placement.ID, "follow_exit_book_unavailable", berr)
 			continue
 		}
-		marks[symbol] = q.Bid
-	}
-	bookUsable := func(bookID string) bool {
-		state, ok := books[bookID]
-		if !ok {
-			return false
-		}
-		for _, e := range state.Events {
-			var symbol string
-			if e.Order != nil {
-				symbol = e.Order.Symbol
-			} else if e.Fill != nil {
-				symbol = e.Fill.Symbol
-			}
-			if symbol != "" && invalidSymbol[symbol] {
-				return false
-			}
-		}
-		return true
-	}
-
-	for _, c := range candidates {
-		placement, intent := c.placement, c.intent
-		if _, loaded := books[placement.BookID]; !loaded {
-			markFailed(placement.ID, "follow_exit_book_unavailable", fmt.Errorf("capped book %s unavailable", placement.BookID))
+		if progress.done() {
 			continue
 		}
-		if !bookUsable(placement.BookID) || invalidSymbol[placement.Symbol] {
-			markFailed(placement.ID, "follow_exit_quote_invalid", fmt.Errorf("fresh bid unavailable for %s", placement.Symbol))
+		candidates = append(candidates, placement)
+		symbol := placement.Symbol
+		if _, fetched := quotes[symbol]; fetched || quoteErrors[symbol] != nil {
+			continue
+		}
+		fetched, qerr := w.source.Quotes(ctx, []string{symbol}, clock.Now().UTC())
+		if qerr != nil {
+			quoteErrors[symbol] = qerr
+			continue
+		}
+		quotes[symbol] = fetched[symbol]
+	}
+	// bidsAt keeps only quotes still fresh when they are used.
+	bidsAt := func(now time.Time) map[string]string {
+		bids := map[string]string{}
+		for symbol, q := range quotes {
+			if q.Symbol == symbol && account.ValidateIncubationQuote(q, now.Add(-time.Minute-time.Nanosecond), now) == nil {
+				bids[symbol] = q.Bid
+			}
+		}
+		return bids
+	}
+
+	for _, placement := range candidates {
+		ref, intent := "placement:"+placement.ID, intents[placement.IntentID]
+		// An earlier placement in this cycle may have moved the same book.
+		delete(books, placement.BookID)
+		state, progress, berr := progressOf(placement)
+		if berr != nil {
+			markFailed(ref, "follow_exit_book_unavailable", berr)
+			continue
+		}
+		if progress.done() {
+			continue
+		}
+		// Each placement reads its own clock. A fill can land after an earlier
+		// exit in this cycle, and the book refuses commands dated before it.
+		now := clock.Now().UTC()
+		bids := bidsAt(now)
+		bid := bids[placement.Symbol]
+		if bid == "" {
+			markFailed(ref, "follow_exit_quote_invalid", errors.Join(fmt.Errorf("fresh bid unavailable for %s", placement.Symbol), quoteErrors[placement.Symbol]))
 			continue
 		}
 		// Cheap trigger pre-check avoids a book sync for placements that
 		// are not due; the shared core re-derives the trigger before any
-		// POST regardless.
-		deadline := placement.PlacedAt.Add(time.Duration(intent.MaxHoldingSeconds) * time.Second)
-		due := !now.Before(deadline)
-		if !due && intent.StopPriceCents != nil {
-			if mark, ok := new(big.Rat).SetString(marks[placement.Symbol]); ok {
-				stop := new(big.Rat).SetFrac(big.NewInt(*intent.StopPriceCents), big.NewInt(100))
-				due = mark.Cmp(stop) <= 0
-			}
-		}
-		if !due {
+		// POST regardless. A working exit is synced until it ends.
+		if _, due := followExitTrigger(placement, intent, bid, now); !due && !progress.Live {
 			continue
 		}
-		_, _, ferr := placeFollowExit(ctx, store, store, w.broker, placement, intent, followExitSelectionID(placement.ID), w.fee, marks, now)
+		if progress.Attempt > 0 && !progress.Live {
+			if retry := progress.Reserve.At.Add(followExitRetryDelay(progress.Attempt)); now.Before(retry) {
+				markFailed(ref, "follow_exit_retry_wait", fmt.Errorf("exit attempt %d left shares; next attempt at %s", progress.Attempt, retry.Format(time.RFC3339)))
+				continue
+			}
+		}
+		_, _, ferr := placeFollowExit(ctx, store, store, w.broker, placement, intent, history.FollowExits, followExitSelectionID(placement.ID, 1), w.fee, followBookMarks(state, bids), now)
 		if ferr == nil {
 			continue
 		}
@@ -241,11 +291,11 @@ func (w *FollowExitWorker) Cycle(ctx context.Context, store followExitStore, now
 				// between quote fetch and placement: retry next cycle.
 				continue
 			default:
-				markFailed(placement.ID, "follow_exit_"+failure.Code, failure)
+				markFailed(ref, "follow_exit_"+failure.Code, failure)
 			}
 			continue
 		}
-		markFailed(placement.ID, "follow_exit_recording_conflict", ferr)
+		markFailed(ref, "follow_exit_recording_conflict", ferr)
 	}
 	return errors.Join(failures...)
 }
@@ -263,7 +313,7 @@ func (w *FollowExitWorker) Readiness(now time.Time) domain.CapabilityReadiness {
 	}
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	if w.at.IsZero() || now.Before(w.completed) || now.Sub(w.completed) > 2*time.Minute {
+	if w.completed.IsZero() || now.Before(w.completed) || now.Sub(w.completed) > 2*time.Minute {
 		capability.Status = "degraded"
 		capability.Code = "follow_exit_stale"
 		return capability
@@ -287,7 +337,7 @@ func (w *FollowExitWorker) Readiness(now time.Time) domain.CapabilityReadiness {
 func (w *FollowExitWorker) Run(ctx context.Context, store followExitStore, clock Clock) {
 	for ctx.Err() == nil {
 		cycleCtx, cancel := context.WithTimeout(ctx, 55*time.Second)
-		if err := w.Cycle(cycleCtx, store, clock.Now()); err != nil && !errors.Is(err, context.Canceled) {
+		if err := w.Cycle(cycleCtx, store, clock); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("follow exit cycle failed", "error", err)
 		}
 		cancel()

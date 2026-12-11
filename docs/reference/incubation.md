@@ -197,7 +197,11 @@ for retries and changed IDs. Entry refusals or invalid cycle files do not stop
 safety work. A fresh cycle needs a new ID and current decision/execution clocks.
 The worker and the cycle share one paper client and take turns on it: a cycle
 that starts during a safety cycle waits for that cycle's result, and a safety
-cycle waits for a running cycle to finish.
+cycle waits for a running cycle to finish. Either kind is stopped after one
+minute, so a stalled venue or database cannot hold up protective work. A cycle
+decided before the book's latest event is restamped just after that event and
+retried (#225), unless a strategy carries a `Universe`: a universe must be as
+of the decision clock, so that cycle keeps its refusal.
 
 The safety configuration contains `QuotesFile` (an absolute path), `Symbols`,
 `Fees`, `MaximumHoldingSeconds` (1 second through 90 days), and `IntervalSeconds`

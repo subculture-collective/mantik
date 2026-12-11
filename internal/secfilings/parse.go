@@ -119,13 +119,13 @@ func ParseForm4(body []byte) (Form4Document, error) {
 		return Form4Document{}, ErrConnectorUnavailable
 	}
 	for i, t := range wire.NonDerivativeTable.Transactions {
-		date, err := time.Parse(time.DateOnly, strings.TrimSpace(t.Date.Value))
+		date, err := parseXSDate(strings.TrimSpace(t.Date.Value))
 		if err != nil {
 			return Form4Document{}, ErrConnectorUnavailable
 		}
 		doc.Transactions = append(doc.Transactions, Form4Transaction{
 			Index:            i + 1,
-			Date:             date.UTC(),
+			Date:             date,
 			Code:             strings.ToUpper(strings.TrimSpace(t.Coding.Code)),
 			Shares:           strings.TrimSpace(t.Amounts.Shares.Value),
 			PricePerShare:    strings.TrimSpace(t.Amounts.Price.Value),
@@ -134,6 +134,17 @@ func ParseForm4(body []byte) (Form4Document, error) {
 		})
 	}
 	return doc, nil
+}
+
+// parseXSDate reads an xs:date, which may carry a timezone suffix, as the
+// calendar date it names.
+func parseXSDate(s string) (time.Time, error) {
+	t, err := time.Parse(time.DateOnly+"Z07:00", s)
+	if err != nil {
+		return time.Parse(time.DateOnly, s)
+	}
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC), nil
 }
 
 // ParseDecimalUnits converts a non-negative decimal string to integer units,

@@ -133,7 +133,7 @@ func ReadOwnerBook(s CappedState, at time.Time) (OwnerBookView, error) {
 	}
 	r.funds.Advance(civil(at))
 	out := OwnerBookView{Config: s.Config, Version: s.Version, AsOf: at, Cash: r.funds.Cash().FloatString(9), SettledCash: r.funds.Settled().FloatString(9), Positions: map[string]string{}, Risk: r.risk, Halted: r.halted || r.risk.Halted, Sleeves: []OwnerSleeveView{}, Deposits: []BookCommand{}}
-	execution, err := bookFillAttribution(s, r.orders, r.funds.Cash())
+	execution, err := bookFillAttribution(s, r)
 	if err != nil {
 		return OwnerBookView{}, err
 	}

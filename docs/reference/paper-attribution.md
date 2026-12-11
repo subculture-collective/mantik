@@ -21,7 +21,9 @@ decision the allocation owner reserved now carries its paper execution in
   fill details, the latest observed forward assessment for the same decision
   marks the remaining shares (entry quantity less closed quantity); the
   unrealized result is that mark value less the remaining cost basis
-  (filled cost less closed cost, fees staying inside each transaction).
+  (filled cost less closed cost, fees staying inside each transaction). The
+  mark is the assessment's ask, but a close sells at the bid, so the
+  unrealized result is too high by the spread.
   Without a later observed assessment the fields are absent, never zero —
   there is no live price and no valuation. A closed position keeps only the
   realized result.
@@ -333,7 +335,9 @@ source kind (`social`/`copy`), activity kind and evidence class, with
 capture and accepted counts and min/median/mean/max (whole milliseconds) for
 observation delay (claimed occurrence → claimed observation), ingestion
 delay (claimed observation → owner retention) and availability delay
-(occurrence → retention). `mantik social-delay-profile` renders the same
+(occurrence → retention). Deletion records and records with a negative delay
+are left out of the groups and counted in `excluded_captures`.
+`mantik social-delay-profile` renders the same
 profile as a table or complete JSON after validating its hash. SEC filing
 captures therefore profile at their natural multi-day availability delays
 (Form 4 transaction → filing → retention), while Bluesky posts profile in

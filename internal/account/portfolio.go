@@ -158,6 +158,88 @@ func CheckPortfolioSubmission(s CappedState, o BookOrder, prices map[string]stri
 	return checkPortfolioRisk(s.Config, r, o, prices)
 }
 
+// CheckReservedOrder runs the portfolio risk check on an order reserved outside
+// the distributor, at the book state the reservation will be fenced to.
+func CheckReservedOrder(s CappedState, o BookOrder, prices map[string]string) error {
+	r, e := replay(s)
+	if e != nil {
+		return e
+	}
+	_, qe := bookRat(o.Quantity)
+	_, le := bookRat(o.Limit)
+	_, fe := bookRat(o.Fee)
+	if e = errors.Join(qe, le, fe); e != nil {
+		return e
+	}
+	if r.orders[o.ID] == nil {
+		r.orders[o.ID] = &openOrder{order: o, filled: new(big.Rat), fee: new(big.Rat)}
+	}
+	at := o.At
+	if len(s.Events) > 0 && s.Events[len(s.Events)-1].At.After(at) {
+		at = s.Events[len(s.Events)-1].At
+	}
+	if e = observePortfolio(s.Config, r, prices, at); e != nil {
+		return e
+	}
+	return checkPortfolioRisk(s.Config, r, o, prices)
+}
+
+// SleeveAvailable is the long quantity one sleeve can still sell in a symbol:
+// its own net fills less its open sell orders. Other sleeves' shares never count.
+func SleeveAvailable(s CappedState, sleeveID, symbol string) (*big.Rat, error) {
+	r, e := replay(s)
+	if e != nil {
+		return nil, e
+	}
+	held := sleeveHeld(r, BookOrder{SleeveID: sleeveID, Symbol: symbol, Side: "sell"})
+	if held.Sign() < 0 {
+		held.SetInt64(0)
+	}
+	return held, nil
+}
+
+// sleeveHeld is the signed quantity the order's sleeve holds in its symbol, less
+// what that sleeve's other open orders on the same side already reduce. Pending
+// opening orders cannot supply stock.
+func sleeveHeld(r *bookReplay, order BookOrder) *big.Rat {
+	held, reserved := new(big.Rat), new(big.Rat)
+	for id, o := range r.orders {
+		if o.order.SleeveID != order.SleeveID || o.order.Symbol != order.Symbol {
+			continue
+		}
+		if o.order.Side == "sell" {
+			held.Sub(held, o.filled)
+		} else {
+			held.Add(held, o.filled)
+		}
+		if id != order.ID && !o.released && o.order.Side == order.Side {
+			q, _ := bookRat(o.order.Quantity)
+			reserved.Add(reserved, q.Sub(q, o.filled))
+		}
+	}
+	if held.Sign() > 0 && order.Side == "sell" {
+		if held.Sub(held, reserved).Sign() < 0 {
+			held.SetInt64(0)
+		}
+	} else if held.Sign() < 0 && order.Side == "buy" {
+		if held.Add(held, reserved).Sign() > 0 {
+			held.SetInt64(0)
+		}
+	}
+	return held
+}
+
+// reducesHolding reports whether the order can only reduce its own sleeve's
+// position, even if every other open reduction fills first.
+func reducesHolding(r *bookReplay, order BookOrder) bool {
+	held := sleeveHeld(r, order)
+	want, _ := bookRat(order.Quantity)
+	if old := r.orders[order.ID]; old != nil {
+		want.Sub(want, old.filled)
+	}
+	return want.Sign() == 0 || order.Side == "sell" && held.Sign() > 0 && want.Cmp(held) <= 0 || order.Side == "buy" && held.Sign() < 0 && want.Cmp(new(big.Rat).Neg(held)) <= 0
+}
+
 func checkPortfolioRisk(cfg CappedConfig, r *bookReplay, order BookOrder, prices map[string]string) error {
 	ps, e := marks(r.positions, prices)
 	if e != nil {
@@ -178,39 +260,7 @@ func checkPortfolioRisk(cfg CappedConfig, r *bookReplay, order BookOrder, prices
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	candidateReducing := false
-	// Test the candidate against reductions reserved by ALL other orders,
-	// irrespective of ID sort order. Pending opening orders cannot supply stock.
-	held := new(big.Rat)
-	if q := available[order.SleeveID+"/"+order.Symbol]; q != nil {
-		held.Set(q)
-	}
-	want, _ := bookRat(order.Quantity)
-	if old := r.orders[order.ID]; old != nil {
-		want.Sub(want, old.filled)
-	}
-	for _, id := range ids {
-		o := r.orders[id]
-		if id == order.ID || o.released || o.order.SleeveID != order.SleeveID || o.order.Symbol != order.Symbol || o.order.Side != order.Side {
-			continue
-		}
-		q, _ := bookRat(o.order.Quantity)
-		q.Sub(q, o.filled)
-		if held.Sign() > 0 && order.Side == "sell" {
-			held.Sub(held, q)
-			if held.Sign() < 0 {
-				held.SetInt64(0)
-			}
-		} else if held.Sign() < 0 && order.Side == "buy" {
-			held.Add(held, q)
-			if held.Sign() > 0 {
-				held.SetInt64(0)
-			}
-		}
-	}
-	if want.Sign() == 0 || order.Side == "sell" && held.Sign() > 0 && want.Cmp(held) <= 0 || order.Side == "buy" && held.Sign() < 0 && want.Cmp(new(big.Rat).Neg(held)) <= 0 {
-		candidateReducing = true
-	}
+	candidateReducing := reducesHolding(r, order)
 	if order.ReduceOnly && !candidateReducing {
 		return errors.New("risk_reduce_only")
 	}

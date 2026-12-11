@@ -1,9 +1,9 @@
 package bluesky
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -43,7 +43,12 @@ type RetainedItem struct {
 	OccurredAt    time.Time `json:"occurred_at"`
 	CaptureID     string    `json:"capture_id"`
 	CaptureSHA256 string    `json:"capture_sha256"`
-	SHA256        string    `json:"sha256"`
+	// ReceivedAt and BodySHA256 name the response this item was taken from.
+	// A repeated body keeps only its first receive time in the raw leaf, so
+	// the marker records its own. Both are absent on earlier markers.
+	ReceivedAt time.Time `json:"received_at,omitzero"`
+	BodySHA256 string    `json:"body_sha256,omitempty"`
+	SHA256     string    `json:"sha256"`
 }
 
 type DeletedItem struct {
@@ -80,8 +85,8 @@ func openJournal(dir string, create bool) (*Journal, error) {
 	return &Journal{Journal: p}, nil
 }
 
-func itemKey(watchID, postURI string) string {
-	return workerplan.Digest([]byte(watchID + "\x00" + postURI))[:32]
+func itemKey(parts ...string) string {
+	return workerplan.Digest([]byte(strings.Join(parts, "\x00")))[:32]
 }
 
 // RecordRaw persists one HTTP acquisition attempt (including error responses)
@@ -108,7 +113,13 @@ func (j *Journal) RecordRaw(watchID, accountDID string, cap RawCapture, err erro
 	if marshalErr != nil {
 		return marshalErr
 	}
-	name := "raw-" + rec.RequestedAt.Format("20060102T150405Z") + "-" + rand.Text() + ".json"
+	// Content-addressed: the same answer to the same request is retained
+	// once, with the times it was first received. Earlier raw-<time>-<random>
+	// leaves stay as they are.
+	name := "raw-" + workerplan.Digest(cap.Body) + "-" + itemKey(watchID, cap.URL, fmt.Sprint(cap.HTTPStatus), rec.Error) + ".json"
+	if _, err := j.Read(name, maxLeafBytes); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return j.WriteOnce(name, raw, maxLeafBytes)
 }
 
@@ -117,6 +128,7 @@ func (j *Journal) RecordRetained(item RetainedItem) error {
 	item.Schema = "mantik-bluesky-retained-v1"
 	item.JournalID = j.ID
 	item.OccurredAt = item.OccurredAt.UTC()
+	item.ReceivedAt = item.ReceivedAt.UTC()
 	item.SHA256 = ""
 	item.SHA256 = workerplan.Hash(item)
 	raw, err := json.Marshal(item)

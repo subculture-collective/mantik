@@ -94,7 +94,7 @@ func TestOwnBuyingPowerAndPendingReservations(t *testing.T) {
 }
 func TestSubmitReservedWithoutDistributorOrder(t *testing.T) {
 	c, b, at := paperFixture(t)
-	o := account.BookOrder{ID: "follow-1", Symbol: "SPY", Quantity: "1", Limit: "100.05", Side: "buy", Fee: "0.05", AllocationID: "intent-1", SleeveID: "copy-follow", StrategyID: "copy_follow", At: at}
+	o := account.BookOrder{ID: "follow-1", Symbol: "SPY", Quantity: "0.5", Limit: "100.05", Side: "buy", Fee: "0.05", AllocationID: "intent-1", SleeveID: "copy-follow", StrategyID: "copy_follow", At: at}
 	v, e := c.SubmitReserved(context.Background(), o, map[string]string{"SPY": "100"})
 	if e != nil || v.ID != "venue-follow-1" || b.posts != 1 {
 		t.Fatal(v, e, b.posts)
@@ -115,6 +115,54 @@ func TestSubmitReservedWithoutDistributorOrder(t *testing.T) {
 	if !reserved {
 		t.Fatal("reservation not retained", s.Events)
 	}
+}
+
+// Orders reserved outside the distributor meet the same loss brakes and caps.
+func TestSubmitReservedRunsThePortfolioRiskCheck(t *testing.T) {
+	ctx := context.Background()
+	order := func(id, quantity string, at time.Time) account.BookOrder {
+		return account.BookOrder{ID: id, Symbol: "SPY", Quantity: quantity, Limit: "100", Side: "buy", Fee: "0", AllocationID: "intent", SleeveID: "copy-follow", StrategyID: "copy_follow", At: at}
+	}
+	reservations := func(c Client) (n int) {
+		s, e := c.load(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, event := range s.Events {
+			if event.Kind == "reserve" {
+				n++
+			}
+		}
+		return n
+	}
+	t.Run("cap", func(t *testing.T) {
+		c, b, at := paperFixture(t)
+		if _, e := c.SubmitReserved(ctx, order("large", "15", at), map[string]string{"SPY": "100"}); !errors.Is(e, ErrRiskRefused) || b.posts != 0 || reservations(c) != 0 {
+			t.Fatal("$1,500 order on a $2,000 book", e, b.posts, reservations(c))
+		}
+		// A refusal reserves nothing, so the same order ID can be tried later.
+		later := at.Add(time.Minute)
+		if _, e := c.SubmitReserved(ctx, order("large", "0.5", later), map[string]string{"SPY": "100"}); e != nil || b.posts != 1 {
+			t.Fatal(e, b.posts)
+		}
+	})
+	t.Run("loss brake", func(t *testing.T) {
+		c, b, at := paperFixture(t)
+		for _, cmd := range []account.BookCommand{
+			{ID: "reserve-old", Kind: "reserve", At: at, Order: &account.BookOrder{ID: "old", Symbol: "SPY", Quantity: "15", Limit: "100", Side: "buy", Fee: "0", At: at}, Marks: map[string]string{"SPY": "100"}},
+			{ID: "bind-old", Kind: "bind", At: at, OrderID: "old", VenueOrderID: "venue-old"},
+			{ID: "fill-old", Kind: "fill", At: at, Marks: map[string]string{"SPY": "100"}, Fill: &account.BookFill{ID: "fill-old", OrderID: "old", VenueOrderID: "venue-old", Symbol: "SPY", Quantity: "15", Price: "100", Fee: "0", Side: "buy", SourceSHA256: strings.Repeat("a", 64), At: at}},
+		} {
+			if _, e := c.append(ctx, cmd); e != nil {
+				t.Fatal(cmd.ID, e)
+			}
+		}
+		buy := order("after-loss", "0.1", at.Add(time.Minute))
+		buy.Symbol, buy.Limit = "XYZ", "10"
+		if _, e := c.SubmitReserved(ctx, buy, map[string]string{"SPY": "50", "XYZ": "10"}); !errors.Is(e, ErrRiskRefused) || b.posts != 0 || reservations(c) != 1 {
+			t.Fatal("bought through the loss brake", e, b.posts)
+		}
+	})
 }
 
 func TestDepositsMatchReplayAndApplyOnceAcrossRestarts(t *testing.T) {
@@ -481,7 +529,7 @@ func TestPendingCoverReservesItsAdversePriceBeforeNewExposure(t *testing.T) {
 // submitLedgerTest exercises the pre-distributor ledger contract. New public
 // admission/bypass tests use Submit and Rebalance in portfolio_test.go.
 func (c Client) submitLedgerTest(ctx context.Context, o account.BookOrder, marks map[string]string) (alpaca.PaperOrder, error) {
-	return c.submit(ctx, o, marks, "reserve")
+	return c.submit(ctx, o, marks, "reserve", nil)
 }
 
 func TestVenueRejectionReleasesReservation(t *testing.T) {
@@ -551,6 +599,98 @@ func TestTerminalOrderAheadOfItsFillActivitiesRetriesWithoutHalting(t *testing.T
 	snap, e = c.Sync(context.Background(), at.Add(2*time.Minute), marks)
 	if e != nil || snap.Halted || len(snap.Pending) != 0 || snap.Positions["SPY"] != "10.000000000" {
 		t.Fatal("the later sync did not record the fill and release the order", snap, e)
+	}
+}
+
+// The venue can fill an order between a sync's clock and its fill read.
+func TestFillNewerThanTheSyncClockWaitsForTheNextSync(t *testing.T) {
+	for _, status := range []string{"filled", "partially_filled", "canceled"} {
+		t.Run(status, func(t *testing.T) {
+			ctx := context.Background()
+			c, b, at := paperFixture(t)
+			marks := map[string]string{"SPY": "100"}
+			o := account.BookOrder{ID: "owned", Symbol: "SPY", Quantity: "10", Limit: "100", Side: "buy", Fee: "0", At: at}
+			if _, e := c.submitLedgerTest(ctx, o, marks); e != nil {
+				t.Fatal(e)
+			}
+			total := "6"
+			if status == "filled" {
+				total = "10"
+			}
+			syncAt := at.Add(time.Minute)
+			v := b.orders["owned"]
+			v.FilledQty, v.Status = total, status
+			b.orders["owned"] = v
+			late := map[string]string{"6": "4", "10": "8"}[total]
+			b.fills = []json.RawMessage{rawFill("early", "owned", "2", syncAt), rawFill("late", "owned", late, syncAt.Add(300*time.Millisecond))}
+			_, e := c.Sync(ctx, syncAt, marks)
+			if terminal := status != "partially_filled"; terminal != errors.Is(e, ErrFillsBehindOrder) || !terminal && e != nil {
+				t.Fatal("newer fill was not deferred", e)
+			}
+			state, e := c.Store.CappedBook(ctx, "book")
+			if e != nil {
+				t.Fatal(e)
+			}
+			snap, e := account.SnapshotCapped(state, marks, syncAt)
+			if e != nil || snap.Halted || len(snap.Pending) != 1 || snap.Positions["SPY"] != "2.000000000" {
+				t.Fatal("a newer fill halted the book, released its order or was recorded early", snap, e)
+			}
+			snap, e = c.Sync(ctx, syncAt.Add(time.Second), marks)
+			pending := 0
+			if status == "partially_filled" {
+				pending = 1
+			}
+			if e != nil || snap.Halted || len(snap.Pending) != pending || snap.Positions["SPY"] != total+".000000000" {
+				t.Fatal("the next sync did not record the deferred fill", snap, e)
+			}
+		})
+	}
+}
+
+type lookupPaper struct {
+	*fakePaper
+	lookups []string
+}
+
+func (b *lookupPaper) Order(ctx context.Context, id string) (alpaca.PaperOrder, error) {
+	b.lookups = append(b.lookups, id)
+	return b.fakePaper.Order(ctx, id)
+}
+
+func TestSyncLooksUpOnlyOrdersWithoutARelease(t *testing.T) {
+	ctx := context.Background()
+	c, f, at := paperFixture(t)
+	b := &lookupPaper{fakePaper: f}
+	c.Broker = b
+	marks := map[string]string{"SPY": "100"}
+	for _, id := range []string{"done", "open"} {
+		if _, e := c.submitLedgerTest(ctx, account.BookOrder{ID: id, Symbol: "SPY", Quantity: "5", Limit: "100", Side: "buy", Fee: "0", At: at}, marks); e != nil {
+			t.Fatal(e)
+		}
+	}
+	v := f.orders["done"]
+	v.FilledQty, v.Status = "2", "canceled"
+	f.orders["done"] = v
+	f.fills = []json.RawMessage{rawFill("part", "done", "2", at.Add(time.Second))}
+	if _, e := c.Sync(ctx, at.Add(time.Minute), marks); e != nil {
+		t.Fatal(e)
+	}
+	b.lookups = nil
+	snap, e := c.Sync(ctx, at.Add(2*time.Minute), marks)
+	if e != nil || len(snap.Pending) != 1 || fmt.Sprint(b.lookups) != "[open]" {
+		t.Fatal("a released order was looked up again", b.lookups, snap, e)
+	}
+	// An activity listed after release is still owned and still halts.
+	f.fills = append(f.fills, rawFill("after-release", "done", "1", at.Add(2*time.Second)))
+	if _, e = c.Sync(ctx, at.Add(3*time.Minute), marks); e == nil {
+		t.Fatal("a fill after release was ignored")
+	}
+	state, e := c.Store.CappedBook(ctx, "book")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if snap, e = account.SnapshotCapped(state, marks, at.Add(3*time.Minute)); e != nil || !snap.Halted {
+		t.Fatal("a fill after release did not halt", snap, e)
 	}
 }
 

@@ -1,5 +1,24 @@
 # Programme 2 candidates (`k4-2026-12`)
 
+> **On hold since 2026-12-11.** The gate cannot run any of these entries, so
+> `programme --action run` refuses them. No slot is spent. The owner decides
+> what replaces them. The reasons:
+>
+> - **All four:** the benchmark has no rebalance rule, which the gate needs. The
+>   window sets no `history_from`, so no month start has the warm-up before it.
+> - **`xs-momentum`, `hedged-pair`, `xs-lowvol`:** the benchmark has 100
+>   components against a limit of 32. The pool is the constituents of
+>   2026-12-11, which favours survivors, and the delisting returns they rely on
+>   are not applied.
+> - **`hedged-pair`:** it is registered as long and short, but its gate is an
+>   unlevered cash account and its recipe's `top: 20` holds only long positions.
+> - **`covered-call-spy`:** it was proposed by an agent and its citation has no
+>   date, so it may not use historical data. A run input cannot supply option
+>   chains. The recipe's reserve limit cannot fund one contract at SPY's price,
+>   so it would never trade.
+>
+> The sections below keep the registered plan.
+
 Owner-approved 2026-12-11. The first programme (`k8-2026-12`, eight
 hypotheses: SPY time-series momentum, sector momentum, multi-asset trend,
 inverse-vol risk parity, sector low-vol, turn-of-month, CPI filter,
@@ -26,8 +45,8 @@ incubation budget (#166) at any later forward declaration.
 Monthly top-quintile (top 20 of a 100-name large-cap pool, rank band 10)
 by trailing 252-session return lagged 21 sessions (neighbours: lag 1,
 126-session lookback). Benchmark: equal-weight buy-and-hold of the same
-pool, monthly rebalanced. The point-in-time universe and free delisting
-returns (#261) make this survivorship-honest for the first time; K=8's
+pool, monthly rebalanced. The pool is today's constituents and delisting
+returns (#261) are not applied, so a result would favour survivors. K=8's
 momentum tests were single-asset timing filters with a handful of
 independent bets. Citation: Jegadeesh & Titman (1993).
 
@@ -63,9 +82,9 @@ sector rotation. Citation: Ang, Hodrick, Xing & Zhang (2006).
 
 ## What happens after registration
 
-Gate runs happen only through `mantik programme --programme k4-2026-12
---action run` with a run input (retained bars backfilled for the pool,
-minimum plans per candidate). A forward declaration may be made only
+No entry runs while it is on hold. Gate runs happen only through
+`mantik programme --programme k4-2026-12 --action run` with a run input
+(retained bars backfilled for the pool, minimum plans per candidate). A forward declaration may be made only
 for a candidate whose gate decision passes, and only after the #169
 rehearsal window completes (#108's own blocker list). Nothing in the
 registry asserts profitability; spent hypotheses count toward K

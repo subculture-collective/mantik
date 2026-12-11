@@ -210,12 +210,13 @@ type candidate struct {
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 // decideCoveredCallHold holds the single configured asset family while the
-// day's indicative chain offers a usable covered-call plan, else flat. The
+// day's indicative chain offers a usable covered-call plan, else flat. A
+// missing chain, or one without a contract, is missing data and an error. The
 // plan check borrows the reviewed recipe's leg selection (NewOption with the
 // default scenario) over the view chain: a usable (positive-delta OTM call
-// estimate) plan is the only entry/exit condition. Equity for sizing uses
-// the view's positions value as a conservative stand-in; the gate engine
-// owns actual admission.
+// estimate) plan is the only entry/exit condition. The plan is sized against
+// a fixed $100,000, whose 5% reserve limit cannot fund a contract on a stock
+// above about $50. The gate engine owns actual admission.
 func (s *Stock) decideCoveredCallHold(v strategy.View, assets []string, prior saved) (strategy.Decision, error) {
 	c := s.cfg
 	period := v.At().UTC().Format("2006-01-02")
@@ -236,8 +237,8 @@ func (s *Stock) decideCoveredCallHold(v strategy.View, assets []string, prior sa
 	weights := map[string]float64{}
 	for _, a := range assets {
 		chain, ok := v.OptionChain(a)
-		if !ok {
-			continue
+		if !ok || len(chain.Entries) == 0 {
+			return strategy.Decision{}, fmt.Errorf("no option chain for %s", a)
 		}
 		plan, err := recipe.Plan(chain, 100000, 100000, 10000, 0.65)
 		if err != nil || len(plan.Reasons) > 0 || len(plan.Structure.Legs) == 0 {

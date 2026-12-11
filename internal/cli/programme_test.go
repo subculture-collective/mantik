@@ -21,18 +21,16 @@ import (
 )
 
 // syntheticProgramme is a small K = 8 programme over one synthetic asset
-// with one spent entry and one runnable entry. Nothing in it is real data.
+// with one spent entry and one runnable entry. The proposer and its citation
+// date are set after validation, which would refuse an agent or model without
+// an earlier citation. Nothing in it is real data.
 func syntheticProgramme(t *testing.T, scoredFrom string, planned int, proposer programme.Proposer, citationDate string) programme.Registry {
 	t.Helper()
 	long := func(name string, gross float64) programme.Candidate {
 		return programme.Candidate{Name: name, Expression: strategyspec.Definition{Name: name, Score: &strategyspec.Expr{Op: "const", Value: 1}, Gross: gross, LongOnly: true}}
 	}
-	basis := ""
-	if citationDate != "" {
-		basis = "synthetic"
-	}
 	entry := func(n int, name string) programme.Hypothesis {
-		return programme.Hypothesis{Number: n, Name: name, Registered: "2023-01-01", Source: "synthetic", Statement: "Synthetic fixture; not a hypothesis about any market.", Citation: programme.Citation{Text: "synthetic", Date: citationDate, DateBasis: basis}, Proposer: proposer, Universe: programme.Universe{Rule: "one synthetic asset", Symbols: []string{"SPY"}}, Signal: "always long", Cadence: "daily", Benchmark: "the synthetic asset", Neighbours: []programme.Neighbour{{Name: "base", Change: "gross 0.2"}, {Name: "neighbour1", Change: "gross 0.3"}, {Name: "neighbour2", Change: "gross 0.4"}}, Policy: strategygate.PolicyV3, TestWindow: "synthetic", ForwardPlan: "none"}
+		return programme.Hypothesis{Number: n, Name: name, Registered: "2023-01-01", Source: "synthetic", Statement: "Synthetic fixture; not a hypothesis about any market.", Citation: programme.Citation{Text: "synthetic"}, Proposer: programme.Proposer{Kind: programme.ProposerOwner}, Universe: programme.Universe{Rule: "one synthetic asset", Symbols: []string{"SPY"}}, Signal: "always long", Cadence: "daily", Benchmark: "the synthetic asset", Neighbours: []programme.Neighbour{{Name: "base", Change: "gross 0.2"}, {Name: "neighbour1", Change: "gross 0.3"}, {Name: "neighbour2", Change: "gross 0.4"}}, Policy: strategygate.PolicyV3, TestWindow: "synthetic", ForwardPlan: "none"}
 	}
 	spent := entry(1, "spent-one")
 	spent.Spent = &programme.Spent{GateID: "spent-one-gate", Family: "spent-family", Policy: strategygate.PolicyV1, Ran: "2023-01-01", Result: "failed", Record: "synthetic"}
@@ -44,6 +42,7 @@ func syntheticProgramme(t *testing.T, scoredFrom string, planned int, proposer p
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.Hypotheses[1].Proposer, r.Hypotheses[1].Citation.Date = proposer, citationDate
 	return r
 }
 
@@ -137,6 +136,11 @@ func TestProgrammeRefusesBeforeClaiming(t *testing.T) {
 		"model cited inside the window": {func(t *testing.T) programme.Registry {
 			return syntheticProgramme(t, "2023-02-01", 299, programme.Proposer{Kind: programme.ProposerModel, Model: "synthetic-model"}, "2023-03-01")
 		}, nil, "", "no citation dated before"},
+		"on hold": {func(t *testing.T) programme.Registry {
+			r := syntheticProgramme(t, "2023-02-01", 299, programme.Proposer{Kind: programme.ProposerOwner}, "")
+			r.Hypotheses[1].Hold = "synthetic reason"
+			return r
+		}, nil, "", "is on hold: synthetic reason"},
 		"unregistered": {func(t *testing.T) programme.Registry {
 			return syntheticProgramme(t, "2023-02-01", 299, programme.Proposer{Kind: programme.ProposerOwner}, "")
 		}, func(in *programme.RunInput) { in.Hypothesis = "other" }, "", "not registered"},

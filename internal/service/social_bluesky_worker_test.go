@@ -203,10 +203,13 @@ func TestSocialBlueskyWorkerIntakeDeduplicationDeletionAndDispatch(t *testing.T)
 	}
 	at2 := at.Add(30 * time.Second)
 	clock.mu.Lock()
-	clock.at = at2
+	clock.at = at2.Add(30 * time.Second)
 	clock.mu.Unlock()
-	if err := worker2.Cycle(ctx, store, at2); err != nil {
-		t.Fatal(err)
+	// A deletion needs the post to be absent from two consecutive polls.
+	for _, now := range []time.Time{at2, at2.Add(30 * time.Second)} {
+		if err := worker2.Cycle(ctx, store, now); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Applicability of Alice's post must now report source_deleted.

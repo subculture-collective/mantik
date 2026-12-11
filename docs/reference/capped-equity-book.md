@@ -51,11 +51,14 @@ outside this book. Exact retries do not change cash or positions. Delayed fills
 are replayed in economic time before later deposits, independently of receipt
 order. A missing mark set is an input error; conflicting fills, overfills,
 price/fee breaches, or recorded fills above a terminal order's filled quantity,
-halt further admission. When a terminal order reports more filled shares than
-its listed fill activities, Alpaca has not listed them yet: `Sync` returns
+halt further admission. A fill newer than the sync's own clock, which can land
+while the sync reads the venue, is left for the next sync. When a terminal
+order reports more filled shares than the recorded fills, because Alpaca has
+not listed them yet or one was left for later, `Sync` returns
 `ErrFillsBehindOrder`, keeps the reservation and retries on the next sync
-without halting. Original venue responses remain available in the Alpaca
-journal.
+without halting. A released order is not looked up again, but a new activity
+for it still halts the book. Original venue responses remain available in the
+Alpaca journal.
 
 PostgreSQL migration 121 adds immutable configurations and append-only events.
 Migration 126 keeps those original rows unchanged and adds immutable, indexed
@@ -144,13 +147,14 @@ fill results in this journal. It does not establish protected real-quote positio
 (decimal fraction; `"0.05"` is 5%/yr) per symbol for short positions. It is
 omitted from configs that never short, so existing config bytes and replay
 hashes are unchanged. During financial replay, whole civil days accrue
-ACT/365 fees on each short position, valued at the previous
-financial event's marks, debited from settled cash; snapshots accrue
+ACT/365 fees on each short position, valued at the latest
+marks of an earlier fill (a deposit carries none), debited from settled cash;
+snapshots accrue
 through their clock at snapshot marks. Cumulative totals surface as
 `borrow_fees` / `borrow_fees_by_symbol` on the snapshot (already deducted
 from cash/equity, kept visible as their own cost line, distinct from fill
-fees). Accrual stops the day a cover fills; partial covers accrue on the
-remaining quantity. Admission refuses an order that would increase a short
+fees). Accrual stops the day a cover fills, and a later short starts its own
+clock; partial covers accrue on the remaining quantity. Admission refuses an order that would increase a short
 in a symbol with no declared terms (`borrow_terms_unavailable`) before any
 reservation or broker POST; reductions proceed. Replay never refuses on
 this rule. The backtest engine mirrors the same terms when `BorrowRates`
@@ -160,7 +164,8 @@ the legacy behaviour with no accrual or refusal.
 
 Financing interest and leverage (#257): `CappedConfig.FinancingRate`
 declares an annual rate charged ACT/365 on negative settled (debit) cash
-during financial replay and through snapshots, surfaced as
+during financial replay and through snapshots. Sale proceeds offset the debit
+from their own settlement date. The total is surfaced as
 `financing_interest` — a cost line distinct from borrow fees and fill fees.
 `CappedConfig.MaxGrossLeverage` declares the gross-exposure ceiling as a
 multiple of equity: the portfolio risk check replaces its 1.0 gross limit

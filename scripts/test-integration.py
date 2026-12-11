@@ -175,6 +175,11 @@ def replay_restored_owner(container, source_runner, database, expect_rejection=F
 
 
 
+# Top-level tests that need the disposable database: the contract suite, and
+# any *Postgres wrapper around a memory test.
+POSTGRES_TESTS = "^TestPostgresContracts|Postgres$"
+
+
 def test_scope(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", choices=("storage", "cli"))
@@ -199,7 +204,7 @@ def test_scope(argv):
                 ["./internal/storage", "./internal/cli", "./internal/research", "./internal/service"])
     storage = "./internal/storage" in packages
     producer = storage and args.shard in (None, 0)
-    command = ["go", "run", "./testshard", "-parts=" + str(args.parts), "-run=^TestPostgresContracts"]
+    command = ["go", "run", "./testshard", "-parts=" + str(args.parts), "-run=" + POSTGRES_TESTS]
     if args.race:
         command.append("-race")
     if args.shard is not None:

@@ -136,10 +136,9 @@ func CheckCoverage(calendar, assets []string, bars map[string][]storage.DailyBar
 // CheckCoverageWithDelistings is CheckCoverage for gates carrying retained
 // delisting facts (#261). An asset with a delisting fact is required to
 // have bars only through its LeaveDate; sessions after LeaveDate are not
-// missing bars. A delisting inside the calendar must carry an observed
-// terminal return (basis cash/stock/cash_stock/zero_recovery) — an
-// unavailable return is counted in DelistedUnavailable and still passes
-// bar coverage, so the gate report can name the gap instead of hiding it.
+// missing bars. A delisting inside the calendar is counted by whether its
+// terminal return is observed or unavailable. Counting does not apply the
+// return, so gate preparation refuses such a gate.
 // Delistings after the calendar end do not affect coverage. Duplicate or
 // unbound facts fail.
 func CheckCoverageWithDelistings(calendar, assets []string, bars map[string][]storage.DailyBar, delistings []Delisting) (Coverage, error) {

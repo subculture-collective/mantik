@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 )
@@ -87,6 +88,32 @@ func TestZeroRateMatchesARunWithoutRates(t *testing.T) {
 	last := len(paid.Days) - 1
 	if paid.Days[1].Interest != big.NewRat(9000, 89181).FloatString(Scale) || paid.Days[2].Interest == "" || rat(paid.Days[2].Interest).Cmp(rat(paid.Days[1].Interest)) >= 0 || rat(paid.Days[last].Equity).Cmp(rat(plain.Days[last].Equity)) <= 0 {
 		t.Fatal(paid.Days[1].Interest, paid.Days[2].Interest, paid.Days[last].Equity, plain.Days[last].Equity)
+	}
+}
+
+// A short sale's proceeds are collateral for the short, so only the rest of the
+// settled cash earns interest.
+func TestShortProceedsEarnNoInterest(t *testing.T) {
+	level := [][2]string{{"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}, {"100", "100"}}
+	cfg := config(newSource(t, level), shortAllIn{weight: "-0.5"}, CostModel{Version: "free", FeeBps: "0", SlippageBps: "0"})
+	cfg.Account, cfg.InitialCash = account.Margin, "3000"
+	cfg.CashRates = syntheticRate("3.6")
+	r, err := Run(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// About 15 shares short at $100 from the Jan 6 open, settled on Jan 7: the
+	// Jan 8 open sees about $4,500 settled, of which $3,000 is the book's own.
+	rat := func(s string) *big.Rat { v, _ := new(big.Rat).SetString(s); return v }
+	close := r.Days[2]
+	if len(close.Positions) != 1 || rat(close.Positions[0].Shares).Sign() >= 0 {
+		t.Fatalf("positions = %+v", close.Positions)
+	}
+	base := new(big.Rat).Mul(rat(close.Positions[0].Shares), big.NewRat(100, 1))
+	base.Add(base, rat(close.Account.SettledCash))
+	want := render(base.Mul(base, big.NewRat(9, 89181)))
+	if got := r.Days[3].Interest; got != want {
+		t.Fatalf("interest = %s, want %s", got, want)
 	}
 }
 

@@ -27,8 +27,10 @@ quotes and zero fees or slippage.
   spring-animated tab indicator, mouse-clickable tabs/runs, an ntcharts
   capital-allocation chart on the Portfolio tab, and a Runs tab that launches
   CLI runs (status, operations, readiness, incubation show/run with parameter
-  prompts and confirmation) in the same terminal. Off-TTY it falls back to
-  the line-based `supervise` views.
+  prompts and confirmation) in the same terminal. `incubation run` places paper
+  orders and starts only after you press `y`. Each run's output stays on screen
+  until you press Enter. Off-TTY it falls back to the line-based `supervise`
+  views.
 - **Conversational supervision**: `converse` routes operator messages through
   model-selected supervision tools, and `supervision-mcp` serves the same typed
   tools over MCP stdio.
@@ -183,13 +185,17 @@ survives crashes and host reboots (with Docker enabled at boot) until you run
 the `.env.example` defaults are local-development only.
 
 To supervise a running service interactively, install the CLI on your PATH
-and run bare `mantik` (or explicit `mantik tui`); both open the read-only
-supervision TUI against the default service URL (`http://127.0.0.1:40880`):
+and run bare `mantik` (or explicit `mantik tui`); both open the supervision TUI
+against the default service URL (`http://127.0.0.1:40880`). Its views only
+read; the Runs tab can start `incubation run`, which places paper orders after
+confirmation. `mantik supervise` is the separate line-based, read-only
+interface:
 
 ```bash
 make install          # builds bin/mantik and installs it to ~/.local/bin/mantik
 export MANTIK_API_TOKEN=...   # must match the service token
-mantik                # == mantik tui == mantik supervise
+mantik                # == mantik tui
+mantik version        # build version and source revision
 mantik tui --view portfolio
 mantik help           # full command list with flags
 ```

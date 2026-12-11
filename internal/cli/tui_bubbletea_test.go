@@ -1,11 +1,18 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +20,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/fixturecapital"
 	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -179,10 +187,10 @@ func TestTUIRunFormConfirmFlow(t *testing.T) {
 	if m.form == nil || m.form.err == "" {
 		t.Fatalf("blank required field not rejected: %+v", m.form)
 	}
-	// Fill every field; blank optional account-id is allowed.
+	// Fill every field; the command requires all of them, account-id included.
 	values := map[string]string{
 		"id": "book-1", "input": "/tmp/in.json", "credentials-file": "/tmp/creds.json",
-		"journal": "/tmp/journal", "database-env": "DATABASE_URL", "account-id": "",
+		"journal": "/tmp/journal", "database-env": "DATABASE_URL", "account-id": "paper-1",
 	}
 	for m.form != nil && !m.form.confirm {
 		key := m.form.fields[m.form.idx].Key
@@ -198,6 +206,12 @@ func TestTUIRunFormConfirmFlow(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(m.form.argv, " "), "-id book-1") {
 		t.Fatalf("confirm argv wrong: %v", m.form.argv)
+	}
+	// A second Enter must not launch the mutating run.
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = asTUI(t, updated)
+	if m.form == nil || !m.form.confirm || cmd != nil {
+		t.Fatal("enter on the confirm screen launched or closed the run")
 	}
 	// y launches (cmd produced, form cleared) — the cmd itself is not run here.
 	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
@@ -217,7 +231,7 @@ func TestTabIndicatorSpringSettles(t *testing.T) {
 	m.tab = 5 // Decisions
 	m.indFrom = m.indPos
 	m.animating = true
-	lo, hi := float64(tuiTabOffsets()[0]), float64(tuiTabOffsets()[5])
+	lo, hi := float64(tuiTabOffsets(false)[0]), float64(tuiTabOffsets(false)[5])
 	for i := 0; i < 600 && m.animating; i++ {
 		updated, _ = m.Update(tuiAnimMsg{})
 		m = asTUI(t, updated)
@@ -228,7 +242,7 @@ func TestTabIndicatorSpringSettles(t *testing.T) {
 	if m.animating {
 		t.Fatalf("spring did not settle: pos=%f vel=%f", m.indPos, m.indVel)
 	}
-	want := float64(tuiTabOffsets()[5])
+	want := float64(tuiTabOffsets(false)[5])
 	if diff := m.indPos - want; diff > 0.01 || diff < -0.01 {
 		t.Fatalf("indicator pos=%f, want %f", m.indPos, want)
 	}
@@ -243,7 +257,7 @@ func TestMouseTabClick(t *testing.T) {
 	m = asTUI(t, updated)
 	defer m.zones.Close()
 	click := tea.MouseMsg{
-		X: tuiTabOffsets()[1] + 2, Y: 0,
+		X: tuiTabOffsets(false)[1] + 2, Y: 0,
 		Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease,
 	}
 	// Zone registration is asynchronous; re-render until bounds are known.
@@ -366,5 +380,85 @@ func TestAppendBookSection(t *testing.T) {
 	joined := strings.Join(lines, "\n")
 	if !strings.Contains(joined, `CAPPED BOOK "book1"`) || !strings.Contains(joined, "CURRENT LOCAL PAPER BOOK") {
 		t.Fatalf("book section not rendered:\n%s", joined)
+	}
+}
+
+func TestTUIActivityShowsNewestAndFollows(t *testing.T) {
+	var latest atomic.Int64
+	latest.Store(250)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		page := domain.ActivityPage{Mode: "paper_fixture", Through: latest.Load(), NextAfter: after}
+		for n := after + 1; n <= page.Through && len(page.Items) < limit; n++ {
+			page.Items = append(page.Items, domain.ActivityEvent{Sequence: n, Event: domain.Event{ID: fmt.Sprintf("event-%d.", n), Kind: "test.event"}})
+			page.NextAfter = n
+		}
+		page.HasMore = page.NextAfter < page.Through
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page)
+	})
+	s := httptest.NewServer(loopbacktest.GoClientOnly(handler))
+	defer s.Close()
+
+	m := newTUIModel(s.URL, 10, tuiTabIndex("activity"))
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
+	m = runFetchCmd(t, asTUI(t, updated))
+	if got := strings.Join(m.contents["activity"], "\n"); !strings.Contains(got, "event-250.") || strings.Contains(got, "event-240.") {
+		t.Fatalf("activity is not the newest 10 events:\n%s", got)
+	}
+	latest.Store(251)
+	m = runFetchCmd(t, m)
+	if !strings.Contains(m.View(), "event-251.") {
+		t.Fatalf("follow did not scroll to the new event:\n%s", m.View())
+	}
+}
+
+func TestTUIExecKeepsOutputUntilEnter(t *testing.T) {
+	var out bytes.Buffer
+	in := strings.NewReader("\n")
+	e := &tuiExec{exec.Command("sh", "-c", "echo child-output; exit 3")}
+	e.SetStdin(in)
+	e.SetStdout(&out)
+	e.SetStderr(&out)
+	if err := e.Run(); err == nil {
+		t.Fatal("child failure lost")
+	}
+	for _, want := range []string{"child-output", "exit status 3", "Press Enter"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output missing %q:\n%s", want, out.String())
+		}
+	}
+	if in.Len() != 0 {
+		t.Fatal("returned without waiting for Enter")
+	}
+}
+
+func TestTUIHeaderFits80Columns(t *testing.T) {
+	m := newTUIModel("http://127.0.0.1:40880", 10, 0)
+	defer m.zones.Close()
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = asTUI(t, updated)
+	m.loading = true
+	for i, tab := range tuiTabs {
+		m.tab = i
+		header, _, _ := strings.Cut(m.View(), "\n")
+		if got := lipgloss.Width(header); got > 80 || !strings.Contains(header, "9 Runs") {
+			t.Fatalf("%s: header is %d columns: %q", tab.id, got, header)
+		}
+		if tab.id == "activity" && !strings.Contains(header, "follow") {
+			t.Fatalf("follow state hidden: %q", header)
+		}
+	}
+}
+
+func TestIsTerminalRejectsDevNull(t *testing.T) {
+	f, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if isTerminal(f) {
+		t.Fatal("/dev/null counted as a terminal")
 	}
 }

@@ -62,7 +62,7 @@ func TestFollowPlacementRecordingAndDedup(t *testing.T) {
 	}
 }
 
-func TestFollowPlacementRejectsTamperedAndStale(t *testing.T) {
+func TestFollowPlacementRejectsTampered(t *testing.T) {
 	at := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
 	t.Run("wrong client order id", func(t *testing.T) {
 		f := newFollowFixture(t)
@@ -73,18 +73,32 @@ func TestFollowPlacementRejectsTamperedAndStale(t *testing.T) {
 			t.Fatal("wrong client ID accepted", err)
 		}
 	})
-	t.Run("superseded source", func(t *testing.T) {
-		f := newFollowFixture(t)
-		_, _, _, intent := f.intentedRecord(t)
-		o := copyOriginal(at, "observed_fill")
-		o.Kind = "edit"
-		o.Revision = 2
-		f.capture("edit-1", o)
-		cmd := placementCommand("follow-placement", intent)
-		if _, _, err := Append(f.j, Command{FollowPlacement: &cmd}, func() time.Time { return at }); !errors.Is(err, ErrConflict) {
-			t.Fatal("superseded source placement accepted", err)
-		}
-	})
+}
+
+// An order that reached the venue is retained, and so is its exit, even though
+// the source was edited and the watch disabled after the POST.
+func TestFollowOrdersAtTheVenueAreRetainedAfterTheSourceChanges(t *testing.T) {
+	f := newFollowFixture(t)
+	_, _, _, intent := f.intentedRecord(t)
+	o := copyOriginal(f.at, "observed_fill")
+	o.Kind = "edit"
+	o.Revision = 2
+	f.capture("edit-1", o)
+	cmd := placementCommand("follow-placement", intent)
+	next, receipt, err := Append(f.j, Command{FollowPlacement: &cmd}, func() time.Time { return f.at })
+	if err != nil {
+		t.Fatal("venue order not retained", err)
+	}
+	f.j = next
+	placement := receipt.Entry.FollowPlacement.Placement
+	placedAt := placement.PlacedAt.Add(time.Duration(intent.MaxHoldingSeconds) * time.Second)
+	exit := exitCommand("follow-exit", placement, intent, "holding_deadline", placedAt)
+	if next, _, err = Append(f.j, Command{FollowExit: &exit}, func() time.Time { return placedAt }); err != nil {
+		t.Fatal("venue exit not retained", err)
+	}
+	if _, err = Read(next); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestFollowPlacementRehashForgeryRejected(t *testing.T) {

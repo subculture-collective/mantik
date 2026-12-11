@@ -174,6 +174,8 @@ def build_preflight(repo, destination):
                        cwd=repo, check=True, timeout=60)
         receipt.update(archive_identity(source))
         command = ["docker", "build", "--network=default", "--iidfile", str(destination / "image.id"),
+                   "--build-arg", "VERSION=" + os.environ.get("MANTIK_VERSION", ""),
+                   "--build-arg", "REVISION=" + revision,
                    "--label", "org.opencontainers.image.revision=" + revision,
                    "--label", "io.mantik.source-archive-sha256=" + receipt["archive_sha256"], "-"]
         (destination / "build-command.json").write_text(json.dumps(command, indent=2) + "\n")

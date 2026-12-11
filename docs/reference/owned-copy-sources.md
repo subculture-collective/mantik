@@ -176,9 +176,20 @@ mantik sec-cik-resolve --ticker AAPL --user-agent "Mantik Research mantik@exampl
 
 An `sec-edgar` watch requires `account_id` to be a zero-padded ten-digit CIK.
 The worker polls that CIK's EDGAR submissions feed every five minutes,
-retains every raw submissions and document response in the SEC journal, and
-processes at most 16 new filings per watch per cycle, newest first. Filing
-and retained-observation markers in the journal make restarts idempotent.
+retains raw submissions and document responses in the SEC journal, and
+processes at most 16 new filings per watch per cycle, newest first. A raw
+record is named by its body's SHA-256 and the request that returned it, so an
+unchanged answer is retained once, with the times it was first received;
+earlier `raw-<time>-<random>.json` records are kept. Filing and
+retained-observation markers in the journal make restarts idempotent.
+
+A filing that cannot be read gets a filing marker with a `failure` reason, a
+warning in the service log, and no further fetches. That covers a document that
+does not parse, one over the 4 MiB limit, and an HTTP 4xx other than 403 and
+429. Network failures, 5xx, 429 and 403 (EDGAR's rate-limit answer) fail the
+watch and are retried; no marker is written while any document of the filing,
+including a 13F information table, is unfetched. A filing with an activity
+dated after the current time is also left unmarked and read again later.
 
 What becomes a copy observation:
 
@@ -187,9 +198,13 @@ What becomes a copy observation:
 | Form 4 / 4-A, code P | reporting-owner or issuer CIK is the watched CIK | `observed_fill` `reported` buy, plus `observed_holding` `snapshot` long/flat from post-transaction shares |
 | Form 4 / 4-A, code S | same | `observed_fill` `reported` sell, plus holdings snapshot as above |
 | Form 144 | issuer CIK is the watched CIK and its entity has exactly one ticker | `claimed_trade` `declared` sell — a proposed sale, not a fill |
-| Schedule 13D / 13D-A | watched entity has exactly one ticker (issuer watch) and the HTML cover page carries issuer, event date and aggregate shares | `observed_holding` `snapshot` long — first reporting person's aggregate beneficial ownership as of the event date |
+| Schedule 13D / 13D-A (`SC 13D`, before December 2024) | watched entity has exactly one ticker (issuer watch) and the HTML cover page carries issuer, event date and aggregate shares | `observed_holding` `snapshot` long — first reporting person's aggregate beneficial ownership as of the event date |
 
-Schedule 13D filings are HTML, so the parser works on extracted cover text
+**13D filings made since December 2024 are not read.** EDGAR now names them
+`SCHEDULE 13D` and `SCHEDULE 13D/A` and files them as structured XML, which
+this connector does not parse.
+
+Older Schedule 13D filings are HTML, so the parser works on extracted cover text
 and fails closed: a filing whose cover markers are absent (or a filer watch
 whose entity has no single ticker to map the CUSIP-only cover) is retained
 raw in the SEC journal and skipped without failing the watch, rather than
@@ -213,7 +228,8 @@ mapping is by issuer name: both the 13F name and directory titles are
 normalized (case, punctuation, corporate-form words) and only an exact
 unique match counts — multi-class issuers sharing a name (Alphabet
 GOOG/GOOGL) and abbreviation variants (ALLY FINL) are skipped, with the raw
-table retained. Option rows and fractional share rows are skipped. 13F
+table retained. Only share rows (`sshPrnamtType` `SH`) are read: principal
+amounts (`PRN`), option rows and fractional share rows are skipped. 13F
 holdings are reported up to 45 days after quarter-end and are research
 material only.
 
@@ -308,7 +324,8 @@ supplied marks. It returns current symbol exposure, pending-buy exposure,
 the proposed notional, projected exposure and whether that stays within the
 acceptance's exposure bound, with explicit reasons (missing/invalid mark,
 unavailable snapshot, book not admitting, insufficient long position for a
-sell, projected exposure over the bound). It grants nothing — every
+sell, projected exposure over the bound, book not dedicated to follow). Only
+shares bought by copy follow count toward a copied sale. It grants nothing — every
 authority flag is false — and a later execution step must recheck exposure
 against the then-current book rather than trusting a preview.
 
@@ -333,18 +350,36 @@ Placing an intent is the final step:
 (requires `--follow-paper-journal` +
 `--follow-paper-credentials-file` + `--follow-paper-account-id` on serve;
 without them it reports unavailable and posts nothing). Placement first
-looks up the deterministic client order ID at the venue (recovery: a prior
-POST whose record was lost is never reposted), then recomputes preview and
-terms fresh and requires them to match the retained intent exactly before
-submitting through the capped book's reserved-order path (funding,
-risk observation, reservation-before-POST, rejection fencing and
-bind-on-response all apply). The venue outcome is retained as a follow
-placement (`placed_pending_fill`, one per intent, replay-validated against
-the intent chain and fresh applicability) and read back at
-`GET /v1/copy-follow-placements/{id}`. Fills reconcile through the capped
-book's normal sync; the intent's stop and holding terms are recorded on the
-order path and enforced by the exit route below (manually, or automatically
-by the follow-exit worker).
+looks up the deterministic client order ID at the venue. An order already
+there is retained as a placement and never reposted. Otherwise these checks
+run before the POST, and each refusal returns 409:
+
+- The acceptance has no other order, unless the venue or the book rejected
+  it (`acceptance_already_placed`). One acceptance authorizes one order.
+- The intent is at most one minute old (`intent_expired`), the same bound the
+  exit worker puts on a quote. Its mark must equal the supplied one, so the
+  mark is no older than that. Marks come from the caller and are not checked
+  against a market feed.
+- The source is still the current accepted head under the same watch pin.
+- The preview and terms, recomputed from the current book, match the intent.
+- The book is dedicated to copy follow (`book_not_dedicated_to_follow`): it
+  has no distributor rebalance, incubation record or order from another
+  sleeve. The follow broker keeps its own paper journal, and two journals
+  trading one book make both fail with `ErrJournalBehindVenue`, which stops
+  protective exits. Do not start incubation on a follow book.
+- The portfolio risk check passes: the loss brakes, the halt, and the
+  position, sleeve and cash limits. Copy follow is not a declared sleeve, so
+  it shares the 5% incubation pool, about $100 on a $2,000 book. A copied
+  sale is reduce-only and can sell only shares copy follow holds.
+
+The order is reserved in the book before the POST. The outcome is retained
+as a follow placement (`placed_pending_fill`, one per intent,
+replay-validated against the intent chain) and read back at
+`GET /v1/copy-follow-placements/{id}`. An order that reached the venue is
+always retained, even if its source changed in the meantime, because its
+stop and deadline are enforced from the placement. If the response is lost
+and nobody retries, the follow-exit worker retains it, dated at its
+reservation. Fills reconcile through the capped book's normal sync.
 
 Fill status is derived read-time from the capped book:
 `GET /v1/copy-follow-placements/{id}` returns the stored placement plus
@@ -361,14 +396,21 @@ Exits close the loop: `POST /v1/copy-follow-placements/{id}/exit` with
 `{id, fee, marks}` syncs the book, then exits the remaining filled quantity
 as a reduce-only sell only when a trigger holds — the intent's holding
 deadline (`placed_at + max_holding_seconds`) has passed, or the mark is at
-or below the intent's stop price. Before any POST it looks up the
-deterministic exit client order ID (recovery never reposts), and a
-not-yet-due exit returns 409 with the deadline/stop facts and posts
-nothing. The outcome is retained as a follow exit (one per placement in
-this version) whose replay re-derives the sell limit from the recorded
-mark and rechecks the trigger arithmetic and that the source is still the
-current head — delay-bound freshness is not required, since exits happen
-after it by construction. Read back with
+or below the intent's stop price. A not-yet-due exit returns 409 with the
+deadline/stop facts and posts nothing. An exit sells at most the shares
+copy follow still holds, and a halted book still accepts it.
+
+Each exit order is a numbered attempt with its own client order ID, reserved
+in the book before the POST, so a restart finds it instead of posting again.
+While an attempt may still be working, the route returns that attempt. When
+it has ended (rejected, expired or cancelled) and shares remain, the next
+call starts the next attempt. Two attempts are never live at once. A working
+exit is not cancelled or repriced; a sell the market has moved past waits
+until its day order ends.
+
+Each attempt is retained as a follow exit (`attempt` is omitted for the
+first). Replay re-derives the sell limit from the recorded mark and rechecks
+the trigger arithmetic; the source need not still be current. Read back with
 `GET /v1/copy-follow-exits/{id}`; its fills reconcile through the same book
 sync as the entry.
 
@@ -376,18 +418,22 @@ Exits can also be enforced automatically: `serve
 --automatic-follow-exits --follow-exit-quotes-file <absolute independent
 quotes JSON> --follow-exit-fee <fee>` (together with the `--follow-paper-*`
 flags) starts the follow-exit worker, which polls every 30 seconds. Each
-cycle it takes the retained buy placements with no exit yet, fetches fresh
-bids from the independent quotes file (the same format as the incubation
-safety quotes file), and runs the same shared exit core as the manual route
-for placements whose holding deadline has passed or whose bid is at or
-below the intent stop — recovery lookup before any POST, book sync, trigger
-recheck, deterministic worker selection IDs (`follow-exit-auto-…`), and
-retained recording identical to the manual path. Not-due and still-unfilled
-placements are skipped silently; quote/book/venue/recording failures fail
-the cycle and surface under the `copy_follow_exit` readiness capability
-(`/v1/readiness/copy_follow_exit`, codes `follow_exit_current`,
-`follow_exit_stale`, `follow_exit_cycle_failed`, …). With the flag off,
-exits remain manual and nothing is posted on a timer.
+cycle it takes the retained buy placements that still hold shares, can still
+fill, or have a working exit. It asks the independent quotes file (the same
+format as the incubation safety quotes file) for one symbol at a time, so a
+missing or stale quote stops only the follows in that symbol. Other symbols
+the book has traded are valued at the book's last retained price. Due
+placements then go through the same exit core as the manual route, with
+deterministic selection IDs (`follow-exit-auto-…`). The wait before a new
+attempt starts at 30 seconds and doubles to at most an hour.
+
+Not-due and still-unfilled placements are skipped silently, and an entry
+that ended with no fills is dropped. Any other failure, including a position
+waiting for its next attempt, fails the cycle and surfaces under the
+`copy_follow_exit` readiness capability (`/v1/readiness/copy_follow_exit`,
+codes `follow_exit_current`, `follow_exit_stale`, `follow_exit_retry_wait`,
+`follow_exit_cycle_failed`, …). With the flag off, exits remain manual and
+nothing is posted on a timer.
 
 Recording an execution intent is the next retained step:
 `POST /v1/copy-follow-admissions/{id}/execute` with `{id, marks}` recomputes

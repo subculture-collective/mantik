@@ -127,14 +127,6 @@ func (p *projection) placementForIntent(c FollowPlacementCommand, at time.Time, 
 	if proposal == nil || proposal.SHA256 != acceptance.ProposalSHA256 {
 		return FollowPlacementSelection{}, ErrConflict
 	}
-	watch, ok := p.policies[acceptance.WatchID]
-	if !ok || watch.SHA256 != acceptance.PolicySHA256 || watch.Command.Policy.Behavior != "bounded_paper_follow" {
-		return FollowPlacementSelection{}, ErrConflict
-	}
-	head, ok := p.sources[sourceKey(proposal.Source)]
-	if !ok || head.Command.ID != proposal.CaptureID {
-		return FollowPlacementSelection{}, ErrConflict
-	}
 	key := workerplan.Hash(struct{ Method, ReceiverID, IntentID string }{followPlacementSourceMethod, c.ReceiverID, c.IntentID})
 	placement, duplicate := p.followPlacements[key]
 	if !duplicate {
@@ -154,7 +146,7 @@ func (p *projection) placementForIntent(c FollowPlacementCommand, at time.Time, 
 	return result, nil
 }
 
-func validateFollowPlacementSource(j Journal, e Entry) error {
+func validateFollowPlacementSource(_ Journal, e Entry) error {
 	if e.FollowPlacementMethod == "" {
 		if e.FollowPlacement != nil {
 			return ErrInvalid
@@ -164,9 +156,8 @@ func validateFollowPlacementSource(j Journal, e Entry) error {
 	if e.FollowPlacementMethod != followPlacementSourceMethod || e.FollowPlacement == nil {
 		return ErrInvalid
 	}
-	view, err := inspectApplicability(j, e.FollowPlacement.Placement.CaptureID, e.At, e.SHA256)
-	if err != nil || view.Status != "copy_source_mapping_and_admission_unavailable" {
-		return ErrConflict
-	}
+	// The order already reached the venue, so it is retained even if its source
+	// changed in the meantime: an unretained order would get no stop or deadline
+	// exit. The caller checks that the source is current before it posts.
 	return nil
 }
