@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/executioncost"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
@@ -384,5 +386,96 @@ func TestIncubationSupervisionRestampsStagedCycle(t *testing.T) {
 	}
 	if broker.posts.Load() != 0 {
 		t.Fatal("restamped refused cycle posted an order")
+	}
+}
+
+// deadlineStore records the context deadline of each cycle's gate read. Only a
+// cycle reads a gate; the supervisor and the safety worker do not.
+type deadlineStore struct {
+	*supervisionStore
+	left chan time.Duration
+}
+
+func (s *deadlineStore) StrategyGate(ctx context.Context, id string) (strategygate.Record, error) {
+	left := time.Duration(0)
+	if at, ok := ctx.Deadline(); ok {
+		left = time.Until(at)
+	}
+	select {
+	case s.left <- left:
+	default:
+	}
+	return s.supervisionStore.StrategyGate(ctx, id)
+}
+
+// stagedCycle writes the supervisor's files, with one cycle decided before a
+// retained book event when stale.
+func stagedCycle(t *testing.T, stale bool, universe *marketdata.UniverseReport) (store *supervisionStore, cyclePath, configPath string) {
+	t.Helper()
+	root, now := t.TempDir(), time.Now().UTC()
+	quotesPath := filepath.Join(root, "quotes.json")
+	configPath, cyclePath = filepath.Join(root, "safety.json"), filepath.Join(root, "cycle.json")
+	quoteAt := now.Add(-time.Second)
+	quotes := map[string]account.IncubationQuote{"SPY": {Symbol: "SPY", Bid: "99.99", Ask: "100.01", BidQuantity: "100", AskQuantity: "100", OccurredAt: quoteAt, ReceivedAt: quoteAt, SourceSHA256: strings.Repeat("a", 64), EvidenceClass: "prospective_market_unqualified"}}
+	privateSupervisionJSON(t, quotesPath, quotes)
+	privateSupervisionJSON(t, configPath, incubationSafetyInput{QuotesFile: quotesPath, Symbols: []string{"SPY"}, Fees: map[string]string{"SPY": "1"}, MaximumHoldingSeconds: 3600, IntervalSeconds: 1})
+	cfg := library.Default(library.Trend)
+	in := incubationInput{ID: "staged-cycle", DecidedAt: now.Add(-30 * time.Second), ExecuteAt: quoteAt, Quotes: quotes, Strategies: []incubationStrategyInput{{SleeveID: "trend", GateID: "missing-gate", Library: &cfg, Assets: []string{"SPY"}, Universe: universe}}}
+	if universe != nil {
+		universe.AsOf = in.DecidedAt
+	}
+	privateSupervisionJSON(t, cyclePath, in)
+	store = &supervisionStore{Memory: storage.NewMemory()}
+	state, err := store.CreateCappedBook(t.Context(), account.DefaultCappedConfig("supervised-book", "supervision-fixture", account.Cash, now.Add(-time.Minute)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stale {
+		if _, err := store.ApplyCappedBook(t.Context(), "supervised-book", state.Version, account.BookCommand{ID: "setup-observe", Kind: "risk_observe", At: now.Add(-20 * time.Second), Marks: map[string]string{"SPY": "100"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return store, cyclePath, configPath
+}
+
+// A cycle holds the paper client's turn, so it cannot outlast one safety cycle.
+func TestIncubationSupervisionBoundsEachCycle(t *testing.T) {
+	for name, stale := range map[string]bool{"first attempt": false, "restamped attempt": true} {
+		t.Run(name, func(t *testing.T) {
+			inner, cyclePath, configPath := stagedCycle(t, stale, nil)
+			store := &deadlineStore{supervisionStore: inner, left: make(chan time.Duration, 1)}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() {
+				done <- runIncubationSupervision(ctx, service.IncubationRunner{Store: store, Broker: &supervisionBroker{}, BookID: "supervised-book"}, cyclePath, configPath, io.Discard, nil)
+			}()
+			select {
+			case left := <-store.left:
+				if left <= 0 || left > time.Minute {
+					t.Error("cycle ran without a one-minute deadline", left)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("cycle never reached its gate")
+			}
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A universe is pinned to the decision clock, so moving that clock would turn
+// the strategy's decision into a hold.
+func TestIncubationSupervisionDoesNotRestampAUniverse(t *testing.T) {
+	store, cyclePath, configPath := stagedCycle(t, true, &marketdata.UniverseReport{})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	if err := runIncubationSupervision(ctx, service.IncubationRunner{Store: store, Broker: &supervisionBroker{}, BookID: "supervised-book"}, cyclePath, configPath, &out, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"Error": "decision precedes retained book state"`) || store.gateReads.Load() != 0 {
+		t.Fatal("a universe cycle was restamped", out.String())
 	}
 }
