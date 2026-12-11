@@ -17,6 +17,7 @@ import (
 // transaction readers must not wait on a warmup that may need a pool connection.
 type cappedReplayCache struct {
 	mu    sync.Mutex
+	dir   string // where verified replays are saved; empty saves none
 	books map[string]*cappedReplayEntry
 }
 type cappedReplayEntry struct {
@@ -25,6 +26,7 @@ type cappedReplayEntry struct {
 	raw     []byte
 	version int64
 	modern  bool
+	saved   int64 // the version last written to the replay directory
 }
 
 func (c *cappedReplayCache) entry(id string) *cappedReplayEntry {
@@ -41,16 +43,30 @@ func (c *cappedReplayCache) entry(id string) *cappedReplayEntry {
 func (c *cappedReplayCache) remember(id string, version int64, modern bool, raw []byte) {
 	e := c.entry(id)
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.raw == nil || version > e.version {
 		e.raw = bytes.Clone(raw)
 		e.version, e.modern = version, modern
+	}
+	save := c.dir != "" && modern && version >= e.saved+replayFileStep
+	if save {
+		e.saved = version
+	}
+	e.mu.Unlock()
+	if save {
+		saveReplay(c.dir, id, version, raw)
 	}
 }
 func (e *cappedReplayEntry) snapshot() ([]byte, int64, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return bytes.Clone(e.raw), e.version, e.modern
+}
+
+// resumed records that the saved copy already holds this version.
+func (e *cappedReplayEntry) resumed(version int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.saved = max(e.saved, version)
 }
 
 // loadCapped always pins a database version first. A cache hit is usable only
@@ -118,6 +134,12 @@ func (p *Postgres) loadCappedBounded(ctx context.Context, q cappedQuery, id stri
 		return account.CappedState{}, err
 	}
 	cfg = state.Config // Match legacy replay's UTC normalization.
+	if raw == nil && p.cappedReplay.dir != "" {
+		if raw, cachedVersion = savedReplay(ctx, q, p.cappedReplay.dir, cfg, version); raw != nil {
+			modern = true
+			entry.resumed(cachedVersion)
+		}
+	}
 	if raw != nil {
 		if err = json.Unmarshal(raw, &state); err != nil {
 			return account.CappedState{}, err

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
@@ -31,12 +32,16 @@ func OpenPostgres(ctx context.Context, url string) (*Postgres, error) {
 	if config.ConnConfig.Database != "mantik" && !strings.HasPrefix(config.ConnConfig.Database, "mantik_test_") {
 		return nil, errors.New("bootstrap requires database mantik or mantik_test_*; existing Augr databases are not supported")
 	}
+	replayDir := os.Getenv(ReplayDirEnv)
+	if err := openReplayDir(replayDir); err != nil {
+		return nil, err
+	}
 	config.MaxConns = 4
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, errors.New("cannot initialize PostgreSQL pool")
 	}
-	p := &Postgres{pool: pool}
+	p := &Postgres{pool: pool, cappedReplay: cappedReplayCache{dir: replayDir}}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
 		return nil, errors.New("cannot connect to PostgreSQL")
