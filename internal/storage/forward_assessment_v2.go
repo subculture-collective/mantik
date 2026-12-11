@@ -48,6 +48,9 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 	a := forward.Assessment{PlanID: p.Plan.ID, DeclarationID: d.ID, StrategyID: d.StrategyID, SleeveID: d.SleeveID, Policy: forward.AssessmentPolicyV2, At: at.UTC(), Status: "unavailable", PlanSHA256: p.SHA256, WindowSHA256: w.SHA256, SourceSHA256: w.SourceSHA256, JournalVersion: b.Version, JournalSHA256: workerplan.Hash(b), SearchStarts: starts, SearchTotal: int64(len(starts)), FamilySHA256: workerplan.Hash(starts), FillSHA256: []string{}}
 	finish := func(reason string) forward.Assessment {
 		a.Reason = reason
+		if w.Declaration.Rehearsal && a.Status == "passed" {
+			a.Status = "rehearsal_complete"
+		}
 		a.QualificationCredit = a.Status == "passed"
 		a.SHA256 = workerplan.Hash(a)
 		return a

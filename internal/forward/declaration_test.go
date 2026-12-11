@@ -172,3 +172,28 @@ func TestForwardAssessmentV2PlanValidation(t *testing.T) {
 		t.Fatal("180-day window with MinSessions=2 accepted past the cap")
 	}
 }
+
+func TestForwardRehearsalSchema(t *testing.T) {
+	d := Declaration{ExitLeadSeconds: 86400, ExpectedMaxCycleGapSeconds: 3600}
+	if d.RecordSchema() != SchemaV3 {
+		t.Fatal(d.RecordSchema())
+	}
+	d.Rehearsal = true
+	if d.RecordSchema() != SchemaV4 {
+		t.Fatal(d.RecordSchema())
+	}
+	raw, e := json.Marshal(d)
+	if e != nil || !strings.Contains(string(raw), `"rehearsal":true`) {
+		t.Fatal(string(raw), e)
+	}
+	d.Rehearsal = false
+	d.ExpectedMaxCycleGapSeconds = 0
+	d.ExitLeadSeconds = 0
+	if d.RecordSchema() != Schema {
+		t.Fatal("legacy declaration must keep v1")
+	}
+	raw, _ = json.Marshal(d)
+	if strings.Contains(string(raw), "rehearsal") {
+		t.Fatalf("legacy bytes changed: %s", raw)
+	}
+}

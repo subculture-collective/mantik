@@ -873,3 +873,17 @@ func TestForwardAssessmentV2DailyAlpha(t *testing.T) {
 		t.Fatalf("late fill voided the window: %s", a.Reason)
 	}
 }
+
+// #169: a rehearsal declaration's would-be pass is labelled
+// rehearsal_complete and earns no qualification credit.
+func TestForwardAssessmentRehearsalNeverPasses(t *testing.T) {
+	s := NewMemory()
+	d, p, b := assessmentFixture(t, s, 6)
+	w, _ := s.ForwardDeclaration(context.Background(), d.ID)
+	w.Declaration.Rehearsal = true
+	starts := []strategytrial.Start{registryStart("failed"), registryStart("unfinished")}
+	a := evaluateForward(p, w, b, starts, false, d.OutcomeDeadline)
+	if a.Status != "rehearsal_complete" || a.QualificationCredit {
+		t.Fatalf("rehearsal converted wrongly: status=%s credit=%v reason=%s", a.Status, a.QualificationCredit, a.Reason)
+	}
+}

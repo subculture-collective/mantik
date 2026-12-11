@@ -22,6 +22,11 @@ const SchemaV2 = "mantik-forward-declaration-v2"
 // SchemaV3 marks a declaration that declares ExpectedMaxCycleGapSeconds.
 // Declarations without it keep their v1/v2 schema, bytes and hashes.
 const SchemaV3 = "mantik-forward-declaration-v3"
+
+// SchemaV4 marks a rehearsal declaration (#169): labelled non-qualifying
+// windows that may use operational probes. They earn no qualification
+// credit and can never promote.
+const SchemaV4 = "mantik-forward-declaration-v4"
 const MaxSeconds int64 = 90 * 24 * 60 * 60
 
 var (
@@ -69,10 +74,17 @@ type Declaration struct {
 	// cycle is expected to land inside the lead window before the hard limit
 	// (#165). Zero declares no gap expectation (legacy behaviour).
 	ExpectedMaxCycleGapSeconds int64 `json:"expected_max_cycle_gap_seconds,omitempty"`
+	// Rehearsal marks a labelled, non-qualifying forward window (#169). It
+	// may use operational probe strategies; its assessments never pass and
+	// never promote. False keeps all prior schemas and bytes.
+	Rehearsal bool `json:"rehearsal,omitempty"`
 }
 
 // RecordSchema names the schema a record of this declaration carries.
 func (d Declaration) RecordSchema() string {
+	if d.Rehearsal {
+		return SchemaV4
+	}
 	if d.ExpectedMaxCycleGapSeconds > 0 {
 		return SchemaV3
 	}
