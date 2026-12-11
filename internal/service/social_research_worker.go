@@ -39,7 +39,7 @@ func RunSocialResearchCycle(ctx context.Context, store SocialResearchWorkerStore
 	if err != nil {
 		return err
 	}
-	journal := socialwatch.Journal{Schema: socialwatch.Schema, ReceiverID: retained.ReceiverID, Entries: retained.History}
+	journal := retained.Journal()
 	history, err := socialwatch.Read(journal)
 	if err != nil {
 		return err

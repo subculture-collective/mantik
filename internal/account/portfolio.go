@@ -198,6 +198,28 @@ func SleeveAvailable(s CappedState, sleeveID, symbol string) (*big.Rat, error) {
 	return held, nil
 }
 
+// SleeveHolding is the signed quantity a sleeve's fills hold in a symbol. Open
+// orders do not count, so an open sell that is later cancelled cannot make it
+// look sold.
+func SleeveHolding(s CappedState, sleeveID, symbol string) (*big.Rat, error) {
+	r, e := replay(s)
+	if e != nil {
+		return nil, e
+	}
+	held := new(big.Rat)
+	for _, o := range r.orders {
+		if o.order.SleeveID != sleeveID || o.order.Symbol != symbol {
+			continue
+		}
+		if o.order.Side == "sell" {
+			held.Sub(held, o.filled)
+		} else {
+			held.Add(held, o.filled)
+		}
+	}
+	return held, nil
+}
+
 // sleeveHeld is the signed quantity the order's sleeve holds in its symbol, less
 // what that sleeve's other open orders on the same side already reduce. Pending
 // opening orders cannot supply stock.

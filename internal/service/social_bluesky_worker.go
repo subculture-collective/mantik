@@ -107,6 +107,32 @@ func sourceKeyString(s socialwatch.SourceRef) string {
 	return workerplan.Hash(s)
 }
 
+// activeSocialSources names the sources whose newest accepted capture is a
+// recorded post, not a deletion.
+func activeSocialSources(history []socialwatch.Entry) map[string]bool {
+	active := map[string]bool{}
+	for _, e := range history {
+		if e.Capture == nil || !e.Capture.SourceAccepted {
+			continue
+		}
+		c := e.Capture
+		k := sourceKeyString(c.Source.Source)
+		if c.Source.Kind == "delete" {
+			delete(active, k)
+		} else if c.Command.EvidenceClass == "recorded_social_unqualified" {
+			active[k] = true
+		}
+	}
+	return active
+}
+
+// archivedSourceActive reads a source the working journal no longer holds
+// from the archive, so a repost of an older post still starts research.
+func archivedSourceActive(ctx context.Context, store storage.SocialWatchStore, s socialwatch.SourceRef) bool {
+	catalog, err := socialHistoryWith(ctx, store, socialwatch.SourceKey(s))
+	return err == nil && activeSocialSources(catalog.History)[sourceKeyString(s)]
+}
+
 func (w *SocialBlueskyWorker) Cycle(ctx context.Context, store storage.SocialWatchStore, now time.Time) (err error) {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -155,22 +181,7 @@ func (w *SocialBlueskyWorker) Cycle(ctx context.Context, store storage.SocialWat
 
 	// Track active non-deleted sources in SocialWatchStore so resolved reposts
 	// can request research safely while external/deleted parents stay unqueued.
-	activeSources := map[string]bool{}
-	for _, e := range history.History {
-		if e.Capture == nil {
-			continue
-		}
-		c := e.Capture
-		if !c.SourceAccepted {
-			continue
-		}
-		k := sourceKeyString(c.Source.Source)
-		if c.Source.Kind == "delete" {
-			delete(activeSources, k)
-		} else if c.Command.EvidenceClass == "recorded_social_unqualified" {
-			activeSources[k] = true
-		}
-	}
+	activeSources := activeSocialSources(history.History)
 
 	var candidates []blueskyCandidate
 	type deletionCandidate struct {
@@ -400,7 +411,7 @@ func (w *SocialBlueskyWorker) Cycle(ctx context.Context, store storage.SocialWat
 		}
 		requestResearch := c.behavior == "research" && now.Sub(c.occurredAt) <= time.Duration(c.delaySeconds)*time.Second
 		if requestResearch && c.kind == "repost" {
-			requestResearch = c.repostOf != nil && activeSources[sourceKeyString(*c.repostOf)]
+			requestResearch = c.repostOf != nil && (activeSources[sourceKeyString(*c.repostOf)] || archivedSourceActive(ctx, store, *c.repostOf))
 		}
 		capID := blueskyCaptureID(c.watchID, c.postURI, 1)
 		cmd := socialwatch.CaptureCommand{

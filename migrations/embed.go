@@ -442,3 +442,9 @@ var RTDSMVintages string
 //
 //go:embed 0133_cash_rate_board_series.sql
 var CashRateBoardSeries string
+
+// SocialArchive holds rotated social journal entries and finished research
+// dispatches.
+//
+//go:embed 0134_social_archive.sql
+var SocialArchive string

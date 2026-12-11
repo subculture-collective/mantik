@@ -44,10 +44,12 @@ func TestMemoryCases(t *testing.T) {
 	if _, err := m.InspectCase(cancelled, again.Fixture.ID); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if _, err := caseCatalog(domain.DecisionCase{}, make([]domain.RoutingCase, 260)); err != nil {
+	// Social research cases come on top of the 260 operator and fixture cases.
+	limit := 260 + 16*MaxSocialResearchDispatches
+	if _, err := caseCatalog(domain.DecisionCase{}, make([]domain.RoutingCase, limit)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := caseCatalog(domain.DecisionCase{}, make([]domain.RoutingCase, 261)); !errors.Is(err, errCaseCapacity) {
+	if _, err := caseCatalog(domain.DecisionCase{}, make([]domain.RoutingCase, limit+1)); !errors.Is(err, errCaseCapacity) {
 		t.Fatal("over-capacity readback accepted")
 	}
 }

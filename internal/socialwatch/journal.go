@@ -316,9 +316,10 @@ type Entry struct {
 	SHA256                      string                          `json:"sha256"`
 }
 type Journal struct {
-	Schema     string  `json:"schema"`
-	ReceiverID string  `json:"receiver_id"`
-	Entries    []Entry `json:"entries"`
+	Schema     string       `json:"schema"`
+	ReceiverID string       `json:"receiver_id"`
+	Archived   *ArchiveMark `json:"archived,omitempty"`
+	Entries    []Entry      `json:"entries"`
 }
 type Receipt struct {
 	Entry     Entry `json:"entry"`
@@ -344,6 +345,7 @@ type Catalog struct {
 	ResearchRequests       []ResearchRequest       `json:"research_requests,omitempty"`
 	ReceiverID             string                  `json:"receiver_id"`
 	HeadSHA256             string                  `json:"head_sha256"`
+	Archived               *ArchiveMark            `json:"archived,omitempty"`
 	Watches                []WatchView             `json:"watches"`
 	History                []Entry                 `json:"history"`
 }
@@ -599,14 +601,35 @@ func replay(j Journal) (projection, error) {
 	if err != nil || len(raw) > MaxJournalBytes {
 		return p, ErrCapacity
 	}
+	archived, sequence := 0, 0
+	if a := j.Archived; a != nil {
+		// The last carried entry is the archived head.
+		if !a.valid() || len(j.Entries) == 0 || j.Entries[len(j.Entries)-1].Sequence < a.Through {
+			return p, ErrInvalid
+		}
+		archived, p.head, p.last = a.Through, a.HeadSHA256, a.At
+	}
 	ids := map[string]bool{}
 	for i, e := range j.Entries {
-		id, _, err := e.Command.identity()
+		id, owner, err := e.Command.identity()
 		if err != nil || ids[id] {
 			return p, ErrInvalid
 		}
 		ids[id] = true
-		expected, err := p.apply(j.ReceiverID, e.Command, e.At, i+1, e.ResearchRequestMethod, e.FollowProposalMethod, e.FollowAcceptanceMethod, e.FollowAdmissionMethod, e.FollowExecutionIntentMethod, e.FollowPlacementMethod, e.FollowExitMethod)
+		if e.Sequence <= archived {
+			if owner != j.ReceiverID || e.Sequence <= sequence || e.At.After(j.Archived.At) || i > 0 && e.At.Before(j.Entries[i-1].At) || VerifyEntry(e) != nil || e.Sequence == archived && (e.SHA256 != j.Archived.HeadSHA256 || !e.At.Equal(j.Archived.At)) {
+				return p, ErrInvalid
+			}
+			sequence = e.Sequence
+			p.carry(e)
+			continue
+		}
+		// Nothing is missing between the archived head and the newest entry.
+		if sequence < archived {
+			return p, ErrInvalid
+		}
+		sequence++
+		expected, err := p.apply(j.ReceiverID, e.Command, e.At, sequence, e.ResearchRequestMethod, e.FollowProposalMethod, e.FollowAcceptanceMethod, e.FollowAdmissionMethod, e.FollowExecutionIntentMethod, e.FollowPlacementMethod, e.FollowExitMethod)
 		if err != nil || !reflect.DeepEqual(expected, e) {
 			return p, ErrInvalid
 		}
@@ -623,7 +646,7 @@ func Read(j Journal) (Catalog, error) {
 	if err != nil {
 		return Catalog{}, err
 	}
-	out := Catalog{ReceiverID: j.ReceiverID, HeadSHA256: p.head, Watches: []WatchView{}, History: clone(j.Entries)}
+	out := Catalog{ReceiverID: j.ReceiverID, HeadSHA256: p.head, Archived: clone(j.Archived), Watches: []WatchView{}, History: clone(j.Entries)}
 	for _, r := range p.policies {
 		out.Watches = append(out.Watches, WatchView{Policy: r, ConnectorStatus: "connector_not_configured", ConnectorScope: SourceRef{Provider: r.Command.Policy.Provider, AccountID: r.Command.Policy.AccountID}})
 	}
@@ -659,6 +682,11 @@ func Read(j Journal) (Catalog, error) {
 		return strings.Compare(a.Policy.Command.Policy.ID, b.Policy.Command.Policy.ID)
 	})
 	return out, nil
+}
+
+// Journal is the working journal a catalog was read from.
+func (c Catalog) Journal() Journal {
+	return Journal{Schema: Schema, ReceiverID: c.ReceiverID, Archived: c.Archived, Entries: c.History}
 }
 func Append(j Journal, c Command, now func() time.Time) (Journal, Receipt, error) {
 	p, err := replay(j)
@@ -720,7 +748,11 @@ func Append(j Journal, c Command, now func() time.Time) (Journal, Receipt, error
 	if c.FollowExit != nil {
 		followExitMethod = followExitSourceMethod
 	}
-	e, err := p.apply(j.ReceiverID, c, now(), len(j.Entries)+1, method, followMethod, followAcceptMethod, followAdmissionMethod, followExecutionIntentMethod, followPlacementMethod, followExitMethod)
+	sequence := 1
+	if n := len(j.Entries); n > 0 {
+		sequence = j.Entries[n-1].Sequence + 1
+	}
+	e, err := p.apply(j.ReceiverID, c, now(), sequence, method, followMethod, followAcceptMethod, followAdmissionMethod, followExecutionIntentMethod, followPlacementMethod, followExitMethod)
 	if err != nil {
 		return Journal{}, Receipt{}, err
 	}

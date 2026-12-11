@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,7 +15,10 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -44,6 +48,19 @@ func socialWatchError(w http.ResponseWriter, err error) {
 		write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 	}
 }
+
+// socialHistoryWith reads the working journal. When the entry a key names has
+// moved to the archive, it reads again with that entry and what it cites, so a
+// record is still found by ID.
+func socialHistoryWith(ctx context.Context, backend storage.SocialWatchStore, key string) (socialwatch.Catalog, error) {
+	all, err := backend.SocialHistory(ctx)
+	archive, ok := backend.(storage.SocialArchiveStore)
+	if err != nil || !ok || all.Archived == nil || slices.ContainsFunc(all.History, func(e socialwatch.Entry) bool { return slices.Contains(e.Keys(), key) }) {
+		return all, err
+	}
+	return archive.SocialHistoryWith(ctx, []string{key})
+}
+
 func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blueskyWorker *SocialBlueskyWorker, secWorker *SecCopyWorker, paperBroker cappedbook.Broker) {
 	blueskyIntake := blueskyWorker
 	if dispatcher, ok := store.(storage.SocialResearchDispatchStore); ok {
@@ -221,12 +238,12 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		all, err := backend.SocialHistory(ctx)
+		all, err := socialHistoryWith(ctx, backend, socialwatch.CommandKey(r.PathValue("id")))
 		if err != nil {
 			socialWatchError(w, err)
 			return
 		}
-		result, err := socialwatch.InspectApplicability(socialwatch.Journal{Schema: socialwatch.Schema, ReceiverID: all.ReceiverID, Entries: all.History}, r.PathValue("id"), clock.Now())
+		result, err := socialwatch.InspectApplicability(all.Journal(), r.PathValue("id"), clock.Now())
 		if err != nil {
 			socialWatchError(w, err)
 			return
@@ -243,7 +260,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		all, err := backend.SocialHistory(ctx)
+		all, err := socialHistoryWith(ctx, backend, socialwatch.CommandKey(id))
 		if err != nil {
 			// Invalid durable source data is an owner failure, not a bad GET.
 			write(w, http.StatusServiceUnavailable, map[string]string{"error": "social watch storage unavailable"})
@@ -267,7 +284,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -288,7 +305,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -320,7 +337,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -374,7 +391,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -446,7 +463,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -511,7 +528,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -606,7 +623,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		// one-placement-per-acceptance check hold through the POST.
 		placing.Lock()
 		defer placing.Unlock()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -713,7 +730,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		// The order is posted before it can be recorded, so the source must be
 		// current now.
-		source, err := socialwatch.InspectApplicability(socialwatch.Journal{Schema: socialwatch.Schema, ReceiverID: history.ReceiverID, Entries: history.History}, acceptance.CaptureID, now)
+		source, err := socialwatch.InspectApplicability(history.Journal(), acceptance.CaptureID, now)
 		if err != nil {
 			socialWatchError(w, err)
 			return
@@ -776,7 +793,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -829,7 +846,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -922,7 +939,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -943,7 +960,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -970,7 +987,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -991,7 +1008,7 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		history, err := backend.SocialHistory(ctx)
+		history, err := socialHistoryWith(ctx, backend, socialwatch.RecordKey(id))
 		if err != nil {
 			write(w, 503, map[string]string{"error": "social watch storage unavailable"})
 			return
@@ -1018,6 +1035,42 @@ func socialWatchRoutes(mux *http.ServeMux, store storage.Store, clock Clock, blu
 		}
 		write(w, http.StatusOK, socialwatch.DelayProfileOf(history))
 	})
+	if archive, ok := store.(storage.SocialArchiveStore); ok {
+		// One bounded page of archived entries or dispatches, newest first.
+		// next_before reads the page below; the chain is checked across pages.
+		mux.HandleFunc("GET /v1/social-archive", func(w http.ResponseWriter, r *http.Request) {
+			values, err := url.ParseQuery(r.URL.RawQuery)
+			if err != nil || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+				socialWatchError(w, socialwatch.ErrInvalid)
+				return
+			}
+			for key, value := range values {
+				if (key != "kind" && key != "before" && key != "limit") || len(value) != 1 {
+					socialWatchError(w, socialwatch.ErrInvalid)
+					return
+				}
+			}
+			kind, before, limit := cmp.Or(values.Get("kind"), "entry"), int64(0), storage.MaxSocialArchivePage
+			if values.Has("before") {
+				before, err = strconv.ParseInt(values.Get("before"), 10, 64)
+			}
+			if err == nil && values.Has("limit") {
+				limit, err = strconv.Atoi(values.Get("limit"))
+			}
+			if err != nil {
+				socialWatchError(w, socialwatch.ErrInvalid)
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			defer cancel()
+			page, err := archive.SocialArchive(ctx, kind, before, limit)
+			if err != nil {
+				socialWatchError(w, err)
+				return
+			}
+			write(w, 200, page)
+		})
+	}
 	mux.HandleFunc("GET /v1/social-recordings/{id}", recording)
 	mux.HandleFunc("GET /v1/copy-recordings/{id}", recording)
 	mux.HandleFunc("GET /v1/social-recordings/{id}/applicability", applicability)

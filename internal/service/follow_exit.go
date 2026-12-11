@@ -51,12 +51,32 @@ type followExitProgress struct {
 	Live      bool                // that attempt may still be working at the venue
 	EntryLive bool                // the entry may still fill
 	Remaining *big.Rat            // shares this placement may still sell
+	Own       *big.Rat            // shares it bought less its own exits' fills
 }
 
 // done reports that nothing is left to protect: the entry cannot fill any more,
 // no exit is working, and no shares remain.
 func (p followExitProgress) done() bool {
 	return !p.EntryLive && !p.Live && p.Remaining.Sign() <= 0
+}
+
+// followPlacementFinished reports that a buy placement can never need another
+// exit: nothing of its own is working, and either its own exits sold what it
+// bought or the follow sleeve's fills hold no shares of the symbol. Unlike
+// done, it ignores the sleeve's other open sells, which may still be
+// cancelled and leave these shares held.
+func followPlacementFinished(state account.CappedState, placement socialwatch.FollowPlacement, p followExitProgress) (bool, error) {
+	if p.EntryLive || p.Live {
+		return false, nil
+	}
+	if p.Own.Sign() <= 0 {
+		return true, nil
+	}
+	held, err := account.SleeveHolding(state, followSleeve, placement.Symbol)
+	if err != nil {
+		return false, err
+	}
+	return held.Sign() <= 0, nil
 }
 
 func followExitProgressOf(state account.CappedState, placement socialwatch.FollowPlacement) (followExitProgress, error) {
@@ -96,6 +116,7 @@ func followExitProgressOf(state account.CappedState, placement socialwatch.Follo
 			out.Remaining.Sub(out.Remaining, q)
 		}
 	}
+	out.Own = new(big.Rat).Set(out.Remaining)
 	if out.Remaining.Sign() <= 0 {
 		return out, nil
 	}

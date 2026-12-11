@@ -356,7 +356,17 @@ func loadPosts(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	}
 	names := watchNames(c)
 	pane := tuiPane{columns: []tuiColumn{{title: "Posted", width: 13}, {title: "Account", width: 20, optional: true}, {title: "Stocks", width: 12}, {title: "Post"}}, empty: "No followed account has posted about its stocks yet."}
-	for _, entry := range slices.Backward(c.History) {
+	entries := c.History
+	if c.Archived != nil {
+		// Older posts are in the archive. The newest page of it is enough here;
+		// the service reads further pages with before=.
+		if page, err := tuiGet[storage.SocialArchivePage](ctx, e, "/v1/social-archive?kind=entry", tuiSlower); err == nil {
+			entries = slices.Concat(page.Entries, entries)
+			slices.SortStableFunc(entries, func(a, b socialwatch.Entry) int { return a.Sequence - b.Sequence })
+			entries = slices.CompactFunc(entries, func(a, b socialwatch.Entry) bool { return a.Sequence == b.Sequence })
+		}
+	}
+	for _, entry := range slices.Backward(entries) {
 		if entry.Capture == nil {
 			continue
 		}
@@ -428,8 +438,11 @@ func loadSocialLimits(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		if sentErr == nil {
 			out = append(out, line("Posts that started research", len(sent.Records), storage.MaxSocialResearchDispatches)...)
 		}
+		if a := c.Archived; a != nil {
+			out = append(out, "", fmt.Sprintf("In the archive: %d older posts and records, %d finished research starts", a.Through, a.Dispatches))
+		}
 		out = append(out, "")
-		out = append(out, paragraph(toneDim, "When either limit is reached, Mantik stops keeping new posts or stops starting research from them.", width)...)
+		out = append(out, paragraph(toneDim, "With automatic retention on, Mantik moves posts older than a day and finished research to the archive once either count passes half its limit. It keeps recent posts, open cases and copy-follow orders that are still working. If a limit is reached anyway, Mantik stops keeping new posts or stops starting research from them.", width)...)
 		for _, g := range delays.Groups {
 			span := func(ms int64) string { return strings.TrimSuffix(ago(time.Duration(ms)*time.Millisecond), " ago") }
 			out = append(out, headed("How soon after posting Mantik reads a post ("+plainText(g.Provider)+")", factLines([][2]string{

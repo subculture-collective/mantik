@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/routing"
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 	"github.com/jackc/pgx/v5"
 )
@@ -111,7 +113,7 @@ func extendsFeedArchive(previous FeedArchive, current FeedEvidenceSnapshot) erro
 		if current.Retention == nil || current.Retention.Checkpoint.Archive != previous.FeedArchiveHeader {
 			return ErrFeedArchiveConflict
 		}
-		pruned, retirement, err := planRetainedFeed(old, current.Retention.Checkpoint, current.Retention.Prefixes, old.Retention)
+		pruned, retirement, err := planRetainedFeed(current.Retention.Schema, old, current.Retention.Checkpoint, current.Retention.Prefixes, old.Retention)
 		if err != nil || !reflect.DeepEqual(retirement, current.Retention) {
 			return ErrFeedArchiveConflict
 		}
@@ -147,7 +149,16 @@ func extendsActiveFeed(previous, current FeedEvidenceSnapshot) error {
 	}
 	if previous.Routing != nil {
 		for id, old := range previous.Routing.Inputs {
-			if current.Routing == nil || !reflect.DeepEqual(old, current.Routing.Inputs[id]) {
+			var next domain.RetainedRoutingInput
+			kept := false
+			if current.Routing != nil {
+				next, kept = current.Routing.Inputs[id]
+			}
+			// Social journal rotation archives finished research inputs.
+			if !kept && old.Input.Source == routing.OwnedSocialResearchSource {
+				continue
+			}
+			if !kept || !reflect.DeepEqual(old, next) {
 				return ErrFeedArchiveConflict
 			}
 		}
