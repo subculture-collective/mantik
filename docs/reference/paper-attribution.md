@@ -333,7 +333,9 @@ source kind (`social`/`copy`), activity kind and evidence class, with
 capture and accepted counts and min/median/mean/max (whole milliseconds) for
 observation delay (claimed occurrence → claimed observation), ingestion
 delay (claimed observation → owner retention) and availability delay
-(occurrence → retention). `mantik social-delay-profile` renders the same
+(occurrence → retention). Deletion records and records with a negative delay
+are left out of the groups and counted in `excluded_captures`.
+`mantik social-delay-profile` renders the same
 profile as a table or complete JSON after validating its hash. SEC filing
 captures therefore profile at their natural multi-day availability delays
 (Form 4 transaction → filing → retention), while Bluesky posts profile in

@@ -38,6 +38,7 @@ type DelayProfile struct {
 	ReceiverID          string              `json:"receiver_id"`
 	Groups              []DelayProfileGroup `json:"groups"`
 	TotalCaptures       int                 `json:"total_captures"`
+	ExcludedCaptures    int                 `json:"excluded_captures"`
 	QualificationCredit bool                `json:"qualification_credit"`
 	SHA256              string              `json:"sha256"`
 }
@@ -58,13 +59,15 @@ func delayStats(values []time.Duration) DelayStats {
 // DelayProfileOf aggregates every retained capture in the catalog by
 // provider, source kind (social/copy), activity kind and evidence class.
 // Duplicates count as retained records; accepted counts SourceAccepted.
+// Deletions (not posts: their delay is zero by construction) and records with
+// a negative delay are left out and counted in ExcludedCaptures.
 func DelayProfileOf(c Catalog) DelayProfile {
 	type group struct {
 		summary                       DelayProfileGroup
 		observed, ingested, available []time.Duration
 	}
 	groups := map[string]*group{}
-	total := 0
+	total, excluded := 0, 0
 	for _, e := range c.History {
 		rec := e.Capture
 		if rec == nil {
@@ -74,7 +77,8 @@ func DelayProfileOf(c Catalog) DelayProfile {
 		observation := o.ObservedAt.Sub(o.OccurredAt)
 		ingestion := rec.RetainedAt.Sub(o.ObservedAt)
 		availability := rec.RetainedAt.Sub(o.OccurredAt)
-		if observation < 0 || ingestion < 0 || availability < 0 {
+		if o.Kind == "delete" || observation < 0 || ingestion < 0 || availability < 0 {
+			excluded++
 			continue
 		}
 		kind := "social"
@@ -100,7 +104,7 @@ func DelayProfileOf(c Catalog) DelayProfile {
 		g.available = append(g.available, availability)
 		total++
 	}
-	profile := DelayProfile{Schema: "mantik-social-delay-profile-v1", ReceiverID: c.ReceiverID, Groups: []DelayProfileGroup{}, TotalCaptures: total}
+	profile := DelayProfile{Schema: "mantik-social-delay-profile-v1", ReceiverID: c.ReceiverID, Groups: []DelayProfileGroup{}, TotalCaptures: total, ExcludedCaptures: excluded}
 	keys := make([]string, 0, len(groups))
 	for k := range groups {
 		keys = append(keys, k)

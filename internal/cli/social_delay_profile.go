@@ -47,7 +47,7 @@ func runSocialDelayProfile(ctx context.Context, args []string, out, errOut io.Wr
 		return emit(out, profile)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "SOCIAL_DELAY_PROFILE receiver=%s captures=%d qualification=false\n", strconv.Quote(profile.ReceiverID), profile.TotalCaptures)
+	fmt.Fprintf(&b, "SOCIAL_DELAY_PROFILE receiver=%s captures=%d excluded=%d qualification=false\n", strconv.Quote(profile.ReceiverID), profile.TotalCaptures, profile.ExcludedCaptures)
 	for _, g := range profile.Groups {
 		fmt.Fprintf(&b, "  DELAY provider=%s kind=%s activity=%s evidence=%s captures=%d accepted=%d observed_ms[min/median/mean/max]=%d/%d/%d/%d ingestion_ms=%d/%d/%d/%d available_ms=%d/%d/%d/%d\n",
 			strconv.Quote(g.Provider), strconv.Quote(g.Kind), strconv.Quote(g.ActivityKind), strconv.Quote(g.EvidenceClass), g.Captures, g.Accepted,
