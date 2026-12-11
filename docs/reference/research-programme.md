@@ -202,6 +202,14 @@ A third programme, `k4r-2026-12` (K=4), tests the same four ideas in forms the
 gate can run: three on country funds and one on a covered-call fund. See
 [its plan](../plans/k4r-candidates.md).
 
+**Programme result so far (2026-12-11):** `covered-call-fund`,
+`country-momentum` and `country-lowvol` each ran once and failed (alpha t
+−1.666, −0.806 and −0.079 against 2.2414;
+[#304](https://github.com/subculture-collective/mantik/issues/304)).
+`country-long-short` has not run: a margin plan cannot fit the $100
+incubation budget, and the owner decides whether to run it with more capital
+or close its slot.
+
 ```sh
 mise exec -- go run ./cmd/mantik programme --action show --programme k4-2026-12
 ```
