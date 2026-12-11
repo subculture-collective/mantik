@@ -29,6 +29,12 @@ names instead of 100, and no claim about single stocks.
 window before reading any return, because Tiingo has no PBP row for 2010-05-06.
 Its window was moved past that day before it ran.
 
+The first run of `country-momentum` stopped at the gate's benchmark self-check,
+before it claimed its test or any strategy ran. Over 28 years the dividends
+that wait for payment moved the hold of EWD, which paid out 18% of its price in
+August 2000, further from its reference than the check allowed. The check now
+[leaves that wait out](../reference/portfolio-gates-and-risk.md).
+
 ## Assumptions
 
 - Trades cost 1 bp in fees and 10 bps in slippage, twice that under stress.

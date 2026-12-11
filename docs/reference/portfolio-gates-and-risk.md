@@ -197,9 +197,13 @@ The command reads each asset's bars as they were stored at `as_of`, then:
    last session, its growth must match the declared benchmark reference within
    the cost it paid as a share of the balance plus a slack of 0.5%. The slack
    covers dividends, which the engine pays as cash on the pay date while the
-   adjusted-close reference reinvests them on the ex-date. A failure means the
-   book and the reference measure the asset differently, as gate runs before
-   #152 did.
+   adjusted-close reference reinvests them on the ex-date. Over decades, or
+   after a large special dividend, that wait alone can exceed the slack. A run
+   with such a gap is compared again with a reference that also holds each
+   dividend as cash until it is paid, and the tracking result records the share
+   of the gap that this explains as `dividend_wait`. A failure means the book
+   and the reference measure the asset differently, as gate runs before #152
+   did.
 
 If any check fails, the command stops before declaring anything, so no
 attempt enters the family. Otherwise the declaration records the computed

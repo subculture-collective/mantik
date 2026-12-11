@@ -113,6 +113,39 @@ func TestTrackBenchmarkRefusesAnEngineWithoutActions(t *testing.T) {
 	}
 }
 
+// A large dividend that waits weeks for payment while the price falls is not a
+// measurement fault, but the same book without the dividend is.
+func TestTrackBenchmarkAllowsForUnpaidDividends(t *testing.T) {
+	at := func(i int) time.Time { return time.Date(2026, 1, 5, 21, 0, 0, 0, time.UTC).AddDate(0, 0, i) }
+	raw, calendar := []storage.DailyBar{}, []string{}
+	for i, p := range []string{"100", "100", "100", "80", "78", "76", "74", "72", "72", "72"} {
+		c := at(i)
+		calendar = append(calendar, c.Format(time.DateOnly))
+		raw = append(raw, storage.DailyBar{AssetID: "a", Symbol: "XYZ", Date: c.Format(time.DateOnly), Open: p, High: p, Low: p, Close: p, VWAP: p, Volume: 1000, TradeCount: 10, PublishedAt: c, ObservedAt: c, AvailableAt: c})
+	}
+	actions := []marketdata.CorporateAction{{SourceID: "d", Kind: "cash_dividend", ExDate: calendar[3], PayDate: calendar[8], Amount: "20", KnownAt: at(2)}}
+	series, err := marketdata.Adjust("a", raw, actions, at(10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := GateSource{Series: map[string][]marketdata.AdjustedBar{}, Applied: map[string][]marketdata.CorporateAction{}, Symbols: map[string]string{}}
+	src.add("XYZ", series)
+	_, reference, err := GateReferences(series.Bars, "XYZ", strings.Repeat("a", 64), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cost := engine.CostModel{Version: "base", FeeBps: "1", SlippageBps: "5"}
+	ok, err := TrackBenchmark(context.Background(), src, "a", calendar, "10000", account.Cash, cost, reference)
+	if err != nil || !ok.Passed || ok.DividendWait == "" || ok.DividendWait[0] == '-' {
+		t.Fatalf("waiting dividend refused: %+v %v", ok, err)
+	}
+	src.Applied = map[string][]marketdata.CorporateAction{}
+	bad, err := TrackBenchmark(context.Background(), src, "a", calendar, "10000", account.Cash, cost, reference)
+	if err != nil || bad.Passed || bad.DividendWait != "" {
+		t.Fatalf("engine without the dividend passed: %+v %v", bad, err)
+	}
+}
+
 func TestWithinDailyBoundNamesTheFirstDate(t *testing.T) {
 	returns := []strategytrial.DailyReturn{{Date: "2026-01-05", Return: "0.01"}, {Date: "2026-01-06", Return: "-0.3"}, {Date: "2026-01-07", Return: "0.4"}}
 	if date, ok := WithinDailyBound(returns, "0.25"); ok || date != "2026-01-06" {
