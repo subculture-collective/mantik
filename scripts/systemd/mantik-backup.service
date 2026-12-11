@@ -8,5 +8,6 @@ Type=oneshot
 # Owner-edited settings: see docs/runbooks/backup.md.
 EnvironmentFile=%h/.config/mantik/backup.env
 ExecStart=%h/.local/share/mantik/backup.sh
+TimeoutStartSec=1h
 Nice=10
 IOSchedulingClass=idle
