@@ -5,21 +5,23 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
 // Qualification-cycle collector (#168): assembles one cycle's reviewed
-// incubation input from retained bars, live quotes and a benchmark index
-// computed from retained bars, then submits it through the normal runner.
-// Assembly is pure; all I/O (bars, quotes, calendar, submission) lives in
-// the CLI wiring so this stays unit-testable.
+// incubation input from retained bars, live quotes and a cash benchmark index,
+// for a running supervisor to execute. Assembly is pure; all I/O (bars, rates,
+// quotes, calendar, staging) lives in the CLI wiring so this stays
+// unit-testable.
 
 // QualCycleRecord is one collector attempt. Missed cycles are recorded with
 // their reason and are never back-filled.
@@ -30,7 +32,6 @@ type QualCycleRecord struct {
 	DeclarationID string    `json:"declaration_id"`
 	PlanID        string    `json:"plan_id"`
 	CycleID       string    `json:"cycle_id,omitempty"`
-	Orders        int       `json:"orders,omitempty"`
 }
 
 // AppendQualCycleRecord appends one attempt to <dir>/qual-cycles.jsonl
@@ -60,16 +61,51 @@ func QualSessionOpen(cal *IncubationCalendar, at time.Time) bool {
 	return false
 }
 
+// QualCashIndex is the total-return index of cash since the window's first day:
+// 1 at the start, then the retained bill yield compounded per calendar day. Each
+// day uses the rate known when it began, so a later cycle extends the same index.
+func QualCashIndex(rates marketdata.CashRates, start, at time.Time) (string, error) {
+	day, today := start.UTC().Truncate(24*time.Hour), at.UTC().Truncate(24*time.Hour)
+	index := big.NewRat(1, 1)
+	for ; day.Before(today); day = day.AddDate(0, 0, 1) {
+		next := day.AddDate(0, 0, 1)
+		earned, err := rates.Accrual(day.Format(time.DateOnly), next.Format(time.DateOnly), day)
+		if err != nil {
+			return "", err
+		}
+		index.Mul(index, earned.Add(earned, big.NewRat(1, 1)))
+	}
+	return index.FloatString(18), nil
+}
+
+// QualOrderLimits prices each side to execute now: buys up to the ask plus the
+// gate's slippage, sells down to the bid less it.
+func QualOrderLimits(quotes map[string]account.IncubationQuote, slippage *big.Rat) (buys, sells map[string]string, err error) {
+	buys, sells = map[string]string{}, map[string]string{}
+	one := big.NewRat(1, 1)
+	for asset, q := range quotes {
+		bid, bok := new(big.Rat).SetString(q.Bid)
+		ask, aok := new(big.Rat).SetString(q.Ask)
+		if !bok || !aok {
+			return nil, nil, fmt.Errorf("quote %s has no usable price", asset)
+		}
+		buys[asset] = alpaca.StockLimit(ask.Mul(ask, new(big.Rat).Add(one, slippage)), true).FloatString(4)
+		sells[asset] = alpaca.StockLimit(bid.Mul(bid, new(big.Rat).Sub(one, slippage)), false).FloatString(4)
+	}
+	return buys, sells, nil
+}
+
 // QualCycleData carries the assembled external evidence for one cycle.
+// BenchmarkAt is when BenchmarkIndex was read; BenchmarkSource says from what.
 type QualCycleData struct {
-	Bars            map[string][]storage.DailyBar
-	Actions         map[string][]marketdata.CorporateAction
-	Quotes          map[string]account.IncubationQuote
-	Calendar        *IncubationCalendar
-	BenchmarkSymbol string
-	BenchmarkIndex  string
-	Limits          map[string]string
-	Fees            map[string]string
+	Bars               map[string][]storage.DailyBar
+	Quotes             map[string]account.IncubationQuote
+	Calendar           *IncubationCalendar
+	BenchmarkIndex     string
+	BenchmarkSource    string
+	BenchmarkAt        time.Time
+	Limits, SellLimits map[string]string
+	Fees               map[string]string
 }
 
 // AssembleQualificationCycle builds the reviewed incubation input for one
@@ -91,32 +127,27 @@ func AssembleQualificationCycle(planID, benchStrategyID string, tmpl IncubationS
 			return IncubationInput{}, fmt.Errorf("quote %s: %w", symbol, err)
 		}
 	}
-	bq, ok := data.Quotes[data.BenchmarkSymbol]
-	if !ok {
-		return IncubationInput{}, fmt.Errorf("benchmark quote %q missing", data.BenchmarkSymbol)
-	}
-	raw, err := json.Marshal(struct {
-		StrategyID, Index, EvidenceClass string
-		ObservedAt, ReceivedAt           time.Time
-	}{benchStrategyID, data.BenchmarkIndex, bq.EvidenceClass, bq.OccurredAt, bq.ReceivedAt})
-	if err != nil {
-		return IncubationInput{}, err
-	}
 	obs := forward.BenchmarkObservation{
 		StrategyID:    benchStrategyID,
 		Index:         data.BenchmarkIndex,
-		EvidenceClass: bq.EvidenceClass,
-		ObservedAt:    bq.OccurredAt,
-		ReceivedAt:    bq.ReceivedAt,
-		Raw:           raw,
-		SourceSHA256:  forward.SourceDigest(raw),
+		EvidenceClass: "prospective_market_unqualified",
+		ObservedAt:    data.BenchmarkAt,
+		ReceivedAt:    data.BenchmarkAt,
 	}
+	raw, err := json.Marshal(struct {
+		StrategyID, Index, EvidenceClass, Source string
+		ObservedAt, ReceivedAt                   time.Time
+	}{obs.StrategyID, obs.Index, obs.EvidenceClass, data.BenchmarkSource, obs.ObservedAt, obs.ReceivedAt})
+	if err != nil {
+		return IncubationInput{}, err
+	}
+	obs.Raw, obs.SourceSHA256 = raw, forward.SourceDigest(raw)
 	if err := obs.Validate(executeAt); err != nil {
 		return IncubationInput{}, fmt.Errorf("benchmark observation: %w", err)
 	}
 	entry := tmpl
 	entry.Bars = data.Bars
-	entry.Actions = data.Actions
+	entry.Actions = nil
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%d", planID, tmpl.SleeveID, decidedAt.Unix())))
 	cycleID := fmt.Sprintf("qual-%s-%s", hex.EncodeToString(sum[:])[:12], decidedAt.UTC().Format("20060102T150405Z"))
 	return IncubationInput{
@@ -128,6 +159,7 @@ func AssembleQualificationCycle(planID, benchStrategyID string, tmpl IncubationS
 		At:            decidedAt,
 		Quotes:        data.Quotes,
 		Limits:        data.Limits,
+		SellLimits:    data.SellLimits,
 		Fees:          data.Fees,
 		Strategies:    []IncubationStrategyInput{entry},
 	}, nil

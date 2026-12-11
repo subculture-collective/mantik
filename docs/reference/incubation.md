@@ -58,6 +58,7 @@ A run input has these fields (Go JSON field names are accepted):
 | `Qualification` | Optional assessment-plan and benchmark collection input for supported compiled recipes. Storage recomputes the retained decision sources; callers cannot supply `DecisionSources` or a passing result. See the [assessment contract](forward-assessments.md). |
 | `Quotes` | Map from executable symbol to `account.IncubationQuote`: `Symbol`, decimal `Bid`, `Ask`, `BidQuantity`, `AskQuantity`, original `SourceSHA256`, `EvidenceClass`, `OccurredAt`, `ReceivedAt`. Sizes are shares, not unverified provider-native units. |
 | `Limits`, `Fees` | Explicit symbol-to-decimal day-limit prices and conservative total venue-fee bounds. These are reviewed execution inputs, never strategy or model output. |
+| `SellLimits` | Optional day-limit prices for sells. `Limits` then bounds only buys; without it, `Limits` prices both sides. |
 
 Sync uses `At` and `Quotes`; init uses `Config`. The input is bounded at 32 MiB,
 and retained decision/quote plans at 2 MiB. Keep inputs, original provider bytes,

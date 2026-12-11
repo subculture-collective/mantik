@@ -3,10 +3,12 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -201,7 +203,9 @@ func qualificationExitLeadCase(ctx context.Context, t *testing.T, lead int64) {
 	}
 	// 35 seconds into a 60-second hold: past a 30-second lead, before the
 	// limit. The universe still contains SPY, so only the lead forces a flat.
-	exit := qualificationCycle(t, req, d, p, "lead-exit", filled.Add(35*time.Second), true, "99")
+	// The exit sells at its own limit, not at the buy limit above the ask.
+	req.SellLimits = map[string]string{"SPY": "99"}
+	exit := qualificationCycle(t, req, d, p, "lead-exit", filled.Add(35*time.Second), true, "101")
 	r.now = func() time.Time { return exit.ExecuteAt }
 	healthyIncubationWorkers(t, r, exit.ExecuteAt)
 	out, e = r.Run(ctx, exit)
@@ -214,8 +218,33 @@ func qualificationExitLeadCase(ctx context.Context, t *testing.T, lead int64) {
 		}
 		return
 	}
-	if len(out.Distribution.Orders) != 1 || !out.Distribution.Orders[0].ReduceOnly || out.Distribution.Orders[0].Side != "sell" {
+	if len(out.Distribution.Orders) != 1 || !out.Distribution.Orders[0].ReduceOnly || out.Distribution.Orders[0].Side != "sell" || out.Distribution.Orders[0].Limit != "99" {
 		t.Fatal("lead must flatten inside the limit", out.Distribution.Orders)
+	}
+	// The retained plan is bound to the sell limit of its input.
+	state, e := r.Store.CappedBook(ctx, r.BookID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	w, e := r.Store.(forward.Store).ForwardDeclaration(ctx, d.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	g, e := r.Store.StrategyGate(ctx, d.GateID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	i := slices.IndexFunc(state.Events, func(c account.BookCommand) bool { return c.ID == exit.ID })
+	if i < 0 {
+		t.Fatal("exit not retained")
+	}
+	event, prefix := state.Events[i], account.CappedPrefix(state, i)
+	if e = EvaluateQualificationCollection(ctx, prefix, event, w, g, 0); e != nil {
+		t.Fatal(e)
+	}
+	event.Incubation.Rebalance.SellLimits = nil
+	if e = EvaluateQualificationCollection(ctx, prefix, event, w, g, 0); !errors.Is(e, forward.ErrInvalid) {
+		t.Fatal("collection dropped the sell limit", e)
 	}
 }
 
@@ -458,7 +487,7 @@ func compiledQualificationRequest(t *testing.T, req IncubationRequest, member bo
 	if member {
 		u.Members = []marketdata.UniverseMember{{AssetID: "SPY", LastSession: series.Bars[0].Date}}
 	}
-	in := IncubationInput{ID: req.ID, DecidedAt: req.DecidedAt, ExecuteAt: req.ExecuteAt, Qualification: req.Qualification, Quotes: req.Quotes, Limits: req.Limits, Fees: req.Fees, Calendar: req.Calendar, Strategies: []IncubationStrategyInput{{SleeveID: req.Strategies[0].SleeveID, GateID: req.Strategies[0].GateID, Risk: req.Strategies[0].Risk, ForwardDeclarationID: req.Strategies[0].ForwardDeclarationID, Expression: &def, Assets: []string{"SPY"}, Bars: map[string][]storage.DailyBar{"SPY": {series.Bars[0].Raw}}, Universe: &u}}}
+	in := IncubationInput{ID: req.ID, DecidedAt: req.DecidedAt, ExecuteAt: req.ExecuteAt, Qualification: req.Qualification, Quotes: req.Quotes, Limits: req.Limits, SellLimits: req.SellLimits, Fees: req.Fees, Calendar: req.Calendar, Strategies: []IncubationStrategyInput{{SleeveID: req.Strategies[0].SleeveID, GateID: req.Strategies[0].GateID, Risk: req.Strategies[0].Risk, ForwardDeclarationID: req.Strategies[0].ForwardDeclarationID, Expression: &def, Assets: []string{"SPY"}, Bars: map[string][]storage.DailyBar{"SPY": {series.Bars[0].Raw}}, Universe: &u}}}
 	raw, e := json.Marshal(in)
 	if e != nil {
 		t.Fatal(e)

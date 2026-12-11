@@ -1,6 +1,8 @@
 package service
 
 import (
+	"errors"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
 )
@@ -45,6 +48,11 @@ func TestAssembleQualificationCycle(t *testing.T) {
 			OpenAt: decidedAt.Add(-time.Hour), CloseAt: decidedAt.Add(5 * time.Hour),
 		}},
 	}
+	cash := marketdata.CashRates{Rates: []marketdata.CashRate{{Date: "2026-12-08", Percent: "3.6", KnownAt: decidedAt.AddDate(0, 0, -2)}}}
+	index, err := QualCashIndex(cash, decidedAt.AddDate(0, 0, -1), decidedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
 	data := QualCycleData{
 		Bars: map[string][]storage.DailyBar{"SPY": qualTestBars(decidedAt, 300)},
 		Quotes: map[string]account.IncubationQuote{"SPY": {
@@ -52,11 +60,12 @@ func TestAssembleQualificationCycle(t *testing.T) {
 			SourceSHA256: strings.Repeat("b", 64), EvidenceClass: "prospective_market_unqualified",
 			OccurredAt: decidedAt.Add(time.Second), ReceivedAt: executeAt,
 		}},
-		Calendar:        cal,
-		BenchmarkSymbol: "SPY",
-		BenchmarkIndex:  "100.25",
-		Limits:          map[string]string{"SPY": "101"},
-		Fees:            map[string]string{"SPY": "1"},
+		Calendar:       cal,
+		BenchmarkIndex: index,
+		BenchmarkAt:    executeAt,
+		Limits:         map[string]string{"SPY": "101"},
+		SellLimits:     map[string]string{"SPY": "99"},
+		Fees:           map[string]string{"SPY": "1"},
 	}
 	if !QualSessionOpen(cal, decidedAt) {
 		t.Fatal("session should be open")
@@ -75,13 +84,58 @@ func TestAssembleQualificationCycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("assembled input does not compile: %v", err)
 	}
-	if req.Qualification == nil || len(req.Strategies) != 1 {
+	if req.Qualification == nil || len(req.Strategies) != 1 || req.SellLimits["SPY"] != "99" {
 		t.Fatalf("compiled request incomplete: %+v", req)
 	}
 
 	// Outside the session the cycle is missed, never assembled/back-filled.
 	if _, err := AssembleQualificationCycle("plan-1", "bench-strat", tmpl, data, decidedAt.Add(24*time.Hour), decidedAt.Add(24*time.Hour+2*time.Second)); err == nil {
 		t.Fatal("assembly outside session accepted")
+	}
+}
+
+// The index extends one series: a later cycle never restates an earlier day,
+// even after newer rates arrive.
+func TestQualCashIndexCompoundsTheRateKnownEachDay(t *testing.T) {
+	start := time.Date(2026, 12, 11, 14, 30, 0, 0, time.UTC)
+	rate := func(date, percent string, known time.Time) marketdata.CashRate {
+		return marketdata.CashRate{Date: date, Percent: percent, KnownAt: known}
+	}
+	rates := marketdata.CashRates{Rates: []marketdata.CashRate{rate("2026-12-08", "3.6", start.AddDate(0, 0, -1))}}
+	at := func(days int) string {
+		t.Helper()
+		v, err := QualCashIndex(rates, start, start.AddDate(0, 0, days))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if first := at(0); first != "1.000000000000000000" {
+		t.Fatal(first)
+	}
+	one, three := at(1), at(3)
+	// 3.6% on a discount basis is a 3.6331% yield, over 360 days.
+	if one[:11] != "1.000100918" || three <= one {
+		t.Fatal(one, three)
+	}
+	rates.Rates = append(rates.Rates, rate("2026-12-12", "7.2", start.AddDate(0, 0, 3)))
+	if at(1) != one || at(3) != three {
+		t.Fatal("a later rate restated earlier days", at(1), at(3))
+	}
+	if _, err := QualCashIndex(rates, start, start.AddDate(0, 0, 20)); !errors.Is(err, marketdata.ErrCashRate) {
+		t.Fatal("stale rates accepted", err)
+	}
+}
+
+// Each side must be priced to trade: a sell at the buy limit only fills after
+// the price rises.
+func TestQualOrderLimitsPriceEachSide(t *testing.T) {
+	buys, sells, err := QualOrderLimits(map[string]account.IncubationQuote{"MSFT": {Bid: "99.99", Ask: "100.01"}}, big.NewRat(5, 10000))
+	if err != nil || buys["MSFT"] != "100.0700" || sells["MSFT"] != "99.9400" {
+		t.Fatal(buys, sells, err)
+	}
+	if _, _, err = QualOrderLimits(map[string]account.IncubationQuote{"MSFT": {Bid: "", Ask: "100"}}, new(big.Rat)); err == nil {
+		t.Fatal("unpriced quote accepted")
 	}
 }
 
