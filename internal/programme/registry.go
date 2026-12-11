@@ -31,10 +31,15 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 )
 
-// RegistryFile is the registry's checked-in source.
+// RegistryFile is the first programme's checked-in source.
 //
 //go:embed k8.json
 var RegistryFile []byte
+
+// RegistryFileV2 is the second programme's checked-in source (#166-#169 path).
+//
+//go:embed k4.json
+var RegistryFileV2 []byte
 
 // Proposer kinds. Unrecorded is allowed only on a spent hypothesis that ran
 // before proposers were recorded.
@@ -174,6 +179,19 @@ var name = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
 
 // Load parses and validates the checked-in registry.
 func Load() (Registry, error) { return Parse(RegistryFile) }
+
+// LoadProgramme parses and validates a named checked-in programme. The
+// empty name is the first programme (k8-2026-12), preserving prior calls.
+func LoadProgramme(name string) (Registry, error) {
+	switch name {
+	case "", "k8-2026-12":
+		return Parse(RegistryFile)
+	case "k4-2026-12":
+		return Parse(RegistryFileV2)
+	default:
+		return Registry{}, fmt.Errorf("unknown programme %q", name)
+	}
+}
 
 // Parse decodes one registry strictly and validates it.
 func Parse(raw []byte) (Registry, error) {

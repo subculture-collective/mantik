@@ -1,0 +1,2274 @@
+{
+  "programme": "k4-2026-12",
+  "version": 1,
+  "decided": "2026-12-11",
+  "k": 4,
+  "family": "k4-2026-12",
+  "policy": "backtest-gate-v3",
+  "lag": 5,
+  "cash_series": "RIFSGFSM03_N.B",
+  "daily_return_bound": "0.25",
+  "hypotheses": [
+    {
+      "number": 1,
+      "name": "xs-momentum",
+      "registered": "2026-12-11",
+      "source": "docs/plans/k2-candidates.md",
+      "statement": "Each month, holding the top-quintile of the pool by trailing 252-session return (skipping the most recent 21 sessions) beats an equal-weight buy-and-hold of the pool after costs, on point-in-time membership with delisting returns.",
+      "citation": {
+        "text": "Jegadeesh, N. and Titman, S., 'Returns to Buying Winners and Selling Losers: Implications for Stock Market Efficiency', Journal of Finance 48(1).",
+        "date": "1993-03-31",
+        "date_basis": "The journal issue is dated March 1993; the last day of that month is recorded, so the date is not earlier than publication."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Muse Ember 1.1 Free",
+        "note": "agent-drafted; programme direction approved by the owner on 2026-12-11"
+      },
+      "universe": {
+        "rule": "Authored 2026-12-11 from current large-cap US constituents (100 names). Point-in-time membership and delisting returns come from the retained membership/delisting dataset (#261); the gate coverage check refuses any session without a retained bar for a member.",
+        "symbols": [
+          "AAPL",
+          "MSFT",
+          "NVDA",
+          "AMZN",
+          "GOOGL",
+          "META",
+          "AVGO",
+          "LLY",
+          "JPM",
+          "XOM",
+          "UNH",
+          "JNJ",
+          "V",
+          "PG",
+          "HD",
+          "MA",
+          "CVX",
+          "MRK",
+          "ABBV",
+          "COST",
+          "ADBE",
+          "PEP",
+          "KO",
+          "WMT",
+          "BAC",
+          "TMO",
+          "ACN",
+          "CRM",
+          "CSCO",
+          "MDT",
+          "LIN",
+          "ABT",
+          "GE",
+          "AMD",
+          "TXN",
+          "QCOM",
+          "AMGN",
+          "HON",
+          "UNP",
+          "NOW",
+          "AMAT",
+          "CAT",
+          "BKNG",
+          "ISRG",
+          "GS",
+          "BLK",
+          "SPGI",
+          "TJX",
+          "GILD",
+          "ADI",
+          "MDLZ",
+          "VRTX",
+          "REGN",
+          "PANW",
+          "ADP",
+          "KLAC",
+          "CSX",
+          "SNPS",
+          "SHOP",
+          "ABNB",
+          "ORLY",
+          "MAR",
+          "ASML",
+          "FTNT",
+          "MELI",
+          "WDAY",
+          "NXPI",
+          "ODFL",
+          "CPRT",
+          "CTAS",
+          "MSI",
+          "ROST",
+          "ZTS",
+          "FAST",
+          "PAYX",
+          "BIIB",
+          "EXC",
+          "CTSH",
+          "IDXX",
+          "DLTR",
+          "BDX",
+          "AEP",
+          "LULU",
+          "EA",
+          "XEL",
+          "WBA",
+          "BKR",
+          "KHC",
+          "DDOG",
+          "TEAM",
+          "IMMU",
+          "ILMN",
+          "MNST",
+          "VRSK",
+          "HSY",
+          "SBUX",
+          "HLT",
+          "ON",
+          "CDNS",
+          "ANSS"
+        ]
+      },
+      "signal": "Monthly: rank by trailing 252-session return lagged 21 sessions; hold the top 20 at equal weight (gross 1), keeping held names while they rank within the top 30.",
+      "cadence": "`cadence: monthly`: re-target on the first session of each calendar month from bars available at that decision, and hold in between.",
+      "benchmark": "Equal-weight buy-and-hold of the same 100-symbol pool, rebalanced monthly, total return.",
+      "neighbours": [
+        {
+          "name": "xs-mom252-21",
+          "change": "base: 252-session return lagged 21"
+        },
+        {
+          "name": "xs-mom252-1",
+          "change": "252-session return lagged 1 (no skip)"
+        },
+        {
+          "name": "xs-mom126-21",
+          "change": "126-session return lagged 21"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "Walk-forward pooled window from 2016-01-04 to 2026-11-30 (warm-up 252 sessions; first scored session at the first month start after warm-up, about 2,491 scored sessions).",
+      "forward_plan": "Forward: a 126-session v2 window (prospective-daily-alpha-v2) after the #169 rehearsal proves the path; sizing must fit the 5% incubation budget (#166) with fractional quantities.",
+      "open": [
+        "Retained SIP bars for all 100 pool symbols from 2016 must land before any run; the coverage check refuses missing sessions rather than scoring them."
+      ],
+      "gate": {
+        "account": "cash",
+        "unlevered": true,
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "5"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "10"
+        },
+        "benchmark": {
+          "name": "equal-weight-pool",
+          "components": [
+            {
+              "asset": "AAPL",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MSFT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "NVDA",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AMZN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "GOOGL",
+              "weight": "0.01"
+            },
+            {
+              "asset": "META",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AVGO",
+              "weight": "0.01"
+            },
+            {
+              "asset": "LLY",
+              "weight": "0.01"
+            },
+            {
+              "asset": "JPM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "XOM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "UNH",
+              "weight": "0.01"
+            },
+            {
+              "asset": "JNJ",
+              "weight": "0.01"
+            },
+            {
+              "asset": "V",
+              "weight": "0.01"
+            },
+            {
+              "asset": "PG",
+              "weight": "0.01"
+            },
+            {
+              "asset": "HD",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MA",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CVX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MRK",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ABBV",
+              "weight": "0.01"
+            },
+            {
+              "asset": "COST",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ADBE",
+              "weight": "0.01"
+            },
+            {
+              "asset": "PEP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "KO",
+              "weight": "0.01"
+            },
+            {
+              "asset": "WMT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BAC",
+              "weight": "0.01"
+            },
+            {
+              "asset": "TMO",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ACN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CRM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CSCO",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MDT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "LIN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ABT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "GE",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AMD",
+              "weight": "0.01"
+            },
+            {
+              "asset": "TXN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "QCOM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AMGN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "HON",
+              "weight": "0.01"
+            },
+            {
+              "asset": "UNP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "NOW",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AMAT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CAT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BKNG",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ISRG",
+              "weight": "0.01"
+            },
+            {
+              "asset": "GS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BLK",
+              "weight": "0.01"
+            },
+            {
+              "asset": "SPGI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "TJX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "GILD",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ADI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MDLZ",
+              "weight": "0.01"
+            },
+            {
+              "asset": "VRTX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "REGN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "PANW",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ADP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "KLAC",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CSX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "SNPS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "SHOP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ABNB",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ORLY",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MAR",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ASML",
+              "weight": "0.01"
+            },
+            {
+              "asset": "FTNT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MELI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "WDAY",
+              "weight": "0.01"
+            },
+            {
+              "asset": "NXPI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ODFL",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CPRT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CTAS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MSI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ROST",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ZTS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "FAST",
+              "weight": "0.01"
+            },
+            {
+              "asset": "PAYX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BIIB",
+              "weight": "0.01"
+            },
+            {
+              "asset": "EXC",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CTSH",
+              "weight": "0.01"
+            },
+            {
+              "asset": "IDXX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "DLTR",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BDX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AEP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "LULU",
+              "weight": "0.01"
+            },
+            {
+              "asset": "EA",
+              "weight": "0.01"
+            },
+            {
+              "asset": "XEL",
+              "weight": "0.01"
+            },
+            {
+              "asset": "WBA",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BKR",
+              "weight": "0.01"
+            },
+            {
+              "asset": "KHC",
+              "weight": "0.01"
+            },
+            {
+              "asset": "DDOG",
+              "weight": "0.01"
+            },
+            {
+              "asset": "TEAM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "IMMU",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ILMN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MNST",
+              "weight": "0.01"
+            },
+            {
+              "asset": "VRSK",
+              "weight": "0.01"
+            },
+            {
+              "asset": "HSY",
+              "weight": "0.01"
+            },
+            {
+              "asset": "SBUX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "HLT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ON",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CDNS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ANSS",
+              "weight": "0.01"
+            }
+          ],
+          "rebalance": ""
+        },
+        "candidates": [
+          {
+            "name": "xs-mom252-21",
+            "expression": {
+              "name": "xs-mom252-21",
+              "score": {
+                "op": "rank",
+                "args": [
+                  {
+                    "op": "lag",
+                    "window": 21,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 252,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 20,
+              "rank_band": 10
+            }
+          },
+          {
+            "name": "xs-mom252-1",
+            "expression": {
+              "name": "xs-mom252-1",
+              "score": {
+                "op": "rank",
+                "args": [
+                  {
+                    "op": "lag",
+                    "window": 1,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 252,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 20,
+              "rank_band": 10
+            }
+          },
+          {
+            "name": "xs-mom126-21",
+            "expression": {
+              "name": "xs-mom126-21",
+              "score": {
+                "op": "rank",
+                "args": [
+                  {
+                    "op": "lag",
+                    "window": 21,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 126,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 20,
+              "rank_band": 10
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-2016",
+            "condition": "Retained SIP bars from 2016-01-04; the largest neighbour warm-up (252 sessions) puts the first scored session at the first month start after warm-up. Coverage failures refuse rather than pass.",
+            "scored_from": "2016-01-04",
+            "to": "2026-11-30",
+            "planned_sessions": 2491,
+            "power": {
+              "sessions": 2491,
+              "level": "0.0125",
+              "critical_t": "2.2414",
+              "appraisal_0_3": "0.0971",
+              "appraisal_1_0": "0.8166"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "number": 2,
+      "name": "covered-call-spy",
+      "registered": "2026-12-11",
+      "source": "docs/plans/k2-candidates.md",
+      "statement": "Holding SPY with a listed covered-call overwrite (the library covered-call hold recipe) beats SPY buy-and-hold on a total-return basis after costs and financing, within the declared drawdown ceiling.",
+      "citation": {
+        "text": "Exchange-traded covered calls as an equity-income overlay (the CBOE S\u0026P 500 BuyWrite Index methodology is public documentation; no return claim is made)."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Muse Ember 1.1 Free",
+        "note": "agent-drafted; programme direction approved by the owner on 2026-12-11"
+      },
+      "universe": {
+        "rule": "SPY only.",
+        "symbols": [
+          "SPY"
+        ]
+      },
+      "signal": "Library covered-call hold recipe: long SPY plus a listed call overwrite per the recipe in docs/reference/stock-library.md, gated on the retained indicative options dataset (#258, #263).",
+      "cadence": "Per the library recipe configuration (daily for the base neighbour).",
+      "benchmark": "SPY buy-and-hold, total return.",
+      "neighbours": [
+        {
+          "name": "cc-gross1",
+          "change": "base: gross 1.0, daily recipe"
+        },
+        {
+          "name": "cc-gross07",
+          "change": "gross 0.7 (defensive sizing)"
+        },
+        {
+          "name": "cc-weekly",
+          "change": "weekly recipe cadence"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "Walk-forward pooled window from 2016-01-04 to 2026-11-30 (warm-up 252 sessions; first scored session at the first month start after warm-up, about 2,491 scored sessions).",
+      "forward_plan": "Forward: a 126-session v2 window (prospective-daily-alpha-v2) after the #169 rehearsal proves the path; sizing must fit the 5% incubation budget (#166) with fractional quantities.",
+      "open": [
+        "Indicative options history depth before 2020 is unverified; the gate coverage check refuses missing sessions. If coverage forces a shorter window, re-register the window before any run."
+      ],
+      "gate": {
+        "account": "cash",
+        "unlevered": true,
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "5"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "10"
+        },
+        "benchmark": {
+          "name": "spy-buy-hold",
+          "components": [
+            {
+              "asset": "SPY",
+              "weight": "1"
+            }
+          ],
+          "rebalance": ""
+        },
+        "candidates": [
+          {
+            "name": "cc-gross1",
+            "expression": {
+              "name": "cc-gross1",
+              "library": {
+                "kind": "covered_call_hold",
+                "lookbacks": null,
+                "skip": 0,
+                "vol_window": 63,
+                "count": 1,
+                "cadence": "daily",
+                "gross": 1,
+                "cash_rate": 0,
+                "turnover": 2
+              },
+              "gross": 1,
+              "long_only": false,
+              "universe": false
+            }
+          },
+          {
+            "name": "cc-gross07",
+            "expression": {
+              "name": "cc-gross07",
+              "library": {
+                "kind": "covered_call_hold",
+                "lookbacks": null,
+                "skip": 0,
+                "vol_window": 63,
+                "count": 1,
+                "cadence": "daily",
+                "gross": 0.7,
+                "cash_rate": 0,
+                "turnover": 2
+              },
+              "gross": 0.7,
+              "long_only": false,
+              "universe": false
+            }
+          },
+          {
+            "name": "cc-weekly",
+            "expression": {
+              "name": "cc-weekly",
+              "library": {
+                "kind": "covered_call_hold",
+                "lookbacks": null,
+                "skip": 0,
+                "vol_window": 63,
+                "count": 1,
+                "cadence": "weekly",
+                "gross": 1,
+                "cash_rate": 0,
+                "turnover": 2
+              },
+              "gross": 1,
+              "long_only": false,
+              "universe": false
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-2016",
+            "condition": "Retained SIP bars from 2016-01-04; the largest neighbour warm-up (252 sessions) puts the first scored session at the first month start after warm-up. Coverage failures refuse rather than pass.",
+            "scored_from": "2016-01-04",
+            "to": "2026-11-30",
+            "planned_sessions": 2491,
+            "power": {
+              "sessions": 2491,
+              "level": "0.0125",
+              "critical_t": "2.2414",
+              "appraisal_0_3": "0.0971",
+              "appraisal_1_0": "0.8166"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "number": 3,
+      "name": "hedged-pair",
+      "registered": "2026-12-11",
+      "source": "docs/plans/k2-candidates.md",
+      "statement": "A dollar-neutral pair — long top-quintile 252-session momentum, short top-quintile 21-session reversal — earns positive alpha over an equal-weight buy-and-hold of the pool after borrow and financing costs.",
+      "citation": {
+        "text": "Asness, C., Moskowitz, T. and Pedersen, L., 'Value and Momentum Everywhere', Journal of Finance 68(3).",
+        "date": "2013-06-30",
+        "date_basis": "The journal issue is dated June 2013; the last day of that month is recorded."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Muse Ember 1.1 Free",
+        "note": "agent-drafted; programme direction approved by the owner on 2026-12-11"
+      },
+      "universe": {
+        "rule": "Authored 2026-12-11 from current large-cap US constituents (100 names). Point-in-time membership and delisting returns come from the retained membership/delisting dataset (#261); the gate coverage check refuses any session without a retained bar for a member.",
+        "symbols": [
+          "AAPL",
+          "MSFT",
+          "NVDA",
+          "AMZN",
+          "GOOGL",
+          "META",
+          "AVGO",
+          "LLY",
+          "JPM",
+          "XOM",
+          "UNH",
+          "JNJ",
+          "V",
+          "PG",
+          "HD",
+          "MA",
+          "CVX",
+          "MRK",
+          "ABBV",
+          "COST",
+          "ADBE",
+          "PEP",
+          "KO",
+          "WMT",
+          "BAC",
+          "TMO",
+          "ACN",
+          "CRM",
+          "CSCO",
+          "MDT",
+          "LIN",
+          "ABT",
+          "GE",
+          "AMD",
+          "TXN",
+          "QCOM",
+          "AMGN",
+          "HON",
+          "UNP",
+          "NOW",
+          "AMAT",
+          "CAT",
+          "BKNG",
+          "ISRG",
+          "GS",
+          "BLK",
+          "SPGI",
+          "TJX",
+          "GILD",
+          "ADI",
+          "MDLZ",
+          "VRTX",
+          "REGN",
+          "PANW",
+          "ADP",
+          "KLAC",
+          "CSX",
+          "SNPS",
+          "SHOP",
+          "ABNB",
+          "ORLY",
+          "MAR",
+          "ASML",
+          "FTNT",
+          "MELI",
+          "WDAY",
+          "NXPI",
+          "ODFL",
+          "CPRT",
+          "CTAS",
+          "MSI",
+          "ROST",
+          "ZTS",
+          "FAST",
+          "PAYX",
+          "BIIB",
+          "EXC",
+          "CTSH",
+          "IDXX",
+          "DLTR",
+          "BDX",
+          "AEP",
+          "LULU",
+          "EA",
+          "XEL",
+          "WBA",
+          "BKR",
+          "KHC",
+          "DDOG",
+          "TEAM",
+          "IMMU",
+          "ILMN",
+          "MNST",
+          "VRSK",
+          "HSY",
+          "SBUX",
+          "HLT",
+          "ON",
+          "CDNS",
+          "ANSS"
+        ]
+      },
+      "signal": "Monthly: score = rank(trailing 252-session return lagged 21) minus rank(trailing 21-session return); hold the top 20 long and bottom 20 short at gross 1 (absolute weights normalized), borrow and financing costs charged by the engine.",
+      "cadence": "`cadence: monthly`: re-target on the first session of each calendar month.",
+      "benchmark": "Equal-weight buy-and-hold of the same 100-symbol pool, rebalanced monthly, total return.",
+      "neighbours": [
+        {
+          "name": "pair252-21-21",
+          "change": "base: momentum 252 lagged 21 minus reversal 21"
+        },
+        {
+          "name": "pair126-21-21",
+          "change": "momentum 126 lagged 21"
+        },
+        {
+          "name": "pair252-21-5",
+          "change": "reversal 5 sessions"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "Walk-forward pooled window from 2016-01-04 to 2026-11-30 (warm-up 252 sessions; first scored session at the first month start after warm-up, about 2,491 scored sessions).",
+      "forward_plan": "Forward: a 126-session v2 window (prospective-daily-alpha-v2) after the #169 rehearsal proves the path; sizing must fit the 5% incubation budget (#166) with fractional quantities.",
+      "open": [
+        "Short-sale borrow availability per name comes from the retained borrow data (#256); names without borrow terms are refused new shorts by the account rules."
+      ],
+      "gate": {
+        "account": "cash",
+        "unlevered": true,
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "5"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "10"
+        },
+        "benchmark": {
+          "name": "equal-weight-pool",
+          "components": [
+            {
+              "asset": "AAPL",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MSFT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "NVDA",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AMZN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "GOOGL",
+              "weight": "0.01"
+            },
+            {
+              "asset": "META",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AVGO",
+              "weight": "0.01"
+            },
+            {
+              "asset": "LLY",
+              "weight": "0.01"
+            },
+            {
+              "asset": "JPM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "XOM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "UNH",
+              "weight": "0.01"
+            },
+            {
+              "asset": "JNJ",
+              "weight": "0.01"
+            },
+            {
+              "asset": "V",
+              "weight": "0.01"
+            },
+            {
+              "asset": "PG",
+              "weight": "0.01"
+            },
+            {
+              "asset": "HD",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MA",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CVX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MRK",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ABBV",
+              "weight": "0.01"
+            },
+            {
+              "asset": "COST",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ADBE",
+              "weight": "0.01"
+            },
+            {
+              "asset": "PEP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "KO",
+              "weight": "0.01"
+            },
+            {
+              "asset": "WMT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BAC",
+              "weight": "0.01"
+            },
+            {
+              "asset": "TMO",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ACN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CRM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CSCO",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MDT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "LIN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ABT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "GE",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AMD",
+              "weight": "0.01"
+            },
+            {
+              "asset": "TXN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "QCOM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AMGN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "HON",
+              "weight": "0.01"
+            },
+            {
+              "asset": "UNP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "NOW",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AMAT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CAT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BKNG",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ISRG",
+              "weight": "0.01"
+            },
+            {
+              "asset": "GS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BLK",
+              "weight": "0.01"
+            },
+            {
+              "asset": "SPGI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "TJX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "GILD",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ADI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MDLZ",
+              "weight": "0.01"
+            },
+            {
+              "asset": "VRTX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "REGN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "PANW",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ADP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "KLAC",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CSX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "SNPS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "SHOP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ABNB",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ORLY",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MAR",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ASML",
+              "weight": "0.01"
+            },
+            {
+              "asset": "FTNT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MELI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "WDAY",
+              "weight": "0.01"
+            },
+            {
+              "asset": "NXPI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ODFL",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CPRT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CTAS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MSI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ROST",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ZTS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "FAST",
+              "weight": "0.01"
+            },
+            {
+              "asset": "PAYX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BIIB",
+              "weight": "0.01"
+            },
+            {
+              "asset": "EXC",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CTSH",
+              "weight": "0.01"
+            },
+            {
+              "asset": "IDXX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "DLTR",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BDX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AEP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "LULU",
+              "weight": "0.01"
+            },
+            {
+              "asset": "EA",
+              "weight": "0.01"
+            },
+            {
+              "asset": "XEL",
+              "weight": "0.01"
+            },
+            {
+              "asset": "WBA",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BKR",
+              "weight": "0.01"
+            },
+            {
+              "asset": "KHC",
+              "weight": "0.01"
+            },
+            {
+              "asset": "DDOG",
+              "weight": "0.01"
+            },
+            {
+              "asset": "TEAM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "IMMU",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ILMN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MNST",
+              "weight": "0.01"
+            },
+            {
+              "asset": "VRSK",
+              "weight": "0.01"
+            },
+            {
+              "asset": "HSY",
+              "weight": "0.01"
+            },
+            {
+              "asset": "SBUX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "HLT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ON",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CDNS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ANSS",
+              "weight": "0.01"
+            }
+          ],
+          "rebalance": ""
+        },
+        "candidates": [
+          {
+            "name": "pair252-21-21",
+            "expression": {
+              "name": "pair252-21-21",
+              "score": {
+                "op": "sub",
+                "args": [
+                  {
+                    "op": "rank",
+                    "args": [
+                      {
+                        "op": "lag",
+                        "window": 21,
+                        "args": [
+                          {
+                            "op": "return",
+                            "window": 252,
+                            "args": [
+                              {
+                                "op": "field",
+                                "field": "close"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "rank",
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 21,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": false,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 20
+            }
+          },
+          {
+            "name": "pair126-21-21",
+            "expression": {
+              "name": "pair126-21-21",
+              "score": {
+                "op": "sub",
+                "args": [
+                  {
+                    "op": "rank",
+                    "args": [
+                      {
+                        "op": "lag",
+                        "window": 21,
+                        "args": [
+                          {
+                            "op": "return",
+                            "window": 126,
+                            "args": [
+                              {
+                                "op": "field",
+                                "field": "close"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "rank",
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 21,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": false,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 20
+            }
+          },
+          {
+            "name": "pair252-21-5",
+            "expression": {
+              "name": "pair252-21-5",
+              "score": {
+                "op": "sub",
+                "args": [
+                  {
+                    "op": "rank",
+                    "args": [
+                      {
+                        "op": "lag",
+                        "window": 21,
+                        "args": [
+                          {
+                            "op": "return",
+                            "window": 252,
+                            "args": [
+                              {
+                                "op": "field",
+                                "field": "close"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "op": "rank",
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 5,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": false,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 20
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-2016",
+            "condition": "Retained SIP bars from 2016-01-04; the largest neighbour warm-up (252 sessions) puts the first scored session at the first month start after warm-up. Coverage failures refuse rather than pass.",
+            "scored_from": "2016-01-04",
+            "to": "2026-11-30",
+            "planned_sessions": 2491,
+            "power": {
+              "sessions": 2491,
+              "level": "0.0125",
+              "critical_t": "2.2414",
+              "appraisal_0_3": "0.0971",
+              "appraisal_1_0": "0.8166"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "number": 4,
+      "name": "xs-lowvol",
+      "registered": "2026-12-11",
+      "source": "docs/plans/k2-candidates.md",
+      "statement": "Each month, holding the lowest-volatility quintile of the pool (63-session return volatility, ranked ascending) beats an equal-weight buy-and-hold of the pool after costs, on point-in-time membership with delisting returns.",
+      "citation": {
+        "text": "Ang, A., Hodrick, R., Xing, Y. and Zhang, X., 'The Cross-Section of Volatility and Expected Returns', Journal of Finance 61(1).",
+        "date": "2006-02-28",
+        "date_basis": "The journal issue is dated February 2006; the last day of that month is recorded."
+      },
+      "proposer": {
+        "kind": "agent",
+        "model": "Muse Ember 1.1 Free",
+        "note": "agent-drafted; programme direction approved by the owner on 2026-12-11"
+      },
+      "universe": {
+        "rule": "Authored 2026-12-11 from current large-cap US constituents (100 names). Point-in-time membership and delisting returns come from the retained membership/delisting dataset (#261); the gate coverage check refuses any session without a retained bar for a member.",
+        "symbols": [
+          "AAPL",
+          "MSFT",
+          "NVDA",
+          "AMZN",
+          "GOOGL",
+          "META",
+          "AVGO",
+          "LLY",
+          "JPM",
+          "XOM",
+          "UNH",
+          "JNJ",
+          "V",
+          "PG",
+          "HD",
+          "MA",
+          "CVX",
+          "MRK",
+          "ABBV",
+          "COST",
+          "ADBE",
+          "PEP",
+          "KO",
+          "WMT",
+          "BAC",
+          "TMO",
+          "ACN",
+          "CRM",
+          "CSCO",
+          "MDT",
+          "LIN",
+          "ABT",
+          "GE",
+          "AMD",
+          "TXN",
+          "QCOM",
+          "AMGN",
+          "HON",
+          "UNP",
+          "NOW",
+          "AMAT",
+          "CAT",
+          "BKNG",
+          "ISRG",
+          "GS",
+          "BLK",
+          "SPGI",
+          "TJX",
+          "GILD",
+          "ADI",
+          "MDLZ",
+          "VRTX",
+          "REGN",
+          "PANW",
+          "ADP",
+          "KLAC",
+          "CSX",
+          "SNPS",
+          "SHOP",
+          "ABNB",
+          "ORLY",
+          "MAR",
+          "ASML",
+          "FTNT",
+          "MELI",
+          "WDAY",
+          "NXPI",
+          "ODFL",
+          "CPRT",
+          "CTAS",
+          "MSI",
+          "ROST",
+          "ZTS",
+          "FAST",
+          "PAYX",
+          "BIIB",
+          "EXC",
+          "CTSH",
+          "IDXX",
+          "DLTR",
+          "BDX",
+          "AEP",
+          "LULU",
+          "EA",
+          "XEL",
+          "WBA",
+          "BKR",
+          "KHC",
+          "DDOG",
+          "TEAM",
+          "IMMU",
+          "ILMN",
+          "MNST",
+          "VRSK",
+          "HSY",
+          "SBUX",
+          "HLT",
+          "ON",
+          "CDNS",
+          "ANSS"
+        ]
+      },
+      "signal": "Monthly: rank by trailing 63-session volatility of daily returns ascending (score negated so the lowest-volatility names rank first); hold the top 20 at equal weight, keeping held names while they rank within the top 30.",
+      "cadence": "`cadence: monthly`: re-target on the first session of each calendar month.",
+      "benchmark": "Equal-weight buy-and-hold of the same 100-symbol pool, rebalanced monthly, total return.",
+      "neighbours": [
+        {
+          "name": "lowvol63",
+          "change": "base: 63-session volatility"
+        },
+        {
+          "name": "lowvol126",
+          "change": "126-session volatility"
+        },
+        {
+          "name": "lowvol252",
+          "change": "252-session volatility"
+        }
+      ],
+      "policy": "backtest-gate-v3",
+      "test_window": "Walk-forward pooled window from 2016-01-04 to 2026-11-30 (warm-up 252 sessions; first scored session at the first month start after warm-up, about 2,491 scored sessions).",
+      "forward_plan": "Forward: a 126-session v2 window (prospective-daily-alpha-v2) after the #169 rehearsal proves the path; sizing must fit the 5% incubation budget (#166) with fractional quantities.",
+      "open": [
+        "Distinct from the spent K=8 lowvol-sector3 hypothesis: this is stock-level cross-sectional selection on the point-in-time pool, not sector rotation."
+      ],
+      "gate": {
+        "account": "cash",
+        "unlevered": true,
+        "base_cost": {
+          "version": "base-v1",
+          "fee_bps": "1",
+          "slippage_bps": "5"
+        },
+        "stress_cost": {
+          "version": "stress-v1",
+          "fee_bps": "2",
+          "slippage_bps": "10"
+        },
+        "benchmark": {
+          "name": "equal-weight-pool",
+          "components": [
+            {
+              "asset": "AAPL",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MSFT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "NVDA",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AMZN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "GOOGL",
+              "weight": "0.01"
+            },
+            {
+              "asset": "META",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AVGO",
+              "weight": "0.01"
+            },
+            {
+              "asset": "LLY",
+              "weight": "0.01"
+            },
+            {
+              "asset": "JPM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "XOM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "UNH",
+              "weight": "0.01"
+            },
+            {
+              "asset": "JNJ",
+              "weight": "0.01"
+            },
+            {
+              "asset": "V",
+              "weight": "0.01"
+            },
+            {
+              "asset": "PG",
+              "weight": "0.01"
+            },
+            {
+              "asset": "HD",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MA",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CVX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MRK",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ABBV",
+              "weight": "0.01"
+            },
+            {
+              "asset": "COST",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ADBE",
+              "weight": "0.01"
+            },
+            {
+              "asset": "PEP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "KO",
+              "weight": "0.01"
+            },
+            {
+              "asset": "WMT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BAC",
+              "weight": "0.01"
+            },
+            {
+              "asset": "TMO",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ACN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CRM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CSCO",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MDT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "LIN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ABT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "GE",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AMD",
+              "weight": "0.01"
+            },
+            {
+              "asset": "TXN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "QCOM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AMGN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "HON",
+              "weight": "0.01"
+            },
+            {
+              "asset": "UNP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "NOW",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AMAT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CAT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BKNG",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ISRG",
+              "weight": "0.01"
+            },
+            {
+              "asset": "GS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BLK",
+              "weight": "0.01"
+            },
+            {
+              "asset": "SPGI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "TJX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "GILD",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ADI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MDLZ",
+              "weight": "0.01"
+            },
+            {
+              "asset": "VRTX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "REGN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "PANW",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ADP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "KLAC",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CSX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "SNPS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "SHOP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ABNB",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ORLY",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MAR",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ASML",
+              "weight": "0.01"
+            },
+            {
+              "asset": "FTNT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MELI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "WDAY",
+              "weight": "0.01"
+            },
+            {
+              "asset": "NXPI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ODFL",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CPRT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CTAS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MSI",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ROST",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ZTS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "FAST",
+              "weight": "0.01"
+            },
+            {
+              "asset": "PAYX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BIIB",
+              "weight": "0.01"
+            },
+            {
+              "asset": "EXC",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CTSH",
+              "weight": "0.01"
+            },
+            {
+              "asset": "IDXX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "DLTR",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BDX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "AEP",
+              "weight": "0.01"
+            },
+            {
+              "asset": "LULU",
+              "weight": "0.01"
+            },
+            {
+              "asset": "EA",
+              "weight": "0.01"
+            },
+            {
+              "asset": "XEL",
+              "weight": "0.01"
+            },
+            {
+              "asset": "WBA",
+              "weight": "0.01"
+            },
+            {
+              "asset": "BKR",
+              "weight": "0.01"
+            },
+            {
+              "asset": "KHC",
+              "weight": "0.01"
+            },
+            {
+              "asset": "DDOG",
+              "weight": "0.01"
+            },
+            {
+              "asset": "TEAM",
+              "weight": "0.01"
+            },
+            {
+              "asset": "IMMU",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ILMN",
+              "weight": "0.01"
+            },
+            {
+              "asset": "MNST",
+              "weight": "0.01"
+            },
+            {
+              "asset": "VRSK",
+              "weight": "0.01"
+            },
+            {
+              "asset": "HSY",
+              "weight": "0.01"
+            },
+            {
+              "asset": "SBUX",
+              "weight": "0.01"
+            },
+            {
+              "asset": "HLT",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ON",
+              "weight": "0.01"
+            },
+            {
+              "asset": "CDNS",
+              "weight": "0.01"
+            },
+            {
+              "asset": "ANSS",
+              "weight": "0.01"
+            }
+          ],
+          "rebalance": ""
+        },
+        "candidates": [
+          {
+            "name": "lowvol63",
+            "expression": {
+              "name": "lowvol63",
+              "score": {
+                "op": "mul",
+                "args": [
+                  {
+                    "op": "const",
+                    "value": -1
+                  },
+                  {
+                    "op": "std",
+                    "window": 63,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 1,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 20,
+              "rank_band": 10
+            }
+          },
+          {
+            "name": "lowvol126",
+            "expression": {
+              "name": "lowvol126",
+              "score": {
+                "op": "mul",
+                "args": [
+                  {
+                    "op": "const",
+                    "value": -1
+                  },
+                  {
+                    "op": "std",
+                    "window": 126,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 1,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 20,
+              "rank_band": 10
+            }
+          },
+          {
+            "name": "lowvol252",
+            "expression": {
+              "name": "lowvol252",
+              "score": {
+                "op": "mul",
+                "args": [
+                  {
+                    "op": "const",
+                    "value": -1
+                  },
+                  {
+                    "op": "std",
+                    "window": 252,
+                    "args": [
+                      {
+                        "op": "return",
+                        "window": 1,
+                        "args": [
+                          {
+                            "op": "field",
+                            "field": "close"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "gross": 1,
+              "long_only": true,
+              "universe": true,
+              "cadence": "monthly",
+              "top": 20,
+              "rank_band": 10
+            }
+          }
+        ],
+        "windows": [
+          {
+            "name": "from-2016",
+            "condition": "Retained SIP bars from 2016-01-04; the largest neighbour warm-up (252 sessions) puts the first scored session at the first month start after warm-up. Coverage failures refuse rather than pass.",
+            "scored_from": "2016-01-04",
+            "to": "2026-11-30",
+            "planned_sessions": 2491,
+            "power": {
+              "sessions": 2491,
+              "level": "0.0125",
+              "critical_t": "2.2414",
+              "appraisal_0_3": "0.0971",
+              "appraisal_1_0": "0.8166"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
