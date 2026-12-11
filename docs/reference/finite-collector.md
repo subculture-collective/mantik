@@ -151,7 +151,9 @@ profitability, or authority to execute an order.
 
 The journal must be empty or fully acknowledged with the same receiver and
 collector registration binding. Pending/uncertain delivery must be inspected
-and recovered explicitly before another collector run. A new, explicitly named
+and recovered explicitly before another collector run. A regular-session run
+is the exception: it first delivers what an earlier run on the same binding
+read but could not deliver, under its own lease. A new, explicitly named
 finite run can reuse a fully acknowledged journal within its remaining capacity.
 The command checks journal and registry retention budgets before claiming.
 
@@ -295,13 +297,13 @@ The symbol is a parameter; nothing here is specific to one stock.
    ```
 
 3. Write the session template. Its `id` is at most 15 characters and prefixes
-   each run. `collection.id` stays empty. The default 480-second window fits 16
-   quotes 30 seconds apart.
+   each run. `collection.id` stays empty. The default 480-second window fits 14
+   quotes 30 seconds apart, with a second or two to read each one.
 
    ```json
    {
      "id": "feed",
-     "count": 16,
+     "count": 14,
      "interval_seconds": 30,
      "collection": {
        "id": "",

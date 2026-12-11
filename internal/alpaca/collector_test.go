@@ -43,6 +43,7 @@ func (c *testCollectorControl) Command(ctx context.Context, receiver string, com
 type testCollectorReceiver struct {
 	store              *storage.Memory
 	lose               bool
+	refuse             bool
 	posts              int
 	publications       int
 	publicationFailure bool
@@ -63,6 +64,9 @@ func (r *testCollectorReceiver) Snapshot(ctx context.Context, ids []string) (dom
 }
 func (r *testCollectorReceiver) SubmitFenced(ctx context.Context, receiver string, fence feedcollector.Fence, input domain.RoutingInput) (domain.RoutingReceipt, error) {
 	r.posts++
+	if r.refuse {
+		return domain.RoutingReceipt{}, errors.New("delivery unavailable")
+	}
 	receipt, err := r.store.SubmitCollectorResearch(ctx, receiver, fence, input, time.Now)
 	if err == nil && r.lose {
 		return receipt, errors.New("lost delivery reply")

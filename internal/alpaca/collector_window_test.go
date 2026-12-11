@@ -134,6 +134,49 @@ func TestRegularCollectorCalendarFirstAndStopBoundaries(t *testing.T) {
 	}
 }
 
+// The next run delivers a quote that an earlier one read and could not deliver.
+func TestRegularCollectorDeliversWhatAnEarlierRunRetained(t *testing.T) {
+	zone, _ := time.LoadLocation("America/New_York")
+	if at := time.Now().In(zone); at.Hour() == 23 && at.Minute() >= 58 {
+		t.Skip("manufactured same-day open interval cannot cross New York midnight")
+	}
+	for _, failure := range []string{"lost reply", "never arrived"} {
+		t.Run(failure, func(t *testing.T) {
+			j, s, control, receiver := collectorFixture(t)
+			s.Session.IntervalSeconds = 1
+			s.RegularSession = &RegularSessionWindow{MaxDurationSeconds: 3600}
+			broken := true
+			client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v2/calendar" {
+					_, _ = fmt.Fprintf(w, `[{"date":%q,"open":"00:00","close":"23:59"}]`, r.URL.Query().Get("start"))
+					return
+				}
+				receiver.lose, receiver.refuse = broken && failure == "lost reply", broken && failure == "never arrived"
+				_, _ = fmt.Fprint(w, freshQuote())
+			})
+			pause := func(context.Context, time.Duration) error { return nil }
+			first, err := j.runCollector(context.Background(), client, s, control, receiver, pause)
+			if err == nil || first.State != "stopped" || !first.StopConfirmed || first.Delivery.Pending != 1 {
+				t.Fatal(first, err)
+			}
+
+			// A run without a window still leaves recovery to a person.
+			manual := s
+			manual.Session.ID, manual.RegularSession = "manual-test", nil
+			if _, err = j.runCollector(context.Background(), client, manual, control, receiver, pause); err == nil {
+				t.Fatal("undelivered journal accepted without a window")
+			}
+
+			broken, receiver.lose, receiver.refuse = false, false, false
+			s.Session.ID, s.OwnerID = "leased-next", "owner-two"
+			next, err := j.runCollector(context.Background(), client, s, control, receiver, pause)
+			if err != nil || next.State != "completed" || next.Published != 2 || next.Delivery.Pending != 0 || next.Delivery.Uncertain != 0 {
+				t.Fatal(next, err)
+			}
+		})
+	}
+}
+
 func TestRegularCollectorRejectsCalendarOrphanBeforeClaim(t *testing.T) {
 	j, s, control, receiver := collectorFixture(t)
 	s.Session.IntervalSeconds = 1
