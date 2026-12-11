@@ -13,7 +13,7 @@ here is weaker evidence than its own t suggests.
 | Entry | Replaces | Test | Window |
 | --- | --- | --- | --- |
 | `country-momentum` | `xs-momentum` | Hold the four country funds that rose most over the past year | 2000-01-03 to 2026-11-30, 6,768 sessions |
-| `covered-call-fund` | `covered-call-spy` | Hold PBP, a fund that owns the S&P 500 and sells calls on it, against SPY | 2008-01-02 to 2026-11-30, 4,758 sessions |
+| `covered-call-fund` | `covered-call-spy` | Hold PBP, a fund that owns the S&P 500 and sells calls on it, against SPY | 2010-06-01 to 2026-11-30, 4,151 sessions |
 | `country-long-short` | `hedged-pair` | Buy funds that rose over the year but fell last month; short the opposite in equal size | 2000-01-03 to 2026-11-30, 6,768 sessions |
 | `country-lowvol` | `xs-lowvol` | Hold the four calmest country funds | 2000-01-03 to 2026-11-30, 6,768 sessions |
 
@@ -24,6 +24,10 @@ list favours companies that did well, and no free source gives the prices of
 the ones that failed. The 17 country funds launched together in March 1996 and
 all still trade, so the list favours no survivor. Two things are lost: 17
 names instead of 100, and no claim about single stocks.
+
+`covered-call-fund` was first registered from 2008-01-02. The gate refused that
+window before reading any return, because Tiingo has no PBP row for 2010-05-06.
+Its window was moved past that day before it ran.
 
 ## Assumptions
 

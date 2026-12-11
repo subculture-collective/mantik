@@ -16,7 +16,7 @@ var frozenK4R = struct {
 	Entries map[string]string
 }{1, "450710b556a943f0dcb0f8a85b67f524f3a02bf119230d03c8af000d0ca98dea", map[string]string{
 	"country-momentum":   "3ac19f87631ff15f5aa5e324c319af86a5e5eefc5524d8a48711866811e14e01",
-	"covered-call-fund":  "ff31f6df1a339c01eef8f424c2b679eb911255b4587fe9ab964aba3299d3892d",
+	"covered-call-fund":  "4e22a0a1530e5e2b139df6dedfb29246ef02fd8f03a8f93ff52a384992e06abc",
 	"country-long-short": "0647a120ca69b518de73b781b83b9227970928165cd6b6bf5a77ae6721a6a3b4",
 	"country-lowvol":     "99c4cc53c827a7bba1734d224b0b8d0dd61c2e505183fb43d5a3a764029879bd",
 }}
