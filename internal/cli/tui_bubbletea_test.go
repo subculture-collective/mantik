@@ -3,12 +3,18 @@ package cli
 import (
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/fixturecapital"
 	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
 func tuiTestServer(t *testing.T) *httptest.Server {
@@ -41,14 +47,40 @@ func asTUI(t *testing.T, u tea.Model) tuiModel {
 	}
 }
 
+// execAll executes a cmd the way the Bubble Tea program loop does,
+// unwrapping tea.Batch into its constituent messages.
+func execAll(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	if msg == nil {
+		return nil
+	}
+	v := reflect.ValueOf(msg)
+	if v.Kind() == reflect.Slice {
+		var out []tea.Msg
+		for i := 0; i < v.Len(); i++ {
+			if c, ok := v.Index(i).Interface().(tea.Cmd); ok {
+				out = append(out, execAll(c)...)
+			}
+		}
+		return out
+	}
+	return []tea.Msg{msg}
+}
+
 func runFetchCmd(t *testing.T, m tuiModel) tuiModel {
 	t.Helper()
 	cmd := m.fetchCmd()
 	if cmd == nil {
 		t.Fatal("fetchCmd returned nil")
 	}
-	updated, _ := m.Update(cmd())
-	return asTUI(t, updated)
+	for _, msg := range execAll(cmd) {
+		updated, _ := m.Update(msg)
+		m = asTUI(t, updated)
+	}
+	return m
 }
 
 func TestBubbleTUIFetchAndTabs(t *testing.T) {
@@ -75,8 +107,10 @@ func TestBubbleTUIFetchAndTabs(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("tab switch returned no fetch cmd")
 	}
-	updated, _ = m.Update(cmd())
-	m = asTUI(t, updated)
+	for _, msg := range execAll(cmd) {
+		updated, _ = m.Update(msg)
+		m = asTUI(t, updated)
+	}
 	if !strings.Contains(m.View(), "test.event") {
 		t.Fatalf("activity view missing event:\n%s", m.View())
 	}
@@ -172,5 +206,134 @@ func TestTUIRunFormConfirmFlow(t *testing.T) {
 	}
 	if cmd == nil {
 		t.Fatal("confirm produced no launch cmd")
+	}
+}
+
+func TestTabIndicatorSpringSettles(t *testing.T) {
+	m := newTUIModel("http://127.0.0.1:40880", 10, 0)
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 140, Height: 32})
+	m = asTUI(t, updated)
+	m.tab = 5 // Decisions
+	m.indFrom = m.indPos
+	m.animating = true
+	lo, hi := float64(tuiTabOffsets()[0]), float64(tuiTabOffsets()[5])
+	for i := 0; i < 600 && m.animating; i++ {
+		updated, _ = m.Update(tuiAnimMsg{})
+		m = asTUI(t, updated)
+		if m.indPos < lo || m.indPos > hi {
+			t.Fatalf("indicator overshot range [%f,%f] at pos=%f", lo, hi, m.indPos)
+		}
+	}
+	if m.animating {
+		t.Fatalf("spring did not settle: pos=%f vel=%f", m.indPos, m.indVel)
+	}
+	want := float64(tuiTabOffsets()[5])
+	if diff := m.indPos - want; diff > 0.01 || diff < -0.01 {
+		t.Fatalf("indicator pos=%f, want %f", m.indPos, want)
+	}
+	if !strings.Contains(m.View(), "▲") {
+		t.Fatalf("view missing spring indicator:\n%s", m.View())
+	}
+}
+
+func TestMouseTabClick(t *testing.T) {
+	m := newTUIModel("http://127.0.0.1:40880", 10, 0)
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 32})
+	m = asTUI(t, updated)
+	defer m.zones.Close()
+	click := tea.MouseMsg{
+		X: tuiTabOffsets()[1] + 2, Y: 0,
+		Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease,
+	}
+	// Zone registration is asynchronous; re-render until bounds are known.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = m.View()
+		if m.zones.Get("tab-activity").InBounds(click) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !m.zones.Get("tab-activity").InBounds(click) {
+		t.Fatal("tab-activity zone never registered bounds for click point")
+	}
+	updated, _ = m.Update(click)
+	m = asTUI(t, updated)
+	if m.tabID() != "activity" {
+		t.Fatalf("click did not switch tab, still on %s", m.tabID())
+	}
+}
+
+func TestPortfolioBarChart(t *testing.T) {
+	p := portfolioReadback{
+		ReceiverID: "receiver-abcdefghijklmnop",
+		Capital: storage.FixtureCapitalReadback{
+			Capital: fixturecapital.Snapshot{
+				AvailableCashCents: 150000,
+				ReservedCashCents:  5000,
+				PositionCostCents:  25000,
+				RealizedPnLCents:   -500,
+				OpeningCashCents:   200000,
+				CapitalLimitCents:  200000,
+			},
+		},
+	}
+	lines := portfolioBarChart(p, 72)
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{"Capital allocation", "available $1500.00", "reserved $50.00", "position $250.00", "$-5.00"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("chart missing %q:\n%s", want, joined)
+		}
+	}
+	if len(lines) < 6 {
+		t.Fatalf("chart produced too few lines (%d)", len(lines))
+	}
+}
+
+func TestSidebarLayoutAndFetch(t *testing.T) {
+	s := tuiTestServer(t)
+	defer s.Close()
+
+	m := newTUIModel(s.URL, 10, 0)
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 140, Height: 32})
+	m = asTUI(t, updated)
+	for _, msg := range execAll(m.sidebarCmd()) {
+		updated, _ = m.Update(msg)
+		m = asTUI(t, updated)
+	}
+	if !strings.Contains(strings.Join(m.sidebar, "\n"), "demo-case-v1") {
+		t.Fatalf("sidebar missing case id: %v", m.sidebar)
+	}
+	if !strings.Contains(m.View(), "AT A GLANCE") {
+		t.Fatalf("wide view missing sidebar:\n%s", m.View())
+	}
+
+	updated, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 32})
+	m = asTUI(t, updated)
+	if strings.Contains(m.View(), "AT A GLANCE") {
+		t.Fatalf("narrow view still shows sidebar:\n%s", m.View())
+	}
+}
+
+func TestColorizeLines(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(termenv.Ascii)
+
+	activity := colorizeLines("activity", []string{
+		`7  2026-12-10T00:00:00Z  "operations.exception.open"  "ops-1"`,
+		`8  2026-12-10T00:00:01Z  "operations.exception.resolved"  "ops-2"`,
+	})
+	joined := strings.Join(activity, "\n")
+	if !strings.Contains(joined, "\x1b[") {
+		t.Fatalf("activity lines not styled:\n%q", joined)
+	}
+	if !strings.Contains(joined, "exception.open") || !strings.Contains(joined, "exception.resolved") {
+		t.Fatalf("activity kinds lost in styling:\n%q", joined)
+	}
+
+	overview := colorizeLines("overview", []string{"STATE         waiting", "MODE          paper_fixture"})
+	joined = strings.Join(overview, "\n")
+	if !strings.Contains(joined, "\x1b[") || !strings.Contains(joined, "waiting") {
+		t.Fatalf("overview lines not styled:\n%q", joined)
 	}
 }
