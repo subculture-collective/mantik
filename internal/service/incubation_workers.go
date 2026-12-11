@@ -354,10 +354,15 @@ func (w *IncubationSafetyWorker) cycle(ctx context.Context, clock Clock) (accoun
 	if err != nil {
 		return state, err
 	}
-	flatten := snap.Halted || snap.Risk.Kill || snap.Risk.Paused || snap.Risk.ReduceOnly
+	// Book-wide breakers flatten everything; every other trigger is
+	// per-sleeve. Collapsing them into one bool let one sleeve's breaker or
+	// expired declaration flatten unrelated sleeves sharing the book (#165).
+	bookWide := snap.Halted || snap.Risk.Kill || snap.Risk.Paused || snap.Risk.ReduceOnly
+	trigger := map[string]bool{}
+	openedBySleeve := map[string]time.Time{}
 	for _, order := range snap.Pending {
 		if !order.ReduceOnly && !at.Before(order.At.Add(w.policy.MaximumHolding)) {
-			flatten = true
+			trigger[order.SleeveID] = true
 		}
 	}
 	bindings := account.ForwardBindings(state)
@@ -366,54 +371,81 @@ func (w *IncubationSafetyWorker) cycle(ctx context.Context, clock Clock) (accoun
 		if err != nil {
 			return state, err
 		}
+		openedBySleeve[sleeve] = opened
 		if snap.Risk.Breakers[owner.StrategyID] || snap.Risk.Retired[owner.StrategyID] || account.ReviewExitRequired(state, sleeve, owner.StrategyID, at) || !opened.IsZero() && !at.Before(opened.Add(w.policy.MaximumHolding)) {
-			flatten = true
+			trigger[sleeve] = true
 		}
-		if id := bindings[sleeve]; id != "" {
-			fs, ok := w.runner.Store.(forward.Store)
-			if !ok {
-				return state, errors.New("safety forward storage unavailable")
+		id := bindings[sleeve]
+		if id == "" {
+			continue
+		}
+		// Skip unexposed sleeves exactly as coverageWithClock does: an
+		// expired declaration on a flat sleeve must not flatten the book.
+		pending := false
+		for _, order := range snap.Pending {
+			if order.SleeveID == sleeve && !order.ReduceOnly {
+				pending = true
 			}
-			record, err := fs.ForwardDeclaration(ctx, id)
-			if err != nil {
-				return state, err
+		}
+		if opened.IsZero() && !pending {
+			continue
+		}
+		fs, ok := w.runner.Store.(forward.Store)
+		if !ok {
+			return state, errors.New("safety forward storage unavailable")
+		}
+		record, err := fs.ForwardDeclaration(ctx, id)
+		if err != nil {
+			return state, err
+		}
+		n, err := w.runner.Store.StrategyTrialSearchTotal(ctx, record.Declaration.Family)
+		if errors.Is(err, strategytrial.ErrFamilyPending) {
+			// Unknown multiplicity denies entry, never protective delivery.
+			trigger[sleeve] = true
+			continue
+		}
+		if err != nil {
+			return state, err
+		}
+		if q := account.Qualification(state, sleeve); q != nil {
+			if n != q.SearchTotal {
+				trigger[sleeve] = true
 			}
-			n, err := w.runner.Store.StrategyTrialSearchTotal(ctx, record.Declaration.Family)
-			if errors.Is(err, strategytrial.ErrFamilyPending) {
-				// Unknown multiplicity denies entry, never protective delivery.
-				flatten = true
-				continue
-			}
-			if err != nil {
-				return state, err
-			}
-			if q := account.Qualification(state, sleeve); q != nil {
-				if n != q.SearchTotal {
-					flatten = true
-				}
-				continue
-			}
-			clocks := record.Clocks(at, n, opened)
-			if !clocks.OutcomeOpen || clocks.HoldExpired {
-				flatten = true
-			}
+			continue
+		}
+		clocks := record.Clocks(at, n, opened)
+		if !clocks.OutcomeOpen || clocks.HoldExpired {
+			trigger[sleeve] = true
 		}
 	}
-	if !flatten {
+	if !bookWide && len(trigger) == 0 {
 		return state, nil
 	}
 	// Pending opening legs cannot be canceled by this broker contract. They remain
 	// owned and reconciled; never claim successful protection while they can fill.
 	unresolvedOpening := false
 	for _, order := range snap.Pending {
-		if !order.ReduceOnly {
+		if !order.ReduceOnly && (bookWide || trigger[order.SleeveID]) {
 			unresolvedOpening = true
 		}
 	}
 	exposed := false
-	for _, qty := range snap.Positions {
-		if qty != "0.000000000" {
-			exposed = true
+	if bookWide {
+		for _, qty := range snap.Positions {
+			if qty != "0.000000000" {
+				exposed = true
+			}
+		}
+	} else {
+		for sleeve := range trigger {
+			if !openedBySleeve[sleeve].IsZero() {
+				exposed = true
+			}
+			for _, order := range snap.Pending {
+				if order.SleeveID == sleeve && !order.ReduceOnly {
+					exposed = true
+				}
+			}
 		}
 	}
 	if !exposed {
@@ -470,6 +502,14 @@ func (w *IncubationSafetyWorker) cycle(ctx context.Context, clock Clock) (accoun
 	}
 	hash := sha256.Sum256(raw)
 	req := IncubationRequest{ID: "safety-" + hex.EncodeToString(hash[:16]), InputSHA256: hex.EncodeToString(hash[:]), Protective: true, DecidedAt: at, ExecuteAt: executionAt, Quotes: quotes, Limits: limits, Fees: w.policy.Fees}
+	if !bookWide {
+		sleeves := make([]string, 0, len(trigger))
+		for sleeve := range trigger {
+			sleeves = append(sleeves, sleeve)
+		}
+		slices.Sort(sleeves)
+		req.ProtectiveSleeves = sleeves
+	}
 	runner := w.runner
 	runner.now = clock.Now
 	protective, err := runner.protectivePlan(state, req)

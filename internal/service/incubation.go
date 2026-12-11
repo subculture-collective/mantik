@@ -57,7 +57,12 @@ type IncubationRequest struct {
 	Qualification      *forward.Collection
 	Calendar           *IncubationCalendar
 	// Protective flattens only retained owners, without invoking strategy code.
-	Protective           bool
+	Protective bool
+	// ProtectiveSleeves optionally selects which sleeves flatten (the safety
+	// worker's per-sleeve triggers); other retained owners stay in the plan
+	// with hold targets. Empty means every retained owner flattens, the
+	// historical direct-protective behaviour.
+	ProtectiveSleeves    []string
 	DecidedAt, ExecuteAt time.Time
 	Strategies           []IncubatingStrategy
 	Quotes               map[string]account.IncubationQuote

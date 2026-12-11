@@ -2,16 +2,21 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"git.subcult.tv/subculture-collective/mantik/internal/cappedbook"
+	"git.subcult.tv/subculture-collective/mantik/internal/engine"
 	"git.subcult.tv/subculture-collective/mantik/internal/risk"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	"git.subcult.tv/subculture-collective/mantik/internal/workhealth"
 )
 
@@ -261,5 +266,191 @@ func TestIncubationSafetyWorkerRejectsInvalidPolicy(t *testing.T) {
 				t.Fatal("invalid safety fee accepted", fee)
 			}
 		})
+	}
+}
+
+// twoSleeveSafetyFixture adds a second sleeve ("stale") bound to a forward
+// declaration whose outcome window has already ended by entry time. The
+// trend sleeve carries the live exposure.
+func twoSleeveSafetyFixture(t *testing.T, staleFlat bool) (IncubationRunner, IncubationRequest, *incubationTestBroker) {
+	t.Helper()
+	ctx := context.Background()
+	r, req, _, b := incubationFixture(t, false)
+	stale := &incubationTestStrategy{name: "incubation-fixture-stale"}
+	if staleFlat {
+		stale.decide = func(strategy.View) (strategy.Decision, error) {
+			return strategy.Decision{State: []byte("flat")}, nil
+		}
+	}
+	// The stale strategy needs its own passed gate (one strategy version may
+	// own only one incubation sleeve).
+	{
+		m := r.Store.(*storage.Memory)
+		rawStale, _ := json.Marshal(stale.Spec())
+		costRaw, _ := json.Marshal(engine.DefaultCost)
+		gd := strategygate.Declaration{Assets: []string{"SPY"}, ID: "stale-gate", Family: "incubation-fixture", Account: "cash", Spec: rawStale, BaseCost: costRaw, Balance: "2000", Minimum: "1", Policy: "backtest-gate-v1", Benchmark: "cash", DataSHA256: strings.Repeat("a", 64)}
+		sidStale, e2 := stale.Spec().ID()
+		if e2 != nil {
+			t.Fatal(e2)
+		}
+		gd.StrategyID = sidStale
+		g, e2 := m.DeclareStrategyGate(ctx, gd)
+		if e2 != nil {
+			t.Fatal(e2)
+		}
+		hash, _ := strategygate.Hash(gd)
+		if _, e2 = m.RecordStrategyGate(ctx, strategygate.Decision{ID: gd.ID, StrategyID: sidStale, DeclarationSHA256: hash, FamilySHA256: strings.Repeat("b", 64), Policy: gd.Policy, EvidenceClass: "historical_market_unqualified", Status: "passed", Stage: "incubation", Minimum: "1", At: g.DeclaredAt, Checks: []strategygate.Check{{Code: "fixture", Passed: true, Reason: "isolated_runner_contract_fixture"}}}); e2 != nil {
+			t.Fatal(e2)
+		}
+	}
+	bench := strategy.Spec{Name: "cash", Version: "1", Data: []string{strategy.KindDailyBars}}
+	bid, e := bench.ID()
+	if e != nil {
+		t.Fatal(e)
+	}
+	sid, e := stale.Spec().ID()
+	if e != nil {
+		t.Fatal(e)
+	}
+	d := forward.Declaration{
+		ID: "stale-decl", Family: "incubation-fixture", GateID: "stale-gate",
+		BookID: r.BookID, SleeveID: "stale", StrategyID: sid, Spec: stale.Spec(),
+		Benchmark:               forward.Benchmark{StrategyID: bid, Spec: bench},
+		WindowStart:             req.DecidedAt,
+		WindowEnd:               req.DecidedAt.Add(time.Hour),
+		OutcomeDeadline:         req.DecidedAt.Add(2 * time.Hour),
+		MaxHoldingSeconds:       3600,
+		EligibilityTTLSeconds:   3600,
+		MinSessions:             5,
+		MinIndependentDecisions: 5,
+		MinimumNetExcess:        "0",
+		MaximumDrawdown:         "0.15",
+		MaxSearchTrials:         4,
+	}
+	if _, e = r.Store.(forward.Store).DeclareForward(ctx, d, func() time.Time { return req.DecidedAt.Add(-time.Second) }); e != nil {
+		t.Fatal(e)
+	}
+	req.Strategies = append(req.Strategies, IncubatingStrategy{
+		SleeveID: "stale", GateID: "stale-gate", Risk: "0.02",
+		Strategy: stale, Source: incubationTestSource{}, Assets: []string{"SPY"},
+		ForwardDeclarationID: d.ID,
+	})
+	return r, req, b
+}
+
+func sleeveOrderIDs(t *testing.T, r IncubationRunner) map[string]account.BookOrder {
+	t.Helper()
+	state, err := r.Store.CappedBook(context.Background(), r.BookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders := map[string]account.BookOrder{}
+	for _, e := range state.Events {
+		if e.Order != nil && !e.Order.ReduceOnly {
+			orders[e.Order.SleeveID] = *e.Order
+		}
+	}
+	return orders
+}
+
+// #165 AC1: an expired bound sleeve that was never exposed must not flatten
+// the exposed sleeve sharing the book.
+func TestIncubationSafetySkipsUnexposedExpiredSleeve(t *testing.T) {
+	ctx := context.Background()
+	r, req, b := twoSleeveSafetyFixture(t, true)
+	r.Safety = startIncubationTestSafety(t, r, req.ExecuteAt)
+	out, err := r.Run(ctx, req)
+	if err != nil {
+		t.Fatalf("run: %v admission=%+v", err, out.Admission)
+	}
+	if len(out.Distribution.Orders) != 1 {
+		t.Fatalf("expected only the trend entry order, got %d", len(out.Distribution.Orders))
+	}
+	entry := out.Distribution.Orders[0]
+	filled := req.ExecuteAt.Add(time.Second)
+	b.fill(t, entry.ID, "trend-entry-fill", entry.Quantity, "100", "0", filled, true)
+	if _, err = r.Sync(ctx, filled.Add(time.Second), req.Quotes); err != nil {
+		t.Fatal(err)
+	}
+	state, err := r.Store.CappedBook(ctx, r.BookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventsBefore := len(state.Events)
+	postsBefore := b.posts
+	clock := r.Safety.source.(*incubationSafetyFixture)
+	// Past the stale declaration's outcome deadline (DecidedAt+2h).
+	clock.next <- req.DecidedAt.Add(2*time.Hour + time.Second)
+	<-clock.waiting
+	if b.posts != postsBefore {
+		t.Fatal("expired unexposed sleeve triggered a protective exit on the shared book")
+	}
+	state, err = r.Store.CappedBook(ctx, r.BookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protective := 0
+	for _, e := range state.Events[eventsBefore:] {
+		if e.Incubation != nil && e.Incubation.Protective() {
+			protective++
+		}
+	}
+	if protective != 0 {
+		t.Fatalf("safety cycle retained %d protective events from the unexposed expired sleeve", protective)
+	}
+}
+
+// #165 AC2: a holding-deadline trigger flattens only its own sleeve.
+func TestIncubationSafetyFlattensOnlyTriggeredSleeve(t *testing.T) {
+	ctx := context.Background()
+	r, req, b := twoSleeveSafetyFixture(t, false)
+	r.Safety = startIncubationTestSafetyWithPolicy(t, r, req.DecidedAt, IncubationSafetyPolicy{Symbols: []string{"SPY"}, MaximumHolding: 3 * time.Second, Fees: map[string]string{"SPY": "1"}})
+	out, err := r.Run(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders := sleeveOrderIDs(t, r)
+	staleOrder, trendOrder := orders["stale"], orders["trend"]
+	if staleOrder.ID == "" || trendOrder.ID == "" || len(out.Distribution.Orders) != 2 {
+		t.Fatalf("expected entry orders for both sleeves: %v", orders)
+	}
+	_ = out
+	staleFill := req.ExecuteAt.Add(time.Second)
+	b.fill(t, staleOrder.ID, "stale-fill", staleOrder.Quantity, "100", "0", staleFill, true)
+	trendFill := staleFill.Add(3 * time.Second)
+	b.fill(t, trendOrder.ID, "trend-fill", trendOrder.Quantity, "100", "0", trendFill, true)
+	if _, err = r.Sync(ctx, trendFill, req.Quotes); err != nil {
+		t.Fatal(err)
+	}
+	postsBefore := b.posts
+	clock := r.Safety.source.(*incubationSafetyFixture)
+	clock.mu.Lock()
+	clock.step = time.Millisecond
+	clock.mu.Unlock()
+	// Stale holding (opened staleFill, 3s policy) expired; trend's has not.
+	clock.next <- staleFill.Add(4 * time.Second)
+	<-clock.waiting
+	if b.posts != postsBefore+1 {
+		t.Fatalf("expected exactly one protective exit (stale sleeve), posts %d -> %d", postsBefore, b.posts)
+	}
+	state, err := r.Store.CappedBook(ctx, r.BookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flattened := map[string]bool{}
+	for _, e := range state.Events {
+		if e.Incubation != nil && e.Incubation.Protective() {
+			for _, tg := range e.Incubation.Rebalance.Targets {
+				if !tg.Decision.HoldExposure {
+					flattened[tg.SleeveID] = true
+				}
+			}
+		}
+		if e.Order != nil && e.Order.ReduceOnly && e.Order.SleeveID == "trend" {
+			t.Fatal("untriggered trend sleeve was flattened")
+		}
+	}
+	if len(flattened) != 1 || !flattened["stale"] {
+		t.Fatalf("protective flattened sleeves = %v, want [stale]", flattened)
 	}
 }

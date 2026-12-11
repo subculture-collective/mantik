@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"math/big"
 	"slices"
 	"time"
@@ -38,15 +39,28 @@ func evaluateForward(p forward.AssessmentPlanRecord, w forward.Record, b account
 	plans := map[string]account.IncubationPlan{}
 	observations := []account.IncubationPlan{}
 	orders := map[string]account.BookOrder{}
+	// Protective safety exits for this window's sleeve are classified
+	// (#165): their fills join the episode (usually a losing day) instead of
+	// voiding the window as unclassified incubation fills.
+	protectiveEvents := map[string]account.IncubationPlan{}
 	type observedFill struct {
-		event account.BookCommand
-		plan  account.IncubationPlan
+		event      account.BookCommand
+		plan       account.IncubationPlan
+		protective bool
 	}
 	var fills []observedFill
 	for _, e := range b.Events {
 		if e.Kind == "qualification_plan" && e.Incubation != nil && e.Incubation.Qualification != nil && e.Incubation.Qualification.PlanID == p.Plan.ID {
 			plans[e.Incubation.Rebalance.ID] = *e.Incubation
 			observations = append(observations, *e.Incubation)
+		}
+		if e.Kind == "incubation_plan" && e.Incubation != nil && e.Incubation.Protective() && e.Incubation.ForwardDeclarations[d.SleeveID] == d.ID {
+			for _, owner := range e.Incubation.Rebalance.Sleeves {
+				if owner.ID == d.SleeveID {
+					protectiveEvents[e.Incubation.Rebalance.ID] = *e.Incubation
+					observations = append(observations, *e.Incubation)
+				}
+			}
 		}
 		if e.Kind == "portfolio_reserve" && e.Order != nil && e.Order.SleeveID == d.SleeveID {
 			orders[e.Order.ID] = *e.Order
@@ -57,8 +71,19 @@ func evaluateForward(p forward.AssessmentPlanRecord, w forward.Record, b account
 				continue
 			}
 			plan, ok := plans[o.AllocationID]
+			protective := false
 			if !ok {
-				return finish("incubation_or_unclassified_fill_in_window_owner")
+				pe, isProtective := protectiveEvents[o.AllocationID]
+				if !isProtective {
+					return finish("incubation_or_unclassified_fill_in_window_owner")
+				}
+				q, hasQuote := pe.Quotes[e.Fill.Symbol]
+				if !hasQuote {
+					return finish("benchmark_custody_unavailable")
+				}
+				pseudo := pe
+				pseudo.Qualification = &forward.Collection{PlanID: p.Plan.ID, Benchmark: protectiveBenchmark(d.Benchmark.StrategyID, q)}
+				plan, protective = pseudo, true
 			}
 			if e.ModelFill == nil || e.Fill.At.Before(d.WindowStart) || !e.Fill.At.Before(d.OutcomeDeadline) || e.At.After(d.OutcomeDeadline) {
 				return finish("fill_cost_or_original_clock_unavailable")
@@ -71,7 +96,7 @@ func evaluateForward(p forward.AssessmentPlanRecord, w forward.Record, b account
 					return finish("synthetic_or_unclassified_quote")
 				}
 			}
-			fills = append(fills, observedFill{e, plan})
+			fills = append(fills, observedFill{event: e, plan: plan, protective: protective})
 		}
 	}
 	if len(fills) == 0 {
@@ -144,7 +169,16 @@ func evaluateForward(p forward.AssessmentPlanRecord, w forward.Record, b account
 			episodeDD.SetInt64(0)
 		}
 		if f.At.Sub(opened) > time.Duration(d.MaxHoldingSeconds)*time.Second {
-			return finish("maximum_holding_exceeded")
+			// A protective backstop necessarily fires at/past the hard
+			// holding limit. When it reduces the position it still closes
+			// the episode (usually a losing day) instead of voiding it.
+			reducing := false
+			if pos := positions[f.Symbol]; pos != nil {
+				reducing = f.Side == "buy" && pos.Sign() < 0 || f.Side != "buy" && pos.Sign() > 0
+			}
+			if !(v.protective && reducing) {
+				return finish("maximum_holding_exceeded")
+			}
 		}
 		qty, qe := new(big.Rat).SetString(f.Quantity)
 		price, pe := new(big.Rat).SetString(f.Price)
@@ -282,4 +316,32 @@ func evaluateForward(p forward.AssessmentPlanRecord, w forward.Record, b account
 	}
 	a.Status = "passed"
 	return finish("predeclared_prospective_holdout_passed")
+}
+
+// protectiveBenchmark builds the benchmark observation for a classified
+// protective exit from the protective plan's own execution quote for the
+// filled symbol: mid-price index, fresh by construction (the safety worker
+// collects quotes after its decision, within the custody minute). This is a
+// price-return proxy for the collection's total-return index and is used
+// only to close the episode a protective exit ends (#165).
+func protectiveBenchmark(strategyID string, q account.IncubationQuote) forward.BenchmarkObservation {
+	index := ""
+	bid, bok := new(big.Rat).SetString(q.Bid)
+	ask, aok := new(big.Rat).SetString(q.Ask)
+	if bok && aok {
+		index = new(big.Rat).Quo(new(big.Rat).Add(bid, ask), big.NewRat(2, 1)).FloatString(9)
+	}
+	raw, _ := json.Marshal(struct {
+		StrategyID, Index, EvidenceClass string
+		ObservedAt, ReceivedAt           time.Time
+	}{strategyID, index, q.EvidenceClass, q.OccurredAt, q.ReceivedAt})
+	return forward.BenchmarkObservation{
+		StrategyID:    strategyID,
+		Index:         index,
+		EvidenceClass: q.EvidenceClass,
+		ObservedAt:    q.OccurredAt,
+		ReceivedAt:    q.ReceivedAt,
+		Raw:           raw,
+		SourceSHA256:  forward.SourceDigest(raw),
+	}
 }
