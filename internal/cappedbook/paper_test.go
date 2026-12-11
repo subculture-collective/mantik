@@ -94,7 +94,7 @@ func TestOwnBuyingPowerAndPendingReservations(t *testing.T) {
 }
 func TestSubmitReservedWithoutDistributorOrder(t *testing.T) {
 	c, b, at := paperFixture(t)
-	o := account.BookOrder{ID: "follow-1", Symbol: "SPY", Quantity: "1", Limit: "100.05", Side: "buy", Fee: "0.05", AllocationID: "intent-1", SleeveID: "copy-follow", StrategyID: "copy_follow", At: at}
+	o := account.BookOrder{ID: "follow-1", Symbol: "SPY", Quantity: "0.5", Limit: "100.05", Side: "buy", Fee: "0.05", AllocationID: "intent-1", SleeveID: "copy-follow", StrategyID: "copy_follow", At: at}
 	v, e := c.SubmitReserved(context.Background(), o, map[string]string{"SPY": "100"})
 	if e != nil || v.ID != "venue-follow-1" || b.posts != 1 {
 		t.Fatal(v, e, b.posts)
@@ -115,6 +115,54 @@ func TestSubmitReservedWithoutDistributorOrder(t *testing.T) {
 	if !reserved {
 		t.Fatal("reservation not retained", s.Events)
 	}
+}
+
+// Orders reserved outside the distributor meet the same loss brakes and caps.
+func TestSubmitReservedRunsThePortfolioRiskCheck(t *testing.T) {
+	ctx := context.Background()
+	order := func(id, quantity string, at time.Time) account.BookOrder {
+		return account.BookOrder{ID: id, Symbol: "SPY", Quantity: quantity, Limit: "100", Side: "buy", Fee: "0", AllocationID: "intent", SleeveID: "copy-follow", StrategyID: "copy_follow", At: at}
+	}
+	reservations := func(c Client) (n int) {
+		s, e := c.load(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, event := range s.Events {
+			if event.Kind == "reserve" {
+				n++
+			}
+		}
+		return n
+	}
+	t.Run("cap", func(t *testing.T) {
+		c, b, at := paperFixture(t)
+		if _, e := c.SubmitReserved(ctx, order("large", "15", at), map[string]string{"SPY": "100"}); !errors.Is(e, ErrRiskRefused) || b.posts != 0 || reservations(c) != 0 {
+			t.Fatal("$1,500 order on a $2,000 book", e, b.posts, reservations(c))
+		}
+		// A refusal reserves nothing, so the same order ID can be tried later.
+		later := at.Add(time.Minute)
+		if _, e := c.SubmitReserved(ctx, order("large", "0.5", later), map[string]string{"SPY": "100"}); e != nil || b.posts != 1 {
+			t.Fatal(e, b.posts)
+		}
+	})
+	t.Run("loss brake", func(t *testing.T) {
+		c, b, at := paperFixture(t)
+		for _, cmd := range []account.BookCommand{
+			{ID: "reserve-old", Kind: "reserve", At: at, Order: &account.BookOrder{ID: "old", Symbol: "SPY", Quantity: "15", Limit: "100", Side: "buy", Fee: "0", At: at}, Marks: map[string]string{"SPY": "100"}},
+			{ID: "bind-old", Kind: "bind", At: at, OrderID: "old", VenueOrderID: "venue-old"},
+			{ID: "fill-old", Kind: "fill", At: at, Marks: map[string]string{"SPY": "100"}, Fill: &account.BookFill{ID: "fill-old", OrderID: "old", VenueOrderID: "venue-old", Symbol: "SPY", Quantity: "15", Price: "100", Fee: "0", Side: "buy", SourceSHA256: strings.Repeat("a", 64), At: at}},
+		} {
+			if _, e := c.append(ctx, cmd); e != nil {
+				t.Fatal(cmd.ID, e)
+			}
+		}
+		buy := order("after-loss", "0.1", at.Add(time.Minute))
+		buy.Symbol, buy.Limit = "XYZ", "10"
+		if _, e := c.SubmitReserved(ctx, buy, map[string]string{"SPY": "50", "XYZ": "10"}); !errors.Is(e, ErrRiskRefused) || b.posts != 0 || reservations(c) != 1 {
+			t.Fatal("bought through the loss brake", e, b.posts)
+		}
+	})
 }
 
 func TestDepositsMatchReplayAndApplyOnceAcrossRestarts(t *testing.T) {
@@ -481,7 +529,7 @@ func TestPendingCoverReservesItsAdversePriceBeforeNewExposure(t *testing.T) {
 // submitLedgerTest exercises the pre-distributor ledger contract. New public
 // admission/bypass tests use Submit and Rebalance in portfolio_test.go.
 func (c Client) submitLedgerTest(ctx context.Context, o account.BookOrder, marks map[string]string) (alpaca.PaperOrder, error) {
-	return c.submit(ctx, o, marks, "reserve")
+	return c.submit(ctx, o, marks, "reserve", nil)
 }
 
 func TestVenueRejectionReleasesReservation(t *testing.T) {

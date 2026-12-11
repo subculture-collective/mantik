@@ -510,7 +510,7 @@ func replay(s CappedState) (*bookReplay, error) {
 				}
 			}
 		case "reserve", "portfolio_reserve":
-			if r.halted && c.Kind == "reserve" || c.Order == nil {
+			if c.Order == nil {
 				return nil, errors.New("book halted or missing order")
 			}
 			o := *c.Order
@@ -519,6 +519,10 @@ func replay(s CappedState) (*bookReplay, error) {
 			_, fe := bookRat(o.Fee)
 			if !bookID.MatchString(o.ID) || !bookSymbol.MatchString(o.Symbol) || qe != nil || pe != nil || fe != nil || q.Sign() <= 0 || p.Sign() <= 0 || (o.Side != "buy" && o.Side != "sell") || !o.At.Equal(c.At) || r.orders[o.ID] != nil {
 				return nil, errors.New("invalid book order")
+			}
+			// A halt stops new exposure. A sleeve can still reduce what it holds.
+			if r.halted && c.Kind == "reserve" && !(o.ReduceOnly && reducesHolding(r, o)) {
+				return nil, errors.New("book halted or missing order")
 			}
 			r.orders[o.ID] = &openOrder{order: o, filled: new(big.Rat), fee: new(big.Rat)}
 			if c.Kind == "portfolio_reserve" {

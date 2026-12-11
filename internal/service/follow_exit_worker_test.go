@@ -81,7 +81,7 @@ func followExitFixture(t *testing.T) (*storage.Memory, *followExitFakeBroker, ti
 		Policy: socialwatch.Policy{
 			ID: "follow-watch", Provider: "recorded", AccountID: "account-a",
 			Symbols: []string{"SPY"}, Behavior: "bounded_paper_follow",
-			Follow:                     &socialwatch.FollowBounds{MaxOrderNotionalCents: 10000, MaxExposureCents: 50000, StopDistanceBPS: 500, MaxHoldingSeconds: 3600},
+			Follow:                     &socialwatch.FollowBounds{MaxOrderNotionalCents: 5000, MaxExposureCents: 50000, StopDistanceBPS: 500, MaxHoldingSeconds: 3600},
 			MaxObservationDelaySeconds: 3600, Enabled: true,
 		},
 	}})
@@ -184,7 +184,7 @@ func TestFollowExitWorkerPlacesDueExits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := worker.Cycle(ctx, store, at.Add(100*time.Second)); err != nil {
+		if err := worker.Cycle(ctx, store, briefClock{at.Add(100 * time.Second)}); err != nil {
 			t.Fatal(err)
 		}
 		history, err := store.SocialHistory(ctx)
@@ -205,7 +205,7 @@ func TestFollowExitWorkerPlacesDueExits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := worker.Cycle(ctx, store, at.Add(100*time.Second)); err != nil {
+		if err := worker.Cycle(ctx, store, briefClock{at.Add(100 * time.Second)}); err != nil {
 			t.Fatal(err)
 		}
 		history, err := store.SocialHistory(ctx)
@@ -216,14 +216,14 @@ func TestFollowExitWorkerPlacesDueExits(t *testing.T) {
 			t.Fatalf("exits = %+v", history.FollowExits)
 		}
 		exit := history.FollowExits[0]
-		if exit.Reason != "stop_triggered" || exit.Quantity != "0.999500249" || exit.LimitPriceCents != 9395 || exit.ExecutionAvailable {
+		if exit.Reason != "stop_triggered" || exit.Quantity != "0.499750124" || exit.LimitPriceCents != 9395 || exit.ExecutionAvailable {
 			t.Fatalf("exit = %+v", exit)
 		}
 		if broker.posts != 2 {
 			t.Fatalf("broker posts = %d, want 2", broker.posts)
 		}
 		// A second cycle skips the already-exited placement entirely.
-		if err := worker.Cycle(ctx, store, at.Add(200*time.Second)); err != nil {
+		if err := worker.Cycle(ctx, store, briefClock{at.Add(200 * time.Second)}); err != nil {
 			t.Fatal(err)
 		}
 		if broker.posts != 2 {
@@ -237,7 +237,7 @@ func TestFollowExitWorkerPlacesDueExits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := worker.Cycle(ctx, store, at.Add(3700*time.Second)); err != nil {
+		if err := worker.Cycle(ctx, store, briefClock{at.Add(3700 * time.Second)}); err != nil {
 			t.Fatal(err)
 		}
 		history, err := store.SocialHistory(ctx)
@@ -248,7 +248,7 @@ func TestFollowExitWorkerPlacesDueExits(t *testing.T) {
 			t.Fatalf("exits = %+v", history.FollowExits)
 		}
 		exit := history.FollowExits[0]
-		if exit.Reason != "holding_deadline" || exit.Quantity != "0.999500249" || exit.LimitPriceCents != 9995 {
+		if exit.Reason != "holding_deadline" || exit.Quantity != "0.499750124" || exit.LimitPriceCents != 9995 {
 			t.Fatalf("exit = %+v", exit)
 		}
 		if broker.posts != 2 {
