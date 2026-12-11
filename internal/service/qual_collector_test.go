@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"math/big"
 	"os"
@@ -11,8 +12,10 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpacarecord"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
 )
 
@@ -54,7 +57,8 @@ func TestAssembleQualificationCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := QualCycleData{
-		Bars: map[string][]storage.DailyBar{"SPY": qualTestBars(decidedAt, 300)},
+		Bars:    map[string][]storage.DailyBar{"SPY": qualTestBars(decidedAt, 300)},
+		Actions: map[string][]marketdata.CorporateAction{"SPY": {{SourceID: "split", Kind: "split", ExDate: decidedAt.AddDate(0, 0, -5).Format(time.DateOnly), From: "1", To: "2", KnownAt: decidedAt.Add(-time.Minute)}}},
 		Quotes: map[string]account.IncubationQuote{"SPY": {
 			Symbol: "SPY", Bid: "99.99", Ask: "100.01", BidQuantity: "100", AskQuantity: "100",
 			SourceSHA256: strings.Repeat("b", 64), EvidenceClass: "prospective_market_unqualified",
@@ -86,6 +90,11 @@ func TestAssembleQualificationCycle(t *testing.T) {
 	}
 	if req.Qualification == nil || len(req.Strategies) != 1 || req.SellLimits["SPY"] != "99" {
 		t.Fatalf("compiled request incomplete: %+v", req)
+	}
+
+	series, err := req.Strategies[0].Source.AdjustedBars(context.Background(), "SPY", decidedAt)
+	if err != nil || len(series.Applied) != 1 || !strings.HasPrefix(series.Bars[0].Close, "50") {
+		t.Fatal("the split did not reach the strategy", series.Applied, err)
 	}
 
 	// Outside the session the cycle is missed, never assembled/back-filled.
@@ -158,5 +167,81 @@ func TestAppendQualCycleRecord(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("record file mode = %v, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestQualBenchmarkIsCashOrOneHeldStock(t *testing.T) {
+	for _, c := range []struct {
+		spec strategy.Spec
+		want string
+		ok   bool
+	}{
+		{strategy.Spec{Name: "cash"}, "", true},
+		{strategy.Spec{Name: "hold", Params: map[string]string{"asset": "MSFT"}}, "MSFT", true},
+		{strategy.Spec{Name: "hold"}, "", false},
+		{strategy.Spec{Name: "cash", Params: map[string]string{"asset": "MSFT"}}, "", false},
+		{strategy.Spec{Name: "spy"}, "", false},
+	} {
+		if got, err := QualBenchmark(c.spec); got != c.want || (err == nil) != c.ok {
+			t.Fatal(c.spec, got, err)
+		}
+	}
+}
+
+// A benchmark's index must not move when the stock splits or pays a dividend.
+func TestQualStockIndexIsTotalReturn(t *testing.T) {
+	start := time.Date(2026, 12, 14, 14, 30, 0, 0, time.UTC)
+	bar := func(date, close string) storage.DailyBar {
+		return storage.DailyBar{AssetID: "MSFT", Symbol: "MSFT", Date: date, Open: close, High: close, Low: close, Close: close, VWAP: close, Volume: 1000}
+	}
+	quote := func(price string) account.IncubationQuote { return account.IncubationQuote{Bid: price, Ask: price} }
+	bars, err := QualBaseBars([]storage.DailyBar{bar("2026-12-10", "90"), bar("2026-12-11", "100"), bar("2026-12-14", "110"), bar("2026-12-15", "110")}, start)
+	if err != nil || bars[0].Date != "2026-12-11" {
+		t.Fatal(bars, err)
+	}
+	if _, err = QualBaseBars([]storage.DailyBar{bar("2026-12-14", "110")}, start); err == nil {
+		t.Fatal("a window without a prior bar has no base")
+	}
+	at := start.AddDate(0, 0, 2) // December 16
+	known := start
+	split := marketdata.CorporateAction{SourceID: "split", Kind: "split", ExDate: "2026-12-16", From: "1", To: "2", KnownAt: known}
+	dividend := marketdata.CorporateAction{SourceID: "dividend", Kind: "cash_dividend", ExDate: "2026-12-16", PayDate: "2027-01-15", Amount: "11", KnownAt: known}
+	for name, c := range map[string]struct {
+		actions []marketdata.CorporateAction
+		price   string
+	}{"plain": {nil, "110"}, "split": {[]marketdata.CorporateAction{split}, "55"}, "dividend": {[]marketdata.CorporateAction{dividend}, "99"}} {
+		got, err := QualStockIndex("MSFT", bars, c.actions, quote(c.price), at)
+		n, ok := new(big.Rat).SetString(got)
+		if err != nil || !ok || n.FloatString(6) != "1.100000" {
+			t.Fatal(name, got, err)
+		}
+	}
+	if _, err = QualStockIndex("MSFT", bars, nil, account.IncubationQuote{}, at); err == nil {
+		t.Fatal("an unpriced quote made an index")
+	}
+}
+
+func TestQualActionsCoverOnlyTheBars(t *testing.T) {
+	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	record := func(kind, id, body string) alpacarecord.CorporateActionRecord {
+		return alpacarecord.CorporateActionRecord{Kind: kind, SourceID: id, OriginalJSON: body}
+	}
+	page := func(records ...alpacarecord.CorporateActionRecord) []alpaca.CorporateActionSnapshot {
+		return []alpaca.CorporateActionSnapshot{{AvailableAt: at, Records: records}}
+	}
+	old := record("stock_dividends", "old", `{"symbol":"MSFT","ex_date":"2026-11-02"}`)
+	later := record("stock_dividends", "later", `{"symbol":"MSFT","ex_date":"2026-12-15"}`)
+	dividend := record("cash_dividends", "dividend", `{"symbol":"MSFT","ex_date":"2026-12-10","payable_date":"2027-01-08","rate":0.5}`)
+	other := record("stock_dividends", "other", `{"symbol":"AAPL","ex_date":"2026-12-10"}`)
+	got, err := QualActions(page(old, later, dividend, other), "MSFT", "2026-11-02", at)
+	if err != nil || len(got) != 1 || got[0].SourceID != "dividend" || !got[0].KnownAt.Equal(at) {
+		t.Fatal(got, err)
+	}
+	if _, err = QualActions(page(record("stock_dividends", "now", `{"symbol":"MSFT","ex_date":"2026-12-10"}`)), "MSFT", "2026-11-02", at); !errors.Is(err, marketdata.ErrUnsupportedAction) {
+		t.Fatal("an unreadable action was ignored", err)
+	}
+	// A merger has no ex-date, so it cannot be placed outside the bars.
+	if _, err = QualActions(page(record("cash_mergers", "merger", `{"acquiree_symbol":"MSFT","effective_date":"2026-12-10"}`)), "MSFT", "2026-11-02", at); !errors.Is(err, marketdata.ErrUnsupportedAction) {
+		t.Fatal("a merger was ignored", err)
 	}
 }

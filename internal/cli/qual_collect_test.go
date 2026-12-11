@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -85,7 +86,7 @@ func TestWaitQualCycleNeedsRetainedEvidence(t *testing.T) {
 	}
 }
 
-func TestQualTemplateAcceptsOnlyTheDeclaredProbe(t *testing.T) {
+func TestQualTemplateAcceptsTheDeclaredDailyBarStrategy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "template.json")
 	p, err := probe.New(probe.Config{Assets: []string{"MSFT"}})
 	if err != nil {
@@ -94,22 +95,37 @@ func TestQualTemplateAcceptsOnlyTheDeclaredProbe(t *testing.T) {
 	sid, _ := p.Spec().ID()
 	d := forward.Declaration{ID: "window", StrategyID: sid}
 	privateSupervisionJSON(t, path, service.IncubationStrategyInput{SleeveID: "probe", GateID: "gate", Risk: "1", Probe: &probe.Config{Assets: []string{"MSFT"}}})
-	tmpl, warmup, err := qualTemplate(path, d)
-	if err != nil || tmpl.ForwardDeclarationID != "window" || len(tmpl.Assets) != 1 || tmpl.Assets[0] != "MSFT" || warmup != 1 {
-		t.Fatal(tmpl, warmup, err)
+	tmpl, spec, err := qualTemplate(path, d)
+	if err != nil || tmpl.ForwardDeclarationID != "window" || len(tmpl.Assets) != 1 || tmpl.Assets[0] != "MSFT" || spec.Warmup != 1 || !spec.Probe {
+		t.Fatal(tmpl, spec, err)
 	}
 	if _, _, err = qualTemplate(path, forward.Declaration{ID: "window", StrategyID: "other"}); err == nil {
 		t.Fatal("another strategy's template accepted")
 	}
-	// Raw bars would show a trend strategy a split as a crash.
-	cfg := library.Default(library.Trend)
-	trend, err := library.New(cfg)
-	if err != nil {
-		t.Fatal(err)
+	for _, kind := range []string{library.Trend, library.Momentum} {
+		cfg := library.Default(kind)
+		declared, err := library.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.StrategyID, _ = declared.Spec().ID()
+		privateSupervisionJSON(t, path, service.IncubationStrategyInput{SleeveID: "trend", GateID: "gate", Risk: "1", Library: &cfg, Assets: []string{"MSFT"}})
+		_, spec, err = qualTemplate(path, d)
+		// Momentum also needs a stock universe, which the collector cannot supply.
+		if kind == library.Trend && (err != nil || spec.Warmup < 2) || kind == library.Momentum && (err == nil || !strings.Contains(err.Error(), "daily bars only")) {
+			t.Fatal(kind, spec, err)
+		}
 	}
-	d.StrategyID, _ = trend.Spec().ID()
-	privateSupervisionJSON(t, path, service.IncubationStrategyInput{SleeveID: "trend", GateID: "gate", Risk: "1", Library: &cfg, Assets: []string{"MSFT"}})
-	if _, _, err = qualTemplate(path, d); err == nil || !strings.Contains(err.Error(), "corporate actions") {
-		t.Fatal("unadjusted strategy accepted", err)
+}
+
+func TestQualLastClosedIgnoresTheOpenSession(t *testing.T) {
+	open := time.Date(2026, 12, 14, 14, 30, 0, 0, time.UTC)
+	session := func(days int) alpaca.Session {
+		at := open.AddDate(0, 0, days)
+		return alpaca.Session{Date: at.Format(time.DateOnly), OpenAt: at, CloseAt: at.Add(6*time.Hour + 30*time.Minute)}
+	}
+	cal := &service.IncubationCalendar{Sessions: []alpaca.Session{session(-4), session(-3), session(0), session(1)}}
+	if got := qualLastClosed(cal, open.Add(time.Hour)); got != "2026-12-11" {
+		t.Fatal(got)
 	}
 }

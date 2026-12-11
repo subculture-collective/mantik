@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,11 +18,13 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/corporatecoverage"
 	"git.subcult.tv/subculture-collective/mantik/internal/executioncost"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 )
 
@@ -36,10 +39,10 @@ type qualMissed string
 
 func (m qualMissed) Error() string { return "missed cycle: " + string(m) }
 
-// qual-collect (#168): build one qualification cycle's input from retained
-// bars and rates and live quotes, and stage it for the book's running
-// supervisor. Only a process with the safety worker may add risk, so this
-// command never trades itself. Every attempt leaves one journal record.
+// qual-collect (#168): build one qualification cycle's input from retained bars
+// and rates, corporate actions and live quotes, and stage it for the book's
+// running supervisor. Only a process with the safety worker may add risk, so
+// this command never trades itself. Every attempt leaves one journal record.
 func runQualCollect(ctx context.Context, args []string, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet("qual-collect", flag.ContinueOnError)
 	fs.SetOutput(errOut)
@@ -47,7 +50,7 @@ func runQualCollect(ctx context.Context, args []string, out, errOut io.Writer) e
 	dbEnv := fs.String("database-env", "", "environment variable holding the explicit PostgreSQL URL")
 	fs.StringVar(&c.declaration, "declaration", "", "forward declaration ID")
 	fs.StringVar(&c.plan, "plan", "", "forward assessment plan ID")
-	fs.StringVar(&c.strategyInput, "strategy-input", "", "reviewed IncubationStrategyInput JSON template (probe config)")
+	fs.StringVar(&c.strategyInput, "strategy-input", "", "reviewed IncubationStrategyInput JSON template")
 	fs.StringVar(&c.credentials, "credentials-file", "", "mode-0600 Alpaca paper credentials JSON")
 	fs.StringVar(&c.journal, "journal", "", "private collector journal directory (created 0700)")
 	fs.StringVar(&c.stage, "stage", "", "cycle file the book's running supervisor reads as its --input")
@@ -104,14 +107,15 @@ func collectQualCycle(ctx context.Context, c qualCollectConfig) (string, error) 
 	if plan.Plan.DeclarationID != decl.Declaration.ID {
 		return "", errors.New("assessment plan does not belong to the declaration")
 	}
-	if decl.Declaration.Benchmark.Spec.Name != "cash" {
-		return "", errors.New("collector supports only a cash benchmark: a stock's total return needs retained corporate actions, which it does not read yet")
+	benchmark, err := service.QualBenchmark(decl.Declaration.Benchmark.Spec)
+	if err != nil {
+		return "", err
 	}
 	gate, err := store.StrategyGate(ctx, decl.Declaration.GateID)
 	if err != nil {
 		return "", err
 	}
-	tmpl, warmup, err := qualTemplate(c.strategyInput, decl.Declaration)
+	tmpl, spec, err := qualTemplate(c.strategyInput, decl.Declaration)
 	if err != nil {
 		return "", err
 	}
@@ -134,33 +138,57 @@ func collectQualCycle(ctx context.Context, c qualCollectConfig) (string, error) 
 	defer reads.Close()
 
 	now := time.Now().UTC()
-	// Ten days back always holds the previous session, even after a long weekend.
-	from, through := now.AddDate(0, 0, -10).Format(time.DateOnly), now.AddDate(0, 0, 3).Format(time.DateOnly)
-	sessions, err := reads.DailyCalendar(ctx, readClient, from, through)
+	calendar, err := qualCalendar(ctx, reads, readClient, now, spec.Warmup)
 	if err != nil {
 		return "", qualMissed("calendar_unavailable: " + err.Error())
 	}
-	calendar := &service.IncubationCalendar{From: from, Through: through, SourceSHA256: workerplan.Hash(sessions), ObservedAt: now, Sessions: sessions}
 	if !service.QualSessionOpen(calendar, now) {
 		return "", qualMissed("outside_session")
 	}
 
-	bars := map[string][]storage.DailyBar{}
+	// A probe ignores prices, so only other strategies need splits and dividends.
+	// Each symbol needs the ones since its first bar.
+	bars, since := map[string][]storage.DailyBar{}, map[string]string{}
 	for _, asset := range tmpl.Assets {
 		all, err := qualBars(ctx, store, creds, asset, now)
 		if err != nil {
 			return "", err
 		}
 		// The book keeps every cycle's input, and is read whole.
-		bars[asset] = all[max(0, len(all)-warmup-5):]
+		bars[asset] = all[max(0, len(all)-spec.Warmup-5):]
+		if !spec.Probe {
+			since[asset] = bars[asset][0].Date
+		}
 	}
-	rates, _, err := marketdata.ReadCashRates(ctx, store, marketdata.H15TB3, now)
-	if err != nil {
-		return "", qualMissed("benchmark_index: " + err.Error())
+	var benchBars []storage.DailyBar
+	if benchmark != "" {
+		if benchBars, err = qualBars(ctx, store, creds, benchmark, now); err != nil {
+			return "", err
+		}
+		if benchBars, err = service.QualBaseBars(benchBars, decl.Declaration.WindowStart); err != nil {
+			return "", qualMissed("benchmark_index: " + err.Error())
+		}
+		if last := qualLastClosed(calendar, now); benchBars[len(benchBars)-1].Date < last {
+			return "", qualMissed("benchmark_index: " + benchmark + " has no bar for " + last)
+		}
+		if base := benchBars[0].Date; since[benchmark] == "" || base < since[benchmark] {
+			since[benchmark] = base
+		}
 	}
-	index, err := service.QualCashIndex(rates, decl.Declaration.WindowStart, now)
+	actions, err := qualActions(ctx, reads, readClient, since, now)
 	if err != nil {
-		return "", qualMissed("benchmark_index: " + err.Error())
+		return "", qualMissed("corporate_actions: " + err.Error())
+	}
+	var index, source string
+	if benchmark == "" {
+		rates, _, err := marketdata.ReadCashRates(ctx, store, marketdata.H15TB3, now)
+		if err != nil {
+			return "", qualMissed("benchmark_index: " + err.Error())
+		}
+		if index, err = service.QualCashIndex(rates, decl.Declaration.WindowStart, now); err != nil {
+			return "", qualMissed("benchmark_index: " + err.Error())
+		}
+		source = marketdata.H15TB3 + " bill yield compounded daily since the window start"
 	}
 	cost, err := executioncost.FromDeclaration(gate.Declaration.BaseCost, false)
 	if err != nil {
@@ -171,25 +199,47 @@ func collectQualCycle(ctx context.Context, c qualCollectConfig) (string, error) 
 		return "", err
 	}
 
-	// The slow reads are done. The decision clock starts here, because every
-	// quote must be newer than it and the order must follow within a minute.
-	decidedAt := time.Now().UTC().Truncate(time.Second)
-	quotes, err := fetchQualQuotes(ctx, readClient, tmpl.Assets, decidedAt)
+	// The slow reads are done. The decision clock starts here, after every read
+	// the decision may use. Every quote must be newer than it, and the order must
+	// follow within a minute.
+	decidedAt := time.Now().UTC()
+	symbols := slices.Clone(tmpl.Assets)
+	if benchmark != "" {
+		symbols = append(symbols, benchmark)
+	}
+	quotes, err := fetchQualQuotes(ctx, readClient, symbols, decidedAt)
 	if err != nil {
 		return "", qualMissed(err.Error())
+	}
+	executeAt := time.Now().UTC()
+	benchmarkAt := executeAt
+	if benchmark != "" {
+		if index, err = service.QualStockIndex(benchmark, benchBars, actions[benchmark], quotes[benchmark], decidedAt); err != nil {
+			return "", qualMissed("benchmark_index: " + err.Error())
+		}
+		benchmarkAt, source = quotes[benchmark].OccurredAt, benchmark+" quote midpoint over its adjusted close before the window start"
+		if !slices.Contains(tmpl.Assets, benchmark) {
+			delete(quotes, benchmark)
+		}
 	}
 	limits, sellLimits, err := service.QualOrderLimits(quotes, slippage)
 	if err != nil {
 		return "", qualMissed(err.Error())
 	}
+	var cycleActions map[string][]marketdata.CorporateAction
+	if !spec.Probe {
+		cycleActions = map[string][]marketdata.CorporateAction{}
+		for _, asset := range tmpl.Assets {
+			cycleActions[asset] = actions[asset]
+		}
+	}
 	fees := map[string]string{}
 	for asset := range quotes {
 		fees[asset] = c.orderFee
 	}
-	executeAt := time.Now().UTC()
 	input, err := service.AssembleQualificationCycle(plan.Plan.ID, decl.Declaration.Benchmark.StrategyID, tmpl, service.QualCycleData{
-		Bars: bars, Quotes: quotes, Calendar: calendar, Limits: limits, SellLimits: sellLimits, Fees: fees,
-		BenchmarkIndex: index, BenchmarkAt: executeAt, BenchmarkSource: marketdata.H15TB3 + " bill yield compounded daily since the window start",
+		Bars: bars, Actions: cycleActions, Quotes: quotes, Calendar: calendar, Limits: limits, SellLimits: sellLimits, Fees: fees,
+		BenchmarkIndex: index, BenchmarkAt: benchmarkAt, BenchmarkSource: source,
 	}, decidedAt, executeAt)
 	if err != nil {
 		return "", qualMissed("assemble: " + err.Error())
@@ -207,36 +257,93 @@ func collectQualCycle(ctx context.Context, c qualCollectConfig) (string, error) 
 }
 
 // qualTemplate reads the reviewed strategy template and binds it to the window.
-// It returns the strategy's warm-up in sessions with it.
-func qualTemplate(path string, d forward.Declaration) (service.IncubationStrategyInput, int, error) {
+func qualTemplate(path string, d forward.Declaration) (service.IncubationStrategyInput, strategy.Spec, error) {
 	var tmpl service.IncubationStrategyInput
 	if err := readPaperJSON(path, &tmpl, false); err != nil {
-		return tmpl, 0, err
+		return tmpl, strategy.Spec{}, err
 	}
 	if tmpl.ForwardDeclarationID == "" {
 		tmpl.ForwardDeclarationID = d.ID
 	}
 	if tmpl.ForwardDeclarationID != d.ID {
-		return tmpl, 0, errors.New("strategy template declaration differs from --declaration")
+		return tmpl, strategy.Spec{}, errors.New("strategy template declaration differs from --declaration")
 	}
 	compiled, assets, err := service.CompileIncubationStrategy(tmpl)
 	if err != nil {
-		return tmpl, 0, err
+		return tmpl, strategy.Spec{}, err
 	}
-	sid, err := compiled.Spec().ID()
+	spec := compiled.Spec()
+	sid, err := spec.ID()
 	if err != nil {
-		return tmpl, 0, err
+		return tmpl, strategy.Spec{}, err
 	}
 	if sid != d.StrategyID {
-		return tmpl, 0, errors.New("strategy template identity differs from the declaration")
+		return tmpl, strategy.Spec{}, errors.New("strategy template identity differs from the declaration")
 	}
-	// The bars this command reads are raw. A probe ignores their prices; any
-	// other strategy would read a split as a crash.
-	if !compiled.Spec().Probe {
-		return tmpl, 0, errors.New("collector supports only a lifecycle probe: other strategies need retained corporate actions, which it does not read yet")
+	// Without its data a strategy cannot decide, and the cycle becomes a hold.
+	for _, kind := range spec.Data {
+		if kind != strategy.KindDailyBars {
+			return tmpl, strategy.Spec{}, fmt.Errorf("collector reads daily bars only: the strategy also needs %s", kind)
+		}
 	}
 	tmpl.Assets = assets
-	return tmpl, compiled.Spec().Warmup, nil
+	return tmpl, spec, nil
+}
+
+// qualCalendar reads the exchange calendar from before the strategy's warm-up
+// to a few days ahead, at most 31 dates a request. Two calendar days for each
+// warm-up session, and ten more, outlast any weekend or holiday.
+func qualCalendar(ctx context.Context, reads *alpaca.Journal, client *alpaca.Client, now time.Time, warmup int) (*service.IncubationCalendar, error) {
+	from, through := now.AddDate(0, 0, -10-2*warmup), now.AddDate(0, 0, 3)
+	cal := &service.IncubationCalendar{From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly), ObservedAt: now}
+	for start := from; !start.After(through); start = start.AddDate(0, 0, 31) {
+		end := start.AddDate(0, 0, 30)
+		if end.After(through) {
+			end = through
+		}
+		sessions, err := reads.DailyCalendar(ctx, client, start.Format(time.DateOnly), end.Format(time.DateOnly))
+		if err != nil {
+			return nil, err
+		}
+		cal.Sessions = append(cal.Sessions, sessions...)
+	}
+	cal.SourceSHA256 = workerplan.Hash(cal.Sessions)
+	return cal, nil
+}
+
+// qualLastClosed is the date of the last session that has closed by at.
+func qualLastClosed(cal *service.IncubationCalendar, at time.Time) string {
+	last := ""
+	for _, s := range cal.Sessions {
+		if !s.CloseAt.After(at) {
+			last = s.Date
+		}
+	}
+	return last
+}
+
+// qualActions reads each symbol's splits and cash dividends since its date.
+// Alpaca lists a dividend under its pay date, which can follow the ex-date by
+// months, so the read runs past today.
+func qualActions(ctx context.Context, reads *alpaca.Journal, client *alpaca.Client, since map[string]string, now time.Time) (map[string][]marketdata.CorporateAction, error) {
+	out := map[string][]marketdata.CorporateAction{}
+	if len(since) == 0 {
+		return out, nil
+	}
+	start, err := time.Parse(time.DateOnly, slices.Min(slices.Collect(maps.Values(since))))
+	if err != nil {
+		return nil, err
+	}
+	pages, err := reads.DailyCorporateActions(ctx, client, slices.Collect(maps.Keys(since)), start, now.AddDate(0, 0, corporatecoverage.MaxProcessLagDays))
+	if err != nil {
+		return nil, err
+	}
+	for symbol, first := range since {
+		if out[symbol], err = service.QualActions(pages, symbol, first, now); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // qualBars reads an asset's retained bars, bound to its symbol as incubation
@@ -323,13 +430,17 @@ func fetchQualQuotes(ctx context.Context, client *alpaca.Client, assets []string
 			case <-time.After(time.Second):
 			}
 		}
-		resp, err := client.Fetch(ctx, alpaca.Query{Capability: "latest_quotes", Symbols: symbols})
-		if err != nil {
-			return nil, fmt.Errorf("latest_quotes: %w", err)
-		}
-		quotes, err := parseQualQuotes(resp.Original, resp.ReceivedAt)
-		if err != nil {
-			return nil, err
+		quotes := map[string]account.IncubationQuote{}
+		for batch := range slices.Chunk(symbols, 10) {
+			resp, err := client.Fetch(ctx, alpaca.Query{Capability: "latest_quotes", Symbols: batch})
+			if err != nil {
+				return nil, fmt.Errorf("latest_quotes: %w", err)
+			}
+			page, err := parseQualQuotes(resp.Original, resp.ReceivedAt)
+			if err != nil {
+				return nil, err
+			}
+			maps.Copy(quotes, page)
 		}
 		if !slices.ContainsFunc(symbols, func(symbol string) bool { return !quotes[symbol].OccurredAt.After(decidedAt) }) {
 			return quotes, nil

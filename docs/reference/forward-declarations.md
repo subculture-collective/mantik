@@ -15,7 +15,9 @@ The JSON declaration contains:
 - `id`, `family`, `strategy_id`, and the complete `spec` (name, code version,
   parameters, data kinds, warm-up and model-driven flag).
 - `benchmark.strategy_id` and `benchmark.spec`, independently versioned from
-  the candidate. A cash benchmark is a strategy whose targets are empty.
+  the candidate. A cash benchmark is a strategy whose targets are empty. The
+  [collector](../runbooks/qual-collector.md#limits) needs the spec named `cash`,
+  or `hold` with the stock as its `asset` parameter.
 - `gate_id`, `book_id`, and `sleeve_id`. The existing gate must admit paper
   incubation, its canonical spec and family must match, and its account type
   must match the existing capped book. Registration retains a hash of the

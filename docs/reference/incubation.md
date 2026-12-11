@@ -13,6 +13,10 @@ from the retained real-price check failed; this command does not change them or
 provide a gate override. A usable implementation does not establish a protected
 real-quote position. That operational exercise belongs to issue #107.
 
+A book that copy-follow trades cannot incubate. Each paper journal knows only
+its own orders, so the runner and the supervisor refuse such a book; copy-follow
+likewise refuses a book that incubation trades.
+
 ## Commands and inputs
 
 All actions require `--id` and an explicit `--database-env`. The named environment

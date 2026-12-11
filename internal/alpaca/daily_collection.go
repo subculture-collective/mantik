@@ -3,6 +3,8 @@ package alpaca
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"time"
 )
 
@@ -41,4 +43,42 @@ func (j *Journal) DailyCalendar(ctx context.Context, c *Client, start, end strin
 	out := Result{}
 	err = calendar(Recording{Start: start, End: end, Symbols: []string{"SPY"}, Original: res.Original, ReceivedAt: res.ReceivedAt}, &out)
 	return out.Sessions, err
+}
+
+// DailyCorporateActions retains and validates fresh reads of every corporate
+// action that Alpaca processes from start through end, with both dates included.
+// A split processes on its ex-date and a dividend on its pay date, so end must
+// run past the last ex-date of interest.
+func (j *Journal) DailyCorporateActions(ctx context.Context, c *Client, symbols []string, start, end time.Time) ([]CorporateActionSnapshot, error) {
+	symbols = slices.Clone(symbols)
+	slices.Sort(symbols)
+	out := []CorporateActionSnapshot{}
+	for batch := range slices.Chunk(slices.Compact(symbols), 10) {
+		for from := start; !from.After(end); from = from.AddDate(0, 0, 31) {
+			to := from.AddDate(0, 0, 30)
+			if to.After(end) {
+				to = end
+			}
+			q := Query{Capability: "corporate_actions", Symbols: batch, Start: from.Format(time.DateOnly), End: to.Format(time.DateOnly)}
+			for pages := 0; ; pages++ {
+				if pages == MaxCorporateActionChainPages {
+					return nil, errors.New("corporate actions: page bound reached")
+				}
+				res, err := j.CollectDailyRead(ctx, c, q)
+				if err != nil {
+					return nil, err
+				}
+				page, err := corporateActions(Recording{PageToken: q.PageToken, Currency: "USD", Schema: RecordingSchema, CaptureID: "daily-" + res.SHA256[:32], Capability: q.Capability, Feed: CorporateActionFeed, Symbols: batch, Start: q.Start, End: q.End, Revision: 1, ReceivedAt: res.ReceivedAt, EvidenceClass: "prospective_market_unqualified", RawRef: "sha256:" + res.SHA256, Original: res.Original, SHA256: res.SHA256, MaxQuoteAgeSeconds: 60})
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, *page)
+				if page.NextPageToken == nil || *page.NextPageToken == "" {
+					break
+				}
+				q.PageToken = *page.NextPageToken
+			}
+		}
+	}
+	return out, nil
 }

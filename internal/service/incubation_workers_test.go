@@ -454,3 +454,61 @@ func TestIncubationSafetyFlattensOnlyTriggeredSleeve(t *testing.T) {
 		t.Fatalf("protective flattened sleeves = %v, want [stale]", flattened)
 	}
 }
+
+// A copy-follow order lives in another process's paper journal, so incubation
+// cannot tell an order still being submitted from one that never was.
+func TestIncubationLeavesACopyFollowBookAlone(t *testing.T) {
+	ctx := context.Background()
+	r, req, _, b := incubationFixture(t, false)
+	order := account.BookOrder{ID: "follow-one", Symbol: "SPY", Quantity: "0.1", Limit: "100", Side: "buy", Fee: "0", AllocationID: "intent", SleeveID: followSleeve, StrategyID: "copy_follow", At: req.DecidedAt}
+	state, err := r.Store.CappedBook(ctx, r.BookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = r.Store.ApplyCappedBook(ctx, r.BookID, state.Version, account.BookCommand{ID: "reserve-follow", Kind: "reserve", At: req.DecidedAt, Order: &order, Marks: incubationMarks(req.Quotes)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	protective := req
+	protective.Protective, protective.Strategies = true, nil
+	for name, act := range map[string]func() error{
+		"cycle":      func() error { _, err := r.Run(ctx, req); return err },
+		"protective": func() error { _, err := r.Run(ctx, protective); return err },
+		"sync":       func() error { _, err := r.Sync(ctx, req.ExecuteAt, req.Quotes); return err },
+		"safety":     func() error { _, err := r.Safety.cycle(ctx, fixedHealthClock{req.ExecuteAt}); return err },
+	} {
+		if err := act(); !errors.Is(err, errBookFollows) {
+			t.Fatal(name, err)
+		}
+	}
+	after, err := r.Store.CappedBook(ctx, r.BookID)
+	if err != nil || after.Version != state.Version || b.posts != 0 {
+		t.Fatal("incubation touched the book", err, after.Version, b.posts)
+	}
+}
+
+func TestIncubationSharingABookWithCopyFollowCanOnlyExit(t *testing.T) {
+	ctx := context.Background()
+	r, req, _, b := incubationFixture(t, false)
+	if _, err := r.Run(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	at := req.ExecuteAt.Add(time.Second)
+	order := account.BookOrder{ID: "follow-one", Symbol: "SPY", Quantity: "0.1", Limit: "100", Side: "buy", Fee: "0", AllocationID: "intent", SleeveID: followSleeve, StrategyID: "copy_follow", At: at}
+	state, err := r.Store.CappedBook(ctx, r.BookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Store.ApplyCappedBook(ctx, r.BookID, state.Version, account.BookCommand{ID: "reserve-follow", Kind: "reserve", At: at, Order: &order, Marks: incubationMarks(req.Quotes)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Safety.cycle(ctx, fixedHealthClock{at}); err != nil {
+		t.Fatal("exits stopped on a shared book", err)
+	}
+	next := req
+	next.ID, next.DecidedAt, next.ExecuteAt = "cycle-two", at.Add(time.Second), at.Add(2*time.Second)
+	r.now = func() time.Time { return next.ExecuteAt }
+	if _, err = r.Run(ctx, next); !errors.Is(err, errBookFollows) || b.posts != 1 {
+		t.Fatal(err, b.posts)
+	}
+}

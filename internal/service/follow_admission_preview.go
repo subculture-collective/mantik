@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"math/big"
 	"slices"
 	"time"
@@ -26,6 +27,24 @@ func followBookShared(state account.CappedState) bool {
 	return slices.ContainsFunc(state.Events, func(e account.BookCommand) bool {
 		return e.Order != nil && e.Order.SleeveID != followSleeve || e.Rebalance != nil || e.Incubation != nil
 	})
+}
+
+// errBookFollows refuses incubation on a book that copy-follow trades.
+var errBookFollows = errors.New("book has copy-follow orders: incubation needs a book of its own")
+
+// followBookUsed reports whether copy-follow has ever ordered in the book.
+func followBookUsed(state account.CappedState) bool {
+	return slices.ContainsFunc(state.Events, func(e account.BookCommand) bool {
+		return e.Order != nil && e.Order.SleeveID == followSleeve
+	})
+}
+
+// followBookOnly reports whether copy-follow is the book's only trader. Another
+// process's sync could reject an order copy-follow is still submitting, so
+// incubation must leave such a book alone. On a book that incubation had already
+// traded too, its exits must still run.
+func followBookOnly(state account.CappedState) bool {
+	return followBookUsed(state) && !followBookShared(state)
 }
 
 func truncCents(dollars *big.Rat) (*int64, bool) {

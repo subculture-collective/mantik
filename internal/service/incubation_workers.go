@@ -326,6 +326,13 @@ func (w *IncubationSafetyWorker) coverageSnapshot(store IncubationStore, state a
 }
 
 func (w *IncubationSafetyWorker) cycle(ctx context.Context, clock Clock) (account.CappedState, error) {
+	state, err := w.runner.Store.CappedBook(ctx, w.runner.BookID)
+	if err != nil {
+		return account.CappedState{}, err
+	}
+	if followBookOnly(state) {
+		return account.CappedState{}, errBookFollows
+	}
 	quotes, err := w.source.Quotes(ctx, slices.Clone(w.policy.Symbols), clock.Now())
 	if err != nil {
 		return account.CappedState{}, err
@@ -342,7 +349,7 @@ func (w *IncubationSafetyWorker) cycle(ctx context.Context, clock Clock) (accoun
 	}
 	marks := incubationMarks(quotes)
 	c := cappedbook.Client{Store: w.runner.Store, Broker: w.runner.Broker, BookID: w.runner.BookID}
-	state, err := c.SyncState(ctx, at, marks)
+	state, err = c.SyncState(ctx, at, marks)
 	if err != nil {
 		return state, err
 	}
