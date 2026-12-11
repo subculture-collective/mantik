@@ -78,6 +78,12 @@ func cappedHistoryCommand(ctx context.Context, q cappedQuery, id, event string) 
 	return c, true, err
 }
 
+// CappedBookCommand returns one retained original command by its ID, without
+// replaying the book.
+func (p *Postgres) CappedBookCommand(ctx context.Context, id, event string) (account.BookCommand, bool, error) {
+	return cappedHistoryCommand(ctx, p.pool, id, event)
+}
+
 func validCappedPage(after int64, limit int) bool {
 	return after >= 0 && limit > 0 && limit <= MaxCappedHistoryPage
 }

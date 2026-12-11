@@ -1,6 +1,6 @@
 # Qualification collector (#168)
 
-`mantik qual-collect` builds one qualification cycle from retained bars and
+`mantik qual-collect` builds one qualification cycle from daily bars, bill
 rates, corporate actions and live quotes, then hands it to the book's running
 supervisor. It never trades: only a supervisor has the safety worker that new
 risk requires. It waits up to 90 seconds for the book to retain the cycle.
@@ -10,7 +10,7 @@ Each attempt adds one line to `<journal>/qual-cycles.jsonl`:
 | Status | Meaning |
 | --- | --- |
 | `collected` | The book retained the cycle. |
-| `missed` | This session's cycle did not happen; `reason` says why. It is **never** back-filled. |
+| `missed` | No cycle happened; `reason` says why. The timer's service tries again ten minutes later, at most five attempts a session, each with a new decision. A session without a cycle is **never** back-filled. |
 | `failed` | A setting or input is wrong, or a read failed. Fix it before the next session. |
 
 ## Limits
@@ -23,28 +23,29 @@ Each attempt adds one line to `<journal>/qual-cycles.jsonl`:
   probe ignores prices, so it needs none of this.
 - **Cash or one stock as the benchmark.** The declaration's benchmark spec is
   named `cash`, or `hold` with a single `asset` parameter holding the symbol.
-  - The cash index is 1 on the window's first day and compounds the retained
+  - The cash index is 1 on the window's first day and compounds the
     [3-month bill yield](../reference/cash-rates.md) for each calendar day after.
   - A stock's index is the midpoint of its quote over its close in the last
-    session before the window, adjusted for every split and dividend since. The
-    stock's bars must be retained through the previous session.
+    session before the window, adjusted for every split and dividend since.
 - **No split while holding.** The book does not apply splits, so close a position
   before its stock splits.
 - **One active sleeve.** A qualification cycle holds exactly its window's
   sleeve, and a plan must list every active sleeve, so the book must have no
   other.
 
-## Before each session
+## What must be running
 
-- **A supervisor** is running for the declaration's book, its safety quotes are
-  being refreshed, and its `--input` is the collector's `--stage` file. Both run
-  the same release. Before the first cycle, put `{}` in that file. Starting one
-  is covered in [the recovery drill](paper-recovery-drill.md).
-- **Daily bars** for every asset, and for a stock benchmark, are retained
-  through the previous session ([daily bars](../reference/daily-bars-worker.md)).
-  The runner refuses a cycle with an older bar.
-- **Bill rates**, for a cash benchmark, are retained to within ten days
-  (`mantik rates-backfill`, see [cash rates](../reference/cash-rates.md)).
+- **A supervisor** for the declaration's book, whose `--input` is the
+  collector's `--stage` file. Both run the same release.
+- **`mantik safety-quotes`**, which refreshes the quotes file that the
+  supervisor's safety policy names. Without quotes less than a minute old, the
+  supervisor protects nothing and adds no risk. Outside trading hours quotes are
+  always older, so it logs a failed safety cycle every interval; that is normal.
+
+The collector retains what else it needs: it reads each asset's daily bars
+through the previous session, and for a cash benchmark the
+[bill rates](../reference/cash-rates.md). If the bill rates cannot be read, the
+retained ones serve until they are ten days old.
 
 ## Inputs
 
@@ -52,8 +53,8 @@ Each attempt adds one line to `<journal>/qual-cycles.jsonl`:
   (`--declaration`, `--plan`).
 - **Strategy template** (`--strategy-input`): an `IncubationStrategyInput` JSON
   with the strategy's configuration, sleeve, gate and risk. The compiled
-  identity must match the declaration. Bars come from the database.
-- **Credentials** (`--credentials-file`, mode 0600) for Alpaca quotes,
+  identity must match the declaration.
+- **Credentials** (`--credentials-file`, mode 0600) for Alpaca bars, quotes,
   corporate actions and the calendar. The collector waits up to 16 reads for a
   quote newer than its decision.
 
@@ -62,19 +63,49 @@ it.
 
 ## Install (owner step)
 
-```bash
-mkdir -p ~/.config/systemd/user ~/.config/mantik
-cp scripts/systemd/mantik-qual-collect.{service,timer} ~/.config/systemd/user/
-# Edit ~/.config/mantik/qual-collect.env (mode 0600); the service file lists
-# its variables. QUAL_STAGE is required since the collector stopped trading;
-# QUAL_ACCOUNT_ID and QUAL_BENCHMARK_SYMBOL are no longer read.
-systemctl --user daemon-reload
-systemctl --user enable --now mantik-qual-collect.timer
-systemctl --user list-timers mantik-qual-collect.timer
-```
+1. Write `~/.config/mantik/qual-collect.env`, mode 0600. All three services read
+   it:
 
-The timer fires once per weekday, shortly after the open. On a holiday the
-attempt is recorded as missed.
+   | Variable | Value |
+   | --- | --- |
+   | `DATABASE_URL` | The book's database |
+   | `QUAL_DECLARATION`, `QUAL_PLAN` | The window's declaration and assessment plan |
+   | `QUAL_STRATEGY_INPUT` | The strategy template |
+   | `QUAL_BOOK`, `QUAL_ACCOUNT_ID` | The book and its paper account |
+   | `QUAL_CREDENTIALS` | The paper credentials file |
+   | `QUAL_SAFETY_CONFIG` | The [safety policy](../reference/incubation.md#supervised-terminal-operation), mode 0600 |
+   | `QUAL_STAGE` | The cycle file that the collector writes and the supervisor reads |
+   | `QUAL_JOURNAL` | A private directory for every journal, mode 0700 |
+   | `QUAL_FEED`, `QUAL_ORDER_FEE` | Optional: the live quote feed (`iex`) and each order's fee allowance in dollars (`1`) |
+
+2. Write the safety policy. Its `Symbols` must be every stock the window can
+   trade, and its `MaximumHoldingSeconds` the declaration's. Use 60 for
+   `IntervalSeconds`: each safety cycle adds an event to the book.
+
+3. Install and start the services:
+
+   ```bash
+   mkdir -p ~/.config/systemd/user
+   cp scripts/systemd/mantik-{supervisor,safety-quotes,qual-collect}.service \
+     scripts/systemd/mantik-qual-collect.timer ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now mantik-safety-quotes mantik-supervisor mantik-qual-collect.timer
+   ```
+
+4. During trading hours, check that the supervisor reports safety as ready:
+
+   ```bash
+   journalctl --user -u mantik-supervisor -u mantik-safety-quotes --since today
+   systemctl --user list-timers mantik-qual-collect.timer
+   ```
+
+Leave the supervisor running for the whole window, including the weeks after it
+in which a position may still be open. A restarted supervisor first rechecks the
+book's whole history, and protects nothing until it has. That takes seconds at
+first and can exceed half an hour after five months.
+
+The timer fires on weekdays 15 minutes after the open. On a holiday the attempts
+are recorded as missed.
 
 Manual one-shot (same command the timer runs):
 

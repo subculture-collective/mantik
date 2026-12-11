@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"regexp"
 	"time"
+	_ "time/tzdata"
 )
 
 var amountText = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?$`)
@@ -41,6 +42,9 @@ type State struct {
 	Retired                                     map[string]bool `json:",omitempty"`
 }
 
+// A replay observes once an event, and loading the zone is slow.
+var newYork, newYorkErr = time.LoadLocation("America/New_York")
+
 // Observe advances a unitized marked return, removing recorded external flows.
 // The journal supplies equity and cumulative deposits, never a broker balance.
 func Observe(s State, at time.Time, equity, deposits string) (State, error) {
@@ -49,11 +53,10 @@ func Observe(s State, at time.Time, equity, deposits string) (State, error) {
 	if err != nil || fe != nil || at.IsZero() || (!s.At.IsZero() && at.Before(s.At)) {
 		return s, errors.New("invalid risk observation")
 	}
-	z, err := time.LoadLocation("America/New_York")
-	if err != nil {
-		return s, err
+	if newYorkErr != nil {
+		return s, newYorkErr
 	}
-	day := at.In(z).Format(time.DateOnly)
+	day := at.In(newYork).Format(time.DateOnly)
 	if s.At.IsZero() {
 		s.NAV, s.HighNAV, s.DayNAV, s.Day = "1", "1", "1", day
 		if e.Sign() <= 0 {

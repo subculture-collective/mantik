@@ -67,10 +67,11 @@ attestations: their truth and completeness remain the collector's responsibility
 
 Venue response custody remains in the private Alpaca journal. Owned fill events
 retain its original activity hash and execution clock separately from receipt
-time. Qualification sync refuses a venue activity with missing commission
-instead of inventing a zero fee; normal reconciliation failure handling stops
-new exposure. Explicit observed zero commissions remain valid. Quote observations and benchmark statements stay in the retained execution
-plan. Every assessment pins the complete journal prefix, source declaration,
+time. Alpaca charges no commission on stocks and its fill activities carry no
+commission field, so a fill without one is booked at no fee. The assessment
+still charges each fill the worse of the venue's and the cost model's cash
+effect. Quote observations and benchmark statements stay in the retained
+execution plan. Every assessment pins the complete journal prefix, source declaration,
 window, assessment plan, fill-event hashes and complete family start snapshot.
 
 ## Assess and apply

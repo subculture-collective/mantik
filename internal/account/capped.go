@@ -218,9 +218,12 @@ func NewCappedState(c CappedConfig) (CappedState, error) {
 	}
 	return CappedState{Config: c, Events: []BookCommand{}}, nil
 }
+
+// A replay asks for this zone several times an event, and loading it is slow.
+var newYork, _ = time.LoadLocation("America/New_York")
+
 func civil(at time.Time) time.Time {
-	z, _ := time.LoadLocation("America/New_York")
-	local := at.In(z)
+	local := at.In(newYork)
 	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
 }
 func marks(ps map[string]*big.Rat, prices map[string]string) ([]Position, error) {

@@ -1,0 +1,14 @@
+[Unit]
+Description=Mantik safety quotes for the paper supervisor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=QUAL_FEED=iex
+EnvironmentFile=%h/.config/mantik/qual-collect.env
+ExecStart=%h/.local/bin/mantik safety-quotes --safety-config ${QUAL_SAFETY_CONFIG} --credentials-file ${QUAL_CREDENTIALS} --journal ${QUAL_JOURNAL}/quotes --feed ${QUAL_FEED}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

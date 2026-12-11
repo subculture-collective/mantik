@@ -1,0 +1,18 @@
+[Unit]
+Description=Mantik paper supervisor: safety worker and staged qualification cycles
+After=network-online.target mantik-safety-quotes.service
+Wants=network-online.target mantik-safety-quotes.service
+
+[Service]
+# Leave it running. After a restart it rechecks the book's whole history, which
+# takes longer every week, before it resumes protective work.
+EnvironmentFile=%h/.config/mantik/qual-collect.env
+UMask=0077
+# The supervisor needs a file to read. An unfinished cycle must stay in it.
+ExecStartPre=/bin/sh -c 'mkdir -p "$$QUAL_JOURNAL" && { test -s "$$QUAL_STAGE" || echo {} > "$$QUAL_STAGE"; }'
+ExecStart=%h/.local/bin/mantik incubation --action supervise --database-env DATABASE_URL --id ${QUAL_BOOK} --input ${QUAL_STAGE} --journal ${QUAL_JOURNAL}/paper --credentials-file ${QUAL_CREDENTIALS} --account-id ${QUAL_ACCOUNT_ID} --safety-config ${QUAL_SAFETY_CONFIG}
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

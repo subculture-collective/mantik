@@ -2,15 +2,19 @@
 Description=Mantik qualification cycle collector (one cycle, #168)
 After=network-online.target
 Wants=network-online.target
+# A missed attempt is tried again, at most five in one session.
+StartLimitIntervalSec=3h
+StartLimitBurst=5
 
 [Service]
 Type=oneshot
-# Owner-edited environment: DATABASE_URL, QUAL_DECLARATION, QUAL_PLAN,
-# QUAL_STRATEGY_INPUT, QUAL_CREDENTIALS, QUAL_JOURNAL, QUAL_STAGE (the running
-# supervisor's --input file) and optionally QUAL_FEED and QUAL_ORDER_FEE.
+# Owner-edited environment, shared with the supervisor and the quote reader:
+# see docs/runbooks/qual-collector.md.
 Environment=QUAL_FEED=iex QUAL_ORDER_FEE=1
 EnvironmentFile=%h/.config/mantik/qual-collect.env
 ExecStart=%h/.local/bin/mantik qual-collect --database-env DATABASE_URL --declaration ${QUAL_DECLARATION} --plan ${QUAL_PLAN} --strategy-input ${QUAL_STRATEGY_INPUT} --credentials-file ${QUAL_CREDENTIALS} --journal ${QUAL_JOURNAL} --stage ${QUAL_STAGE} --feed ${QUAL_FEED} --order-fee ${QUAL_ORDER_FEE}
+Restart=on-failure
+RestartSec=10min
 
 [Install]
 WantedBy=default.target
