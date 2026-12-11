@@ -27,11 +27,13 @@ The JSON declaration contains:
   `max_search_trials` as a prospective bound on the actual registry family.
 - `max_holding_seconds` and `eligibility_ttl_seconds`, each from one second
   through 90 days. Eligibility TTL starts at the window start. New target
-  decisions stop at the earlier of TTL expiry and window end.
+  decisions stop at the earlier of TTL expiry and window end. With
+  `min_sessions` of 126 or more, the TTL may be as long as the window.
 - Optional `exit_lead_seconds`, from zero up to but not including
   `max_holding_seconds`. See [Exit lead](#exit-lead).
 
-The window may last up to 90 days and start at most 365 days after registration.
+The window may last up to 90 days, or longer with `min_sessions` of 126 or more,
+and start at most 365 days after registration.
 The outcome deadline must allow the entire maximum holding duration after window
 end; the tail can last up to 90 days. Entry, TTL, holding and outcome intervals
 exclude their ending clock. Entry includes the exact window start. Exact write
@@ -84,8 +86,9 @@ and retains the binding in the incubation plan. Later runs inherit that binding;
 omitting it cannot detach the sleeve. Each new plan includes bindings only for
 its requested roster. A flat inactive sleeve may be omitted; its binding remains
 in history and is inherited if the same sleeve returns. Pending orders or filled
-exposure still prevent omission. This first version binds one declaration
-per sleeve for its lifetime; use a new sleeve for a separately declared window.
+exposure still prevent omission. One declaration binds a sleeve for its
+lifetime; use a new sleeve for a separately declared window. The exception is a
+window that concluded `aborted_operational`, which releases its sleeve.
 
 During the entry interval the strategy uses its ordinary target interface.
 After entry closes, a position opened within the window can remain in a
@@ -128,8 +131,8 @@ and the qualification collector request an explicit flat target without
 calling the strategy, and no new entry or add is admitted. `hold_expired` still
 marks the hard limit itself. The independent safety worker keeps flattening
 only at that hard limit, as a backstop. A backstop exit of the window sleeve
-is now classified by the assessor (#165): it closes the episode (benchmarked
-from the protective execution quote) and counts as a day — usually a losing
+is now classified by the assessor (#165): it closes the episode (at the benchmark
+index of the latest qualification cycle) and counts as a day — usually a losing
 one — instead of voiding the window, and it no longer blocks later
 qualification collections for the plan. Safety triggers are per-sleeve: a
 breaker, retirement, review exit, or expired clock flattens only its own
@@ -149,11 +152,13 @@ bytes and hashes.
 ## Rehearsal declarations (#169)
 
 A declaration with `rehearsal: true` (schema `mantik-forward-declaration-v4`)
-is a labelled, non-qualifying window: it may bind operational probe
+is a labelled, non-qualifying window: it may bind and collect operational probe
 strategies that are otherwise barred from forward declarations, it trades
 in the shared book through the same collection path, and its assessments
 report `rehearsal_complete` instead of `passed` — they never earn
-qualification credit and can never promote. Use one to exercise the whole
+qualification credit and can never promote. A probe has no gate alpha and no
+search trials, so a probe rehearsal under the v2 policy stops before the
+combined test and reports the reason `rehearsal_without_gate_alpha`. Use one to exercise the whole
 forward path in natural time before a real qualification window.
 
 ## Compatibility and qualification boundary

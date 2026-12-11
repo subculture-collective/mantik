@@ -194,3 +194,93 @@ func TestCompileIncubationProbeEntry(t *testing.T) {
 		t.Fatal("accepted two strategy choices")
 	}
 }
+
+// A rehearsal window collects a lifecycle probe's real cycles (#169); without
+// the rehearsal flag the same collection is refused.
+func TestRehearsalWindowCollectsALifecycleProbe(t *testing.T) {
+	ctx := context.Background()
+	m, err := storage.NewMemoryWithQualificationEvaluator(EvaluateQualificationCollection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := probe.New(probe.Config{Assets: []string{"SPY"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := probeGateDeclaration(t, "probe-gate", p, []string{"SPY"})
+	if _, err = backtest.DeclareGate(ctx, m, gate); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = backtest.EvaluateGate(ctx, m, gate.ID); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC().Truncate(time.Second).Add(time.Minute)
+	if _, err = m.CreateCappedBook(ctx, account.DefaultCappedConfig("probe-book", "paper-fixture", account.Cash, start.Add(-time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	bench := strategy.Spec{Name: "cash", Version: "1", Data: []string{strategy.KindDailyBars}}
+	bid, _ := bench.ID()
+	d := forward.Declaration{ID: "probe-rehearsal", Family: gate.Family, GateID: gate.ID, BookID: "probe-book", SleeveID: "probe", StrategyID: gate.StrategyID, Spec: p.Spec(), Benchmark: forward.Benchmark{StrategyID: bid, Spec: bench}, WindowStart: start, WindowEnd: start.Add(7 * 24 * time.Hour), OutcomeDeadline: start.Add(8 * 24 * time.Hour), MaxHoldingSeconds: 60, EligibilityTTLSeconds: 7 * 86400, MinSessions: 2, MinIndependentDecisions: 2, MinimumNetExcess: "0", MaximumDrawdown: "0.05", MaxSearchTrials: 1, Rehearsal: true}
+	before := func() time.Time { return start.Add(-time.Second) }
+	if _, err = m.DeclareForward(ctx, d, before); err != nil {
+		t.Fatal(err)
+	}
+	plan := forward.AssessmentPlan{ID: "probe-plan", DeclarationID: d.ID, Policy: forward.AssessmentPolicy, TrainEnd: start, HoldoutStart: start.Add(2 * time.Minute), PurgeSeconds: 60, EmbargoSeconds: 60, AlphaBasisPoints: 500}
+	if _, err = m.DeclareForwardAssessment(ctx, plan, before); err != nil {
+		t.Fatal(err)
+	}
+	b := &incubationTestBroker{orders: map[string]alpaca.PaperOrder{}}
+	execution := start.Add(time.Second)
+	r := IncubationRunner{Store: m, Broker: b, BookID: d.BookID, now: func() time.Time { return execution }}
+	r.Safety = startIncubationTestSafety(t, r, start)
+
+	point := forward.BenchmarkObservation{StrategyID: bid, Index: "100", EvidenceClass: "prospective_market_unqualified", ObservedAt: execution, ReceivedAt: execution}
+	point.Raw, _ = json.Marshal(struct {
+		StrategyID, Index, EvidenceClass string
+		ObservedAt, ReceivedAt           time.Time
+	}{bid, point.Index, point.EvidenceClass, execution, execution})
+	point.SourceSHA256 = forward.SourceDigest(point.Raw)
+	series, err := incubationTestSource{}.AdjustedBars(ctx, "SPY", start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := nextForwardCycle(IncubationRequest{}, "probe-cycle", start)
+	raw, err := json.Marshal(IncubationInput{ID: next.ID, DecidedAt: start, ExecuteAt: execution, Qualification: &forward.Collection{PlanID: plan.ID, Benchmark: point}, Quotes: next.Quotes, Limits: map[string]string{"SPY": "101"}, Fees: map[string]string{"SPY": "1"}, Calendar: next.Calendar,
+		Strategies: []IncubationStrategyInput{{SleeveID: d.SleeveID, GateID: gate.ID, Risk: "1", ForwardDeclarationID: d.ID, Probe: &probe.Config{Assets: []string{"SPY"}}, Assets: []string{"SPY"}, Bars: map[string][]storage.DailyBar{"SPY": {series.Bars[0].Raw}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := DecodeIncubationInput(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.Run(ctx, req)
+	if err != nil || out.Plan.Qualification == nil || out.QualificationCredit || b.posts != 1 || out.Plan.Rebalance.Sleeves[0].Stage != "probe" {
+		t.Fatal("rehearsal cycle not collected", out.Plan.Rebalance.Sleeves, b.posts, err)
+	}
+
+	// The durable evaluator takes the same plan only for a rehearsal.
+	book, err := m.CappedBook(ctx, d.BookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := m.StrategyGate(ctx, gate.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, event := range book.Events {
+		if event.Kind != "qualification_plan" {
+			continue
+		}
+		prefix := account.CappedPrefix(book, i)
+		if err = EvaluateQualificationCollection(ctx, prefix, event, forward.Record{Declaration: d}, g, 0); err != nil {
+			t.Fatal(err)
+		}
+		d.Rehearsal = false
+		if err = EvaluateQualificationCollection(ctx, prefix, event, forward.Record{Declaration: d}, g, 0); !errors.Is(err, forward.ErrConflict) {
+			t.Fatal("a probe was collected outside a rehearsal", err)
+		}
+		return
+	}
+	t.Fatal("no qualification event")
+}

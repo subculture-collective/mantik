@@ -2,6 +2,9 @@
 
 Issue #92 adds policy `prospective-purged-day-sign-v1`, an immutable assessment
 plan, a distinct qualification execution mode, and automatic paper admission.
+Issue #167 adds policy [`prospective-daily-alpha-v2`](#policy-prospective-daily-alpha-v2).
+Sections that name no policy apply to both; the statistics under
+[Assess and apply](#assess-and-apply) are v1's.
 It does not complete the natural portfolio window (#108), establish real market
 performance, or authorize live trading.
 
@@ -15,7 +18,7 @@ Declare a separate `forward.AssessmentPlan` before `WindowStart`:
 | Field | Meaning |
 | --- | --- |
 | `ID`, `DeclarationID` | Immutable assessment identity and existing forward declaration. One assessment plan per declaration. |
-| `Policy` | Exactly `prospective-purged-day-sign-v1`. |
+| `Policy` | `prospective-purged-day-sign-v1` or `prospective-daily-alpha-v2`. |
 | `TrainEnd` | End of the in-window calibration segment, no earlier than the window start. |
 | `PurgeSeconds`, `EmbargoSeconds` | Each at least the declaration's maximum holding duration. |
 | `HoldoutStart` | At least `TrainEnd + purge + embargo`, strictly before the entry-window end. |
@@ -55,8 +58,8 @@ statement containing `StrategyID`, `Index`, `EvidenceClass`, `ObservedAt` and
 of the original bytes. Both benchmark and execution observations must be
 `prospective_market_unqualified`, received by execution and at most one minute
 old. Every qualifying fill must also execute within one minute of its
-retained benchmark observation; delayed venue fills without that coverage are
-unavailable. The benchmark identity must match the frozen forward declaration. A
+retained benchmark observation. A delayed venue fill without that coverage makes
+a v1 window unavailable and excludes one v2 episode. The benchmark identity must match the frozen forward declaration. A
 constant cash index requires a retained observation; code never invents cash
 returns, substitutes raw SPY prices for total return, or fills a missing sample
 with zero. Imports are trusted source observations, not independent provider
@@ -129,6 +132,45 @@ search start invalidates the old admission. Later book writes and owner controls
 cannot race an assessment into overwriting them. Raw `ApplyCappedBook` calls
 cannot import qualification events or caller-chosen outcomes.
 
+## Policy prospective-daily-alpha-v2
+
+A v2 plan also declares `ReplayTolerance`, a non-negative decimal. Its
+declaration needs `min_sessions` of exactly 126, a window of at least 168 days,
+and an outcome deadline at least 189 days after `window_start`: cycles may run
+until the deadline, and 189 days always hold 126 exchange sessions. Set
+`eligibility_ttl_seconds` to the length of the window, or entries stop early.
+
+The policy marks the sleeve at every qualification cycle and takes one return
+per New York day: the change in value less the benchmark's change on the
+exposure held at the previous mark. Every return is divided by the largest
+exposure the sleeve had at any mark. It then combines two t-statistics, this
+series' plain t and the gate's, as `(t_gate + t_forward) / sqrt(2)`, and
+compares the result with the critical value at the programme's `K`. The gate's t
+is the base candidate's full-period pooled alpha; neighbours, stress runs and
+calendar years do not count.
+
+| Status | When | Effect on the sleeve |
+| --- | --- | --- |
+| `passed` | 126 sessions, the declared episodes, net excess above zero and the floor, drawdown within the ceiling, replay within tolerance, combined t at or above critical | Qualified; trades from the qualified pool. |
+| `failed` | The evidence is complete and one of those bars is missed | Window over, no credit. |
+| `aborted_operational` | The deadline passed, no usable fill exists and no order can still fill | Released: declare a new window on the same sleeve. |
+| `rehearsal_complete` | A rehearsal reached the end, with or without a gate alpha | Window over, no credit. |
+| `unavailable` | Anything else, such as too few sessions or an open position | None; assess again later. |
+
+`NetReturn` and `BenchmarkReturn` sum the daily returns and the matched
+benchmark's, so `NetReturn - BenchmarkReturn = NetExcess`. `MaximumDrawdown` is
+the largest fall in cumulative net return. A fill more than one minute after its
+benchmark observation excludes its whole flat-to-flat episode and adds one to
+`ExcludedDays`; a position opened by a late fill must close before the window can
+conclude.
+
+## Protective exits
+
+When the safety worker closes the window's position, the exit ends its episode
+at the benchmark index of the latest qualification cycle. An exit quote is never
+used as an index: a share price and a collected index have different scales. The
+benchmark's move after that cycle counts from the next one.
+
 ## Demotion and limits
 
 The existing daily overseer computes evidence-backed reviews. Once it demotes
@@ -141,8 +183,9 @@ sleeve and account caps still apply, including the existing 1% cap for a
 model-driven version even after prospective admission. A new model identity gets
 no historical gate credit and needs its own forward declaration and evidence.
 
-This first policy uses a fresh sleeve for a separate window and has no reset of
-an old grant. The existing immutable roster also prevents transferring an
+A window uses a fresh sleeve, except after an `aborted_operational` conclusion,
+which releases the sleeve: the next declaration may bind it, and only events
+before the abort are forgiven. No policy resets an old grant. The existing immutable roster also prevents transferring an
 unchanged strategy version to a new sleeve in the same book. Requalification
 currently needs a separately versioned strategy and its own declared window;
 this change does not add a reset or transfer operation. General multi-leg qualification is not implemented here; its

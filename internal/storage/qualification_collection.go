@@ -180,7 +180,7 @@ func validateQualifiedAdmissions(ctx context.Context, s account.CappedState, c a
 		if e = validateAssessmentCollections(ctx, prefix, q.PlanID, eval, w, g, q.SearchTotal); e != nil {
 			return e
 		}
-		actual := evaluateForward(p, w, prefix, starts, false, q.At)
+		actual := evaluateAssessmentForGate(p, w, prefix, starts, false, q.At, g)
 		if !sameGate(actual, *q) {
 			return forward.ErrInvalid
 		}

@@ -87,6 +87,9 @@ func (r IncubationRunner) validateQualificationRequest(ctx context.Context, req 
 	if len(req.Strategies) != 1 || req.Strategies[0].SleeveID != d.SleeveID || req.Strategies[0].GateID != d.GateID || req.DecidedAt.Before(d.WindowStart) || !req.ExecuteAt.Before(d.OutcomeDeadline) || req.Qualification.Benchmark.Validate(req.ExecuteAt) != nil || req.Qualification.Benchmark.StrategyID != d.Benchmark.StrategyID {
 		return forward.ErrInvalid
 	}
+	if s := req.Strategies[0].Strategy; s == nil || s.Spec().Probe && !d.Rehearsal {
+		return forward.ErrInvalid
+	}
 	return nil
 }
 
@@ -118,7 +121,13 @@ func EvaluateQualificationCollection(ctx context.Context, state account.CappedSt
 		return forward.ErrConflict
 	}
 	owner := p.Rebalance.Sleeves[0]
-	if !gate.Decision.AdmitsIncubation() || gate.Decision.Status != "passed" || gate.Decision.StrategyID != sid || owner.ID != s.SleeveID || owner.StrategyID != sid || owner.GateID != s.GateID || owner.Risk != s.Risk || owner.Stage != "incubation" || owner.ModelDriven || owner.Minimum != gate.Decision.Minimum {
+	// A lifecycle probe makes no claim, so only a rehearsal window may collect
+	// one (#169). Every other collection needs a passed gate.
+	status, stage := "passed", "incubation"
+	if s.Strategy.Spec().Probe && d.Rehearsal {
+		status, stage = "probe", "probe"
+	}
+	if !gate.Decision.AdmitsIncubation() || gate.Decision.Status != status || gate.Decision.StrategyID != sid || owner.ID != s.SleeveID || owner.StrategyID != sid || owner.GateID != s.GateID || owner.Risk != s.Risk || owner.Stage != stage || owner.ModelDriven || owner.Minimum != gate.Decision.Minimum {
 		return forward.ErrConflict
 	}
 	// Flat exits bypass renewed entry admission, but their modeled costs must

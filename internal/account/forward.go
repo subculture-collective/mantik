@@ -8,10 +8,15 @@ import (
 )
 
 // ForwardBindings returns the first retained declaration for each sleeve.
-// A later request cannot silently detach a running sleeve from its clocks.
+// A later request cannot silently detach a running sleeve from its clocks. A
+// window that concluded aborted_operational releases its sleeve, so the next
+// declared window can bind it (#167).
 func ForwardBindings(s CappedState) map[string]string {
 	out := map[string]string{}
 	for _, e := range s.Events {
+		if AbortedWindow(e) {
+			delete(out, e.Qualification.SleeveID)
+		}
 		if IsStrategyPlan(e) && e.Incubation != nil {
 			for sleeve, id := range e.Incubation.ForwardDeclarations {
 				if out[sleeve] == "" {
@@ -21,6 +26,12 @@ func ForwardBindings(s CappedState) map[string]string {
 		}
 	}
 	return out
+}
+
+// AbortedWindow reports whether an event concluded a forward window that
+// collected no usable evidence, leaving its sleeve free for a new window.
+func AbortedWindow(e BookCommand) bool {
+	return e.Kind == "qualification" && e.Qualification != nil && e.Qualification.Status == "aborted_operational"
 }
 
 // ForwardHoldingOpened derives the oldest continuously open exposure clock from

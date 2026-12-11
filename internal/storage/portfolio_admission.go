@@ -241,22 +241,14 @@ func checkQualificationCollection(s account.CappedState, c account.BookCommand, 
 		return forward.ErrConflict
 	}
 	// A prior window that concluded aborted_operational (#167) frees the
-	// sleeve for a new declared window: its events stop voiding collections.
-	aborted := false
-	for _, event := range s.Events {
-		if event.Kind == "qualification" && event.Qualification != nil && event.Qualification.Status == "aborted_operational" && event.Qualification.SleeveID == d.SleeveID {
-			aborted = true
-		}
-	}
-	for _, event := range s.Events {
+	// sleeve for a new declared window: the events before its conclusion stop
+	// voiding collections. Later ones still count.
+	for _, event := range eventsAfterAbort(s, d.SleeveID) {
 		if event.Incubation != nil {
 			for _, owner := range event.Incubation.Rebalance.Sleeves {
 				// A protective safety exit is a backstop, not a competing
 				// incubation decision (#165): it must not void the window.
 				// Its fills are classified by the assessor instead.
-				if aborted && (event.Incubation.Qualification == nil || event.Incubation.Qualification.PlanID != p.Plan.ID) {
-					continue
-				}
 				if owner.ID == d.SleeveID && !event.Incubation.Protective() && (event.Kind != "qualification_plan" || event.Incubation.Qualification == nil || event.Incubation.Qualification.PlanID != p.Plan.ID) {
 					return errors.New("qualification_requires_separate_new_window_owner")
 				}
@@ -264,4 +256,15 @@ func checkQualificationCollection(s account.CappedState, c account.BookCommand, 
 		}
 	}
 	return nil
+}
+
+// eventsAfterAbort returns the book events since the sleeve's last window that
+// concluded aborted_operational, or all of them when none did.
+func eventsAfterAbort(s account.CappedState, sleeve string) []account.BookCommand {
+	for i := len(s.Events) - 1; i >= 0; i-- {
+		if account.AbortedWindow(s.Events[i]) && s.Events[i].Qualification.SleeveID == sleeve {
+			return s.Events[i+1:]
+		}
+	}
+	return s.Events
 }

@@ -21,9 +21,22 @@ func Qualification(s CappedState, sleeve string) *forward.Assessment {
 	}
 	return out
 }
+
+// concludedQualification reports whether a book may retain an assessment. Every
+// conclusion ends its window; only a pass earns credit and promotes the sleeve.
+func concludedQualification(q forward.Assessment) bool {
+	switch q.Status {
+	case "passed", "failed", "rehearsal_complete":
+		return q.Policy == forward.AssessmentPolicy || q.Policy == forward.AssessmentPolicyV2
+	case "aborted_operational":
+		return q.Policy == forward.AssessmentPolicyV2
+	}
+	return false
+}
+
 func replayQualification(s CappedState, c BookCommand, r *bookReplay) error {
 	q := c.Qualification
-	if q == nil || q.Status != "passed" && q.Status != "failed" || c.ID != "qualification-"+q.PlanID || !c.At.Equal(q.At) || q.Policy != forward.AssessmentPolicy || q.QualificationCredit != (q.Status == "passed") {
+	if q == nil || !concludedQualification(*q) || c.ID != "qualification-"+q.PlanID || !c.At.Equal(q.At) || q.QualificationCredit != (q.Status == "passed") {
 		return errors.New("invalid qualification event")
 	}
 	prefix := reviewPrefix(s, c.ID)
