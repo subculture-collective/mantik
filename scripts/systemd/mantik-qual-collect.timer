@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the Mantik qualification collector once per weekday session
+
+[Timer]
+# One collection cycle per session, shortly after the open (14:30 UTC).
+OnCalendar=Mon..Fri *-*-* 14:45:00 UTC
+Persistent=false
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

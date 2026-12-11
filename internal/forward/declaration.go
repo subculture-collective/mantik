@@ -22,6 +22,11 @@ const SchemaV2 = "mantik-forward-declaration-v2"
 // SchemaV3 marks a declaration that declares ExpectedMaxCycleGapSeconds.
 // Declarations without it keep their v1/v2 schema, bytes and hashes.
 const SchemaV3 = "mantik-forward-declaration-v3"
+
+// SchemaV4 marks a rehearsal declaration (#169): labelled non-qualifying
+// windows that may use operational probes. They earn no qualification
+// credit and can never promote.
+const SchemaV4 = "mantik-forward-declaration-v4"
 const MaxSeconds int64 = 90 * 24 * 60 * 60
 
 var (
@@ -69,10 +74,17 @@ type Declaration struct {
 	// cycle is expected to land inside the lead window before the hard limit
 	// (#165). Zero declares no gap expectation (legacy behaviour).
 	ExpectedMaxCycleGapSeconds int64 `json:"expected_max_cycle_gap_seconds,omitempty"`
+	// Rehearsal marks a labelled, non-qualifying forward window (#169). It
+	// may use operational probe strategies; its assessments never pass and
+	// never promote. False keeps all prior schemas and bytes.
+	Rehearsal bool `json:"rehearsal,omitempty"`
 }
 
 // RecordSchema names the schema a record of this declaration carries.
 func (d Declaration) RecordSchema() string {
+	if d.Rehearsal {
+		return SchemaV4
+	}
 	if d.ExpectedMaxCycleGapSeconds > 0 {
 		return SchemaV3
 	}
@@ -90,7 +102,7 @@ func (d Declaration) Validate() error {
 	bid, be := d.Benchmark.Spec.ID()
 	excess, ex := new(big.Rat).SetString(d.MinimumNetExcess)
 	drawdown, dd := new(big.Rat).SetString(d.MaximumDrawdown)
-	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidID(d.GateID) || !strategytrial.ValidID(d.BookID) || !strategytrial.ValidID(d.SleeveID) || len(d.SleeveID) > 64 || !strategytrial.ValidFamily(d.Family) || se != nil || be != nil || sid != d.StrategyID || bid != d.Benchmark.StrategyID || !validTime(d.WindowStart) || !validTime(d.WindowEnd) || !validTime(d.OutcomeDeadline) || !d.WindowEnd.After(d.WindowStart) || d.WindowEnd.Sub(d.WindowStart) > time.Duration(MaxSeconds)*time.Second || d.MaxHoldingSeconds < 1 || d.MaxHoldingSeconds > MaxSeconds || d.EligibilityTTLSeconds < 1 || d.EligibilityTTLSeconds > MaxSeconds || !d.OutcomeDeadline.After(d.WindowEnd) || d.OutcomeDeadline.Before(d.WindowEnd.Add(time.Duration(d.MaxHoldingSeconds)*time.Second)) || d.OutcomeDeadline.Sub(d.WindowEnd) > time.Duration(MaxSeconds)*time.Second || d.MinSessions < 2 || d.MinSessions > 1000000 || d.MinIndependentDecisions < 2 || d.MinIndependentDecisions > 1000000 || d.MaxSearchTrials < 1 || d.MaxSearchTrials > 1000000 || len(d.MinimumNetExcess) > 32 || len(d.MaximumDrawdown) > 32 || !decimal.MatchString(d.MinimumNetExcess) || !decimal.MatchString(d.MaximumDrawdown) || !ex || !dd || excess.Cmp(big.NewRat(-1, 1)) < 0 || excess.Cmp(big.NewRat(1, 1)) > 0 || drawdown.Sign() < 0 || drawdown.Cmp(big.NewRat(1, 1)) > 0 || d.ExitLeadSeconds < 0 || d.ExitLeadSeconds >= d.MaxHoldingSeconds || d.ExpectedMaxCycleGapSeconds < 0 || d.ExpectedMaxCycleGapSeconds > 0 && d.ExitLeadSeconds <= d.ExpectedMaxCycleGapSeconds {
+	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidID(d.GateID) || !strategytrial.ValidID(d.BookID) || !strategytrial.ValidID(d.SleeveID) || len(d.SleeveID) > 64 || !strategytrial.ValidFamily(d.Family) || se != nil || be != nil || sid != d.StrategyID || bid != d.Benchmark.StrategyID || !validTime(d.WindowStart) || !validTime(d.WindowEnd) || !validTime(d.OutcomeDeadline) || !d.WindowEnd.After(d.WindowStart) || d.WindowEnd.Sub(d.WindowStart) > time.Duration(MaxSeconds)*time.Second && d.MinSessions < AssessmentPolicyV2Sessions || d.MaxHoldingSeconds < 1 || d.MaxHoldingSeconds > MaxSeconds || d.EligibilityTTLSeconds < 1 || d.EligibilityTTLSeconds > MaxSeconds || !d.OutcomeDeadline.After(d.WindowEnd) || d.OutcomeDeadline.Before(d.WindowEnd.Add(time.Duration(d.MaxHoldingSeconds)*time.Second)) || d.OutcomeDeadline.Sub(d.WindowEnd) > time.Duration(MaxSeconds)*time.Second || d.MinSessions < 2 || d.MinSessions > 1000000 || d.MinIndependentDecisions < 2 || d.MinIndependentDecisions > 1000000 || d.MaxSearchTrials < 1 || d.MaxSearchTrials > 1000000 || len(d.MinimumNetExcess) > 32 || len(d.MaximumDrawdown) > 32 || !decimal.MatchString(d.MinimumNetExcess) || !decimal.MatchString(d.MaximumDrawdown) || !ex || !dd || excess.Cmp(big.NewRat(-1, 1)) < 0 || excess.Cmp(big.NewRat(1, 1)) > 0 || drawdown.Sign() < 0 || drawdown.Cmp(big.NewRat(1, 1)) > 0 || d.ExitLeadSeconds < 0 || d.ExitLeadSeconds >= d.MaxHoldingSeconds || d.ExpectedMaxCycleGapSeconds < 0 || d.ExpectedMaxCycleGapSeconds > 0 && d.ExitLeadSeconds <= d.ExpectedMaxCycleGapSeconds {
 		return ErrInvalid
 	}
 	return nil

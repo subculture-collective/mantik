@@ -1,0 +1,15 @@
+[Unit]
+Description=Mantik qualification cycle collector (one cycle, #168)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Owner-edited environment: DATABASE_URL, QUAL_DECLARATION, QUAL_PLAN,
+# QUAL_STRATEGY_INPUT, QUAL_CREDENTIALS, QUAL_JOURNAL, QUAL_ACCOUNT_ID and
+# optionally QUAL_FEED / QUAL_ORDER_FEE / QUAL_BENCHMARK_SYMBOL.
+EnvironmentFile=%h/.config/mantik/qual-collect.env
+ExecStart=%h/.local/bin/mantik qual-collect --database-env DATABASE_URL --declaration ${QUAL_DECLARATION} --plan ${QUAL_PLAN} --strategy-input ${QUAL_STRATEGY_INPUT} --credentials-file ${QUAL_CREDENTIALS} --journal ${QUAL_JOURNAL} --account-id ${QUAL_ACCOUNT_ID} --feed ${QUAL_FEED}
+
+[Install]
+WantedBy=default.target

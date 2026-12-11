@@ -763,3 +763,127 @@ func TestForwardAssessmentProtectiveExitClassified(t *testing.T) {
 		t.Fatalf("protective episode not counted as a (losing) day: sessions=%d positive=%d status=%s reason=%s", a.Sessions, a.PositiveDays, a.Status, a.Reason)
 	}
 }
+
+// #167: v2 daily-alpha assessment over the protective-exit fixture shape:
+// two winning qualification days plus a protective losing day classify
+// under exposure-matched daily returns; a late fill excludes its day.
+func TestForwardAssessmentV2DailyAlpha(t *testing.T) {
+	build := func(t *testing.T, lateEntry bool) (forward.AssessmentPlanRecord, forward.Record, account.CappedState, forward.Declaration) {
+		t.Helper()
+		s := NewMemory()
+		d, p, b := assessmentFixture(t, s, 2)
+		w, _ := s.ForwardDeclaration(context.Background(), d.ID)
+		ctx := context.Background()
+		apply := func(c account.BookCommand) {
+			t.Helper()
+			var e error
+			if c.Kind == "qualification_plan" {
+				b, e = s.CollectQualification(ctx, d.BookID, b.Version, c)
+			} else {
+				b, e = s.ApplyCappedBook(ctx, d.BookID, b.Version, c)
+			}
+			if e != nil {
+				t.Fatalf("%s: %v", c.ID, e)
+			}
+		}
+		quote := func(bid, ask string, at time.Time) account.IncubationQuote {
+			return account.IncubationQuote{Symbol: "SPY", Bid: bid, Ask: ask, BidQuantity: "100", AskQuantity: "100", SourceSHA256: workerplan.Hash("v2"), EvidenceClass: "prospective_market_unqualified", OccurredAt: at, ReceivedAt: at}
+		}
+		leg := func(prefix string, when time.Time, bid, ask, limit string, target allocation.TargetDecision, protective bool) {
+			plan := account.IncubationPlan{
+				ForwardDeclarations: map[string]string{d.SleeveID: d.ID},
+				InputSHA256:         strings.Repeat("c", 64),
+				DecidedAt:           when,
+				Costs:               map[string]executioncost.Model{d.SleeveID: executioncost.Default()},
+				Decisions:           []account.IncubationDecision{{SleeveID: d.SleeveID, StrategyID: d.StrategyID}},
+				Rebalance: allocation.RebalanceRequest{
+					ID: prefix + "-allocation", At: when.Add(time.Second),
+					Sleeves: []allocation.Sleeve{{ID: d.SleeveID, StrategyID: d.StrategyID, GateID: d.GateID, Stage: "forward_only", ModelDriven: true, Risk: "1", Minimum: "1"}},
+					Targets: []allocation.SleeveTarget{{SleeveID: d.SleeveID, Decision: target}},
+					Limits:  map[string]string{"SPY": limit}, Fees: map[string]string{"SPY": "1"},
+				},
+				Quotes: map[string]account.IncubationQuote{"SPY": quote(bid, ask, when.Add(time.Second))},
+			}
+			kind := "incubation_plan"
+			if protective {
+				plan.Health = &workhealth.Report{Checks: map[string]workhealth.Check{"protective_cycle_no_strategy_data": {Code: "protective_cycle_no_strategy_data"}}}
+				plan.InputSHA256 = strings.Repeat("e", 64)
+			} else {
+				kind = "qualification_plan"
+				plan.Qualification = &forward.Collection{PlanID: p.Plan.ID, DecisionSources: []json.RawMessage{json.RawMessage(`{"contract_fixture":true}`)}, Benchmark: benchmarkFixture(t, d, when.Add(time.Second))}
+			}
+			marks := map[string]string{"SPY": "100"}
+			if protective {
+				marks["SPY"] = "90"
+			}
+			apply(account.BookCommand{ID: prefix + "-plan", Kind: kind, At: plan.Rebalance.At, Incubation: &plan})
+			apply(account.BookCommand{ID: plan.Rebalance.ID, Kind: "rebalance", At: plan.Rebalance.At, Rebalance: &plan.Rebalance, Marks: marks})
+			snap, e := account.SnapshotCapped(b, marks, plan.Rebalance.At)
+			if e != nil || len(snap.Distribution.Orders) != 1 {
+				t.Fatalf("%s distribution: %v orders=%v err=%v", prefix, len(snap.Distribution.Orders), snap.Distribution.Orders, e)
+			}
+			o := snap.Distribution.Orders[0]
+			order := account.BookOrder{ID: o.ID, Symbol: o.Symbol, Quantity: o.Quantity, Limit: o.Limit, Side: o.Side, Fee: o.Fee, At: o.At, AllocationID: o.AllocationID, SleeveID: o.SleeveID, StrategyID: o.StrategyID, ReduceOnly: o.ReduceOnly}
+			apply(account.BookCommand{ID: prefix + "-reserve", Kind: "portfolio_reserve", At: o.At, Order: &order, Marks: marks})
+			apply(account.BookCommand{ID: prefix + "-bind", Kind: "bind", At: o.At, OrderID: o.ID, VenueOrderID: prefix + "-venue"})
+			f := account.BookFill{ID: prefix + "-fill", OrderID: o.ID, VenueOrderID: prefix + "-venue", Symbol: o.Symbol, Quantity: o.Quantity, Price: marks["SPY"], Fee: "0.001", Side: o.Side, SourceSHA256: workerplan.Hash(prefix + "-raw-fill"), At: o.At.Add(time.Second)}
+			model, e := account.ModelIncubationFill(b, f)
+			if e != nil {
+				t.Fatal(e)
+			}
+			apply(account.BookCommand{ID: f.ID, Kind: "fill", At: f.At, Fill: &f, ModelFill: model, Marks: marks})
+		}
+		entryAt := p.Plan.HoldoutStart.Add(48 * time.Hour)
+		leg("v2-entry", entryAt, "99.99", "100.01", "101", allocation.TargetDecision{Targets: []allocation.WeightTarget{{Asset: "SPY", Weight: "1"}}}, false)
+		leg("v2-exit", entryAt.Add(2*time.Minute), "89.99", "90.01", "89", allocation.TargetDecision{}, true)
+		if lateEntry {
+			for i := range b.Events {
+				if b.Events[i].ID == "v2-entry-fill" && b.Events[i].Fill != nil {
+					b.Events[i].Fill.At = b.Events[i].Fill.At.Add(2 * time.Minute)
+				}
+			}
+		}
+		p2 := p
+		p2.Plan.Policy = forward.AssessmentPolicyV2
+		p2.Plan.ReplayTolerance = "0.05"
+		return p2, w, b, d
+	}
+	starts := []strategytrial.Start{registryStart("failed"), registryStart("unfinished")}
+	gateT := 4.0
+
+	p2, w, b, d := build(t, false)
+	a := evaluateForwardV2(p2, w, b, starts, false, d.OutcomeDeadline, &gateT, 8)
+	t.Logf("v2: status=%s reason=%s sessions=%d pos=%d netExcess=%s alphaT=%s combined=%s critical=%s", a.Status, a.Reason, a.Sessions, a.PositiveDays, a.NetExcess, a.AlphaT, a.CombinedT, a.CriticalT)
+	if a.Status == "unavailable" {
+		t.Fatalf("v2 assessment unavailable: %s", a.Reason)
+	}
+	if a.Sessions < 2 || a.AlphaT == "" || a.CombinedT == "" || a.CriticalT == "" {
+		t.Fatalf("v2 evidence incomplete: sessions=%d alphaT=%q combined=%q critical=%q status=%s reason=%s", a.Sessions, a.AlphaT, a.CombinedT, a.CriticalT, a.Status, a.Reason)
+	}
+	if a.ExcludedDays != 0 {
+		t.Fatalf("unexpected excluded days: %d", a.ExcludedDays)
+	}
+
+	p2, w, b, d = build(t, true)
+	a = evaluateForwardV2(p2, w, b, starts, false, d.OutcomeDeadline, &gateT, 8)
+	if a.ExcludedDays != 1 {
+		t.Fatalf("late fill did not exclude exactly its day: excluded=%d status=%s reason=%s", a.ExcludedDays, a.Status, a.Reason)
+	}
+	if a.Reason == "benchmark_custody_unavailable" || a.Reason == "incubation_or_unclassified_fill_in_window_owner" {
+		t.Fatalf("late fill voided the window: %s", a.Reason)
+	}
+}
+
+// #169: a rehearsal declaration's would-be pass is labelled
+// rehearsal_complete and earns no qualification credit.
+func TestForwardAssessmentRehearsalNeverPasses(t *testing.T) {
+	s := NewMemory()
+	d, p, b := assessmentFixture(t, s, 6)
+	w, _ := s.ForwardDeclaration(context.Background(), d.ID)
+	w.Declaration.Rehearsal = true
+	starts := []strategytrial.Start{registryStart("failed"), registryStart("unfinished")}
+	a := evaluateForward(p, w, b, starts, false, d.OutcomeDeadline)
+	if a.Status != "rehearsal_complete" || a.QualificationCredit {
+		t.Fatalf("rehearsal converted wrongly: status=%s credit=%v reason=%s", a.Status, a.QualificationCredit, a.Reason)
+	}
+}

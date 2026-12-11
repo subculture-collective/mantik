@@ -146,6 +146,16 @@ A declaration with a positive lead is retained under schema
 fields and keeps schema `mantik-forward-declaration-v1`, with its original
 bytes and hashes.
 
+## Rehearsal declarations (#169)
+
+A declaration with `rehearsal: true` (schema `mantik-forward-declaration-v4`)
+is a labelled, non-qualifying window: it may bind operational probe
+strategies that are otherwise barred from forward declarations, it trades
+in the shared book through the same collection path, and its assessments
+report `rehearsal_complete` instead of `passed` — they never earn
+qualification credit and can never promote. Use one to exercise the whole
+forward path in natural time before a real qualification window.
+
 ## Compatibility and qualification boundary
 
 Migration `0124_forward_declarations.sql` adds an append-only table and is
