@@ -35,6 +35,35 @@ that wait for payment moved the hold of EWD, which paid out 18% of its price in
 August 2000, further from its reference than the check allowed. The check now
 [leaves that wait out](../reference/portfolio-gates-and-risk.md).
 
+The second run of the country entries stopped before claiming, at the
+incubation budget. Their run inputs listed one whole share of each of the 17
+funds, and that plan cost more than 5% of the $2,000 gate capital. Alpaca
+trades all 17 in fractions, so the inputs now list, for each fund, the
+smallest fraction worth at least $1, and the long-only plans fit.
+
+## Results
+
+Each entry runs once. A run that stops before it claims its slot spends
+nothing. The full report, with the private evidence digests, is
+[#304](https://github.com/subculture-collective/mantik/issues/304).
+
+| Entry | Result |
+| --- | --- |
+| `covered-call-fund` | Ran 2026-12-11, failed: alpha t −1.666 against 2.2414, about −2.4% a year with a beta of 0.64. Also failed the stress-cost and neighbour checks. |
+| `country-momentum` | Ran 2026-12-11, failed: alpha t −0.806 against 2.2414, about −1.1% a year with a beta of 0.95. Also failed the stress-cost and neighbour checks. |
+| `country-lowvol` | Ran 2026-12-11, failed: alpha t −0.079 against 2.2414, about −0.1% a year with a beta of 0.80. Also failed the stress-cost and neighbour checks. |
+| `country-long-short` | Not run; its slot is unspent. See below. |
+
+`country-long-short` cannot fit the incubation budget. It shorts, so it needs
+a margin account, and Mantik, like Alpaca, treats a margin account with less
+than $2,000 of equity as a cash account. Its smallest plan therefore needs
+just over $2,000, however little it shorts, against a budget of $100. The gate
+capital is a run input, not part of the frozen entry, so a run declaring at
+least $41,000 would fit. Even if it passed, it could not trade as registered:
+on 2026-12-11 Alpaca would not short 10 of the 17 funds (EWA, EWD, EWG, EWH,
+EWI, EWK, EWN, EWO, EWQ, EWU). Whether to run it with more capital or close
+the slot is the owner's decision.
+
 ## Assumptions
 
 - Trades cost 1 bp in fees and 10 bps in slippage, twice that under stress.
