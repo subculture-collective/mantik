@@ -85,8 +85,12 @@ ordered clocks, no duplicate symbol/kind/key; scenario required iff records
 are present), binds the records into the data digest only when present,
 counts them in `GateEvidence.option_records` with the model version, and
 serves chains through `GateSource.OptionChain`: the spot is the latest
-retained bar available by the decision time (adjusted close, session
-New York close), read through `options.Read` with the declared scenario.
+retained bar available by the decision time (its raw close, because strikes
+are raw, at the session's New York close), read through `options.Read` with
+the declared scenario.
 Reads before the dataset's first availability — and gates without a
-dataset — fail closed rather than serving empty chains. Gates without
+dataset — fail closed rather than serving empty chains. A candidate that reads
+chains is refused at preparation unless every declared asset has a record known
+by the first decision, and covered-call hold returns an error on a chain with no
+contract instead of going flat. Gates without
 option records are unchanged (same digest, same refusals as before).

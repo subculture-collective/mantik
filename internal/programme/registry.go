@@ -26,6 +26,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/backtest"
 	"git.subcult.tv/subculture-collective/mantik/internal/engine"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	strategyspec "git.subcult.tv/subculture-collective/mantik/internal/strategy/spec"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
@@ -97,6 +98,10 @@ type Hypothesis struct {
 	Open []string `json:"open,omitempty"`
 	// Spent records a hypothesis that ran before the registry existed.
 	Spent *Spent `json:"spent,omitempty"`
+	// Hold says why the entry may not run. It is not part of the frozen
+	// hypothesis, so it is not in the digest, and a held entry's recipes,
+	// benchmark and citation dates are not checked until it is lifted.
+	Hold string `json:"hold,omitempty"`
 	// Gate is the executable part of an unspent hypothesis.
 	Gate *Gate `json:"gate,omitempty"`
 }
@@ -268,8 +273,18 @@ func (r Registry) validHypothesis(h Hypothesis) error {
 			return errors.New("recipes must follow the neighbours, base first")
 		}
 	}
-	if _, err := g.warmup(len(h.Universe.Symbols)); err != nil {
-		return err
+	if h.Hold == "" {
+		if _, err := g.warmup(len(h.Universe.Symbols)); err != nil {
+			return err
+		}
+		if err := backtest.ValidBenchmark(g.Benchmark); err != nil {
+			return err
+		}
+		for _, w := range g.Windows {
+			if err := HistoricalTest(h, w); err != nil {
+				return err
+			}
+		}
 	}
 	if g.Account == "" || len(g.Windows) == 0 || !backtest.HarsherCost(g.BaseCost, g.StressCost) {
 		return errors.New("gate needs an account, a stress cost no better than base and a test window")
@@ -305,6 +320,9 @@ func (g Gate) warmup(n int) (int, error) {
 		if err != nil {
 			return 0, fmt.Errorf("candidate %s: %w", c.Name, err)
 		}
+		if slices.Contains(compiled.Spec().Data, strategy.KindOptionChains) {
+			return 0, fmt.Errorf("candidate %s reads option chains, which a run input cannot supply", c.Name)
+		}
 		w = max(w, compiled.Spec().Warmup)
 	}
 	return w, nil
@@ -330,8 +348,10 @@ func (g Gate) Window(n string) (Window, error) {
 	return Window{}, fmt.Errorf("window %s is not declared", n)
 }
 
-// Digest is the SHA-256 of the entry's canonical JSON. A run records it.
+// Digest is the SHA-256 of the entry's canonical JSON without its hold. A run
+// records it.
 func (h Hypothesis) Digest() string {
+	h.Hold = ""
 	raw, _ := json.Marshal(h)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
@@ -382,10 +402,13 @@ func (r Registry) Budget(ran []string) Budget {
 // HistoricalTest refuses a historical test of an entry proposed by an agent
 // or a model unless it cites a publication dated before the window's first
 // scored session (owner decision 9, 2026-12-03). An owner's entry needs no
-// citation date. Spent entries never run again.
+// citation date. Spent entries never run again, and held entries do not run.
 func HistoricalTest(h Hypothesis, w Window) error {
 	if h.Spent != nil || h.Gate == nil {
 		return fmt.Errorf("hypothesis %s is spent; it never runs again", h.Name)
+	}
+	if h.Hold != "" {
+		return fmt.Errorf("hypothesis %s is on hold: %s", h.Name, h.Hold)
 	}
 	if h.Proposer.Kind == ProposerOwner {
 		return nil

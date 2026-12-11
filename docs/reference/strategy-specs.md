@@ -31,7 +31,7 @@ they existed keep their hashes and strategy IDs.
 | Field | Values | Effect |
 | --- | --- | --- |
 | `cadence` | `daily` (the default; stored as unset), `weekly`, `monthly` | Re-target only on the first decision of each ISO week or calendar month of the decision date, the same rule as library recipes. Other decisions hold positions (`KeepPositions`). A held asset that has left the view forces a re-target. |
-| `top` | 1–1,000 | Select the `top` highest-scoring assets and give each score 1, instead of using the scores as weights. Ties go to the lower asset ID; assets without a score are not ranked. `long_only` has no effect on the selection. |
+| `top` | 1–1,000, needs `long_only` | Select the `top` highest-scoring assets and give each score 1, instead of using the scores as weights. Ties go to the lower asset ID; assets without a score are not ranked. It holds only long positions, so it needs `long_only: true`. |
 | `rank_band` | 1–1,000, needs `top` | An asset selected at the previous re-target stays selected while it ranks within `top + rank_band`. The other places go to the best-ranked remaining assets. |
 | `fixed_weight` | (0, `gross`] | Each asset's target is its score times `fixed_weight`, with no normalisation across assets. The rest of the book stays in cash. If the absolute targets would exceed `gross`, all of them are scaled down to `gross`. |
 

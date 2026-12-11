@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -93,4 +94,45 @@ func TestGateOptionDatasetBindsAndServesChains(t *testing.T) {
 	if _, err := p2.Source.OptionChain(context.Background(), asset, avail); err == nil {
 		t.Fatal("chain served from empty dataset")
 	}
+}
+
+// Strikes are raw, so the chain's spot is the raw close. The close adjusted at
+// the declaration clock carries a split the decision cannot know yet.
+func TestGateOptionChainSpotIsTheRawClose(t *testing.T) {
+	g, retained, pages, rates := pooledFixture(t, 300, .003)
+	ex := g.Calendar[290] // after the chain's decision time
+	for i, b := range retained[pooledA] {
+		if b.Date >= ex {
+			c, _ := strconv.ParseFloat(b.Close, 64)
+			p := fmt.Sprintf("%.4f", c/2)
+			retained[pooledA][i].Open, retained[pooledA][i].High, retained[pooledA][i].Low, retained[pooledA][i].Close, retained[pooledA][i].VWAP = p, p, p, p, p
+		}
+	}
+	for i, page := range pages {
+		if page.Symbols[0] == "AAA" && page.Start <= ex && ex <= page.End {
+			pages[i].Records = []alpacarecord.CorporateActionRecord{{Kind: "forward_splits", SourceID: "s", OriginalJSON: `{"id":"s","symbol":"AAA","new_rate":2,"old_rate":1,"process_date":"` + ex + `","ex_date":"` + ex + `"}`}}
+		}
+	}
+	avail := time.Date(2024, 6, 14, 1, 0, 0, 0, time.UTC)
+	g.OptionRecords = syntheticOptionRecords("AAA", avail)
+	g.OptionRate, g.OptionYield, g.OptionMaxAgeSeconds = "0.03", "0.01", 345600
+	p, err := PrepareWalkForwardGate(context.Background(), g, retained, pages, rates, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := p.Source.OptionChain(context.Background(), pooledA, avail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range p.Source.Series[pooledA] {
+		if b.Date != chain.Spot.Date {
+			continue
+		}
+		raw, _ := strconv.ParseFloat(b.Raw.Close, 64)
+		if b.Close == b.Raw.Close || chain.Spot.Price != raw {
+			t.Fatal("spot", chain.Spot.Price, "raw", b.Raw.Close, "adjusted", b.Close)
+		}
+		return
+	}
+	t.Fatal("no bar on the spot date")
 }

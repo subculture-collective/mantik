@@ -13,7 +13,8 @@ import (
 // session (the Form 25 effective date / final bar date as retained);
 // KnownAt is when the removal fact became available (EDGAR acceptance or a
 // reviewed publication rule) — a gate may apply the terminal return only
-// at/after KnownAt, never before.
+// at/after KnownAt, never before. No gate applies it yet, so gate preparation
+// refuses an asset that leaves before the last session.
 type Delisting struct {
 	AssetID   string    `json:"asset_id"`
 	CIK       string    `json:"cik,omitempty"`

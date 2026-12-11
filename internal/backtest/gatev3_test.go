@@ -272,18 +272,44 @@ func TestPooledGateMinimumUsesIncubationBudget(t *testing.T) {
 	}
 
 	// Whole-share plan needing $300 against a $100 incubation budget fails
-	// even though the $2,000 whole balance could fund it.
+	// even though the $2,000 whole balance could fund it. Both figures are
+	// known beforehand, so preparation refuses it before the slot is spent.
+	ctx := context.Background()
 	g, retained, pages, rates := pooledFixture(t, 290, 0.002)
 	g.Candidates[0].Minimum.Requirements[0].Price = "300"
-	_, _, dec := runPooledGate(t, g, retained, pages, rates)
-	if minimumCheck(t, dec) {
+	if _, err := PrepareWalkForwardGate(ctx, g, retained, pages, rates, nil, nil); err == nil || !strings.Contains(err.Error(), "incubation budget") {
+		t.Fatal("unfundable minimum prepared", err)
+	}
+
+	// A declaration retained before that refusal keeps its failed check.
+	g, retained, pages, rates = pooledFixture(t, 290, 0.002)
+	p, err := PrepareWalkForwardGate(ctx, g, retained, pages, rates, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Candidates[0].Minimum.Requirements[0].Price = "300"
+	if p.Declaration.Candidates[0].Minimum, err = json.Marshal(p.Candidates[0].Minimum); err != nil {
+		t.Fatal(err)
+	}
+	s := storage.NewMemory()
+	if _, err = DeclareGate(ctx, s, p.Declaration); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = RunGateTrials(ctx, s, p.Declaration, p.Source, &p.Cash, p.Candidates, "historical_market_unqualified"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := EvaluateGate(ctx, s, g.ID)
+	if err != nil || r.Decision == nil {
+		t.Fatal(r, err)
+	}
+	if minimumCheck(t, *r.Decision) {
 		t.Fatal("whole-share $300 minimum passed against $100 incubation budget")
 	}
 
 	// Fractional plan (0.01 share at $100) needs ~$1 and fits the budget.
 	g, retained, pages, rates = pooledFixture(t, 290, 0.002)
 	g.Candidates[0].Minimum.Requirements[0].Quantity = "0.01"
-	_, _, dec = runPooledGate(t, g, retained, pages, rates)
+	_, _, dec := runPooledGate(t, g, retained, pages, rates)
 	if !minimumCheck(t, dec) {
 		t.Fatal("fractional minimum plan failed the incubation budget check")
 	}

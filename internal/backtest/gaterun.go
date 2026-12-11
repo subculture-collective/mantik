@@ -121,8 +121,9 @@ func newerGateOptionRecord(a, b alpacarecord.OptionRecord) bool {
 
 // OptionChain builds the asset's indicative chain as of the decision time
 // from the gate's retained records (#258). The spot is the latest retained
-// bar available by `at` (adjusted close, as the engine marks); assumptions
-// are the gate's declared model scenario. A gate without records or
+// bar available by `at`, at its raw close: strikes are raw, and the adjusted
+// close carries splits from after `at`. Assumptions are the gate's declared
+// model scenario. A gate without records or
 // assumptions refuses rather than inventing either.
 func (s GateSource) OptionChain(ctx context.Context, asset string, at time.Time) (options.Chain, error) {
 	if len(s.OptionRecords) == 0 || s.OptionAssumptions.MaxAge <= 0 {
@@ -155,7 +156,7 @@ func (s GateSource) OptionChain(ctx context.Context, asset string, at time.Time)
 	if spotBar == nil {
 		return options.Chain{}, fmt.Errorf("gate source has no bar for %s available at %s", asset, at.Format(time.RFC3339))
 	}
-	price, err := strconv.ParseFloat(spotBar.Close, 64)
+	price, err := strconv.ParseFloat(spotBar.Raw.Close, 64)
 	if err != nil || !(price > 0) {
 		return options.Chain{}, fmt.Errorf("gate source spot close for %s is invalid", asset)
 	}
@@ -526,9 +527,9 @@ type WalkForwardGate struct {
 	// scheduled date and the clock it became known; the data digest covers
 	// the set when present.
 	EarningsDates []marketdata.EarningDate `json:"earnings_dates,omitempty"`
-	// Delistings optionally retains exchange-removal facts (#261): assets
-	// leaving mid-window need bars only through LeaveDate, with terminal
-	// returns observed or explicitly unavailable in coverage accounting.
+	// Delistings optionally retains exchange-removal facts (#261). Terminal
+	// returns are not applied, so preparation refuses an asset that leaves
+	// before the last session.
 	Delistings []marketdata.Delisting `json:"delistings,omitempty"`
 	// NewsEvents and FilingEvents optionally retain event sets the gate's
 	// strategies may read (#264), validated for identity and causal clocks
@@ -596,7 +597,8 @@ type GateEvidence struct {
 	// gate input (#259); omitted when none were supplied.
 	EarningsDates int `json:"earnings_dates,omitempty"`
 	// DelistedObserved/Unavailable count mid-window leavers by terminal
-	// return availability (#261); omitted when no delistings were supplied.
+	// return availability (#261). Preparation now refuses such a gate, so
+	// only earlier evidence carries them.
 	DelistedObserved    int `json:"delisted_observed,omitempty"`
 	DelistedUnavailable int `json:"delisted_unavailable,omitempty"`
 	// Shorting names whether shorting economics were declared (#262).
@@ -752,11 +754,42 @@ func validateGateOptions(g WalkForwardGate, retained map[string][]storage.DailyB
 	return options.Assumptions{Rate: rate, Yield: yieldRate, MaxAge: time.Duration(g.OptionMaxAgeSeconds) * time.Second}, nil
 }
 
+// gateCanShort reports whether a gate's book and any of its candidates may
+// hold a short: a margin book that is not unlevered, and an expression that is
+// not long-only or the trend recipe, the only library recipe that shorts.
+func gateCanShort(g WalkForwardGate) bool {
+	if g.Account != "margin" || g.Unlevered {
+		return false
+	}
+	return slices.ContainsFunc(g.Candidates, func(c WalkForwardCandidate) bool {
+		lib := c.Library
+		if c.Expression != nil && c.Expression.Library != nil {
+			lib = c.Expression.Library
+		}
+		if lib != nil {
+			return lib.Kind == library.Trend
+		}
+		return c.Expression != nil && !c.Expression.LongOnly
+	})
+}
+
 // validateGateShorting checks declared shorting economics (#262): cash
 // books refuse borrow/financing/leverage terms, borrow rates name declared
 // assets, and every rate/ceiling parses as a non-negative decimal. When
-// borrow rates are declared the gate runs in terms mode downstream.
+// borrow rates are declared the gate runs in terms mode downstream. Without
+// them the engine charges shorts nothing, so a gate that can short must
+// declare a borrow rate for every asset and a financing rate.
 func validateGateShorting(g WalkForwardGate) error {
+	if gateCanShort(g) {
+		for _, a := range g.Assets {
+			if g.BorrowRates[a] == "" {
+				return fmt.Errorf("walk-forward gate can short on margin but declares no borrow rate for %s", a)
+			}
+		}
+		if g.FinancingRate == "" {
+			return errors.New("walk-forward gate can short on margin but declares no financing rate")
+		}
+	}
 	declared := len(g.BorrowRates) > 0 || g.FinancingRate != "" || g.MaxGrossLeverage != ""
 	if !declared {
 		return nil
@@ -832,7 +865,10 @@ func validateGateEvents(g WalkForwardGate) error {
 }
 
 // validateGateDelistings checks retained removal facts (#261): declared
-// gate assets only, valid facts, one per asset.
+// gate assets only, valid facts, one per asset. The engine does not apply
+// terminal returns, and the missing sessions would fail the gate's coverage
+// check only after its trials ran, so an asset that leaves before the last
+// session is refused.
 func validateGateDelistings(g WalkForwardGate) error {
 	assets := map[string]bool{}
 	for _, a := range g.GateAssets() {
@@ -845,6 +881,9 @@ func validateGateDelistings(g WalkForwardGate) error {
 		if !assets[d.AssetID] {
 			return errors.New("walk-forward gate delisting names an undeclared asset")
 		}
+		if last := g.Calendar[len(g.Calendar)-1]; d.LeaveDate < last {
+			return fmt.Errorf("asset %s leaves on %s, before the gate's last session %s: terminal returns are not applied yet", d.AssetID, d.LeaveDate, last)
+		}
 	}
 	return nil
 }
@@ -856,7 +895,7 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		return out, errors.New("backtest-gate-v3 needs pooled inputs and a declared benchmark instead of a benchmark asset; other policies take neither")
 	}
 	if pooled {
-		if err := validBenchmark(g.Pooled.Benchmark); err != nil {
+		if err := ValidBenchmark(g.Pooled.Benchmark); err != nil {
 			return out, err
 		}
 	}
@@ -1085,6 +1124,7 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		d.Benchmark = "declared"
 		d.Pooled = &strategygate.PooledAlpha{Warmup: p.Warmup, Lag: p.Lag, K: p.K, Benchmark: p.Benchmark, Power: DeclaredPower(len(g.Calendar)-p.Warmup, p.K)}
 	}
+	var basePlan *TradeabilityPlan
 	for _, c := range g.Candidates {
 		if (c.Library == nil) == (c.Expression == nil) {
 			return out, fmt.Errorf("candidate %s needs exactly one library or expression recipe", c.Name)
@@ -1102,8 +1142,17 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 		if err != nil {
 			return out, err
 		}
+		if slices.Contains(candidate.Spec.Data, strategy.KindOptionChains) {
+			for _, a := range g.Assets {
+				if !slices.ContainsFunc(g.OptionRecords, func(r alpacarecord.OptionRecord) bool {
+					return r.Underlying == out.Source.Symbols[a] && !r.AvailableAt.After(engine.DecisionClock(decideFrom))
+				}) {
+					return out, fmt.Errorf("candidate %s reads option chains, but the gate has no option record for %s known by its first decision on %s", c.Name, a, decideFrom)
+				}
+			}
+		}
 		if c.Name == g.BaseCandidate {
-			d.Spec = variant.Spec
+			d.Spec, basePlan = variant.Spec, candidate.Minimum
 			if d.StrategyID, err = candidate.Spec.ID(); err != nil {
 				return out, err
 			}
@@ -1113,6 +1162,16 @@ func PrepareWalkForwardGate(ctx context.Context, g WalkForwardGate, retained map
 	}
 	if err = validateGateDeclaration(d); err != nil {
 		return out, err
+	}
+	if pooled {
+		// Evaluation makes the same check, after the runs are spent.
+		minimum, err := Tradeability(*basePlan)
+		if err != nil {
+			return out, err
+		}
+		if !incubationFits(d.Balance, minimum.MinimumBalance) {
+			return out, fmt.Errorf("base candidate's minimum plan needs %s, more than the incubation budget of 5%% of %s", minimum.MinimumBalance, d.Balance)
+		}
 	}
 	out.Declaration = d
 	return out, nil

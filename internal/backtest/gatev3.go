@@ -70,7 +70,7 @@ func validatePooledDeclaration(d strategygate.Declaration) error {
 	if p.K < 1 || p.K > MaxPooledK {
 		return errors.New("backtest-gate-v3 needs the programme's hypothesis budget K")
 	}
-	if err := validBenchmark(p.Benchmark); err != nil {
+	if err := ValidBenchmark(p.Benchmark); err != nil {
 		return err
 	}
 	if p.Power != DeclaredPower(scored, p.K) {
@@ -226,6 +226,17 @@ func alphaDiagnostic(period string, y, x []float64, lag int) (*strategygate.Alph
 	return out, &est
 }
 
+// incubationFits reports whether a minimum trade plan fits the incubation
+// budget (#166): a v3 pass must be incubatable. The incubation pool is a fixed
+// 5% of book equity (shared equally by incubation sleeves in the distributor),
+// so the plan must fit that, not the whole balance. v1 and v2 compare the
+// whole balance.
+func incubationFits(balance, minimum string) bool {
+	b, bok := decimal(balance)
+	need, ok := decimal(minimum)
+	return ok && bok && new(big.Rat).Mul(b, big.NewRat(5, 100)).Cmp(need) >= 0
+}
+
 // evaluatePooled adds the backtest-gate-v3 run integrity checks and the one
 // alpha test to out. Its hard checks, besides each run's integrity:
 //
@@ -348,17 +359,7 @@ func evaluatePooled(d strategygate.Declaration, declaredAt time.Time, family []s
 	check("pooled_alpha", alpha, fmt.Sprintf("one_sided_newey_west_alpha_t_at_least_%.4f_at_level_%s_lag_%d", CriticalT(p.K), p.Power.Level, p.Lag))
 	check("cost_stress", stress, "base_candidate_alpha_must_stay_positive_at_stress_cost")
 	check("neighbour_sensitivity", neighbours, "every_predeclared_neighbour_alpha_must_be_positive_at_base_cost")
-	need, ok := decimal(out.Minimum)
-	balance, bok := decimal(d.Balance)
-	// #166: a v3 pass must be incubatable. The incubation pool is a fixed 5%
-	// of book equity (shared equally by incubation sleeves in the
-	// distributor), so the frozen minimum plan must fit that budget, not
-	// the whole balance. v1/v2 keep the whole-balance comparison above.
-	budget := new(big.Rat)
-	if bok {
-		budget.Mul(balance, big.NewRat(5, 100))
-	}
-	check("minimum", ok && bok && budget.Cmp(need) >= 0, "incubation_budget_must_fit_predeclared_trade_plan")
+	check("minimum", incubationFits(d.Balance, out.Minimum), "incubation_budget_must_fit_predeclared_trade_plan")
 	// Calendar years of the base run: sub-periods, reported and never checked.
 	for from := 0; from < len(baseDates); {
 		to := from

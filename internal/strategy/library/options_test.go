@@ -1,13 +1,16 @@
 package library_test
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"slices"
 	"testing"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/options"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategy"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
 )
 
@@ -178,5 +181,40 @@ func TestOptionRecipeIdentityCopiesAndInvalidInputs(t *testing.T) {
 	}
 	if _, err := s.Plan(policyChain(), math.Inf(1), 100, 0, .65); err == nil {
 		t.Fatal("nonfinite equity")
+	}
+}
+
+type chainOnly struct{ chain options.Chain }
+
+func (s chainOnly) AdjustedBars(_ context.Context, a string, at time.Time) (marketdata.Series, error) {
+	return marketdata.Series{AssetID: a, AsOf: at}, nil
+}
+
+func (s chainOnly) OptionChain(context.Context, string, time.Time) (options.Chain, error) {
+	return s.chain, nil
+}
+
+// A chain without one contract is missing data, so covered-call hold refuses
+// to decide; a chain with contracts but no usable plan still means flat.
+func TestCoveredCallHoldRefusesAMissingChain(t *testing.T) {
+	s, err := library.New(library.Default(library.CoveredCallHold))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decide := func(c options.Chain) (strategy.Decision, error) {
+		v, err := strategy.Build(context.Background(), s.Spec(), chainOnly{c}, c.AsOf, []string{"spy"}, strategy.Book{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strategy.Decide(s, v)
+	}
+	missing := policyChain()
+	missing.Entries = nil
+	if _, err := decide(missing); err == nil {
+		t.Fatal("missing chain went flat")
+	}
+	// At $100 the recipe's reserve limit funds no contract.
+	if d, err := decide(policyChain()); err != nil || len(d.Targets) != 0 {
+		t.Fatal("chain without a usable plan", d, err)
 	}
 }

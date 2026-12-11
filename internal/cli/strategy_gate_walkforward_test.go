@@ -210,6 +210,22 @@ func TestStrategyGateWalkForwardPolicy(t *testing.T) {
 	}
 }
 
+// A hand-declared v3 input could choose its own K, so one hypothesis could be
+// rerun at K = 1. Only the programme registry runs v3 (#163).
+func TestStrategyGateWalkForwardRefusesHandDeclaredPooledGates(t *testing.T) {
+	ctx := context.Background()
+	s, g := walkForwardFixture(t, func(i int) int { return 100 + i }, "")
+	g.Policy, g.Benchmark, g.BenchmarkAsset, g.Train, g.Test, g.Purge, g.Embargo = strategygate.PolicyV3, "declared", "", 0, 0, 0, 0
+	g.Pooled = &backtest.PooledInput{Lag: 5, K: 1, Benchmark: strategygate.BenchmarkDeclaration{Name: "spy", Components: []strategygate.Component{{Asset: walkForwardAsset, Weight: "1"}}, Rebalance: "none"}}
+	_, e := gateWalkForward(ctx, s, s, actionPages(g.Calendar, receipt(), nil), g)
+	if e == nil || !strings.Contains(e.Error(), "programme --action run") {
+		t.Fatal("hand-declared v3 gate", e)
+	}
+	if n, e := s.StrategyTrialSearchTotal(ctx, g.Family); e != nil || n != 0 {
+		t.Fatal("refused gate registered attempts", n, e)
+	}
+}
+
 // A gate declares fully invested unlevered candidates (gross 1.0), a monthly
 // cadence and fixed weights, and a 200-session moving average compiles for
 // its one-asset universe (#161). Every attempt completes under both costs.

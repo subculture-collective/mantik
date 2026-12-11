@@ -105,11 +105,22 @@ as `RIFSGFSM03_N.B`, or `DTB3` for rows retained before #198; see [Dated cash ra
 carry one are refused as unknown. Each candidate has a `name`, exactly one `library` or
 `expression` recipe, and a frozen `minimum` trade plan. An empty
 `minimum.StrategyID` is filled from the compiled recipe. An optional `policy`
-names `backtest-gate-v1` (the default), `backtest-gate-v2` or
-`backtest-gate-v3`. A v3 input sets `benchmark` to `declared`, leaves out
-`benchmark_asset` and the fold design (`train`, `test`, `purge`, `embargo`),
-and adds `pooled`; see [backtest-gate-v3](#backtest-gate-v3-pooled-alpha).
-Unknown fields are refused.
+names `backtest-gate-v1` (the default) or `backtest-gate-v2`. A
+`backtest-gate-v3` gate is refused here, because a hand-typed K and family
+would let a failed hypothesis be tested again at an easier level; run it with
+[`programme --action run`](research-programme.md). Unknown fields are refused.
+
+Both commands also refuse these gates before any trial is registered:
+
+- A gate that can short on margin (`account` `margin`, not `unlevered`, and
+  any candidate that is the `trend` recipe or an expression without
+  `long_only`) needs a `borrow_rates` entry for every asset and a
+  `financing_rate`. Without them the engine would charge its shorts nothing.
+- A gate with an asset in `delistings` that leaves before the last session.
+  Terminal returns are not applied yet, and the missing bars would fail the
+  gate only after its trials ran.
+- A gate whose candidate reads option chains, unless `option_records` holds a
+  record for every asset that is known by the first decision.
 
 The actions reach the engine as well as the adjusted bars. The engine
 marks holdings at raw prices, so it splits held shares on a split's ex-date and
@@ -256,7 +267,8 @@ dated T-bill rate, at 5% across the programme's hypothesis budget. v1 and v2
 declarations keep their tags and decisions; the golden replay test still holds
 them.
 
-**Declaration.** A v3 walk-forward input carries:
+**Declaration.** Only `programme --action run` declares a v3 gate. It builds
+the walk-forward input from the [programme registry](research-programme.md):
 
 ```json
 "policy": "backtest-gate-v3",
@@ -276,8 +288,8 @@ them.
 - `warmup` is the number of calendar sessions read only as history. Every
   session after it is scored; at least 252 must remain.
 - `lag` is the Newey-West lag in sessions, from 0 to 252.
-- `k` is the programme's hypothesis budget. Until the programme registry
-  (#163) exists it is declared here. The test's level is 0.05/K.
+- `k` is the programme's hypothesis budget, from the registry. The test's
+  level is 0.05/K.
 - `benchmark` lists 1 to 32 distinct retained assets with positive decimal
   weights that sum to exactly 1. `rebalance` is `monthly` (weights reset at
   the close before each calendar month's first session, matching the
@@ -292,8 +304,9 @@ declaration's `SPY` reference under the benchmark's name. It runs the
 [benchmark self-check](#walk-forward-from-retained-backfill-bars) on every
 component and records them in `Measurement.Components`. It requires dated
 cash (`cash_series`). The benchmark is fixed before any trial runs; nothing in
-the evaluator chooses or switches it on realised beta. `--action declare`
-refuses v3, so a v3 benchmark or cash series is never typed in.
+the evaluator chooses or switches it on realised beta. `strategy-gate`
+refuses v3 for both `declare` and `walk-forward`, so a v3 benchmark, cash
+series or K is never typed in. `evaluate` still reads every retained v3 gate.
 
 The declaration also records `Power`, computed before any trial runs from
 the scored session count N and K, with the normal approximation:
@@ -345,8 +358,9 @@ be at least z(1 − 0.05/K).
 - `cost_stress`: the base candidate's alpha at stress cost is above zero;
 - `neighbour_sensitivity`: every neighbour's alpha at base cost is above
   zero, the sign a passing base alpha has;
-- `minimum`: the declared balance fits the base candidate's frozen minimum
-  trade plan.
+- `minimum`: the base candidate's frozen minimum trade plan fits the
+  incubation budget, 5% of the declared balance. A new gate that would fail
+  this check is refused before any trial is registered.
 
 The cost and neighbour rules are robustness checks on the point estimate, not
 further significance tests. Requiring a significant t at stress cost or for
