@@ -183,3 +183,18 @@ func TestRotateKeepsAnOpenCopyFollowAndItFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A journal that keeps an order intent, for example because a dispatch's head
+// names it, also keeps the placement recorded for it, so the exit worker
+// never finds the intent without its placement and records it again.
+func TestRotateKeepsTheIntentsPlacement(t *testing.T) {
+	f := newFollowFixture(t)
+	_, _, _, intent, placement := f.placedRecord(t)
+	fillerCaptures(t, f, MaxEntries/4+2, 15*time.Minute)
+	var a archiveFixture
+	kept := a.rotate(t, f.j, f.at, []string{RecordKey(intent.ID)})
+	catalog, err := Read(kept)
+	if err != nil || len(catalog.FollowExecutionIntents) != 1 || len(catalog.FollowPlacements) != 1 || catalog.FollowPlacements[0].ID != placement.ID {
+		t.Fatal("kept intent lost its placement", err)
+	}
+}

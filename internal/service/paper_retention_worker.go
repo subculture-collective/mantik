@@ -58,6 +58,7 @@ type PaperRetentionState struct {
 	feedRotated   bool
 	feedCount     int
 	socialKept    time.Time
+	socialChecked time.Time
 }
 
 // PaperRetentionReport lists what one cycle wrote. Nil means the step did not
@@ -136,6 +137,11 @@ func retainPaperAndFeed(cycleCtx context.Context, store PaperRetentionWorkerStor
 // nothing. Entries leave by age, so time alone can free some.
 const socialRetry = time.Hour
 
+// socialCheck is how often the worker measures the social journal. Reading
+// the dispatch list locks the routing rows, and the journal grows by a few
+// posts an hour.
+const socialCheck = 10 * time.Minute
+
 // rotateSocial archives old social entries and finished dispatches once the
 // working journal or the dispatch list reaches half its limit. Storage keeps
 // recent entries, open cases and pending requests. This step adds the copy-follow
@@ -143,9 +149,10 @@ const socialRetry = time.Hour
 // shares, so the follow-exit worker keeps finding them.
 func rotateSocial(ctx context.Context, store PaperRetentionWorkerStore, clock Clock, state *PaperRetentionState, report *PaperRetentionReport) error {
 	now := clock.Now()
-	if !state.socialKept.IsZero() && now.Sub(state.socialKept) < socialRetry {
+	if !state.socialKept.IsZero() && now.Sub(state.socialKept) < socialRetry || !state.socialChecked.IsZero() && now.Sub(state.socialChecked) < socialCheck {
 		return nil
 	}
+	state.socialChecked = now
 	history, err := store.SocialHistory(ctx)
 	if err != nil {
 		return err
@@ -200,7 +207,12 @@ func unfinishedFollows(ctx context.Context, store storage.CappedBookStore, histo
 		state, ok := book(placement.BookID)
 		if ok {
 			progress, err := followExitProgressOf(state, placement)
-			ok = err == nil && (placement.Side == "buy" && progress.done() || placement.Side != "buy" && !progress.EntryLive)
+			if ok = err == nil; ok && placement.Side == "buy" {
+				ok, err = followPlacementFinished(state, placement, progress)
+				ok = ok && err == nil
+			} else if ok {
+				ok = !progress.EntryLive
+			}
 		}
 		if ok {
 			continue

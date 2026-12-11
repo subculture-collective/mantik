@@ -20,5 +20,5 @@ $$;
 DROP TRIGGER IF EXISTS mantik_social_archive_immutable ON mantik_social_archive;
 CREATE TRIGGER mantik_social_archive_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON mantik_social_archive
 FOR EACH STATEMENT EXECUTE FUNCTION mantik_social_archive_immutable();
--- Fence writers that cannot read an archived journal.
+-- Older binaries refuse schema 134 when they start; this comment records why.
 COMMENT ON TABLE mantik_social_watch_journal IS 'schema134: working journal after rotation; archived entries and finished dispatches in mantik_social_archive';

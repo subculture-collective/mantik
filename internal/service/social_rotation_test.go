@@ -96,3 +96,52 @@ func TestPaperRetentionRotatesSocialAroundWorkingFollows(t *testing.T) {
 		}
 	}
 }
+
+// A repost of a post that rotation moved to the archive still finds the post
+// there, so it can start research.
+func TestArchivedSourceStaysActiveForReposts(t *testing.T) {
+	ctx := context.Background()
+	store := storage.NewMemory()
+	history, err := store.SocialHistory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	now := func() time.Time { return clock }
+	policy, err := store.ApplySocialCommand(ctx, socialwatch.Command{Policy: &socialwatch.PolicyCommand{
+		ID: "watch-policy", ReceiverID: history.ReceiverID,
+		Policy: socialwatch.Policy{ID: "watch", Provider: "recorded", AccountID: "account-b", Symbols: []string{"SPY"}, Behavior: "research", MaxObservationDelaySeconds: 60, Enabled: true},
+	}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := func(i int) socialwatch.SourceRef {
+		return socialwatch.SourceRef{Provider: "recorded", AccountID: "account-b", PostID: fmt.Sprintf("post-%d", i)}
+	}
+	for i := range socialwatch.MaxEntries / 2 {
+		clock = clock.Add(20 * time.Minute)
+		o := socialwatch.Original{Schema: "mantik-social-recording-v1", Source: source(i), Revision: 1, Kind: "post", OccurredAt: clock, ObservedAt: clock, Text: fmt.Sprintf("SPY post %d", i), Symbols: []string{"SPY"}}
+		raw, _ := json.Marshal(o)
+		c := socialwatch.CaptureCommand{ID: fmt.Sprintf("post-%d", i), ReceiverID: history.ReceiverID, WatchID: "watch", PolicySHA256: policy.Entry.Policy.SHA256, EvidenceClass: "recorded_social_unqualified", Original: string(raw), OriginalSHA256: workerplan.Digest(raw)}
+		if _, err := store.ApplySocialCommand(ctx, socialwatch.Command{Capture: &c}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.RotateSocial(ctx, history.ReceiverID, now, nil); err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := store.SocialHistory(ctx)
+	if err != nil || rotated.Archived == nil {
+		t.Fatal("journal not rotated", err)
+	}
+	key := sourceKeyString(source(0))
+	if activeSocialSources(rotated.History)[key] {
+		t.Fatal("fixture: the first post should have left the working journal")
+	}
+	if !archivedSourceActive(ctx, store, source(0)) {
+		t.Fatal("an archived post no longer counts for its reposts")
+	}
+	if archivedSourceActive(ctx, store, socialwatch.SourceRef{Provider: "recorded", AccountID: "account-b", PostID: "never-captured"}) {
+		t.Fatal("a post never captured counts")
+	}
+}

@@ -49,6 +49,9 @@ func EntryKey(sha string) string  { return "entry:" + sha }
 func policyKey(sha string) string { return "policy:" + sha }
 func postKey(s SourceRef) string  { return "source:" + sourceKey(s) }
 
+// SourceKey names the entries that captured a post.
+func SourceKey(s SourceRef) string { return postKey(s) }
+
 // record is the research request or copy-follow record an entry names, the
 // capture it rests on, and whether an earlier entry issued it.
 func (e Entry) record() (id, capture string, duplicate bool) {
@@ -222,6 +225,20 @@ func Rotate(j Journal, at time.Time, needs []string) (Journal, []Entry, error) {
 			index[key] = append(index[key], i)
 		}
 	}
+	// A kept order intent keeps its placements, and a kept placement its
+	// exits, so the exit worker never sees an intent without the placement
+	// it already recorded.
+	followers := map[string][]int{}
+	for i, e := range j.Entries {
+		switch {
+		case e.Command.FollowPlacement != nil:
+			key := RecordKey(e.Command.FollowPlacement.IntentID)
+			followers[key] = append(followers[key], i)
+		case e.Command.FollowExit != nil:
+			key := RecordKey(e.Command.FollowExit.PlacementID)
+			followers[key] = append(followers[key], i)
+		}
+	}
 	keep := make([]bool, len(j.Entries))
 	var add func(int)
 	add = func(i int) {
@@ -231,6 +248,12 @@ func Rotate(j Journal, at time.Time, needs []string) (Journal, []Entry, error) {
 		keep[i] = true
 		for _, key := range j.Entries[i].Cites() {
 			for _, n := range index[key] {
+				add(n)
+			}
+		}
+		if e := j.Entries[i]; e.FollowExecutionIntent != nil || e.FollowPlacement != nil {
+			id, _, _ := e.record()
+			for _, n := range followers[RecordKey(id)] {
 				add(n)
 			}
 		}

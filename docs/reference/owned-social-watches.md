@@ -152,7 +152,7 @@ claim.
 `mantik serve --automatic-paper-retention` keeps the working journal and the
 working dispatch list under their limits. When the journal holds 256 entries or
 4 MiB, or the service holds 128 dispatch receipts, the retention worker rotates
-the journal. Without the flag nothing rotates, and a full journal refuses new
+the journal. It measures them every 10 minutes. Without the flag nothing rotates, and a full journal refuses new
 posts as before.
 
 Rotation copies every entry up to the head into an append-only archive. The
@@ -164,7 +164,8 @@ working journal then keeps only what later work still reads:
   that an active decision review cites;
 - copy-follow records whose order may still fill, whose exit may still work, or
   whose shares are still held, according to the capped book;
-- every entry those entries cite.
+- every entry those entries cite, and the placements and exits of every kept
+  order intent.
 
 No policy accepts a post more than a day after it occurred, so an older request
 can no longer be dispatched and an older proposal can no longer be placed.
@@ -198,10 +199,13 @@ the archive, newest first, at most 100 rows. `kind` defaults to `entry`.
 the mark or from the page above it. The terminal app's Social › Posts page shows
 the newest archive page together with the working posts.
 
+A repost of a post that is only in the archive looks the post up there, so it
+starts research as it would with the full history.
+
 Limits: a working journal that gains more than 512 entries within a day still
-fills. A repost of a post that is only in the archive is kept but starts no
-research. Dispatches whose routing inputs an older feed retention keeps wait
-for the next feed rotation.
+fills. An SEC filing links only to announcements still in the working journal,
+which holds at least the last day. Dispatches whose routing inputs an older
+feed retention keeps wait for the next feed rotation.
 
 PostgreSQL schema 134 adds `mantik_social_archive`. A rotation writes the
 archive rows, the working journal and the routing state in one transaction, so
