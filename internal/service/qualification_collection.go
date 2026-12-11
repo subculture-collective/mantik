@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -107,7 +108,7 @@ func EvaluateQualificationCollection(ctx context.Context, state account.CappedSt
 		return forward.ErrInvalid
 	}
 	req, e := IncubationRequestFromInput(input)
-	if e != nil || req.Protective || len(req.Strategies) != 1 || req.Qualification == nil || req.Qualification.PlanID != p.Qualification.PlanID || req.InputSHA256 != p.InputSHA256 || req.ID != c.ID || !req.DecidedAt.Equal(p.DecidedAt) || !req.ExecuteAt.Equal(c.At) || !reflect.DeepEqual(req.Quotes, p.Quotes) || !reflect.DeepEqual(req.Limits, p.Rebalance.Limits) || !reflect.DeepEqual(req.Fees, p.Rebalance.Fees) || !reflect.DeepEqual(req.Qualification.Benchmark, p.Qualification.Benchmark) {
+	if e != nil || req.Protective || len(req.Strategies) != 1 || req.Qualification == nil || req.Qualification.PlanID != p.Qualification.PlanID || req.InputSHA256 != p.InputSHA256 || req.ID != c.ID || !req.DecidedAt.Equal(p.DecidedAt) || !req.ExecuteAt.Equal(c.At) || !reflect.DeepEqual(req.Quotes, p.Quotes) || !reflect.DeepEqual(req.Limits, p.Rebalance.Limits) || !maps.Equal(req.SellLimits, p.Rebalance.SellLimits) || !reflect.DeepEqual(req.Fees, p.Rebalance.Fees) || !reflect.DeepEqual(req.Qualification.Benchmark, p.Qualification.Benchmark) {
 		return forward.ErrInvalid
 	}
 	s := req.Strategies[0]

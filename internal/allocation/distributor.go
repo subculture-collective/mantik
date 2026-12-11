@@ -56,6 +56,9 @@ type RebalanceRequest struct {
 	Sleeves      []Sleeve
 	Targets      []SleeveTarget
 	Limits, Fees map[string]string
+	// SellLimits optionally bounds sells below Limits, which then bounds only
+	// buys: one marketable price cannot serve both sides of the spread.
+	SellLimits map[string]string `json:",omitempty"`
 }
 
 // SizingPosition is an authoritative filled holding, attributed to one sleeve.
@@ -342,16 +345,22 @@ func Distribute(req RebalanceRequest, snap SizingSnapshot) (Distribution, error)
 				a.Status, a.Reason = "wait", "minimum_order"
 				continue
 			}
-			side := "buy"
+			side, price := "buy", req.Limits[asset]
 			if qty.Sign() < 0 {
 				side = "sell"
+				if v, ok := req.SellLimits[asset]; ok {
+					if sell, e := sizingRat(v); e != nil || sell.Sign() <= 0 {
+						return out, errors.New("missing positive sell limit")
+					}
+					price = v
+				}
 			}
 			identity := sha256.Sum256([]byte(req.ID + "/" + s.ID + "/" + asset))
 			reducing := want[asset].Sign() == 0
 			if h := held[asset]; h != nil && h.Sign()*qty.Sign() < 0 && new(big.Rat).Abs(qty).Cmp(new(big.Rat).Abs(h)) <= 0 {
 				reducing = true
 			}
-			out.Orders = append(out.Orders, SizedOrder{ReduceOnly: reducing, ID: "sized-" + hex.EncodeToString(identity[:16]), AllocationID: req.ID, SleeveID: s.ID, StrategyID: s.StrategyID, Symbol: asset, Quantity: new(big.Rat).Abs(qty).FloatString(9), Limit: req.Limits[asset], Side: side, Fee: req.Fees[asset], At: req.At.UTC()})
+			out.Orders = append(out.Orders, SizedOrder{ReduceOnly: reducing, ID: "sized-" + hex.EncodeToString(identity[:16]), AllocationID: req.ID, SleeveID: s.ID, StrategyID: s.StrategyID, Symbol: asset, Quantity: new(big.Rat).Abs(qty).FloatString(9), Limit: price, Side: side, Fee: req.Fees[asset], At: req.At.UTC()})
 		}
 		out.Sleeves = append(out.Sleeves, a)
 	}

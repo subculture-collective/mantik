@@ -118,6 +118,33 @@ func TestForwardExposureHoldDoesNotResizeAfterDeposit(t *testing.T) {
 	}
 }
 
+// A sell priced at the buy limit waits above the market instead of trading.
+func TestDistributorSellsAtTheSellLimit(t *testing.T) {
+	at := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
+	req := RebalanceRequest{ID: "sell-limit", At: at, Sleeves: []Sleeve{{ID: "a", StrategyID: "strategy:" + strings.Repeat("a", 64), Stage: "qualified", Risk: "1", Minimum: "1"}}, Targets: []SleeveTarget{{SleeveID: "a"}}, Limits: map[string]string{"MSFT": "101"}, Fees: map[string]string{"MSFT": "0"}}
+	snap := SizingSnapshot{Equity: "2000", Marks: map[string]string{"MSFT": "100"}, Positions: []SizingPosition{{SleeveID: "a", Symbol: "MSFT", Quantity: "2"}}}
+	for _, tc := range []struct {
+		sell map[string]string
+		want string
+	}{{nil, "101"}, {map[string]string{"MSFT": "99"}, "99"}, {map[string]string{"MSFT": "0"}, ""}} {
+		req.SellLimits = tc.sell
+		out, e := Distribute(req, snap)
+		if tc.want == "" {
+			if e == nil {
+				t.Fatal("worthless sell limit accepted")
+			}
+			continue
+		}
+		if e != nil || len(out.Orders) != 1 || out.Orders[0].Side != "sell" || out.Orders[0].Limit != tc.want {
+			t.Fatal(tc.sell, out.Orders, e)
+		}
+	}
+	raw, e := json.Marshal(RebalanceRequest{})
+	if e != nil || strings.Contains(string(raw), "SellLimits") {
+		t.Fatal("legacy request bytes changed", string(raw), e)
+	}
+}
+
 func TestLegacyTargetJSONRetainsHashInput(t *testing.T) {
 	raw, e := json.Marshal(TargetDecision{})
 	if e != nil || string(raw) != `{"Targets":null,"KeepPositions":false}` {

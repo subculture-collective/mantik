@@ -2,7 +2,8 @@
 Description=Run the Mantik qualification collector once per weekday session
 
 [Timer]
-# One collection cycle per session, shortly after the open (14:30 UTC).
+# One collection cycle per session: 15 minutes after the open in winter
+# (14:30 UTC) and 75 minutes after it in summer (13:30 UTC).
 OnCalendar=Mon..Fri *-*-* 14:45:00 UTC
 Persistent=false
 RandomizedDelaySec=60

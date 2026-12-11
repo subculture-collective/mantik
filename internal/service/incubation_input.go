@@ -30,6 +30,7 @@ type IncubationInput struct {
 	At                   time.Time
 	Quotes               map[string]account.IncubationQuote
 	Limits, Fees         map[string]string
+	SellLimits           map[string]string `json:",omitempty"`
 	Strategies           []IncubationStrategyInput
 }
 
@@ -87,7 +88,7 @@ func IncubationRequestFromInput(in IncubationInput) (IncubationRequest, error) {
 	if e != nil {
 		return IncubationRequest{}, e
 	}
-	req := IncubationRequest{Qualification: in.Qualification, ID: in.ID, InputSHA256: hash, DecidedAt: in.DecidedAt, ExecuteAt: in.ExecuteAt, Quotes: in.Quotes, Limits: in.Limits, Fees: in.Fees, Calendar: in.Calendar, Protective: in.Protective}
+	req := IncubationRequest{Qualification: in.Qualification, ID: in.ID, InputSHA256: hash, DecidedAt: in.DecidedAt, ExecuteAt: in.ExecuteAt, Quotes: in.Quotes, Limits: in.Limits, SellLimits: in.SellLimits, Fees: in.Fees, Calendar: in.Calendar, Protective: in.Protective}
 	req.QualificationInput = raw
 	if in.Qualification != nil && (in.Qualification.SearchTotal != nil || len(in.Qualification.DecisionSources) != 0 || len(in.Qualification.Input) != 0) {
 		return req, forward.ErrInvalid

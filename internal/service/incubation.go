@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"reflect"
 	"regexp"
@@ -67,6 +68,9 @@ type IncubationRequest struct {
 	Strategies           []IncubatingStrategy
 	Quotes               map[string]account.IncubationQuote
 	Limits, Fees         map[string]string
+	// SellLimits optionally prices sells; Limits prices buys and, without it,
+	// sells too.
+	SellLimits map[string]string
 }
 
 // IncubationResult is an inspectable plan, its exact sizing, and paper orders.
@@ -142,7 +146,7 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 	var cycleErrors []error
 	for _, event := range state.Events {
 		if event.ID == req.ID {
-			if event.Kind != kind || event.Incubation == nil || event.Incubation.InputSHA256 != req.InputSHA256 || !event.Incubation.DecidedAt.Equal(req.DecidedAt) || !event.At.Equal(req.ExecuteAt) || !reflect.DeepEqual(event.Incubation.Quotes, req.Quotes) || !reflect.DeepEqual(event.Incubation.Rebalance.Limits, req.Limits) || !reflect.DeepEqual(event.Incubation.Rebalance.Fees, req.Fees) {
+			if event.Kind != kind || event.Incubation == nil || event.Incubation.InputSHA256 != req.InputSHA256 || !event.Incubation.DecidedAt.Equal(req.DecidedAt) || !event.At.Equal(req.ExecuteAt) || !reflect.DeepEqual(event.Incubation.Quotes, req.Quotes) || !reflect.DeepEqual(event.Incubation.Rebalance.Limits, req.Limits) || !maps.Equal(event.Incubation.Rebalance.SellLimits, req.SellLimits) || !reflect.DeepEqual(event.Incubation.Rebalance.Fees, req.Fees) {
 				return out, account.ErrBookConflict
 			}
 			if req.Qualification != nil && (event.Incubation.Qualification == nil || !bytes.Equal(event.Incubation.Qualification.Input, req.QualificationInput) || event.Incubation.Qualification.PlanID != req.Qualification.PlanID || !reflect.DeepEqual(event.Incubation.Qualification.Benchmark, req.Qualification.Benchmark)) {
@@ -198,7 +202,7 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 					bindings[s.SleeveID] = id
 				}
 			}
-			p := account.IncubationPlan{Qualification: req.Qualification, ForwardDeclarations: bindings, Costs: map[string]executioncost.Model{}, InputSHA256: req.InputSHA256, DecidedAt: req.DecidedAt, Quotes: req.Quotes, Rebalance: allocation.RebalanceRequest{ID: "inc-" + req.ID, At: req.ExecuteAt, Limits: req.Limits, Fees: req.Fees}}
+			p := account.IncubationPlan{Qualification: req.Qualification, ForwardDeclarations: bindings, Costs: map[string]executioncost.Model{}, InputSHA256: req.InputSHA256, DecidedAt: req.DecidedAt, Quotes: req.Quotes, Rebalance: allocation.RebalanceRequest{ID: "inc-" + req.ID, At: req.ExecuteAt, Limits: req.Limits, SellLimits: req.SellLimits, Fees: req.Fees}}
 			roster, err := account.PortfolioRoster(state)
 			if err != nil {
 				return out, err
