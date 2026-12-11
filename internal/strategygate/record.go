@@ -221,7 +221,9 @@ type ExcludedAction struct {
 // with the declared benchmark reference over the sessions after the first
 // close with a position. The gap may not exceed the run's cost as a share of
 // its starting equity plus Slack, which covers dividends that the engine pays
-// as cash on the pay date while the reference reinvests them.
+// as cash on the pay date while the reference reinvests them. DividendWait is
+// set only when the gap exceeds that: the share of it that those unpaid
+// dividends explain, which is then left out of the comparison.
 type BenchmarkTracking struct {
 	Asset           string `json:"asset"`
 	From            string `json:"from"`
@@ -231,6 +233,7 @@ type BenchmarkTracking struct {
 	Gap             string `json:"gap"`
 	CostShare       string `json:"cost_share"`
 	Slack           string `json:"slack"`
+	DividendWait    string `json:"dividend_wait,omitempty"`
 	Passed          bool   `json:"passed"`
 }
 

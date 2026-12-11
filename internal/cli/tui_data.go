@@ -273,6 +273,7 @@ type tuiUnit struct {
 	Next                                 time.Time `json:"-"`
 	Last                                 time.Time `json:"-"`
 	Docker                               bool      `json:"-"`
+	Timed                                bool      `json:"-"` // a timer starts it
 }
 
 const (
@@ -288,6 +289,24 @@ func (u tuiUnit) down() bool {
 		return u.Active != "active" // these always run
 	}
 	return u.Active == "failed"
+}
+
+// state says in words what the service is doing.
+func (u tuiUnit) state() (string, tone) {
+	timer := strings.HasSuffix(u.Unit, ".timer")
+	switch {
+	case u.down():
+		return u.Active + " (" + u.Sub + ")", toneBad
+	case u.Docker:
+		return strings.ToLower(u.Sub), toneGood
+	case timer && !u.Next.IsZero():
+		return "next run " + u.Next.Local().Format(localClock), toneGood
+	case u.Active == "active" && !timer, u.Active == "activating" && u.Timed:
+		return "running", toneGood
+	case u.Timed && u.Active == "inactive":
+		return "waits for its next run", toneDim
+	}
+	return u.Active + " (" + u.Sub + ")", toneDim
 }
 
 // systemdUnits lists Mantik's user services. Without systemd there are none.
@@ -315,8 +334,16 @@ func systemdUnits(ctx context.Context) ([]tuiUnit, error) {
 	_ = read(&timers, "list-timers", "mantik-*") // only adds the next run
 	for i := range units {
 		for _, t := range timers {
-			if t.Unit == units[i].Unit && t.Next > 0 {
-				units[i].Next, units[i].Last = time.UnixMicro(int64(t.Next)), time.UnixMicro(int64(t.Last))
+			name, _ := strings.CutSuffix(t.Unit, ".timer")
+			if t.Unit != units[i].Unit && name+".service" != units[i].Unit {
+				continue
+			}
+			units[i].Timed = true
+			if t.Next > 0 {
+				units[i].Next = time.UnixMicro(int64(t.Next))
+			}
+			if t.Last > 0 {
+				units[i].Last = time.UnixMicro(int64(t.Last))
 			}
 		}
 	}

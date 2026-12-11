@@ -4,8 +4,9 @@ After=network-online.target mantik-safety-quotes.service
 Wants=network-online.target mantik-safety-quotes.service
 
 [Service]
-# Leave it running. After a restart it rechecks the book's whole history, which
-# takes longer every week, before it resumes protective work.
+# Leave it running. After a restart it rechecks the book's history before it
+# resumes protective work. MANTIK_REPLAY_DIR, in the environment file, keeps
+# that short.
 EnvironmentFile=%h/.config/mantik/qual-collect.env
 UMask=0077
 # The supervisor needs a file to read. An unfinished cycle must stay in it.

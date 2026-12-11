@@ -295,7 +295,9 @@ func (j *Journal) runCollectorAt(ctx context.Context, c *Client, s CollectorSpec
 	if err != nil {
 		return out, err
 	}
-	if initial.Pending != 0 || initial.Uncertain != 0 || (initial.Binding != nil && *initial.Binding != s.Binding) {
+	// A regular-session run first delivers what an earlier one retained and did
+	// not deliver, such as a quote read as its window ended.
+	if initial.Binding != nil && *initial.Binding != s.Binding || initial.Pending != 0 && (s.RegularSession == nil || initial.Binding == nil) {
 		return out, errors.New("collector requires an empty or fully acknowledged journal with the same fenced binding")
 	}
 	directory, err := j.root.Open(".")
@@ -454,7 +456,15 @@ func (j *Journal) runCollectorAt(ctx context.Context, c *Client, s CollectorSpec
 			return j.publishCollectorCapture(deliveryCtx, s, bound, spec, suffix)
 		}
 		if s.RegularSession != nil {
-			if runErr = renew(ctx); runErr == nil {
+			runErr = renew(ctx)
+			for _, input := range initial.PendingInputs {
+				if runErr == nil {
+					deliveryCtx, deliveryCancel := context.WithTimeout(ctx, 2*time.Minute)
+					_, runErr = j.FlushWithRecovery(deliveryCtx, s.Binding, bound, 1, input.ID)
+					deliveryCancel()
+				}
+			}
+			if runErr == nil {
 				readCtx, readCancel := context.WithTimeout(ctx, 2*time.Minute)
 				_, runErr = j.Collect(readCtx, c, calendarSpec)
 				readCancel()

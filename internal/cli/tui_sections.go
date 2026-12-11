@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/programme"
+	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
@@ -47,6 +50,7 @@ func tuiTabs() []tuiTab {
 		}},
 		{"research", "Research", []*tuiSection{
 			{id: "notes", title: "Investigations", every: 10 * time.Second, load: loadNotes, actions: noteActions()},
+			{id: "briefs", title: "Daily briefs", every: slow, load: loadBriefs},
 			{id: "cases", title: "Cases", every: slow, load: recordsOf("/v1/cases", "routing", true, "No research case is open.", []recordColumn{
 				{tuiColumn{title: "Case"}, "id"}, {tuiColumn{title: "Started by", width: 22, optional: true}, "owner"}, {tuiColumn{title: "Status", width: 10}, "status"}, {tuiColumn{title: "Matches", width: 8, right: true, optional: true}, "match_count"}, {tuiColumn{title: "Updated", width: 13}, "updated_at"}})},
 			{id: "news", title: "News cases", every: slow, load: recordsOf("/v1/news-cases", "cases", true, "No news case is retained.", nil)},
@@ -447,7 +451,7 @@ func loadWindows(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	pane := tuiPane{columns: []tuiColumn{{title: "Window"}, {title: "State", width: 20}, {title: "Closes", width: 12}, {title: "Strategy", width: 18, optional: true}, {title: "Opens", width: 12, optional: true}, {title: "Kind", width: 10, optional: true}}, empty: "No trading window is declared."}
 	for _, w := range r.Windows {
 		d := w.Declaration
-		state, t := windowState(d, now)
+		state, t := windowState(w, r.Windows, now)
 		kind := "qualifying"
 		if d.Rehearsal {
 			kind = "rehearsal"
@@ -479,7 +483,26 @@ func loadWindows(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	return pane, nil
 }
 
-func loadCollector(_ context.Context, _ *tuiEnv) (tuiPane, error) {
+// cycleState says what came of one collector run and why. A run before its
+// window opened missed nothing, though older collectors recorded a miss.
+func cycleState(c service.QualCycleRecord, windows []forward.Record) (state, why string, t tone) {
+	if c.Status == "missed" && slices.ContainsFunc(windows, func(w forward.Record) bool {
+		return w.Declaration.ID == c.DeclarationID && c.At.Before(w.Declaration.WindowStart)
+	}) {
+		c.Status = "early"
+	}
+	switch c.Status {
+	case "early":
+		return "too early", "The window was not open yet, so there was nothing to collect.", toneDim
+	case "collected":
+		return c.Status, c.CycleID, toneGood
+	case "missed":
+		return c.Status, c.Reason, toneWarn
+	}
+	return c.Status, c.Reason, toneBad
+}
+
+func loadCollector(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	s := collectorSettings()
 	cycles, err := collectorCycles(s["QUAL_JOURNAL"])
 	if err != nil {
@@ -489,15 +512,15 @@ func loadCollector(_ context.Context, _ *tuiEnv) (tuiPane, error) {
 	if len(s) == 0 {
 		pane.empty = "No collector is set up on this machine. It is configured in " + collectorEnvFile() + "."
 	}
+	records, err := e.trading(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
 	for i, c := range cycles {
-		tones := map[string]tone{"collected": toneGood, "missed": toneWarn, "failed": toneBad}
-		why := c.Reason
-		if why == "" {
-			why = c.CycleID
-		}
+		state, why, t := cycleState(c, records.Windows)
 		pane.rows = append(pane.rows, tuiRow{key: fmt.Sprint(len(cycles) - i), detail: func(width int) []string {
 			return append([]string{titleLine("Collector run")}, structLines(c, width)...)
-		}, cells: []tuiCell{timeCell(c.At), toneCell(c.Status, tones[c.Status]), textCell(c.DeclarationID), textCell(why)}})
+		}, cells: []tuiCell{timeCell(c.At), toneCell(state, t), textCell(c.DeclarationID), textCell(why)}})
 	}
 	return pane, nil
 }
@@ -550,7 +573,7 @@ func loadIdeas(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		return tuiPane{}, err
 	}
 	pane := tuiPane{columns: []tuiColumn{{title: "Idea", width: 18}, {title: "State", width: 16}, {title: "Claim"}}, empty: "No strategy idea is registered."}
-	for _, name := range []string{"k8-2026-12", "k4-2026-12"} {
+	for _, name := range programme.Programmes {
 		registry, err := programme.LoadProgramme(name)
 		if err != nil {
 			return tuiPane{}, err
@@ -574,6 +597,10 @@ func loadIdeas(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 			case h.Spent != nil:
 				state, t = "tested", toneDim
 				facts = append(facts, [2]string{"Result", h.Spent.Result}, [2]string{"Tested on", h.Spent.Ran})
+			case h.ReplacedBy != "":
+				state, t = "replaced", toneDim
+				_, by, _ := strings.Cut(h.ReplacedBy, "/")
+				facts = append(facts, [2]string{"Replaced by", by}, [2]string{"Why", h.Hold})
 			case h.Hold != "":
 				state, t = "on hold", toneWarn
 				facts = append(facts, [2]string{"On hold", h.Hold})
@@ -655,6 +682,46 @@ func loadNotes(_ context.Context, e *tuiEnv) (tuiPane, error) {
 	return pane, nil
 }
 
+// loadBriefs lists the paper book's saved daily reports, newest first.
+func loadBriefs(_ context.Context, e *tuiEnv) (tuiPane, error) {
+	pane := tuiPane{columns: []tuiColumn{{title: "Day", width: 12}, {title: "Equity", width: 12, right: true}, {title: "Return", width: 10, right: true}, {title: "Paper book"}}, empty: "No daily brief is saved yet. Start one in Runs."}
+	dir := filepath.Join(e.dir, "briefs")
+	files, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return pane, nil
+	}
+	if err != nil {
+		return pane, errors.New("cannot read the daily briefs")
+	}
+	var receipts []briefReceipt
+	for _, f := range files {
+		raw, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		var r briefReceipt
+		if err == nil && json.Unmarshal(raw, &r) == nil && r.Request.Date != "" && r.Brief.BookID != "" {
+			receipts = append(receipts, r)
+		}
+	}
+	slices.SortStableFunc(receipts, func(a, b briefReceipt) int { return strings.Compare(b.Request.Date, a.Request.Date) })
+	for _, r := range receipts {
+		b := r.Brief
+		value := func(v service.BriefValue) string {
+			if v.Value == "" {
+				return "—"
+			}
+			return usd(v.Value)
+		}
+		change := "—"
+		if v := decimal(b.BookTWR.Value); known(v) {
+			change = percent(v * 100)
+		}
+		pane.rows = append(pane.rows, tuiRow{key: b.BookID + r.Request.Date, cells: []tuiCell{textCell(r.Request.Date), textCell(value(b.Equity)), textCell(change), textCell(b.BookID)}, detail: func(width int) []string {
+			out := append([]string{titleLine("Daily brief, " + r.Request.Date)}, factLines([][2]string{{"Paper book", plainText(b.BookID)}, {"Equity", value(b.Equity)}, {"Return", change}, {"Cash", value(b.Cash)}, {"Deposits", value(b.Deposits)}, {"Strategies", fmt.Sprint(len(b.Strategies))}, {"Written", shortTime(b.AsOf)}}, width)...)
+			return append(out, headed("Full record", structLines(b, width))...)
+		}})
+	}
+	return pane, nil
+}
+
 // colourNote paints the headings of a plain-text note.
 func colourNote(lines []string) []string {
 	for i, line := range lines {
@@ -732,31 +799,25 @@ func loadProblems(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 }
 
 func loadUnits(ctx context.Context, e *tuiEnv) (tuiPane, error) {
-	pane := tuiPane{columns: []tuiColumn{{title: "Service", width: 30}, {title: "State", width: 18}, {title: "Next run", width: 13, optional: true}, {title: "What it does", optional: true}}, empty: "Mantik has no background services on this machine."}
+	pane := tuiPane{columns: []tuiColumn{{title: "Service", width: 30}, {title: "State", width: 24}, {title: "Next run", width: 13, optional: true}, {title: "What it does", optional: true}}, empty: "Mantik has no background services on this machine."}
 	units, err := e.units(ctx)
 	if err != nil {
 		return pane, err
 	}
 	for _, u := range units {
-		t := toneDim
-		if u.Active == "active" {
-			t = toneGood
-		}
-		if u.down() {
-			t = toneBad
-		}
+		state, t := u.state()
 		next := tuiCell{}
 		if !u.Next.IsZero() {
 			next = timeCell(u.Next)
 		}
 		head := func(width int) []string {
-			facts := [][2]string{{"What it does", plainText(u.Description)}, {"State", u.Active + " (" + u.Sub + ")"}}
+			facts := [][2]string{{"What it does", plainText(u.Description)}, {"State", state}}
 			if !u.Next.IsZero() {
 				facts = append(facts, [2]string{"Next run", u.Next.Local().Format("Mon 2 Jan 2006 15:04")}, [2]string{"Last run", shortTime(u.Last)})
 			}
 			return append([]string{titleLine(u.Unit)}, factLines(facts, width)...)
 		}
-		pane.rows = append(pane.rows, tuiRow{key: u.Unit, value: u, detail: head, cells: []tuiCell{textCell(u.Unit), toneCell(u.Active+" ("+u.Sub+")", t), next, textCell(u.Description)}, load: func() (func(int) []string, error) {
+		pane.rows = append(pane.rows, tuiRow{key: u.Unit, value: u, detail: head, cells: []tuiCell{textCell(u.Unit), toneCell(state, t), next, textCell(u.Description)}, load: func() (func(int) []string, error) {
 			lines, err := e.log(e.ctx, u)
 			if err != nil {
 				return nil, err

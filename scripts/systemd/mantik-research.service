@@ -1,0 +1,12 @@
+[Unit]
+Description=Mantik research: investigate the stocks that are due
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# The write-up comes from the signed-in claude command.
+Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+ExecStart=%h/.local/bin/mantik research --max 2 --model sonnet
+TimeoutStartSec=20min

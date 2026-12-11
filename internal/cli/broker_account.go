@@ -6,8 +6,10 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 )
 
 type paperAccountFlags struct{ credentials, account string }
@@ -46,6 +48,32 @@ type brokerAccount struct {
 // marketClosed is false when the account could not be read.
 func (a brokerAccount) marketClosed() bool {
 	return a.Configured && a.Failure == "" && !a.Status.MarketOpen
+}
+
+// phase is the part of the trading day. Alpaca's clock decides regular hours,
+// because it knows the days that close early.
+func (a brokerAccount) phase(now time.Time) exchangecalendar.Phase {
+	if a.Status.MarketOpen {
+		return exchangecalendar.Regular
+	}
+	if p := exchangecalendar.PhaseAt(now); p != exchangecalendar.Regular {
+		return p
+	}
+	return exchangecalendar.AfterHours
+}
+
+// marketState says in words what the market is doing.
+func (a brokerAccount) marketState(now time.Time) string {
+	switch p := a.phase(now); p {
+	case exchangecalendar.Regular:
+		return "open until " + a.Status.NextClose.Local().Format(localClock)
+	case exchangecalendar.Closed:
+		return "closed, opens " + a.Status.NextOpen.Local().Format(localClock)
+	case exchangecalendar.Overnight:
+		return "overnight trading, opens " + a.Status.NextOpen.Local().Format(localClock)
+	default:
+		return string(p) + ", opens " + a.Status.NextOpen.Local().Format(localClock)
+	}
 }
 
 // dayMove is the change in equity since the last close.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,6 +125,39 @@ func TestConfiguredFeedReadinessFailureBoundaries(t *testing.T) {
 			r.RawRef = "journal:policy-test-journal:capture-replacement-quote-r1.json"
 			f.retain(t, r, true)
 		}, "validated_feed_evidence_current"},
+		// After the close a stopped or expired lease is accepted on the strength
+		// of the retained, fresh calendar. Everything else stays strict.
+		{"closed_stopped", func(t *testing.T, f *feedPolicyFixture) {
+			f.control(t, "stop", "stop", "owner", 1)
+			f.advance(7 * time.Hour)
+		}, "validated_feed_evidence_market_closed"},
+		{"closed_expired", func(t *testing.T, f *feedPolicyFixture) { f.advance(7 * time.Hour) }, "validated_feed_evidence_market_closed"},
+		{"closed_expired_calendar_other_date", func(t *testing.T, f *feedPolicyFixture) { f.advance(18 * time.Hour) }, "expired"},
+		{"closed_stopped_calendar_other_date", func(t *testing.T, f *feedPolicyFixture) {
+			f.control(t, "stop", "stop", "owner", 1)
+			f.advance(18 * time.Hour)
+		}, "stopped"},
+		{"closed_expired_calendar_stale", func(t *testing.T, f *feedPolicyFixture) {
+			f.advance(time.Second)
+			wide := f.calendar
+			wide.CaptureID, wide.End, wide.ReceivedAt = "calendar-wide", "2026-10-17", f.clock.Now()
+			wide.RawRef = "journal:policy-test-journal:capture-calendar-wide-r1.json"
+			f.retain(t, wide, true)
+			f.advance(25 * time.Hour)
+		}, "expired"},
+		{"closed_stopped_calendar_unpublished", func(t *testing.T, f *feedPolicyFixture) {
+			f.advance(time.Second)
+			newer := f.calendar
+			newer.CaptureID, newer.ReceivedAt = "calendar-newer", f.clock.Now()
+			newer.RawRef = "journal:policy-test-journal:capture-calendar-newer-r1.json"
+			f.retain(t, newer, false)
+			f.control(t, "stop", "stop", "owner", 1)
+			f.advance(7 * time.Hour)
+		}, "stopped"},
+		{"open_stopped_with_fresh_calendar", func(t *testing.T, f *feedPolicyFixture) {
+			f.control(t, "stop", "stop", "owner", 1)
+			f.advance(30 * time.Minute)
+		}, "stopped"},
 		{"stale_quote", func(t *testing.T, f *feedPolicyFixture) { f.advance(61 * time.Second) }, "stale_quote"},
 		{"expired", func(t *testing.T, f *feedPolicyFixture) { f.advance(300 * time.Second) }, "expired"},
 		{"stopped", func(t *testing.T, f *feedPolicyFixture) { f.control(t, "stop", "stop", "owner", 1) }, "stopped"},
@@ -166,7 +200,7 @@ func TestConfiguredFeedReadinessFailureBoundaries(t *testing.T) {
 				t.Fatal(err)
 			}
 			cap := report.Capabilities["feed_coverage"]
-			ready := scenario.name == "fresh" || scenario.name == "closed_session" || scenario.name == "fresh_replacement"
+			ready := slices.Contains([]string{"fresh", "closed_session", "fresh_replacement", "closed_stopped", "closed_expired"}, scenario.name)
 			expected := 503
 			if ready {
 				expected = 200

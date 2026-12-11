@@ -73,6 +73,15 @@ func TestMarketViewReads(t *testing.T) {
 	if err != nil || len(quotes) != 1 || quotes[0].PreviousClose != 10.5 || quotes[0].High != 0 {
 		t.Fatal(quotes, err)
 	}
+	// Outside regular hours the late feed has every exchange. A trade after
+	// 20:00 New York time belongs to the next session.
+	if !strings.Contains(queries[0], "feed=iex") || !strings.Contains(queries[1], "feed=delayed_sip") || !quotes[0].Delayed {
+		t.Fatal(queries, quotes)
+	}
+	v.now = func() time.Time { return time.Date(2026, 1, 6, 2, 30, 0, 0, time.UTC) }
+	if quotes, err = v.Quotes(ctx, []string{"TEST"}); err != nil || quotes[0].PreviousClose != 10.5 {
+		t.Fatal(quotes, err)
+	}
 	queries = queries[:1]
 	days, err := v.Days(ctx, []string{"TEST"}, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	if err != nil || len(days["TEST"]) != 2 || days["TEST"][0].Date != "2026-01-02" || days["TEST"][1].Close != 10 {

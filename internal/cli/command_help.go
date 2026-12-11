@@ -27,6 +27,7 @@ Commands:
   alpaca-paper  Submit, recover and reconcile stock or protected multi-leg paper orders
   bluesky-watch  Follow a Bluesky account for posts about chosen stocks, or pause one
   investigate  Gather prices, news, corporate actions and posts about one stock, with an optional advisory write-up
+  research  Investigate the stocks that are due: ones followed accounts posted about, held, watched or followed
   social-bluesky-resolve  Resolve a Bluesky handle or DID via the public API to pin a watch DID
   sec-cik-resolve  Resolve a ticker to its EDGAR CIK and company name via company_tickers.json
   kalshi-collect  Retain public weather markets and order books

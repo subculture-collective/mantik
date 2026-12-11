@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 )
 
 // The market view is a display reading of one or more stocks. Its values are
@@ -33,6 +35,8 @@ type StockQuote struct {
 	Low           float64   `json:"low,omitempty"`
 	Volume        int64     `json:"volume,omitempty"`
 	PreviousClose float64   `json:"previous_close,omitempty"`
+	// Delayed marks a price from the 15-minute-late feed.
+	Delayed bool `json:"delayed,omitempty"`
 }
 
 // StockDay is one daily bar, adjusted for splits and dividends.
@@ -129,7 +133,9 @@ func viewSymbols(symbols []string) (string, error) {
 	return strings.Join(symbols, ","), nil
 }
 
-// Quotes returns the latest summary of each symbol that has traded.
+// Quotes returns the latest summary of each symbol that has traded. The free
+// plan's live feed is one exchange, which trades by day only. Outside regular
+// hours it reads every exchange, night sessions included, 15 minutes late.
 func (v *MarketView) Quotes(ctx context.Context, symbols []string) ([]StockQuote, error) {
 	joined, err := viewSymbols(symbols)
 	if err != nil {
@@ -152,14 +158,19 @@ func (v *MarketView) Quotes(ctx context.Context, symbols []string) ([]StockQuote
 		DailyBar     bar `json:"dailyBar"`
 		PrevDailyBar bar `json:"prevDailyBar"`
 	}
-	if err := v.get(ctx, v.data+"/v2/stocks/snapshots?"+url.Values{"symbols": {joined}, "feed": {"iex"}}.Encode(), &reply); err != nil {
+	feed, delayed := "iex", false
+	if exchangecalendar.PhaseAt(v.now()) != exchangecalendar.Regular {
+		feed, delayed = "delayed_sip", true
+	}
+	if err := v.get(ctx, v.data+"/v2/stocks/snapshots?"+url.Values{"symbols": {joined}, "feed": {feed}}.Encode(), &reply); err != nil {
 		return nil, err
 	}
 	newYork, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		return nil, err
 	}
-	today := v.now().In(newYork).Format(time.DateOnly)
+	// Trades after 20:00 New York time belong to the next day's session.
+	today := v.now().Add(4 * time.Hour).In(newYork).Format(time.DateOnly)
 	out := []StockQuote{}
 	for _, symbol := range slices.Sorted(maps.Keys(reply)) {
 		s := reply[symbol]
@@ -172,7 +183,7 @@ func (v *MarketView) Quotes(ctx context.Context, symbols []string) ([]StockQuote
 		}
 		out = append(out, StockQuote{
 			Symbol: symbol, Price: s.LatestTrade.P, At: s.LatestTrade.T, Bid: s.LatestQuote.BP, Ask: s.LatestQuote.AP,
-			Open: s.DailyBar.O, High: s.DailyBar.H, Low: s.DailyBar.L, Volume: s.DailyBar.V, PreviousClose: s.PrevDailyBar.C,
+			Open: s.DailyBar.O, High: s.DailyBar.H, Low: s.DailyBar.L, Volume: s.DailyBar.V, PreviousClose: s.PrevDailyBar.C, Delayed: delayed,
 		})
 	}
 	return out, nil

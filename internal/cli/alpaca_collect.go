@@ -35,37 +35,47 @@ func readCollectionSpec(path string) (alpaca.CollectionSpec, error) {
 	}
 	return spec, nil
 }
-func collectionCredentials(path string) (string, string, error) {
+
+// collectionCredentials reads a private mode-0600 file holding either an API
+// key and secret or an OAuth bearer token, like the other Alpaca read commands.
+func collectionCredentials(path string) (alpaca.PaperCredentials, error) {
+	var credentials alpaca.PaperCredentials
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return "", "", errors.New("cannot open collection credentials file")
+		return credentials, errors.New("cannot open collection credentials file")
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
-		return "", "", errors.New("cannot inspect collection credentials file")
+		return credentials, errors.New("cannot inspect collection credentials file")
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !ok || stat.Uid != uint32(os.Getuid()) {
-		return "", "", errors.New("credentials require a current-user regular file with mode 0600")
+		return credentials, errors.New("credentials require a current-user regular file with mode 0600")
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil || len(raw) > 4096 {
-		return "", "", errors.New("credentials file exceeds bound or cannot be read")
-	}
-	var credentials struct {
-		Key    string `json:"key"`
-		Secret string `json:"secret"`
+		return credentials, errors.New("credentials file exceeds bound or cannot be read")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&credentials); err != nil {
-		return "", "", errors.New("invalid collection credentials file")
+		return alpaca.PaperCredentials{}, errors.New("invalid collection credentials file")
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return "", "", errors.New("expected one credentials object")
+		return alpaca.PaperCredentials{}, errors.New("expected one credentials object")
 	}
-	return credentials.Key, credentials.Secret, nil
+	return credentials, nil
+}
+
+// collectionClient builds the GET-only data client from a credentials file
+// holding either form. Errors never carry credential values.
+func collectionClient(path, feed string) (*alpaca.Client, error) {
+	credentials, err := collectionCredentials(path)
+	if err != nil {
+		return nil, err
+	}
+	return alpaca.NewReadClient(credentials, feed)
 }
 func runAlpacaCollect(ctx context.Context, command string, args []string, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -74,7 +84,7 @@ func runAlpacaCollect(ctx context.Context, command string, args []string, out, e
 	fs.StringVar(&root, "journal", "", "absolute private journal directory")
 	if command == "alpaca-collect" || command == "alpaca-session" {
 		fs.StringVar(&specPath, "spec", "", "explicit collection spec JSON (required)")
-		fs.StringVar(&credentialsPath, "credentials-file", "", "private mode-0600 JSON credentials file (required)")
+		fs.StringVar(&credentialsPath, "credentials-file", "", "private mode-0600 JSON with key/secret or oauth_token (required)")
 	} else {
 		if command == "alpaca-session-status" {
 			fs.StringVar(&id, "session-id", "", "retained session identity (required)")
@@ -118,11 +128,7 @@ func runAlpacaCollect(ctx context.Context, command string, args []string, out, e
 		if err != nil {
 			return err
 		}
-		key, secret, err := collectionCredentials(credentialsPath)
-		if err != nil {
-			return err
-		}
-		client, err := alpaca.NewClient(key, secret, spec.Collection.Feed)
+		client, err := collectionClient(credentialsPath, spec.Collection.Feed)
 		if err != nil {
 			return err
 		}
@@ -138,11 +144,7 @@ func runAlpacaCollect(ctx context.Context, command string, args []string, out, e
 	if err != nil {
 		return err
 	}
-	key, secret, err := collectionCredentials(credentialsPath)
-	if err != nil {
-		return err
-	}
-	client, err := alpaca.NewClient(key, secret, spec.Feed)
+	client, err := collectionClient(credentialsPath, spec.Feed)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up Mantik every night
+
+[Timer]
+OnCalendar=*-*-* 03:50:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

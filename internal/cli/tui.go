@@ -1034,12 +1034,8 @@ func runTUI(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if err := (storage.ActivityQuery{Limit: *limit}).Validate(); err != nil {
 		return err
 	}
-	if os.Getenv("MANTIK_API_TOKEN") == "" {
-		if token := installToken(*base, installDir()); token != "" {
-			if err := os.Setenv("MANTIK_API_TOKEN", token); err != nil { // commands started from the app need it too
-				return err
-			}
-		}
+	if err := adoptInstallToken(*base); err != nil {
+		return err
 	}
 	// Non-interactive use (pipes, tests, scripts) keeps the line-based UI.
 	if !isTerminal(out) || !isTerminal(os.Stdin) {

@@ -17,6 +17,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
@@ -272,13 +273,26 @@ func (h *homeData) headline(long bool) []string {
 		}
 		out = append(out, text)
 		if long {
-			out = append(out, "market "+map[bool]string{true: "open", false: "closed"}[a.Status.MarketOpen])
+			out = append(out, marketWord(a.phase(h.at)))
 		}
 	}
 	if n := len(h.attention); n > 0 {
 		out = append(out, "⚠ "+compact(float64(n)))
 	}
 	return out
+}
+
+// marketWord is the market's state for the line at the top of every page.
+func marketWord(p exchangecalendar.Phase) string {
+	switch p {
+	case exchangecalendar.Regular:
+		return "market open"
+	case exchangecalendar.Closed:
+		return "market closed"
+	case exchangecalendar.Overnight:
+		return "overnight trading"
+	}
+	return string(p)
 }
 
 const localClock = "Mon 15:04"
@@ -379,15 +393,11 @@ func accountFacts(a brokerAccount, width int) []string {
 	if s.Blocked {
 		status += ", trading blocked"
 	}
-	market := "closed, opens " + s.NextOpen.Local().Format(localClock)
-	if s.MarketOpen {
-		market = "open until " + s.NextClose.Local().Format(localClock)
-	}
 	today := "—"
 	if known(move) {
 		today = signedDollars(dollars) + " (" + percent(move) + ")"
 	}
-	out := factLines([][2]string{{"Equity", usd(s.Equity)}, {"Today", today}, {"Cash", usd(s.Cash)}, {"Buying power", usd(s.BuyingPower)}, {"Holdings", compact(float64(len(s.Positions)))}, {"Market", market}, {"Status", status}}, width)
+	out := factLines([][2]string{{"Equity", usd(s.Equity)}, {"Last move", today}, {"Cash", usd(s.Cash)}, {"Buying power", usd(s.BuyingPower)}, {"Holdings", compact(float64(len(s.Positions)))}, {"Market", a.marketState(time.Now())}, {"Status", status}}, width)
 	out[1] = strings.Replace(out[1], today, paint(moveTone(move), today), 1)
 	return out
 }
@@ -416,7 +426,7 @@ func (h *homeData) marketCard(int) []string {
 		}
 		lines = append(lines, q.String())
 	}
-	return card("Markets today", lines)
+	return card("Markets", lines)
 }
 
 func (h *homeData) moverCard(int) []string {
@@ -428,7 +438,7 @@ func (h *homeData) moverCard(int) []string {
 	for _, q := range append(slices.Clone(h.movers[:4]), h.movers[n-4:]...) {
 		lines = append(lines, q.String())
 	}
-	return card("Largest moves today", lines)
+	return card("Largest moves", lines)
 }
 
 func rightText(s string, width int) string {
@@ -481,9 +491,16 @@ func trimDecimal(s string) string {
 	return plainText(s)
 }
 
-// windowState says where a forward window is in its life.
-func windowState(d forward.Declaration, now time.Time) (string, tone) {
+// windowState says where a forward window is in its life. A later window for
+// the same book, strategy and share of the book replaces it.
+func windowState(w forward.Record, all []forward.Record, now time.Time) (string, tone) {
+	d := w.Declaration
 	switch {
+	case slices.ContainsFunc(all, func(o forward.Record) bool {
+		n := o.Declaration
+		return n.BookID == d.BookID && n.SleeveID == d.SleeveID && n.StrategyID == d.StrategyID && o.DeclaredAt.After(w.DeclaredAt)
+	}):
+		return "replaced", toneDim
 	case now.Before(d.WindowStart):
 		return "opens " + until(d.WindowStart.Sub(now)), toneWarn
 	case now.Before(windowEntryEnd(d)):
@@ -507,7 +524,7 @@ func (h *homeData) windowCard(width int) []string {
 	var lines []string
 	for _, w := range h.records.Windows {
 		d := w.Declaration
-		state, t := windowState(d, h.at)
+		state, t := windowState(w, h.records.Windows, h.at)
 		if t == toneDim {
 			continue
 		}
@@ -527,13 +544,14 @@ func (h *homeData) windowCard(width int) []string {
 	case h.safety.current:
 		lines = append(lines, paint(toneDim, clip("Safety", 8))+"  "+paint(toneGood, "checks pass"))
 	case h.safety.text != "" && h.account.marketClosed(): // there are no prices to check with
-		lines = append(lines, paint(toneDim, clip("Safety", 8))+"  waits for the market to open")
+		lines = append(lines, paint(toneDim, clip("Safety", 8))+"  waits for regular hours")
 	case h.safety.text != "":
 		lines = append(lines, paint(toneDim, clip("Safety", 8))+"  "+paint(toneBad, h.safety.text))
 	}
 	if len(h.cycles) > 0 {
 		c := h.cycles[0]
-		lines = append(lines, factLines([][2]string{{"Last run", c.Status + " at " + shortTime(c.At)}}, width)...)
+		state, _, _ := cycleState(c, h.records.Windows)
+		lines = append(lines, factLines([][2]string{{"Last run", state + " at " + shortTime(c.At)}}, width)...)
 	}
 	return card("Trading windows", lines)
 }
@@ -596,14 +614,8 @@ func (h *homeData) feedCard(width int) []string {
 func (h *homeData) unitCard(width int) []string {
 	var lines []string
 	for _, u := range h.units {
-		t := toneDim
-		if u.Active == "active" {
-			t = toneGood
-		}
-		if u.down() {
-			t = toneBad
-		}
-		lines = append(lines, clip(strings.TrimPrefix(u.Unit, "mantik-"), 24)+paint(t, u.Active+" ("+u.Sub+")"))
+		state, t := u.state()
+		lines = append(lines, clip(strings.TrimPrefix(u.Unit, "mantik-"), 24)+" "+paint(t, state))
 	}
 	return card("Background services", lines)
 }

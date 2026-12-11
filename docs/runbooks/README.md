@@ -5,3 +5,6 @@
   position while every model route is down (#24)
 - [Paper recovery drill](paper-recovery-drill.md): interruption, backup and
   restore of a funded paper book against Alpaca paper (#26)
+- [Qualification collector](qual-collector.md): the services behind a trading
+  window (#168)
+- [Nightly backup](backup.md) of the database and private files

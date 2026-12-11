@@ -20,14 +20,17 @@ var rolloverKeep = []string{"journal.json", "binding.json", "paper-account.json"
 // Records chain by hash and stay in the journal, so a later archive or audit
 // can see every earlier one.
 type JournalRollover struct {
-	Schema         string    `json:"schema"`
-	JournalID      string    `json:"journal_id"`
-	Sequence       int       `json:"sequence"`
-	PreviousSHA256 string    `json:"previous_sha256"`
-	ArchiveSHA256  string    `json:"archive_sha256"`
-	Files          int       `json:"files"`
-	At             time.Time `json:"at"`
-	SHA256         string    `json:"sha256"`
+	Schema         string `json:"schema"`
+	JournalID      string `json:"journal_id"`
+	Sequence       int    `json:"sequence"`
+	PreviousSHA256 string `json:"previous_sha256"`
+	ArchiveSHA256  string `json:"archive_sha256"`
+	Files          int    `json:"files"`
+	// Undelivered counts inputs archived without an acknowledgement. The
+	// archive keeps them; the journal no longer offers them for delivery.
+	Undelivered int       `json:"undelivered,omitempty"`
+	At          time.Time `json:"at"`
+	SHA256      string    `json:"sha256"`
 }
 
 func rolloverName(n int) string { return fmt.Sprintf("rollover-%06d.json", n) }
@@ -37,6 +40,17 @@ func rolloverName(n int) string { return fmt.Sprintf("rollover-%06d.json", n) }
 // bound to one registration can keep collecting. It requires every input
 // acknowledged. The journal keeps its identity and binding.
 func (j *Journal) Rollover(ctx context.Context, root string) (JournalRollover, error) {
+	return j.rollover(ctx, root, false)
+}
+
+// RolloverUndelivered is Rollover for a journal whose undelivered inputs
+// already had their chance: it archives them undelivered instead of refusing,
+// and records how many there were.
+func (j *Journal) RolloverUndelivered(ctx context.Context, root string) (JournalRollover, error) {
+	return j.rollover(ctx, root, true)
+}
+
+func (j *Journal) rollover(ctx context.Context, root string, undelivered bool) (JournalRollover, error) {
 	if !filepath.IsAbs(root) {
 		return JournalRollover{}, errors.New("rollover requires an absolute archive root")
 	}
@@ -44,15 +58,25 @@ func (j *Journal) Rollover(ctx context.Context, root string) (JournalRollover, e
 	if err != nil {
 		return JournalRollover{}, err
 	}
-	if status.Pending != 0 || status.Uncertain != 0 {
+	if !undelivered && (status.Pending != 0 || status.Uncertain != 0) {
 		return JournalRollover{}, errors.New("rollover requires every input acknowledged")
 	}
 	previous, sequence, err := j.latestRollover()
 	if err != nil {
 		return JournalRollover{}, err
 	}
-	out := JournalRollover{Schema: "mantik-alpaca-journal-rollover-v1", JournalID: j.ID, Sequence: sequence + 1, PreviousSHA256: previous, At: j.stamp()}
-	receipt, err := j.Archive(ctx, filepath.Join(root, fmt.Sprintf("%s-%06d", j.ID, out.Sequence)))
+	out := JournalRollover{Schema: "mantik-alpaca-journal-rollover-v1", JournalID: j.ID, Sequence: sequence + 1, PreviousSHA256: previous, Undelivered: status.Pending, At: j.stamp()}
+	destination := filepath.Join(root, fmt.Sprintf("%s-%06d", j.ID, out.Sequence))
+	// No record names this export, so an earlier attempt stopped partway. Its
+	// files are still in the journal; set the partial copy aside.
+	if _, err := os.Lstat(destination); err == nil {
+		if err := os.Rename(destination, destination+".interrupted-"+out.At.UTC().Format("20060102t150405.000000000")); err != nil {
+			return JournalRollover{}, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return JournalRollover{}, err
+	}
+	receipt, err := j.Archive(ctx, destination)
 	if err != nil {
 		return JournalRollover{}, err
 	}

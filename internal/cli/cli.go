@@ -362,6 +362,9 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) > 0 && args[0] == "investigate" {
 		return runInvestigate(ctx, args[1:], out, errOut)
 	}
+	if len(args) > 0 && args[0] == "research" {
+		return runResearch(ctx, args[1:], out, errOut)
+	}
 	if len(args) > 0 && args[0] == "social-bluesky-resolve" {
 		return runSocialBlueskyResolve(ctx, args[1:], out, errOut)
 	}

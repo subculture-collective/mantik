@@ -42,6 +42,15 @@ var RegistryFile []byte
 //go:embed k4.json
 var RegistryFileV2 []byte
 
+// RegistryFileV3 is the third programme's checked-in source: a runnable
+// replacement for each held entry of the second.
+//
+//go:embed k4r.json
+var RegistryFileV3 []byte
+
+// Programmes lists the checked-in programmes, oldest first.
+var Programmes = []string{"k8-2026-12", "k4-2026-12", "k4r-2026-12"}
+
 // Proposer kinds. Unrecorded is allowed only on a spent hypothesis that ran
 // before proposers were recorded.
 const (
@@ -102,6 +111,9 @@ type Hypothesis struct {
 	// hypothesis, so it is not in the digest, and a held entry's recipes,
 	// benchmark and citation dates are not checked until it is lifted.
 	Hold string `json:"hold,omitempty"`
+	// ReplacedBy names the programme and entry tested instead of a held entry,
+	// as "programme/entry". Like Hold, it is not in the digest.
+	ReplacedBy string `json:"replaced_by,omitempty"`
 	// Gate is the executable part of an unspent hypothesis.
 	Gate *Gate `json:"gate,omitempty"`
 }
@@ -149,11 +161,16 @@ type Spent struct {
 // (asset IDs, read clock, publication rule, capital and minimum plans) come
 // from the run input.
 type Gate struct {
-	Account    string                            `json:"account"`
-	Unlevered  bool                              `json:"unlevered"`
-	BaseCost   engine.CostModel                  `json:"base_cost"`
-	StressCost engine.CostModel                  `json:"stress_cost"`
-	Benchmark  strategygate.BenchmarkDeclaration `json:"benchmark"`
+	Account   string `json:"account"`
+	Unlevered bool   `json:"unlevered"`
+	// BorrowRate is the annual rate charged on a short in any universe asset
+	// and FinancingRate the one charged on a margin debit. A long and short
+	// margin gate needs both.
+	BorrowRate    string                            `json:"borrow_rate,omitempty"`
+	FinancingRate string                            `json:"financing_rate,omitempty"`
+	BaseCost      engine.CostModel                  `json:"base_cost"`
+	StressCost    engine.CostModel                  `json:"stress_cost"`
+	Benchmark     strategygate.BenchmarkDeclaration `json:"benchmark"`
 	// Candidates are the neighbours' recipes, in the Neighbours order.
 	Candidates []Candidate `json:"candidates"`
 	Windows    []Window    `json:"windows"`
@@ -193,6 +210,8 @@ func LoadProgramme(name string) (Registry, error) {
 		return Parse(RegistryFile)
 	case "k4-2026-12":
 		return Parse(RegistryFileV2)
+	case "k4r-2026-12":
+		return Parse(RegistryFileV3)
 	default:
 		return Registry{}, fmt.Errorf("unknown programme %q", name)
 	}
@@ -273,6 +292,9 @@ func (r Registry) validHypothesis(h Hypothesis) error {
 			return errors.New("recipes must follow the neighbours, base first")
 		}
 	}
+	if h.ReplacedBy != "" && h.Hold == "" {
+		return errors.New("only a held entry is replaced")
+	}
 	if h.Hold == "" {
 		if _, err := g.warmup(len(h.Universe.Symbols)); err != nil {
 			return err
@@ -348,10 +370,10 @@ func (g Gate) Window(n string) (Window, error) {
 	return Window{}, fmt.Errorf("window %s is not declared", n)
 }
 
-// Digest is the SHA-256 of the entry's canonical JSON without its hold. A run
-// records it.
+// Digest is the SHA-256 of the entry's canonical JSON without its hold and
+// replacement. A run records it.
 func (h Hypothesis) Digest() string {
-	h.Hold = ""
+	h.Hold, h.ReplacedBy = "", ""
 	raw, _ := json.Marshal(h)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])

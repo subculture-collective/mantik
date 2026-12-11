@@ -134,6 +134,49 @@ func TestRegularCollectorCalendarFirstAndStopBoundaries(t *testing.T) {
 	}
 }
 
+// The next run delivers a quote that an earlier one read and could not deliver.
+func TestRegularCollectorDeliversWhatAnEarlierRunRetained(t *testing.T) {
+	zone, _ := time.LoadLocation("America/New_York")
+	if at := time.Now().In(zone); at.Hour() == 23 && at.Minute() >= 58 {
+		t.Skip("manufactured same-day open interval cannot cross New York midnight")
+	}
+	for _, failure := range []string{"lost reply", "never arrived"} {
+		t.Run(failure, func(t *testing.T) {
+			j, s, control, receiver := collectorFixture(t)
+			s.Session.IntervalSeconds = 1
+			s.RegularSession = &RegularSessionWindow{MaxDurationSeconds: 3600}
+			broken := true
+			client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v2/calendar" {
+					_, _ = fmt.Fprintf(w, `[{"date":%q,"open":"00:00","close":"23:59"}]`, r.URL.Query().Get("start"))
+					return
+				}
+				receiver.lose, receiver.refuse = broken && failure == "lost reply", broken && failure == "never arrived"
+				_, _ = fmt.Fprint(w, freshQuote())
+			})
+			pause := func(context.Context, time.Duration) error { return nil }
+			first, err := j.runCollector(context.Background(), client, s, control, receiver, pause)
+			if err == nil || first.State != "stopped" || !first.StopConfirmed || first.Delivery.Pending != 1 {
+				t.Fatal(first, err)
+			}
+
+			// A run without a window still leaves recovery to a person.
+			manual := s
+			manual.Session.ID, manual.RegularSession = "manual-test", nil
+			if _, err = j.runCollector(context.Background(), client, manual, control, receiver, pause); err == nil {
+				t.Fatal("undelivered journal accepted without a window")
+			}
+
+			broken, receiver.lose, receiver.refuse = false, false, false
+			s.Session.ID, s.OwnerID = "leased-next", "owner-two"
+			next, err := j.runCollector(context.Background(), client, s, control, receiver, pause)
+			if err != nil || next.State != "completed" || next.Published != 2 || next.Delivery.Pending != 0 || next.Delivery.Uncertain != 0 {
+				t.Fatal(next, err)
+			}
+		})
+	}
+}
+
 func TestRegularCollectorRejectsCalendarOrphanBeforeClaim(t *testing.T) {
 	j, s, control, receiver := collectorFixture(t)
 	s.Session.IntervalSeconds = 1
@@ -326,6 +369,34 @@ func TestRegularCollectorDeadlineWithUnknownStopRetainsTruthAndNeverResumes(t *t
 			state, stateErr := receiver.store.Snapshot(context.Background())
 			if stateErr != nil || state.ObservationCount != 0 || len(state.State.Actions.Items) != 0 {
 				t.Fatal("collector reached fixture financial actions", stateErr)
+			}
+		})
+	}
+}
+
+// A calendar read stays usable for 24 hours, so its range reaches the next New
+// York date. A closed-market refresh then still covers the hours after midnight.
+func TestWindowCalendarRangeCoversTheNextDate(t *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name       string
+		at         time.Time
+		seconds    int
+		start, end string
+	}{
+		{"evening", time.Date(2026, 11, 13, 22, 0, 0, 0, zone), 480, "2026-11-13", "2026-11-14"},
+		{"morning", time.Date(2026, 11, 14, 6, 0, 0, 0, zone), 480, "2026-11-14", "2026-11-15"},
+		{"window across midnight", time.Date(2026, 11, 13, 23, 59, 0, 0, zone), 3600, "2026-11-13", "2026-11-14"},
+		{"month end", time.Date(2026, 11, 30, 12, 0, 0, 0, zone), 480, "2026-11-30", "2026-12-01"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := CollectorSpec{Session: SessionSpec{ID: "x", Collection: CollectionSpec{Symbols: []string{"QQQ"}}}, RegularSession: &RegularSessionWindow{MaxDurationSeconds: c.seconds}}
+			spec := windowCalendarSpec(s, c.at.UTC())
+			if spec.Start != c.start || spec.End != c.end {
+				t.Fatal(spec.Start, spec.End)
 			}
 		})
 	}

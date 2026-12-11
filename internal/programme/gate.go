@@ -173,6 +173,13 @@ func WalkForward(r Registry, h Hypothesis, in RunInput, retained map[string][]st
 		assets = append(assets, in.AssetIDs[s])
 	}
 	g = backtest.WalkForwardGate{ID: id, Family: r.Family, ExperimentID: id, BaseCandidate: h.Neighbours[0].Name, Account: h.Gate.Account, Balance: in.Balance, Benchmark: "declared", Unlevered: h.Gate.Unlevered, Assets: assets, AsOf: in.AsOf, PublicationRule: in.PublicationRule, Calendar: calendar, DailyReturnBound: r.DailyReturnBound, BaseCost: h.Gate.BaseCost, StressCost: h.Gate.StressCost, Policy: strategygate.PolicyV3, Pooled: &backtest.PooledInput{Warmup: warmup, Lag: r.Lag, K: r.K, Benchmark: bench}, CashSeries: r.CashSeries}
+	if rate := h.Gate.BorrowRate; rate != "" {
+		g.BorrowRates = map[string]string{}
+		for _, a := range assets {
+			g.BorrowRates[a] = rate
+		}
+	}
+	g.FinancingRate = h.Gate.FinancingRate
 	if len(in.Minimum) != len(h.Gate.Candidates) {
 		return backtest.WalkForwardGate{}, errors.New("run input needs one minimum plan per candidate")
 	}

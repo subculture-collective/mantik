@@ -163,6 +163,13 @@ func investigationModelPrompt(v stockNote) string {
 	return b.String()
 }
 
+// replyError is a model reply that could not be used.
+type replyError struct{ text string }
+
+func (e *replyError) Error() string { return e.text }
+
+var errCallsUsedUp = errors.New("today's model calls are used up")
+
 var jsonObject = regexp.MustCompile(`(?s)\{.*\}`)
 
 // readInvestigationReply keeps only statements that cite real evidence.
@@ -173,7 +180,7 @@ func readInvestigationReply(reply string, v stockNote) (noteWriteUp, error) {
 		Questions       []string
 	}
 	if len(reply) > 64<<10 || json.Unmarshal([]byte(jsonObject.FindString(reply)), &raw) != nil {
-		return noteWriteUp{}, errors.New("the model's reply was not in the requested form")
+		return noteWriteUp{}, &replyError{"the model's reply was not in the requested form"}
 	}
 	out := noteWriteUp{Summary: truncateRunes(plainText(raw.Summary), 1200), Findings: []noteFinding{}, Risks: []noteFinding{}, Questions: []string{}}
 	ids := map[string]bool{}
@@ -200,7 +207,7 @@ func readInvestigationReply(reply string, v stockNote) (noteWriteUp, error) {
 		}
 	}
 	if out.Summary == "" || len(out.Findings)+len(out.Risks) == 0 {
-		return noteWriteUp{}, errors.New("the model's reply cited no evidence")
+		return noteWriteUp{}, &replyError{"the model's reply cited no evidence"}
 	}
 	return out, nil
 }
@@ -398,7 +405,7 @@ func writeUpInvestigation(ctx context.Context, journal string, provider model.Pr
 	}
 	record, err := j.Call(ctx, model.Call{Provider: provider, Model: name, RestrictedTools: true, Prompt: investigationModelPrompt(v), Timeout: 2 * time.Minute}, investigationDailyCalls)
 	if errors.Is(err, model.ErrBudgetExhausted) {
-		return noteWriteUp{}, errors.New("today's model calls are used up")
+		return noteWriteUp{}, errCallsUsedUp
 	}
 	if err != nil {
 		return noteWriteUp{}, err

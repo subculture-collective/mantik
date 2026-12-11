@@ -384,8 +384,10 @@ func (h holdBenchmark) Decide(strategy.View) (strategy.Decision, error) {
 // TrackBenchmark runs a buy-and-hold of the benchmark asset through the engine
 // on the gate source and compares it with the declared benchmark reference. It
 // measures from the first close with a position to the last session, using the
-// declared balance, account and base cost on an unlevered book. It is never a
-// registered trial.
+// declared balance, account and base cost on an unlevered book. A gap beyond the
+// allowance is compared again with a reference that also leaves each dividend
+// uninvested until it is paid: over decades, or after a large special dividend,
+// that wait alone can exceed the slack. It is never a registered trial.
 func TrackBenchmark(ctx context.Context, src strategy.BarSource, asset string, calendar []string, balance string, kind account.Type, cost engine.CostModel, reference strategygate.Reference) (strategygate.BenchmarkTracking, error) {
 	out := strategygate.BenchmarkTracking{Asset: asset, Slack: BenchmarkSlack}
 	if len(calendar) < 3 {
@@ -408,8 +410,16 @@ func TrackBenchmark(ctx context.Context, src strategy.BarSource, asset string, c
 	for _, x := range reference.Returns {
 		refs[x.Date] = x.Return
 	}
-	runGrowth, refGrowth := 1.0, 1.0
-	for _, d := range r.Days[from+1:] {
+	runGrowth, refGrowth, waitGrowth := 1.0, 1.0, 1.0
+	unpaid := func(d engine.Day) float64 {
+		var owed, equity float64
+		_, _ = fmt.Sscan(d.Receivable, &owed)
+		if _, err := fmt.Sscan(d.Equity, &equity); err != nil || equity <= 0 {
+			return 0
+		}
+		return owed / equity
+	}
+	for i, d := range r.Days[from+1:] {
 		var x, y float64
 		ref, ok := refs[d.Date]
 		if _, err := fmt.Sscan(d.Return, &x); err != nil {
@@ -420,6 +430,9 @@ func TrackBenchmark(ctx context.Context, src strategy.BarSource, asset string, c
 		}
 		runGrowth *= 1 + x
 		refGrowth *= 1 + y
+		// A dividend misses the ex-date session's return and each one after
+		// it until it is paid.
+		waitGrowth *= 1 + y*(1-max(unpaid(r.Days[from+i]), unpaid(d)))
 	}
 	var initial, paid, slack float64
 	if _, err := fmt.Sscan(balance, &initial); err != nil || initial <= 0 {
@@ -432,5 +445,9 @@ func TrackBenchmark(ctx context.Context, src strategy.BarSource, asset string, c
 	out.RunGrowth, out.ReferenceGrowth = fmt.Sprintf("%.12f", runGrowth), fmt.Sprintf("%.12f", refGrowth)
 	out.Gap, out.CostShare = fmt.Sprintf("%.12f", gap), fmt.Sprintf("%.12f", paid/initial)
 	out.Passed = math.Abs(gap) <= paid/initial+slack
+	if !out.Passed && waitGrowth != refGrowth {
+		out.DividendWait = fmt.Sprintf("%.12f", waitGrowth/refGrowth-1)
+		out.Passed = math.Abs(runGrowth/waitGrowth-1) <= paid/initial+slack
+	}
 	return out, nil
 }

@@ -207,7 +207,14 @@ func compact(v float64) string {
 func stockFacts(m stockMeasures, q *alpaca.StockQuote) [][2]string {
 	facts := [][2]string{{"Price", price(m.Price) + " (" + percent(percentMove(m.PreviousClose, m.Price)) + " since the last close)"}}
 	if q != nil && q.Low > 0 {
-		facts = append(facts, [2]string{"Today", price(q.Low) + " to " + price(q.High) + " on IEX"})
+		where := " on IEX"
+		if q.Delayed {
+			where = ""
+		}
+		facts = append(facts, [2]string{"Last session", price(q.Low) + " to " + price(q.High) + where})
+	}
+	if q != nil && q.Delayed {
+		facts = append(facts, [2]string{"Price from", shortTime(q.At) + ", 15 minutes late"})
 	}
 	if known(m.Low52) {
 		place := ""

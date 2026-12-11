@@ -77,6 +77,44 @@ func NextOpen(t time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// Phase names the part of the trading day at one instant.
+type Phase string
+
+const (
+	Closed     Phase = "closed"
+	Overnight  Phase = "overnight"
+	PreMarket  Phase = "pre-market"
+	Regular    Phase = "regular hours"
+	AfterHours Phase = "after hours"
+)
+
+// PhaseAt is the part of the trading day at t. Since 6 December 2026 Nasdaq,
+// NYSE Arca and Cboe EDGX trade 23 hours a day: from 21:00 New York time on
+// the night before a session to 20:00 on it. It does not know the half days
+// that end regular hours at 13:00.
+func PhaseAt(t time.Time) Phase {
+	local := t.In(newYork)
+	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
+	minute := local.Hour()*60 + local.Minute()
+	c := At(t)
+	switch {
+	case minute >= 21*60:
+		if c.Session(day.AddDate(0, 0, 1)) {
+			return Overnight
+		}
+		return Closed
+	case minute >= 20*60 || !c.Session(day):
+		return Closed
+	case minute < 4*60:
+		return Overnight
+	case minute < 9*60+30:
+		return PreMarket
+	case minute < 16*60:
+		return Regular
+	}
+	return AfterHours
+}
+
 // Previous is the last session before day, as the calendar stood. It is false
 // before From.
 func (c AsOf) Previous(day time.Time) (time.Time, bool) {

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Mantik's research every hour of a trading day
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 07..19:10:00 America/New_York
+Persistent=false
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

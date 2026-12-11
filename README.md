@@ -26,7 +26,8 @@ quotes and zero fees or slippage.
   research, background services and every retained record. It also starts
   things: investigate a stock, follow an account, run the collector, control a
   paper book, or run any `mantik` command
-  ([reference](docs/reference/terminal-app.md)).
+  ([reference](docs/reference/terminal-app.md)). `mantik research`
+  [investigates on a schedule](docs/reference/terminal-app.md#on-a-schedule).
 - **Conversational supervision**: `converse` routes operator messages through
   model-selected supervision tools, and `supervision-mcp` serves the same typed
   tools over MCP stdio.

@@ -39,6 +39,13 @@ type qualMissed string
 
 func (m qualMissed) Error() string { return "missed cycle: " + string(m) }
 
+// qualEarly is a run before the trading window opens. Nothing was missed.
+type qualEarly struct{ opens time.Time }
+
+func (e qualEarly) Error() string {
+	return "the window opens at " + e.opens.UTC().Format(time.RFC3339)
+}
+
 // qual-collect (#168): build one qualification cycle's input from daily bars,
 // bill rates, corporate actions and live quotes, and stage it for the book's
 // running supervisor. Only a process with the safety worker may add risk, so
@@ -77,9 +84,16 @@ func runQualCollect(ctx context.Context, args []string, out, errOut io.Writer) e
 		if missed := qualMissed(""); errors.As(err, &missed) {
 			rec.Status, rec.Reason = "missed", string(missed)
 		}
+		if early := (qualEarly{}); errors.As(err, &early) {
+			rec.Status = "early"
+		}
 	}
 	if e := service.AppendQualCycleRecord(c.journal, rec); e != nil {
 		return errors.Join(err, e)
+	}
+	if rec.Status == "early" {
+		_, err = fmt.Fprintf(out, "qual-collect did nothing: %s\n", rec.Reason)
+		return err
 	}
 	if err != nil {
 		return err
@@ -106,6 +120,17 @@ func collectQualCycle(ctx context.Context, c qualCollectConfig) (string, error) 
 	}
 	if plan.Plan.DeclarationID != decl.Declaration.ID {
 		return "", errors.New("assessment plan does not belong to the declaration")
+	}
+	if opens := decl.Declaration.WindowStart; time.Now().Before(opens) {
+		// A window that opens later the same New York day is waited for, so a
+		// timer that fires first does not lose the day's cycle.
+		zone, err := time.LoadLocation("America/New_York")
+		if err != nil || time.Now().In(zone).Format(time.DateOnly) != opens.In(zone).Format(time.DateOnly) {
+			return "", qualEarly{opens}
+		}
+		if err := waitContext(ctx, time.Until(opens)); err != nil {
+			return "", err
+		}
 	}
 	benchmark, err := service.QualBenchmark(decl.Declaration.Benchmark.Spec)
 	if err != nil {
