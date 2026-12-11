@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -335,5 +336,35 @@ func TestColorizeLines(t *testing.T) {
 	joined = strings.Join(overview, "\n")
 	if !strings.Contains(joined, "\x1b[") || !strings.Contains(joined, "waiting") {
 		t.Fatalf("overview lines not styled:\n%q", joined)
+	}
+}
+
+func TestAppendBookSection(t *testing.T) {
+	// No book configured: honest hint instead of fixture numbers.
+	lines, err := appendBookSection(context.Background(), "http://127.0.0.1:9", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(lines, "\n"), "No capped paper book configured") {
+		t.Fatalf("missing hint: %v", lines)
+	}
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/capped-books/book1/owner-view" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"Config":{"ID":"book1"},"Version":3,"AsOf":"2026-12-10T00:00:00Z","Cash":"2000.00","SettledCash":"2000.00","Equity":"2000.00","Positions":{},"Sleeves":[],"Deposits":[]}`))
+	})
+	s := httptest.NewServer(loopbacktest.GoClientOnly(handler))
+	defer s.Close()
+	lines, err = appendBookSection(context.Background(), s.URL, "book1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, `CAPPED BOOK "book1"`) || !strings.Contains(joined, "CURRENT LOCAL PAPER BOOK") {
+		t.Fatalf("book section not rendered:\n%s", joined)
 	}
 }
