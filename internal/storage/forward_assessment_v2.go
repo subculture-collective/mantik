@@ -14,16 +14,22 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 )
 
-// gateAlpha extracts the retained backtest alpha t and programme K from a
-// gate decision for the v2 combined test. Missing either makes the v2
-// assessment unavailable rather than guessing.
+// gateAlpha extracts the base candidate's full-period backtest alpha t and the
+// programme K from a gate decision for the v2 combined test. The decision also
+// lists neighbours, stress runs and calendar years, which are not the gated
+// result. Missing either value makes the v2 assessment unavailable rather than
+// guessing.
 func gateAlpha(g strategygate.Record) (*float64, int) {
 	k := 0
 	if g.Declaration.Pooled != nil {
 		k = g.Declaration.Pooled.K
 	}
+	if g.Decision == nil {
+		return nil, k
+	}
+	base := g.Declaration.ExperimentID + "-" + g.Declaration.BaseCandidate + "-pooled"
 	for _, dg := range g.Decision.Diagnostics {
-		if dg.Alpha != nil && dg.Alpha.T != nil {
+		if dg.TrialID == base && dg.Alpha != nil && dg.Alpha.Period == "" && dg.Alpha.T != nil {
 			return dg.Alpha.T, k
 		}
 	}
@@ -34,7 +40,6 @@ type v2DayMark struct {
 	value      *big.Rat
 	invested   *big.Rat
 	benchIndex *big.Rat
-	epCapital  *big.Rat
 }
 
 // evaluateForwardV2 implements prospective-daily-alpha-v2 (#167): daily
@@ -42,7 +47,8 @@ type v2DayMark struct {
 // window, combined with the gate's backtest alpha t. Late fills (past the
 // one-minute benchmark custody) exclude their day instead of voiding the
 // window. A window with no collectable fills at its deadline concludes
-// aborted_operational so a new window may be declared.
+// aborted_operational so a new window may be declared. Once the evidence is
+// complete, a window that misses a declared bar concludes failed.
 func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b account.CappedState, starts []strategytrial.Start, pending bool, at time.Time, gateT *float64, gateK int) forward.Assessment {
 	d := w.Declaration
 	a := forward.Assessment{PlanID: p.Plan.ID, DeclarationID: d.ID, StrategyID: d.StrategyID, SleeveID: d.SleeveID, Policy: forward.AssessmentPolicyV2, At: at.UTC(), Status: "unavailable", PlanSHA256: p.SHA256, WindowSHA256: w.SHA256, SourceSHA256: w.SourceSHA256, JournalVersion: b.Version, JournalSHA256: workerplan.Hash(b), SearchStarts: starts, SearchTotal: int64(len(starts)), FamilySHA256: workerplan.Hash(starts), FillSHA256: []string{}}
@@ -58,7 +64,8 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 	if pending {
 		return finish("family_accounting_pending")
 	}
-	if a.SearchTotal < 1 || a.SearchTotal < w.SearchTotal || a.SearchTotal > d.MaxSearchTrials {
+	// A lifecycle probe registers no trials, so only a rehearsal may have none.
+	if a.SearchTotal < 1 && !d.Rehearsal || a.SearchTotal < w.SearchTotal || a.SearchTotal > d.MaxSearchTrials {
 		return finish("actual_search_total_outside_declaration")
 	}
 	if at.Before(d.OutcomeDeadline) {
@@ -79,16 +86,24 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 		late       bool
 	}
 	var fills []observedFill
-	for _, e := range b.Events {
+	// The benchmark index at the window's latest qualification observation.
+	index := ""
+	for _, e := range eventsAfterAbort(b, d.SleeveID) {
 		if e.Kind == "qualification_plan" && e.Incubation != nil && e.Incubation.Qualification != nil && e.Incubation.Qualification.PlanID == p.Plan.ID {
 			plans[e.Incubation.Rebalance.ID] = *e.Incubation
 			observations = append(observations, *e.Incubation)
+			index = e.Incubation.Qualification.Benchmark.Index
 		}
 		if e.Kind == "incubation_plan" && e.Incubation != nil && e.Incubation.Protective() && e.Incubation.ForwardDeclarations[d.SleeveID] == d.ID {
 			for _, owner := range e.Incubation.Rebalance.Sleeves {
 				if owner.ID == d.SleeveID {
-					protectiveEvents[e.Incubation.Rebalance.ID] = *e.Incubation
-					observations = append(observations, *e.Incubation)
+					pseudo := protectivePlan(*e.Incubation, p.Plan.ID, d.Benchmark.StrategyID, index)
+					protectiveEvents[e.Incubation.Rebalance.ID] = pseudo
+					// Before the first qualification cycle the sleeve holds
+					// nothing from this window, so there is nothing to mark.
+					if index != "" {
+						observations = append(observations, pseudo)
+					}
 				}
 			}
 		}
@@ -107,13 +122,7 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 				if !isProtective {
 					return finish("incubation_or_unclassified_fill_in_window_owner")
 				}
-				q, hasQuote := pe.Quotes[e.Fill.Symbol]
-				if !hasQuote {
-					return finish("benchmark_custody_unavailable")
-				}
-				pseudo := pe
-				pseudo.Qualification = &forward.Collection{PlanID: p.Plan.ID, Benchmark: protectiveBenchmark(d.Benchmark.StrategyID, q)}
-				plan, protective = pseudo, true
+				plan, protective = pe, true
 			}
 			if e.ModelFill == nil || e.Fill.At.Before(d.WindowStart) || !e.Fill.At.Before(d.OutcomeDeadline) || e.At.After(d.OutcomeDeadline) {
 				return finish("fill_cost_or_original_clock_unavailable")
@@ -133,11 +142,19 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 			fills = append(fills, observedFill{event: e, plan: plan, protective: protective, late: late})
 		}
 	}
-	if len(fills) == 0 {
-		// Operational incompleteness is not strategy failure: the window
-		// aborted and a new one may be declared.
+	// Operational incompleteness is not strategy failure: the window aborted
+	// and a new one may be declared. An order that can still fill keeps it open.
+	abort := func() forward.Assessment {
+		if pending, e := account.PendingQualificationOrders(b, d.SleeveID); e != nil {
+			return finish("journal_replay_unavailable")
+		} else if pending {
+			return finish("pending_window_orders")
+		}
 		a.Status = "aborted_operational"
 		return finish("operational_collection_incomplete")
+	}
+	if len(fills) == 0 {
+		return abort()
 	}
 	slices.SortStableFunc(fills, func(x, y observedFill) int { return x.event.Fill.At.Compare(y.event.Fill.At) })
 
@@ -183,19 +200,25 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 				flush()
 			}
 		}
-		flush()
+		// A trailing episode that is still open could otherwise be excluded as
+		// late, which would release a sleeve that holds a position.
+		if len(episode) > 0 {
+			return finish("unclosed_or_overlapping_exposure")
+		}
 		fills = kept
 		if len(fills) == 0 {
-			a.Status = "aborted_operational"
-			return finish("operational_collection_incomplete")
+			return abort()
 		}
 	}
 
 	positions := map[string]*big.Rat{}
 	cash, fees, allCash, modelFees := new(big.Rat), new(big.Rat), new(big.Rat), new(big.Rat)
 	replayDiff := new(big.Rat)
-	totalCapital := new(big.Rat)
-	epCapital := new(big.Rat)
+	// bought sums every buy notional, the denominator of the per-trade replay
+	// comparison. peakInvested is the most the sleeve had in the market at any
+	// mark, the denominator of every return: trading more often must not shrink
+	// the drawdown measured against the declared ceiling.
+	bought, peakInvested := new(big.Rat), new(big.Rat)
 	var opened time.Time
 	episodes := 0
 	dayMarks := map[string]*v2DayMark{}
@@ -222,30 +245,8 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 			invested.Add(invested, notional)
 			value.Add(value, new(big.Rat).Mul(quantity, n))
 		}
-		var idx *big.Rat
-		var ok bool
-		if plan.Qualification != nil {
-			idx, ok = new(big.Rat).SetString(plan.Qualification.Benchmark.Index)
-		} else {
-			// Protective observation: benchmark index is the mid of the
-			// first quoted symbol (deterministic order).
-			symbols := make([]string, 0, len(plan.Quotes))
-			for s := range plan.Quotes {
-				symbols = append(symbols, s)
-			}
-			slices.Sort(symbols)
-			for _, s := range symbols {
-				q := plan.Quotes[s]
-				bid, bok := new(big.Rat).SetString(q.Bid)
-				ask, aok := new(big.Rat).SetString(q.Ask)
-				if bok && aok {
-					idx = new(big.Rat).Quo(new(big.Rat).Add(bid, ask), big.NewRat(2, 1))
-					ok = true
-					break
-				}
-			}
-		}
-		if !ok {
+		idx, ok := new(big.Rat).SetString(plan.Qualification.Benchmark.Index)
+		if !ok || idx.Sign() <= 0 {
 			return nil, nil, nil, false
 		}
 		return value, invested, idx, true
@@ -255,8 +256,11 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 		if !ok {
 			return false
 		}
+		if invested.Cmp(peakInvested) > 0 {
+			peakInvested.Set(invested)
+		}
 		day := plan.Rebalance.At.In(newYork).Format(time.DateOnly)
-		dayMarks[day] = &v2DayMark{value: value, invested: invested, benchIndex: idx, epCapital: new(big.Rat).Set(epCapital)}
+		dayMarks[day] = &v2DayMark{value: value, invested: invested, benchIndex: idx}
 		return true
 	}
 	observationIndex := 0
@@ -303,14 +307,11 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 		diff := new(big.Rat).Sub(effect, reconstructed)
 		replayDiff.Add(replayDiff, new(big.Rat).Abs(diff))
 		if f.Side == "buy" {
-			notional := new(big.Rat).Mul(qty, price)
-			epCapital.Add(epCapital, notional)
-			totalCapital.Add(totalCapital, notional)
-			qtyPos := qty
+			bought.Add(bought, new(big.Rat).Mul(qty, price))
 			if positions[f.Symbol] == nil {
 				positions[f.Symbol] = new(big.Rat)
 			}
-			positions[f.Symbol].Add(positions[f.Symbol], qtyPos)
+			positions[f.Symbol].Add(positions[f.Symbol], qty)
 		} else {
 			if positions[f.Symbol] == nil {
 				positions[f.Symbol] = new(big.Rat)
@@ -330,7 +331,6 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 		if flat {
 			episodes++
 			opened = time.Time{}
-			epCapital = new(big.Rat)
 		}
 	}
 	for ; observationIndex < len(observations); observationIndex++ {
@@ -346,7 +346,7 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 	} else if pendingOrders {
 		return finish("pending_window_orders")
 	}
-	if totalCapital.Sign() <= 0 {
+	if bought.Sign() <= 0 || peakInvested.Sign() <= 0 {
 		return finish("episode_capital_unavailable")
 	}
 
@@ -357,39 +357,32 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 	}
 	slices.Sort(days)
 	var series []float64
-	sumRate := new(big.Rat)
-	equity := big.NewRat(1, 1)
-	peak := big.NewRat(1, 1)
-	dd := new(big.Rat)
+	sumRate, net, matched := new(big.Rat), new(big.Rat), new(big.Rat)
+	peak, dd := new(big.Rat), new(big.Rat)
 	// Seed with a zero mark at the first benchmark index so the first
 	// observed day's return is sampled (flat start: value 0, invested 0).
-	var seed *v2DayMark
+	var prev *v2DayMark
 	if len(days) > 0 {
-		seed = &v2DayMark{value: new(big.Rat), invested: new(big.Rat), benchIndex: dayMarks[days[0]].benchIndex, epCapital: new(big.Rat)}
+		prev = &v2DayMark{value: new(big.Rat), invested: new(big.Rat), benchIndex: dayMarks[days[0]].benchIndex}
 	}
-	prev := seed
-	for i := range days {
-		cur := dayMarks[days[i]]
-		if prev == nil {
-			break
-		}
-		if prev.benchIndex.Sign() <= 0 || cur.benchIndex.Sign() <= 0 {
-			prev = cur
-			continue
-		}
+	for _, day := range days {
+		cur := dayMarks[day]
 		benchRet := new(big.Rat).Sub(new(big.Rat).Quo(cur.benchIndex, prev.benchIndex), big.NewRat(1, 1))
 		retUSD := new(big.Rat).Sub(cur.value, prev.value)
 		matchedUSD := new(big.Rat).Mul(benchRet, prev.invested)
 		excessUSD := new(big.Rat).Sub(retUSD, matchedUSD)
-		rate := new(big.Rat).Quo(excessUSD, totalCapital)
+		rate := new(big.Rat).Quo(excessUSD, peakInvested)
 		f, _ := rate.Float64()
 		series = append(series, f)
 		sumRate.Add(sumRate, rate)
-		equity.Add(equity, rate)
-		if equity.Cmp(peak) > 0 {
-			peak.Set(equity)
+		net.Add(net, new(big.Rat).Quo(retUSD, peakInvested))
+		matched.Add(matched, new(big.Rat).Quo(matchedUSD, peakInvested))
+		// The declared ceiling bounds what the sleeve itself lost, as in v1,
+		// not what it lost against the benchmark.
+		if net.Cmp(peak) > 0 {
+			peak.Set(net)
 		}
-		if loss := new(big.Rat).Sub(peak, equity); loss.Cmp(dd) > 0 {
+		if loss := new(big.Rat).Sub(peak, net); loss.Cmp(dd) > 0 {
 			dd.Set(loss)
 		}
 		prev = cur
@@ -406,8 +399,8 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 	a.Fees = fees.FloatString(12)
 	a.CashEffect = allCash.FloatString(12)
 	a.ModelFees = modelFees.FloatString(12)
-	a.NetReturn = new(big.Rat).Sub(equity, big.NewRat(1, 1)).FloatString(18)
-	a.BenchmarkReturn = "0"
+	a.NetReturn = net.FloatString(18)
+	a.BenchmarkReturn = matched.FloatString(18)
 	if a.Sessions < d.MinSessions || a.IndependentDecisions < d.MinIndependentDecisions {
 		return finish("insufficient_independent_holdout_samples")
 	}
@@ -416,7 +409,8 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 	if !ok || tol.Sign() < 0 {
 		return finish("replay_tolerance_unavailable")
 	}
-	if replayRate := new(big.Rat).Quo(replayDiff, totalCapital); replayRate.Cmp(tol) > 0 {
+	if replayRate := new(big.Rat).Quo(replayDiff, bought); replayRate.Cmp(tol) > 0 {
+		a.Status = "failed"
 		return finish("paper_replay_divergence")
 	}
 	// Forward alpha t on daily excess (plain t; labelled consistency check).
@@ -441,14 +435,22 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 	} else {
 		fwdT = mean / (math.Sqrt(variance) / math.Sqrt(float64(len(series))))
 	}
+	a.AlphaT = strconv.FormatFloat(fwdT, 'f', 6, 64)
 	if gateT == nil || gateK < 1 {
+		// A lifecycle probe's gate measures no alpha, so its rehearsal ends
+		// here: the whole collection path ran, and there is nothing to test.
+		if d.Rehearsal {
+			a.Status = "rehearsal_complete"
+			return finish("rehearsal_without_gate_alpha")
+		}
 		return finish("gate_alpha_unavailable")
 	}
 	combined := (*gateT + fwdT) / math.Sqrt(2)
 	critical := forward.CriticalT(gateK)
-	a.AlphaT = strconv.FormatFloat(fwdT, 'f', 6, 64)
 	a.CombinedT = strconv.FormatFloat(combined, 'f', 6, 64)
 	a.CriticalT = strconv.FormatFloat(critical, 'f', 6, 64)
+	// The evidence is complete from here on, so a missed bar is a result.
+	a.Status = "failed"
 	minExcess, _ := new(big.Rat).SetString(d.MinimumNetExcess)
 	if sumRate.Sign() <= 0 || sumRate.Cmp(minExcess) <= 0 {
 		return finish("net_forward_alpha_not_above_zero")

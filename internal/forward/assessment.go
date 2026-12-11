@@ -22,6 +22,11 @@ const AssessmentPolicyV2 = "prospective-daily-alpha-v2"
 // AssessmentPolicyV2Sessions is the fixed v2 window length in sessions.
 const AssessmentPolicyV2Sessions = 126
 
+// assessmentPolicyV2Span is the shortest time from a window's start to its
+// outcome deadline that always holds 126 sessions: 27 weeks have 135 weekdays,
+// at most nine of them exchange holidays.
+const assessmentPolicyV2Span = 189 * 24 * time.Hour
+
 // PendingSearchTotal marks a storage-observed unavailable family count on a
 // protective collection. It is not a finite N and cannot earn assessment credit.
 const PendingSearchTotal int64 = -1
@@ -43,12 +48,12 @@ func (p AssessmentPlan) Validate(d Declaration, at time.Time) error {
 		return ErrInvalid
 	}
 	if p.Policy == AssessmentPolicyV2 {
-		// A declaration that cannot pass under v2 is refused up front:
-		// the window must be able to contain 126 sessions (168 calendar
-		// days is a conservative lower bound for 126 trading sessions) and
-		// declare a replay tolerance. See #167.
+		// A declaration that cannot pass under v2 is refused up front: it
+		// must declare a replay tolerance, and cycles must be able to run on
+		// 126 sessions. They may run until the outcome deadline, so the
+		// window itself only has to cover most of that span. See #167.
 		tol, ok := new(big.Rat).SetString(p.ReplayTolerance)
-		if !ok || tol.Sign() < 0 || d.MinSessions != AssessmentPolicyV2Sessions || d.MinIndependentDecisions > AssessmentPolicyV2Sessions || d.WindowEnd.Sub(d.WindowStart) < 168*24*time.Hour {
+		if !ok || tol.Sign() < 0 || d.MinSessions != AssessmentPolicyV2Sessions || d.MinIndependentDecisions > AssessmentPolicyV2Sessions || d.WindowEnd.Sub(d.WindowStart) < 168*24*time.Hour || d.OutcomeDeadline.Sub(d.WindowStart) < assessmentPolicyV2Span {
 			return ErrInvalid
 		}
 	} else if p.ReplayTolerance != "" {

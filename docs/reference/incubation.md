@@ -281,9 +281,9 @@ the system works, never to judge a strategy.
   when `MaximumHoldingSeconds` in the safety policy expires, or a protective
   cycle flattens it sooner. The safety policy's `Symbols` must cover every
   probe symbol.
-- **No evidence.** A probe cannot be bound to a forward declaration or a
-  qualification collection, creates no trials and earns no qualification
-  credit.
+- **No evidence.** A probe creates no trials and earns no qualification credit.
+  Only a [rehearsal declaration](forward-declarations.md#rehearsal-declarations-169)
+  may bind one or collect its cycles.
 
 ## Fill comparison and returns
 

@@ -154,8 +154,12 @@ func TestForwardAssessmentV2PlanValidation(t *testing.T) {
 	for name, mutate := range map[string]func(*AssessmentPlan, *Declaration){
 		"min sessions not 126": func(p *AssessmentPlan, d *Declaration) { d.MinSessions = 90 },
 		"window too short":     func(p *AssessmentPlan, d *Declaration) { d.WindowEnd = start.Add(90 * 24 * time.Hour) },
-		"missing tolerance":    func(p *AssessmentPlan, d *Declaration) { p.ReplayTolerance = "" },
-		"negative tolerance":   func(p *AssessmentPlan, d *Declaration) { p.ReplayTolerance = "-0.01" },
+		// 126 sessions can miss the deadline in a holiday-heavy half year.
+		"deadline before 126 sessions": func(p *AssessmentPlan, d *Declaration) {
+			d.WindowEnd, d.OutcomeDeadline = start.Add(175*24*time.Hour), start.Add(188*24*time.Hour)
+		},
+		"missing tolerance":  func(p *AssessmentPlan, d *Declaration) { p.ReplayTolerance = "" },
+		"negative tolerance": func(p *AssessmentPlan, d *Declaration) { p.ReplayTolerance = "-0.01" },
 		"v1 with tolerance": func(p *AssessmentPlan, d *Declaration) {
 			p.Policy = AssessmentPolicy
 		},
@@ -166,6 +170,22 @@ func TestForwardAssessmentV2PlanValidation(t *testing.T) {
 			t.Fatalf("%s: invalid v2 plan accepted", name)
 		}
 	}
+	// Entries may stay eligible for the whole long window, but no longer.
+	d.EligibilityTTLSeconds = 180 * 86400
+	if e := d.Validate(); e != nil {
+		t.Fatal("window-long eligibility refused", e)
+	}
+	d.EligibilityTTLSeconds++
+	if d.Validate() == nil {
+		t.Fatal("eligibility beyond the window accepted")
+	}
+	short := d
+	short.WindowEnd, short.OutcomeDeadline, short.MinSessions = start.Add(85*24*time.Hour), start.Add(95*24*time.Hour), 2
+	short.EligibilityTTLSeconds = 86 * 86400
+	if e := short.Validate(); e != nil {
+		t.Fatal("short-window eligibility rule changed", e)
+	}
+	d.EligibilityTTLSeconds = 28 * 86400
 	// The 90-day cap still refuses short-session long windows.
 	d.MinSessions = 2
 	if e := d.Validate(); e == nil {

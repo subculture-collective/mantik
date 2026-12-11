@@ -99,9 +99,6 @@ func IncubationRequestFromInput(in IncubationInput) (IncubationRequest, error) {
 		if entry.AnalystCycleID != "" {
 			return req, errors.New("analyst cycles require the retained analyst bridge")
 		}
-		if in.Qualification != nil && entry.Probe != nil {
-			return req, forward.ErrInvalid
-		}
 		s, assets, e := CompileIncubationStrategy(entry)
 		if e != nil {
 			return req, e

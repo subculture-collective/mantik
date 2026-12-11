@@ -52,16 +52,20 @@ func evaluateForward(p forward.AssessmentPlanRecord, w forward.Record, b account
 		protective bool
 	}
 	var fills []observedFill
-	for _, e := range b.Events {
+	// The benchmark index at the window's latest qualification observation.
+	index := ""
+	for _, e := range eventsAfterAbort(b, d.SleeveID) {
 		if e.Kind == "qualification_plan" && e.Incubation != nil && e.Incubation.Qualification != nil && e.Incubation.Qualification.PlanID == p.Plan.ID {
 			plans[e.Incubation.Rebalance.ID] = *e.Incubation
 			observations = append(observations, *e.Incubation)
+			index = e.Incubation.Qualification.Benchmark.Index
 		}
 		if e.Kind == "incubation_plan" && e.Incubation != nil && e.Incubation.Protective() && e.Incubation.ForwardDeclarations[d.SleeveID] == d.ID {
 			for _, owner := range e.Incubation.Rebalance.Sleeves {
 				if owner.ID == d.SleeveID {
-					protectiveEvents[e.Incubation.Rebalance.ID] = *e.Incubation
-					observations = append(observations, *e.Incubation)
+					pseudo := protectivePlan(*e.Incubation, p.Plan.ID, d.Benchmark.StrategyID, index)
+					protectiveEvents[e.Incubation.Rebalance.ID] = pseudo
+					observations = append(observations, pseudo)
 				}
 			}
 		}
@@ -80,13 +84,7 @@ func evaluateForward(p forward.AssessmentPlanRecord, w forward.Record, b account
 				if !isProtective {
 					return finish("incubation_or_unclassified_fill_in_window_owner")
 				}
-				q, hasQuote := pe.Quotes[e.Fill.Symbol]
-				if !hasQuote {
-					return finish("benchmark_custody_unavailable")
-				}
-				pseudo := pe
-				pseudo.Qualification = &forward.Collection{PlanID: p.Plan.ID, Benchmark: protectiveBenchmark(d.Benchmark.StrategyID, q)}
-				plan, protective = pseudo, true
+				plan, protective = pe, true
 			}
 			if e.ModelFill == nil || e.Fill.At.Before(d.WindowStart) || !e.Fill.At.Before(d.OutcomeDeadline) || e.At.After(d.OutcomeDeadline) {
 				return finish("fill_cost_or_original_clock_unavailable")
@@ -321,24 +319,25 @@ func evaluateForward(p forward.AssessmentPlanRecord, w forward.Record, b account
 	return finish("predeclared_prospective_holdout_passed")
 }
 
-// protectiveBenchmark builds the benchmark observation for a classified
-// protective exit from the protective plan's own execution quote for the
-// filled symbol: mid-price index, fresh by construction (the safety worker
-// collects quotes after its decision, within the custody minute). This is a
-// price-return proxy for the collection's total-return index and is used
-// only to close the episode a protective exit ends (#165).
-func protectiveBenchmark(strategyID string, q account.IncubationQuote) forward.BenchmarkObservation {
-	index := ""
-	bid, bok := new(big.Rat).SetString(q.Bid)
-	ask, aok := new(big.Rat).SetString(q.Ask)
-	if bok && aok {
-		index = new(big.Rat).Quo(new(big.Rat).Add(bid, ask), big.NewRat(2, 1)).FloatString(9)
+// protectivePlan gives a classified protective exit the benchmark observation
+// its own plan lacks (#165): the index of the window's latest qualification
+// cycle, at the clocks of the exit's newest execution quote. A quote price is
+// never used as an index, because the collected index has its own scale (a
+// total-return series or accrued cash, not a share price). The benchmark's move
+// since that cycle counts from the next cycle. Without an earlier cycle the
+// index is empty and the observation is unusable.
+func protectivePlan(plan account.IncubationPlan, planID, strategyID, index string) account.IncubationPlan {
+	var q account.IncubationQuote
+	for _, v := range plan.Quotes {
+		if v.OccurredAt.After(q.OccurredAt) {
+			q = v
+		}
 	}
 	raw, _ := json.Marshal(struct {
 		StrategyID, Index, EvidenceClass string
 		ObservedAt, ReceivedAt           time.Time
 	}{strategyID, index, q.EvidenceClass, q.OccurredAt, q.ReceivedAt})
-	return forward.BenchmarkObservation{
+	plan.Qualification = &forward.Collection{PlanID: planID, Benchmark: forward.BenchmarkObservation{
 		StrategyID:    strategyID,
 		Index:         index,
 		EvidenceClass: q.EvidenceClass,
@@ -346,5 +345,6 @@ func protectiveBenchmark(strategyID string, q account.IncubationQuote) forward.B
 		ReceivedAt:    q.ReceivedAt,
 		Raw:           raw,
 		SourceSHA256:  forward.SourceDigest(raw),
-	}
+	}}
+	return plan
 }
