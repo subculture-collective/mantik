@@ -3,32 +3,550 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
+	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
+	"git.subcult.tv/subculture-collective/mantik/internal/service"
+	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
 func TestTUIAliasDispatch(t *testing.T) {
-	// `mantik tui --help` reaches the supervise flag set; bare help lists tui.
 	var out, diag bytes.Buffer
 	if err := Run(context.Background(), []string{"tui", "--help"}, &out, &diag); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(diag.String(), "view") {
-		t.Fatalf("tui --help did not reach supervise flags: %q", diag.String())
+		t.Fatalf("tui --help lists no flags: %q", diag.String())
 	}
-	out.Reset()
-	diag.Reset()
-	if err := Run(context.Background(), []string{"help"}, &out, &diag); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "tui") {
-		t.Fatal("help output does not list the tui command")
-	}
-	// Invalid view is rejected by the shared supervise validation for both names.
 	for _, name := range []string{"tui", "supervise"} {
 		diag.Reset()
 		if err := Run(context.Background(), []string{name, "--view", "unknown"}, &out, &diag); err == nil {
 			t.Fatalf("%s --view unknown accepted", name)
 		}
+	}
+}
+
+func TestHelpListsEveryCommand(t *testing.T) {
+	source, err := os.ReadFile("cli.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{"help": true, "--help": true}
+	for _, m := range helpCommand.FindAllStringSubmatch(commandHelp, -1) {
+		listed[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`args\[0\] == "([^"]+)"`).FindAllSubmatch(source, -1) {
+		if name := string(m[1]); !listed[name] {
+			t.Errorf("the help does not list %s", name)
+		}
+	}
+}
+
+// testDays is n days of prices that end at last.
+func testDays(n int, last float64) []alpaca.StockDay {
+	out := []alpaca.StockDay{}
+	for i := range n {
+		v := last * (1 + float64(i-n+1)*0.001)
+		out = append(out, alpaca.StockDay{Date: time.Date(2025, 1, 1+i, 0, 0, 0, 0, time.UTC).Format(time.DateOnly), Open: v, High: v + 1, Low: v - 1, Close: v, Volume: 1000})
+	}
+	return out
+}
+
+func testStock(symbol string) service.MarketStock {
+	return service.MarketStock{
+		Symbol: symbol, Asset: alpaca.StockDescription{Symbol: symbol, Name: symbol + " Incorporated", Exchange: "TEST", Tradable: true},
+		Quote: &alpaca.StockQuote{Symbol: symbol, Price: 101, PreviousClose: 100, Low: 99, High: 102}, Days: testDays(300, 100), Benchmark: testDays(300, 500),
+		News:        []alpaca.StockNews{{ID: 1, At: time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC), Headline: "A headline about " + symbol, Source: "wire"}},
+		Events:      []alpaca.StockEvent{{ID: "e", Kind: "cash_dividend", Date: "2025-05-01", Detail: "$0.25 a share"}},
+		Unavailable: map[string]string{},
+	}
+}
+
+// tuiService answers like a Mantik service that has some of everything.
+func tuiService(t *testing.T, replace map[string]any) string {
+	t.Helper()
+	now := time.Now().UTC()
+	symbols := []string{"TEST", "SPY", "QQQ"}
+	quotes, closes := service.MarketQuotes{}, map[string][]float64{}
+	for _, s := range symbols {
+		quotes.Quotes = append(quotes.Quotes, alpaca.StockQuote{Symbol: s, Price: 101, PreviousClose: 100})
+		for _, d := range testDays(300, 100) {
+			closes[s] = append(closes[s], d.Close)
+		}
+	}
+	policy := socialwatch.Policy{ID: "watch-someone", Provider: "bluesky", AccountID: "did:plc:someone", Symbols: []string{"TEST"}, Behavior: "research", MaxObservationDelaySeconds: 86400, Enabled: true}
+	post := socialwatch.Original{Source: socialwatch.SourceRef{Provider: "bluesky", AccountID: "did:plc:someone", PostID: "at://did:plc:someone/app.bsky.feed.post/3abc"}, Kind: "post", OccurredAt: now, ObservedAt: now, Text: "what a day for $TEST", Symbols: []string{"TEST"}}
+	answers := map[string]any{
+		"/v1/broker-account": alpaca.PaperAccountStatus{AccountID: "account-1", Status: "ACTIVE", Equity: "100234.5", LastEquity: "100300", Cash: "99000", BuyingPower: "396000", MarketOpen: true, NextClose: now.Add(time.Hour),
+			Positions: []alpaca.PaperHolding{{Symbol: "TEST", Qty: "0.5", CurrentPrice: "101", MarketValue: "50.5", UnrealizedPL: "-2"}},
+			Orders:    []alpaca.PaperOrderStatus{{Symbol: "TEST", Side: "buy", Qty: "0.5", FilledQty: "0.5", FilledAvgPrice: "105", Status: "filled", SubmittedAt: now}}},
+		"/v1/trading-records": storage.TradingRecords{
+			Books:     []account.CappedConfig{{ID: "book-1", OpeningCash: "2000", DepositAmount: "500", EveryWeeks: 2, Type: account.Cash}},
+			Gates:     []storage.GateListing{{ID: "gate-1", Family: "family-1", StrategyID: "strategy-1", Assets: []string{"TEST"}, Spec: json.RawMessage(`{"name":"test_strategy"}`), DeclaredAt: now}},
+			Windows:   []forward.Record{{Declaration: forward.Declaration{ID: "window-1", WindowStart: now.Add(72 * time.Hour), WindowEnd: now.Add(900 * time.Hour), OutcomeDeadline: now.Add(1000 * time.Hour), EligibilityTTLSeconds: 900 * 3600, Rehearsal: true}}},
+			Trials:    []storage.TrialListing{{Family: "family-1", Starts: 3, Last: now}},
+			DailyBars: []storage.DailyBarListing{{Symbol: "TEST", Days: 300, First: "2025-01-01", Last: "2025-10-27"}},
+			CashRates: []storage.CashRateListing{{Series: "RATE", Days: 10, Last: "2025-10-27", Percent: "4.2600"}},
+		},
+		"/v1/capped-books/book-1/owner-view": account.OwnerBookView{Config: account.CappedConfig{ID: "book-1", OpeningCash: "2000", DepositAmount: "500", EveryWeeks: 2}, Version: 7, AsOf: now, Cash: "1500", SettledCash: "1500", Equity: "2000", Positions: map[string]string{"TEST": "0.500000000"},
+			Sleeves: []account.OwnerSleeveView{{Sleeve: allocation.Sleeve{ID: "sleeve-1", StrategyID: "strategy-1", Stage: "incubating"}}}},
+		"/v1/operations": domain.OperationsSnapshot{Readiness: domain.ReadinessReport{Capabilities: map[string]domain.CapabilityReadiness{
+			"daily_bars": {Ready: true, Status: "ready"}, "social_bluesky_intake": {Status: "degraded", Code: "connector_unavailable"}, "sec_copy_intake": {Status: "not_configured"},
+		}}, Workers: map[string]domain.WorkerHealth{"daily_bars": {LastSuccessAt: now}}},
+		"/v1/social-history": socialwatch.Catalog{ReceiverID: "receiver-1", Watches: []socialwatch.WatchView{{Policy: socialwatch.PolicyRecord{Command: socialwatch.PolicyCommand{Policy: policy}, SHA256: "abc"}, ConnectorHandle: "someone.example.com", LastCheckedAt: now}},
+			History: []socialwatch.Entry{{SHA256: "post-1", At: now, Capture: &socialwatch.CaptureRecord{Command: socialwatch.CaptureCommand{WatchID: "watch-someone"}, Source: post}}}},
+		"/v1/social-research-dispatches": map[string]any{"records": []any{map[string]any{"at": now, "links": []any{map[string]any{"symbol": "TEST", "case_id": "case-1"}}}}},
+		"/v1/market/quotes":              quotes,
+		"/v1/market/history":             service.MarketHistory{Closes: closes},
+		"/v1/market/stocks/TEST":         testStock("TEST"),
+		"/v1/market/stocks/SPY":          testStock("SPY"),
+		"/v1/cases":                      map[string]any{"routing": []any{map[string]any{"id": "case-1", "status": "open", "owner": "someone", "updated_at": now}}},
+		"/v1/exceptions":                 domain.ExceptionPage{Items: []domain.OperationalException{{ID: "exception-1", Code: "worker_failed", Status: "open", At: now}}},
+		"/v1/activity":                   map[string]any{"through": 1, "items": []any{map[string]any{"sequence": 1, "event": map[string]any{"kind": "case.opened", "at": now, "case_id": "case-1"}}}},
+		"/v1/library":                    map[string]any{"methods": []any{map[string]any{"id": "method-1"}}},
+		"/v1/paper-decisions":            map[string]any{"records": []any{map[string]any{"id": "decision-1", "action": "enter", "at": now}}},
+	}
+	for path, v := range replace {
+		answers[path] = v
+	}
+	s := httptest.NewServer(loopbacktest.GoClientOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		v := answers[r.URL.Path]
+		if v == nil {
+			v = http.StatusNotFound
+		}
+		if handle, special := v.(http.HandlerFunc); special {
+			handle(w, r)
+			return
+		}
+		if status, refuse := v.(int); refuse {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"error":"the test refuses"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(v)
+	})))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+func testTUI(t *testing.T, base string) *tuiModel {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	m := newTUIModel(context.Background(), base, t.TempDir(), "", 100)
+	m.rest, m.width, m.height = 0, 130, 40
+	m.env.binary = "/bin/echo" // commands only print their arguments
+	m.env.units = func(context.Context) []tuiUnit {
+		return []tuiUnit{{Unit: "mantik-supervisor.service", Active: "active", Sub: "running"}, {Unit: "mantik-qual-collect.timer", Active: "failed", Sub: "failed"}}
+	}
+	m.env.log = func(context.Context, tuiUnit) ([]string, error) { return []string{"the log says hello"}, nil }
+	t.Cleanup(m.env.stopJobs)
+	m.View()
+	m.do(m.refresh(true))
+	return m
+}
+
+// do runs a command and every command its message leads to.
+func (m *tuiModel) do(cmd tea.Cmd) {
+	for queue := []tea.Cmd{cmd}; len(queue) > 0; queue = queue[1:] {
+		if queue[0] == nil {
+			continue
+		}
+		switch msg := queue[0]().(type) {
+		case nil, tuiTickMsg:
+		case tea.BatchMsg:
+			queue = append(queue, msg...)
+		case tea.QuitMsg:
+			m.notice = "quit"
+		default:
+			_, next := m.Update(msg)
+			m.View()
+			queue = append(queue, next)
+		}
+	}
+}
+
+// press types keys; a word that is not a key name is typed as text.
+func (m *tuiModel) press(keys ...string) {
+	named := map[string]tea.KeyType{"enter": tea.KeyEnter, "esc": tea.KeyEsc, "tab": tea.KeyTab, "up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight, "end": tea.KeyEnd}
+	for _, k := range keys {
+		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		if kind, ok := named[k]; ok {
+			msg = tea.KeyMsg{Type: kind}
+		}
+		_, cmd := m.Update(msg)
+		m.View()
+		m.do(cmd)
+	}
+}
+
+func (m *tuiModel) screen() string { return ansi.Strip(m.View()) }
+
+func wantOnScreen(t *testing.T, m *tuiModel, want ...string) {
+	t.Helper()
+	text := m.screen()
+	for _, w := range want {
+		if !strings.Contains(text, w) {
+			t.Errorf("the screen lacks %q:\n%s", w, text)
+		}
+	}
+}
+
+func TestTUIEveryPageFitsTheScreen(t *testing.T) {
+	for name, base := range map[string]string{"working": tuiService(t, nil), "unreachable": "http://127.0.0.1:1"} {
+		t.Run(name, func(t *testing.T) {
+			m := testTUI(t, base)
+			for i, tab := range m.tabs {
+				for j, s := range tab.sections {
+					m.tab, m.current[i] = i, j
+					m.do(m.refresh(true))
+					if st := m.state(s); st.loading || name == "working" && st.err != nil && !strings.Contains(st.err.Error(), "the test refuses") {
+						t.Errorf("%s/%s: %v", tab.id, s.id, st.err)
+					}
+					for _, size := range [][2]int{{60, 12}, {80, 24}, {130, 40}, {220, 70}} {
+						m.width, m.height = size[0], size[1]
+						for _, open := range []bool{false, true} {
+							m.state(s).open = open
+							lines := strings.Split(m.View(), "\n")
+							if len(lines) != size[1] {
+								t.Errorf("%s/%s at %v has %d lines", tab.id, s.id, size, len(lines))
+							}
+							for _, line := range lines {
+								if w := ansi.StringWidth(line); w > size[0] {
+									t.Errorf("%s/%s at %v has a line %d wide: %q", tab.id, s.id, size, w, ansi.Strip(line))
+								}
+							}
+						}
+					}
+					m.state(s).open = false
+				}
+			}
+		})
+	}
+}
+
+func TestTUIHome(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	wantOnScreen(t, m, "$100,234.50", "-$65.50 (-0.07%)", "Paper book book-1", "Rehearsal window-1", "opens in 3 days", "what a day for $TEST", "TEST", "open until",
+		"Bluesky posts is not working", "mantik-qual-collect.timer is failed")
+	for _, demo := range []string{"demo-case", "fixture"} {
+		if strings.Contains(m.screen(), demo) {
+			t.Errorf("home shows the demo: %s", demo)
+		}
+	}
+
+	m = testTUI(t, tuiService(t, map[string]any{"/v1/broker-account": 502}))
+	wantOnScreen(t, m, "The paper account cannot be read", "the test refuses")
+	m = testTUI(t, tuiService(t, map[string]any{"/v1/broker-account": 404, "/v1/trading-records": 404}))
+	wantOnScreen(t, m, "started without an Alpaca paper account")
+	m = testTUI(t, "http://127.0.0.1:1")
+	wantOnScreen(t, m, "cannot be reached")
+	m = testTUI(t, tuiService(t, map[string]any{"/v1/operations": 401}))
+	wantOnScreen(t, m, "MANTIK_API_TOKEN")
+}
+
+func TestTUIStocks(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	m.height = 90
+	m.press("2")
+	wantOnScreen(t, m, "Stock", "TEST", "101.00", "+1.00%", "TEST Incorporated", "One year of closes", "You hold", "what a day", "A headline about TEST")
+	m.press("/", "spy")
+	if text := m.screen(); strings.Contains(text, "TEST Incorporated") || !strings.Contains(text, "SPY Incorporated") {
+		t.Errorf("the filter kept the wrong row:\n%s", text)
+	}
+	m.press("esc", "enter")
+	if !m.state(m.section()).open {
+		t.Error("enter did not open the stock")
+	}
+	m.press("esc", "w")
+	if list, err := m.env.watchlist(); err != nil || len(list) != 1 {
+		t.Fatal(list, err)
+	}
+	m.press("w")
+	if list, _ := m.env.watchlist(); len(list) != 0 {
+		t.Fatal("the stock is still watched", list)
+	}
+	m.press("g", "nope", "enter") // a stock nobody has heard of
+	wantOnScreen(t, m, "no stock has the symbol NOPE")
+	m.press("g", "not a symbol!", "enter")
+	wantOnScreen(t, m, "is not a stock symbol")
+}
+
+func TestTUIStocksWithoutPrices(t *testing.T) {
+	m := testTUI(t, tuiService(t, map[string]any{"/v1/market/quotes": 502, "/v1/market/history": 502}))
+	m.press("2")
+	wantOnScreen(t, m, "Prices are missing", "TEST")
+}
+
+func (m *tuiModel) lastRun(t *testing.T) string {
+	t.Helper()
+	jobs := m.env.jobList()
+	if len(jobs) == 0 {
+		t.Fatalf("nothing was started:\n%s", m.screen())
+	}
+	lines, ended, err := jobs[len(jobs)-1].state()
+	if ended.IsZero() || err != nil {
+		t.Fatal(ended, err)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestTUIInvestigates(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	m.press("2", "i")
+	wantOnScreen(t, m, "Investigate a stock", "TEST", "not trading advice")
+	m.press("what happened?", "enter", "enter")
+	want := "investigate TEST --api-url " + m.env.base + " --writer claude --dir " + filepath.Join(m.env.dir, "investigations") + " --question what happened?"
+	if got := m.lastRun(t); got != want {
+		t.Errorf("started %q\n   want %q", got, want)
+	}
+	m.press("1", "i", "spy", "enter", "enter", "left", "enter")
+	if got := m.lastRun(t); !strings.Contains(got, "investigate SPY") || !strings.Contains(got, "--writer none") || strings.Contains(got, "--question") {
+		t.Errorf("started %q", got)
+	}
+	m.press("8", "right")
+	wantOnScreen(t, m, "Investigating SPY", "done")
+}
+
+func TestTUIFollowsAccounts(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	m.press("b", "@someone.else.com", "enter", "enter")
+	wantOnScreen(t, m, "Name at least one stock")
+	m.press("$test, spy", "enter")
+	if got, want := m.lastRun(t), "bluesky-watch --api-url "+m.env.base+" --account someone.else.com --symbols SPY,TEST"; got != want {
+		t.Errorf("started %q, want %q", got, want)
+	}
+	m.press("4", "e", ", qqq", "enter")
+	if got := m.lastRun(t); !strings.HasSuffix(got, "--account did:plc:someone --symbols QQQ,TEST") {
+		t.Errorf("started %q", got)
+	}
+	m.press("p", "n")
+	if n := len(m.env.jobList()); n != 2 {
+		t.Fatal("a refused change was made", n)
+	}
+	m.press("p", "y")
+	if got := m.lastRun(t); !strings.HasSuffix(got, "--account did:plc:someone --pause") {
+		t.Errorf("started %q", got)
+	}
+}
+
+func TestTUIBookActionsNeedAYes(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	m.do(m.goTo("portfolio", "book"))
+	wantOnScreen(t, m, "Paper book book-1", "strategy-1", "ready")
+	m.press("x", "enter")
+	wantOnScreen(t, m, "Retire a strategy strategy-1?", "This is permanent")
+	m.press("q") // any key but y
+	if len(m.env.jobList()) != 0 {
+		t.Fatal("a strategy was retired without a yes")
+	}
+	m.press("p", "enter", "y")
+	got := m.lastRun(t)
+	for _, want := range []string{"book --api-url", "--id book-1", "--action pause_strategy", "--strategy-id strategy-1", "--expected-version 7", "--confirm "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q lacks %q", got, want)
+		}
+	}
+	m.press("c")
+	wantOnScreen(t, m, "not halted")
+	m.press("u")
+	wantOnScreen(t, m, "No strategy in this book can be resumed")
+}
+
+func TestTUIPaletteAndCommands(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	m.press(":", "problems", "enter")
+	if m.section().id != "problems" {
+		t.Errorf("the palette opened %s", m.section().id)
+	}
+	m.press("x")
+	if got := m.lastRun(t); !strings.Contains(got, "recover --api-url "+m.env.base+" --exception exception-1 --operation recheck") {
+		t.Errorf("started %q", got)
+	}
+	m.press(":", "mantik version", "enter", "--format 'two words'", "enter")
+	if got := m.lastRun(t); got != "version --format two words" {
+		t.Errorf("started %q", got)
+	}
+	if m.section().id != "jobs" {
+		t.Errorf("the output is not shown but %s", m.section().id)
+	}
+	m.press(":", "zzzz", "esc", "9", "enter") // the first list of records
+	if m.section().id != "list" || m.env.path != "/v1/trading-records" {
+		t.Error(m.section().id, m.env.path)
+	}
+}
+
+func TestTUIServiceActions(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	m.do(m.goTo("system", "services"))
+	wantOnScreen(t, m, "mantik-supervisor.service", "the log says hello")
+	m.press("x")
+	wantOnScreen(t, m, "Stop mantik-supervisor.service?", "nothing sells them")
+	m.press("esc")
+	if len(m.env.jobList()) != 0 {
+		t.Fatal("the supervisor was stopped without a yes")
+	}
+}
+
+func TestTUIQuitAsksWhileSomethingRuns(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	m.press("q")
+	if m.notice != "quit" {
+		t.Error("q did not quit")
+	}
+	m.notice = ""
+	done := m.startJob("Sleeping", nil, "/bin/sleep", "60")
+	m.press("q")
+	wantOnScreen(t, m, "Stop and quit?")
+	m.press("y")
+	if m.notice != "quit" {
+		t.Error("y did not quit")
+	}
+	m.do(done)
+	if _, ended, err := m.env.jobList()[0].state(); ended.IsZero() || err == nil || err.Error() != "stopped" {
+		t.Error(ended, err)
+	}
+}
+
+func TestTUIMouse(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	click := func(x, y int) {
+		_, cmd := m.Update(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
+		m.View()
+		m.do(cmd)
+	}
+	line := strings.Split(m.screen(), "\n")[0]
+	click(strings.Index(line, "Stocks"), 0)
+	if m.tabs[m.tab].id != "stocks" {
+		t.Fatal("clicking a tab opened", m.tabs[m.tab].id)
+	}
+	first := m.state(m.section()).key
+	for y, line := range strings.Split(m.screen(), "\n") {
+		if strings.HasPrefix(line, " SPY") {
+			click(2, y)
+		}
+	}
+	if key := m.state(m.section()).key; key != "SPY" || key == first {
+		t.Error("clicking a row selected", key)
+	}
+}
+
+func TestSplitArguments(t *testing.T) {
+	for in, want := range map[string][]string{"": nil, "  --a  b ": {"--a", "b"}, `--q 'two words' "x"y ""`: {"--q", "two words", "xy", ""}} {
+		if got, err := splitArguments(in); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: %q %v", in, got, err)
+		}
+	}
+	if _, err := splitArguments(`--q "open`); err == nil {
+		t.Error("an open quote is accepted")
+	}
+}
+
+func TestReadEnvFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings")
+	if err := os.WriteFile(path, []byte("# note\nA_NAME=value\nB='quoted value'\nnot a setting\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readEnvFile(path); err != nil || !slices.Equal(got, []string{"A_NAME=value", "B=quoted value"}) {
+		t.Fatal(got, err)
+	}
+	if err := os.WriteFile(path, []byte("hidden words\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readEnvFile(path); err == nil || strings.Contains(err.Error(), "hidden") {
+		t.Fatal(err)
+	}
+}
+
+func TestInstallToken(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("MANTIK_PORT=40881\nMANTIK_API_TOKEN=fixture-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for base, want := range map[string]string{"http://127.0.0.1:40881": "fixture-token", "http://localhost:40881": "fixture-token", "http://127.0.0.1:40880": "", "http://example.com:40881": ""} {
+		if got := installToken(base, dir); got != want {
+			t.Errorf("%s: %q", base, got)
+		}
+	}
+	if got := installToken("http://127.0.0.1:40880", t.TempDir()); got != "" {
+		t.Error("a token without an install")
+	}
+}
+
+func TestDecodeOrderedRecords(t *testing.T) {
+	v, err := decodeOrdered([]byte(`{"z":1,"a":{"b":[{"c":"deep"}]},"at":"2025-01-02T03:04:05Z"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := jsonPath(v, "a.b.0.c"); got != "deep" {
+		t.Error(got)
+	}
+	if got := jsonPath(v, "a.b.7.c"); got != nil {
+		t.Error(got)
+	}
+	text := ansi.Strip(strings.Join(recordLines(v, 60), "\n"))
+	if strings.Index(text, "z ") > strings.Index(text, "deep") || !strings.Contains(text, "2025") {
+		t.Error(text)
+	}
+	if _, err := decodeOrdered([]byte(strings.Repeat("[", 100))); err == nil {
+		t.Error("a bottomless record was read")
+	}
+}
+
+func TestColumnWidthsFit(t *testing.T) {
+	columns := []tuiColumn{{title: "a", width: 10}, {title: "b"}, {title: "c", width: 30, optional: true}, {title: "d", width: 12}}
+	for _, width := range []int{45, 60, 80, 200} {
+		total := -columnGap
+		for _, w := range columnWidths(columns, width) {
+			if w > 0 {
+				total += w + columnGap
+			}
+		}
+		if total != width {
+			t.Errorf("at %d the columns take %d", width, total)
+		}
+	}
+}
+
+func TestSortRowsKeepsUnknownNumbersLast(t *testing.T) {
+	rows := []tuiRow{{key: "b", cells: []tuiCell{numCell("2", 2)}}, {key: "none", cells: []tuiCell{{text: "—"}}}, {key: "a", cells: []tuiCell{numCell("10", 10)}}}
+	for _, descending := range []bool{false, true} {
+		sortRows(rows, 0, descending)
+		if rows[2].key != "none" || (rows[0].key == "a") != descending {
+			t.Error(descending, rows[0].key, rows[1].key, rows[2].key)
+		}
+	}
+}
+
+func TestReadableErrors(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want string
+	}{{errors.New("cannot reach Mantik service"), "cannot be reached"}, {&httpFailure{Status: 401}, "MANTIK_API_TOKEN"}, {&httpFailure{Status: 404}, "older version"}, {&httpFailure{Status: 422, Message: "a reason"}, "a reason"}, {&httpFailure{Status: 500}, "500"}} {
+		if got := readable(c.err).Error(); !strings.Contains(got, c.want) {
+			t.Errorf("%v: %s", c.err, got)
+		}
+	}
+	if err := fmt.Errorf("wrapped: %w", readable(&httpFailure{Status: 404})); !isStatus(err, 404) {
+		t.Error("the status is lost")
 	}
 }

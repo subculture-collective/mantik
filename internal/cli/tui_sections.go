@@ -1,0 +1,920 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/programme"
+	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+)
+
+func tuiTabs() []tuiTab {
+	const quick, slow = 15 * time.Second, time.Minute
+	return []tuiTab{
+		{"home", "Home", []*tuiSection{{id: "home", title: "Overview", every: quick, load: loadHome}}},
+		{"stocks", "Stocks", []*tuiSection{{id: "stocks", title: "Stocks", every: 20 * time.Second, load: loadStocks, actions: stockActions()}}},
+		{"portfolio", "Portfolio", []*tuiSection{
+			{id: "account", title: "Holdings", every: quick, load: loadHoldings, actions: stockActions()},
+			{id: "orders", title: "Orders", every: quick, load: loadOrders, actions: stockActions()},
+			{id: "book", title: "Paper book", every: quick, load: loadBook, actions: bookActions()},
+			{id: "fills", title: "Fills", every: slow, load: loadFills},
+			{id: "deposits", title: "Deposits", every: slow, load: loadDeposits},
+		}},
+		{"social", "Social", []*tuiSection{
+			{id: "accounts", title: "Accounts", every: quick, load: loadWatches, actions: watchActions()},
+			{id: "posts", title: "Posts", every: quick, load: loadPosts, actions: postActions()},
+			{id: "research", title: "Research started", every: slow, load: recordsOf("/v1/social-research-dispatches", "records", true, "No post has started research yet.", []recordColumn{
+				{tuiColumn{title: "Stock", width: 8}, "links.0.symbol"}, {tuiColumn{title: "When", width: 13}, "at"}, {tuiColumn{title: "Case", optional: true}, "links.0.case_id"}})},
+			{id: "limits", title: "Limits", every: slow, load: loadSocialLimits},
+		}},
+		{"trading", "Trading", []*tuiSection{
+			{id: "windows", title: "Windows", every: slow, load: loadWindows},
+			{id: "collector", title: "Collector", every: quick, load: loadCollector, actions: collectorActions()},
+			{id: "strategies", title: "Tests", every: slow, load: loadGates},
+			{id: "ideas", title: "Ideas", every: slow, load: loadIdeas},
+			{id: "decisions", title: "Decisions", every: slow, load: loadDecisions},
+		}},
+		{"research", "Research", []*tuiSection{
+			{id: "notes", title: "Investigations", every: 10 * time.Second, load: loadNotes, actions: noteActions()},
+			{id: "cases", title: "Cases", every: slow, load: recordsOf("/v1/cases", "routing", true, "No research case is open.", []recordColumn{
+				{tuiColumn{title: "Case"}, "id"}, {tuiColumn{title: "Started by", width: 22, optional: true}, "owner"}, {tuiColumn{title: "Status", width: 10}, "status"}, {tuiColumn{title: "Matches", width: 8, right: true, optional: true}, "match_count"}, {tuiColumn{title: "Updated", width: 13}, "updated_at"}})},
+			{id: "news", title: "News cases", every: slow, load: recordsOf("/v1/news-cases", "cases", true, "No news case is retained.", nil)},
+			{id: "questions", title: "Questions", every: slow, load: recordsOf("/v1/hypotheses", "questions", true, "No research question is retained.", nil)},
+			{id: "trials", title: "Trials", every: slow, load: loadTrials},
+			{id: "methods", title: "Methods", every: slow, load: recordsOf("/v1/library", "methods", false, "The service has no methods.", []recordColumn{
+				{tuiColumn{title: "Method"}, "id"}, {tuiColumn{title: "Kind", width: 12}, "definition.entry.kind"}, {tuiColumn{title: "Evidence", width: 24, optional: true}, "definition.entry.evidenceclass"}})},
+		}},
+		{"system", "System", []*tuiSection{
+			{id: "health", title: "Health", every: quick, load: loadHealth},
+			{id: "problems", title: "Problems", every: quick, load: loadProblems, actions: problemActions()},
+			{id: "services", title: "Services", every: 10 * time.Second, load: loadUnits, actions: unitActions()},
+			{id: "data", title: "Data", every: slow, load: loadData, actions: stockActions()},
+			{id: "activity", title: "Activity", every: 5 * time.Second, load: loadActivity},
+		}},
+		{"runs", "Runs", []*tuiSection{
+			{id: "start", title: "Start a run", every: time.Hour, load: loadRuns, actions: runActions()},
+			{id: "jobs", title: "Output", every: time.Second, load: loadJobs, actions: jobActions()},
+			{id: "commands", title: "All commands", every: time.Hour, load: loadCommands, actions: commandActions()},
+		}},
+		{"records", "Records", []*tuiSection{
+			{id: "lists", title: "All records", every: time.Hour, load: loadRecordLists, actions: recordListActions()},
+			{id: "list", title: "Opened", every: slow, load: loadRecordList, actions: recordActions()},
+		}},
+	}
+}
+
+// recordsOf lists one catalogue of the service.
+func recordsOf(path, list string, newestFirst bool, empty string, columns []recordColumn) func(context.Context, *tuiEnv) (tuiPane, error) {
+	return func(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+		raw, err := e.raw(ctx, path, tuiFresh)
+		if err != nil {
+			return tuiPane{}, err
+		}
+		v, err := decodeOrdered(raw)
+		if err != nil {
+			return tuiPane{}, errors.New("the service's answer could not be read")
+		}
+		items, _ := jsonPath(v, list).([]any)
+		return recordPane(items, columns, newestFirst, empty), nil
+	}
+}
+
+func recordPane(items []any, columns []recordColumn, newestFirst bool, empty string) tuiPane {
+	if columns == nil {
+		columns = guessColumns(items)
+	}
+	if len(columns) == 0 {
+		columns = []recordColumn{{tuiColumn{title: "Record"}, ""}}
+	}
+	pane := tuiPane{empty: empty}
+	for _, c := range columns {
+		pane.columns = append(pane.columns, c.tuiColumn)
+	}
+	seen := map[string]int{}
+	for i, item := range items {
+		row := recordRow(item, columns, i)
+		if seen[row.key]++; seen[row.key] > 1 {
+			row.key += fmt.Sprintf(" #%d", seen[row.key])
+		}
+		pane.rows = append(pane.rows, row)
+	}
+	if newestFirst {
+		slices.Reverse(pane.rows)
+	}
+	return pane
+}
+
+// structLines draws any Go value as a record.
+func structLines(v any, width int) []string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	ordered, err := decodeOrdered(raw)
+	if err != nil {
+		return nil
+	}
+	return recordLines(ordered, width)
+}
+
+// --- portfolio ---------------------------------------------------------------
+
+func loadHoldings(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	a, err := e.account(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Stock", width: 8}, {title: "Shares", width: 12, right: true}, {title: "Price", width: 11, right: true}, {title: "Worth", width: 13, right: true}, {title: "Gain or loss", width: 13, right: true}, {title: "Share", width: 7, right: true, optional: true}}}
+	switch {
+	case !a.Configured:
+		pane.empty = "The service was started without an Alpaca paper account."
+		return pane, nil
+	case a.Failure != "":
+		return pane, errors.New(a.Failure)
+	}
+	pane.empty = "The account holds nothing."
+	pane.head = func(width int) []string { return append(accountFacts(a, width), "") }
+	equity := decimal(a.Status.Equity)
+	for _, p := range a.Status.Positions {
+		worth, gain := decimal(p.MarketValue), decimal(p.UnrealizedPL)
+		gainCell := numCell(signedDollars(gain), gain)
+		gainCell.tone = moveTone(gain)
+		row := tuiRow{key: p.Symbol, value: p.Symbol, cells: []tuiCell{
+			textCell(p.Symbol), numCell(trimDecimal(p.Qty), decimal(p.Qty)), numCell(usd(p.CurrentPrice), decimal(p.CurrentPrice)), numCell(usd(p.MarketValue), worth), gainCell, numCell(fmt.Sprintf("%.1f%%", worth/equity*100), worth/equity),
+		}}
+		if stockSymbol.MatchString(p.Symbol) {
+			row.load = func() (func(int) []string, error) { return loadStock(e, p.Symbol, &p) }
+		} else {
+			row.detail = func(width int) []string { return structLines(p, width) }
+		}
+		pane.rows = append(pane.rows, row)
+	}
+	return pane, nil
+}
+
+func loadOrders(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	a, err := e.account(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	if a.Failure != "" {
+		return tuiPane{}, errors.New(a.Failure)
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Sent", width: 13}, {title: "Order", width: 6}, {title: "Stock", width: 8}, {title: "Shares", width: 11, right: true}, {title: "Filled", width: 11, right: true}, {title: "At", width: 11, right: true}, {title: "Status"}}, empty: "The account has no recent orders."}
+	for i, o := range a.Status.Orders {
+		symbol := o.Symbol
+		if symbol == "" {
+			symbol = "several"
+		}
+		pane.rows = append(pane.rows, tuiRow{key: fmt.Sprint(o.SubmittedAt.UnixNano(), i), value: o.Symbol, detail: func(width int) []string { return append([]string{titleLine("Order")}, structLines(o, width)...) }, cells: []tuiCell{
+			timeCell(o.SubmittedAt), textCell(o.Side), textCell(symbol), numCell(trimDecimal(o.Qty), decimal(o.Qty)), numCell(trimDecimal(o.FilledQty), decimal(o.FilledQty)), numCell(usd(o.FilledAvgPrice), decimal(o.FilledAvgPrice)), toneCell(strings.ReplaceAll(o.Status, "_", " "), wordTone(o.Status)),
+		}})
+	}
+	return pane, nil
+}
+
+func (e *tuiEnv) bookView(ctx context.Context) (account.OwnerBookView, error) {
+	if e.bookID() == "" {
+		if _, err := e.trading(ctx); err != nil && !isStatus(err, 404) {
+			return account.OwnerBookView{}, err
+		}
+	}
+	id := e.bookID()
+	if id == "" {
+		return account.OwnerBookView{}, errors.New("there is no paper book yet")
+	}
+	return tuiGet[account.OwnerBookView](ctx, e, "/v1/capped-books/"+id+"/owner-view", tuiFresh)
+}
+
+func loadBook(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	v, err := e.bookView(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	return tuiPane{page: func(width int) []string { return bookLines(v, width) }}, nil
+}
+
+func bookLines(v account.OwnerBookView, width int) []string {
+	state, t := bookState(v)
+	equity := usd(v.Equity)
+	if v.EquityUnavailable != "" {
+		equity = "unknown (" + strings.ReplaceAll(plainText(v.EquityUnavailable), "_", " ") + ")"
+	}
+	out := []string{"", titleLine("Paper book " + v.Config.ID), paint(toneDim, "State") + "  " + paint(t, state)}
+	out = append(out, factLines([][2]string{
+		{"Equity", equity + " (from Mantik's own records)"}, {"Cash", usd(v.Cash)}, {"Settled cash", usd(v.SettledCash)},
+		{"Opened with", usd(v.Config.OpeningCash) + " on " + v.Config.OpenedAt.Local().Format("2 Jan 2006")},
+		{"Deposits", usd(v.Config.DepositAmount) + " every " + plural(v.Config.EveryWeeks, "week")}, {"Account type", string(v.Config.Type)},
+		{"Changes recorded", compact(float64(v.Version))}, {"As of", v.AsOf.Local().Format("2 Jan 2006 15:04:05")},
+	}, width)...)
+	if x := v.Execution; x != nil {
+		out = append(out, headed("Trading so far", factLines([][2]string{{"Bought", usd(x.GrossBuys)}, {"Sold", usd(x.GrossSells)}, {"Fees", usd(x.Fees)}, {"Fills", compact(float64(len(x.Fills)))}}, width))...)
+	}
+	var holdings [][2]string
+	for _, s := range sortedKeys(v.Positions) {
+		holdings = append(holdings, [2]string{s, trimDecimal(v.Positions[s]) + " shares"})
+	}
+	if len(holdings) == 0 {
+		holdings = [][2]string{{"Nothing", ""}}
+	}
+	out = append(out, headed("Holdings", factLines(holdings, width))...)
+	out = append(out, headed("Strategies", nil)...)
+	if len(v.Sleeves) == 0 {
+		out = append(out, paint(toneDim, "No strategy runs in this book yet. The first collector run adds it."))
+	}
+	for _, s := range v.Sleeves {
+		status := "active"
+		switch {
+		case s.Retired:
+			status = "retired"
+		case s.Paused:
+			status = "paused"
+		}
+		facts := [][2]string{{"Strategy", plainText(s.Sleeve.StrategyID)}, {"Stage", plainText(s.Sleeve.Stage)}, {"Status", status}, {"Gate", plainText(s.Sleeve.GateID)}}
+		if a := s.LastAllocation; a != nil {
+			facts = append(facts, [2]string{"Last budget", usd(a.Budget) + " " + plainText(a.Status) + " " + plainText(strings.ReplaceAll(a.Reason, "_", " "))})
+		}
+		if r := s.LastReview; r != nil {
+			facts = append(facts, [2]string{"Last review", plainText(r.Action) + " on " + shortTime(r.Input.At)})
+		}
+		out = append(out, factLines(facts, width)...)
+		out = append(out, "")
+	}
+	out = append(out, headed("Safety brakes", factLines([][2]string{{"Halted", yesNo(v.Halted)}, {"Paused", yesNo(v.Risk.Paused)}, {"Kill switch", yesNo(v.Risk.Kill)}, {"Reduce only", yesNo(v.Risk.ReduceOnly)}, {"Highest value", usd(v.Risk.HighNAV)}}, width))...)
+	return out
+}
+
+func yesNo(b bool) string { return map[bool]string{true: "yes", false: "no"}[b] }
+
+func loadFills(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	v, err := e.bookView(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "When", width: 13}, {title: "Order", width: 6}, {title: "Stock", width: 8}, {title: "Shares", width: 13, right: true}, {title: "Price", width: 11, right: true}, {title: "Total", width: 12, right: true}, {title: "Fee", width: 8, right: true, optional: true}, {title: "Strategy", optional: true}}, empty: "The paper book has traded nothing yet."}
+	if v.Execution == nil {
+		return pane, nil
+	}
+	for _, x := range slices.Backward(v.Execution.Fills) {
+		f := x.Fill
+		pane.rows = append(pane.rows, tuiRow{key: f.ID, detail: func(width int) []string { return structLines(x, width) }, cells: []tuiCell{
+			timeCell(f.At), textCell(f.Side), textCell(f.Symbol), numCell(trimDecimal(f.Quantity), decimal(f.Quantity)), numCell(usd(f.Price), decimal(f.Price)), numCell(usd(x.Gross), decimal(x.Gross)), numCell(usd(f.Fee), decimal(f.Fee)), textCell(x.StrategyID),
+		}})
+	}
+	return pane, nil
+}
+
+func loadDeposits(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	v, err := e.bookView(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Received", width: 13}, {title: "Amount", width: 12, right: true}, {title: "Deposit", width: 22}, {title: "Where it came from"}}, empty: "The paper book has received no deposits."}
+	for _, d := range slices.Backward(v.Deposits) {
+		source := "the book's own schedule"
+		if d.OwnerAction != nil {
+			source = plainText(d.OwnerAction.Source)
+		}
+		pane.rows = append(pane.rows, tuiRow{key: d.ID, detail: func(width int) []string { return structLines(d, width) }, cells: []tuiCell{timeCell(d.EffectiveAt), numCell(usd(d.Amount), decimal(d.Amount)), textCell(d.ID), textCell(source)}})
+	}
+	return pane, nil
+}
+
+// --- social ------------------------------------------------------------------
+
+func loadWatches(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	c, err := e.social(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Account"}, {title: "Stocks", width: 22}, {title: "Posts", width: 6, right: true}, {title: "State", width: 12}, {title: "Last read", width: 13, optional: true}}, empty: "You follow no accounts. Press b to add one."}
+	posts := map[string]int{}
+	for _, entry := range c.History {
+		if entry.Capture != nil {
+			posts[entry.Capture.Command.WatchID]++
+		}
+	}
+	for _, w := range c.Watches {
+		p := w.Policy.Command.Policy
+		state, t := "reading", toneGood
+		switch {
+		case !p.Enabled:
+			state, t = "paused", toneDim
+		case p.Provider != "bluesky":
+			state, t = p.Provider, toneNone
+		case w.ConnectorError != "":
+			state, t = "failing", toneBad
+		case w.LastCheckedAt.IsZero():
+			state, t = "waiting", toneWarn
+		}
+		n := posts[p.ID]
+		detail := func(width int) []string {
+			facts := [][2]string{{"Account", watchName(w)}, {"Looks for", strings.Join(p.Symbols, ", ")}, {"State", state}, {"Posts kept", fmt.Sprint(n)}, {"Posts may be", "up to " + plural(int(p.MaxObservationDelaySeconds/3600), "hour") + " old"}, {"Last read", shortTime(w.LastCheckedAt)}, {"Followed since", shortTime(w.Policy.RegisteredAt)}, {"Version", fmt.Sprint(w.Policy.Version)}, {"Account ID", p.AccountID}}
+			if w.ConnectorError != "" {
+				facts = append(facts, [2]string{"Problem", strings.ReplaceAll(plainText(w.ConnectorError), "_", " ")})
+			}
+			if p.Provider == "bluesky" && w.ConnectorHandle != "" {
+				facts = append(facts, [2]string{"Profile", "https://bsky.app/profile/" + plainText(w.ConnectorHandle)})
+			}
+			out := append([]string{titleLine(watchName(w))}, factLines(facts, width)...)
+			var lines []string
+			for _, entry := range slices.Backward(c.History) {
+				if entry.Capture != nil && entry.Capture.Command.WatchID == p.ID && len(lines) < 60 {
+					o := entry.Capture.Source
+					lines = append(lines, bulletLines(shortTime(o.OccurredAt), postText(o), width)...)
+				}
+			}
+			if len(lines) > 0 {
+				out = append(out, headed("Posts", lines)...)
+			}
+			return out
+		}
+		pane.rows = append(pane.rows, tuiRow{key: p.ID, value: w, detail: detail, cells: []tuiCell{textCell(watchName(w)), textCell(strings.Join(p.Symbols, ", ")), numCell(fmt.Sprint(n), float64(n)), toneCell(state, t), timeCell(w.LastCheckedAt)}})
+	}
+	return pane, nil
+}
+
+func loadPosts(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	c, err := e.social(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	names := watchNames(c)
+	pane := tuiPane{columns: []tuiColumn{{title: "Posted", width: 13}, {title: "Account", width: 20, optional: true}, {title: "Stocks", width: 12}, {title: "Post"}}, empty: "No followed account has posted about its stocks yet."}
+	for _, entry := range slices.Backward(c.History) {
+		if entry.Capture == nil {
+			continue
+		}
+		p := entry.Capture
+		o := p.Source
+		detail := func(width int) []string {
+			out := []string{titleLine(names[o.Source.AccountID]), ""}
+			out = append(out, wrapText(postText(o), width)...)
+			started := "no"
+			if p.ResearchRequest != nil {
+				started = "yes"
+			} else if p.ResearchRequestDuplicate {
+				started = "no, the same claim already had"
+			}
+			facts := [][2]string{{"Stocks", strings.Join(o.Symbols, ", ")}, {"Posted", o.OccurredAt.Local().Format("2 Jan 2006 15:04:05")}, {"Read", o.ObservedAt.Local().Format("2 Jan 2006 15:04:05")}, {"Kind", plainText(o.Kind)}, {"Started research", started}, {"Status", plainText(strings.ReplaceAll(p.PolicyStatus, "_", " "))}}
+			if link := postLink(o.Source); link != "" {
+				facts = append(facts, [2]string{"Link", link})
+			}
+			return append(out, append([]string{""}, factLines(facts, width)...)...)
+		}
+		pane.rows = append(pane.rows, tuiRow{key: entry.SHA256, value: entry, detail: detail, cells: []tuiCell{timeCell(o.OccurredAt), textCell(names[o.Source.AccountID]), textCell(strings.Join(o.Symbols, " ")), textCell(postText(o))}})
+	}
+	return pane, nil
+}
+
+// postText is what a post says, or what happened to it.
+func postText(o socialwatch.Original) string {
+	text := plainText(o.Text)
+	if o.Kind != "post" {
+		text = strings.TrimSpace("(" + plainText(o.Kind) + ") " + text)
+	}
+	return text
+}
+
+// postLink is where a post can be read.
+func postLink(s socialwatch.SourceRef) string {
+	rest, ok := strings.CutPrefix(s.PostID, "at://")
+	parts := strings.Split(rest, "/")
+	if !ok || s.Provider != "bluesky" || len(parts) != 3 {
+		return ""
+	}
+	return plainText("https://bsky.app/profile/" + parts[0] + "/post/" + parts[2])
+}
+
+func loadSocialLimits(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	c, err := e.social(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	sent, sentErr := tuiGet[struct{ Records []json.RawMessage }](ctx, e, "/v1/social-research-dispatches", tuiFresh)
+	delays, _ := tuiGet[struct {
+		Groups []struct {
+			Provider     string
+			Captures     int
+			Availability struct {
+				Min    int64 `json:"min_ms"`
+				Median int64 `json:"median_ms"`
+				Max    int64 `json:"max_ms"`
+			}
+		}
+	}](ctx, e, "/v1/social-delay-profile", tuiSlower)
+	return tuiPane{page: func(width int) []string {
+		w := min(40, width-30)
+		line := func(name string, used, limit int) []string {
+			return []string{"", fmt.Sprintf("%s: %d of %d", name, used, limit), bar(float64(used), float64(limit), w)}
+		}
+		out := []string{"", titleLine("How much room is left")}
+		out = append(out, line("Posts and account changes kept", len(c.History), socialwatch.MaxEntries)...)
+		if sentErr == nil {
+			out = append(out, line("Posts that started research", len(sent.Records), storage.MaxSocialResearchDispatches)...)
+		}
+		out = append(out, "")
+		out = append(out, paragraph(toneDim, "When either limit is reached, Mantik stops keeping new posts or stops starting research from them.", width)...)
+		for _, g := range delays.Groups {
+			span := func(ms int64) string { return strings.TrimSuffix(ago(time.Duration(ms)*time.Millisecond), " ago") }
+			out = append(out, headed("How soon after posting Mantik reads a post ("+plainText(g.Provider)+")", factLines([][2]string{
+				{"Usually", span(g.Availability.Median)}, {"Fastest", span(g.Availability.Min)}, {"Slowest", span(g.Availability.Max)}, {"Posts", fmt.Sprint(g.Captures)},
+			}, width))...)
+		}
+		return out
+	}}, nil
+}
+
+// --- trading -----------------------------------------------------------------
+
+func loadWindows(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	r, err := e.trading(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	now := time.Now()
+	pane := tuiPane{columns: []tuiColumn{{title: "Window"}, {title: "State", width: 20}, {title: "Closes", width: 12}, {title: "Strategy", width: 18, optional: true}, {title: "Opens", width: 12, optional: true}, {title: "Kind", width: 10, optional: true}}, empty: "No trading window is declared."}
+	for _, w := range r.Windows {
+		d := w.Declaration
+		state, t := windowState(d, now)
+		kind := "qualifying"
+		if d.Rehearsal {
+			kind = "rehearsal"
+		}
+		base := func(width int) []string {
+			out := []string{titleLine(plainText(d.ID)), paint(t, state)}
+			out = append(out, factLines([][2]string{
+				{"Kind", kind}, {"Strategy", plainText(d.Spec.Name) + " " + plainText(d.Spec.Version)}, {"Paper book", plainText(d.BookID)}, {"Compared with", plainText(d.Benchmark.Spec.Name)},
+				{"Opens", d.WindowStart.Local().Format("2 Jan 2006 15:04")}, {"Buys until", windowEntryEnd(d).Local().Format("2 Jan 2006 15:04")}, {"Ends", d.WindowEnd.Local().Format("2 Jan 2006 15:04")}, {"All sold by", d.OutcomeDeadline.Local().Format("2 Jan 2006 15:04")},
+				{"Holds each for", "at most " + plural(int(d.MaxHoldingSeconds/86400), "day")}, {"Needs", plural(d.MinSessions, "session") + " and " + plural(d.MinIndependentDecisions, "decision")}, {"Must beat by", plainText(d.MinimumNetExcess)}, {"Largest fall", plainText(d.MaximumDrawdown)},
+			}, width)...)
+			for _, p := range r.Plans {
+				if p.Plan.DeclarationID == d.ID {
+					out = append(out, headed("Assessment plan", structLines(p.Plan, width))...)
+				}
+			}
+			return append(out, headed("Full record", structLines(w, width))...)
+		}
+		pane.rows = append(pane.rows, tuiRow{key: d.ID, value: d, detail: base, cells: []tuiCell{textCell(d.ID), toneCell(state, t), timeCell(d.WindowEnd), textCell(d.Spec.Name), timeCell(d.WindowStart), textCell(kind)}, load: func() (func(int) []string, error) {
+			v, err := tuiGet[forward.Eligibility](e.ctx, e, "/v1/forward-declarations/"+d.ID+"/eligibility", tuiSlower)
+			if err != nil {
+				return nil, err
+			}
+			return func(width int) []string {
+				return append(factLines([][2]string{{"May buy now", yesNo(v.EntryEligible)}, {"Results are open", yesNo(v.OutcomeOpen)}, {"Must sell now", yesNo(v.ExitDue || v.HoldExpired)}}, width), append([]string{""}, base(width)...)...)
+			}, nil
+		}})
+	}
+	return pane, nil
+}
+
+func loadCollector(_ context.Context, _ *tuiEnv) (tuiPane, error) {
+	s := collectorSettings()
+	cycles, err := collectorCycles(s["QUAL_JOURNAL"])
+	if err != nil {
+		return tuiPane{}, err
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Run", width: 13}, {title: "Result", width: 10}, {title: "Window", width: 24, optional: true}, {title: "Why"}}, empty: "The collector has not run on this machine yet."}
+	if len(s) == 0 {
+		pane.empty = "No collector is set up on this machine. It is configured in " + collectorEnvFile() + "."
+	}
+	for i, c := range cycles {
+		tones := map[string]tone{"collected": toneGood, "missed": toneWarn, "failed": toneBad}
+		why := c.Reason
+		if why == "" {
+			why = c.CycleID
+		}
+		pane.rows = append(pane.rows, tuiRow{key: fmt.Sprint(len(cycles) - i), detail: func(width int) []string {
+			return append([]string{titleLine("Collector run")}, structLines(c, width)...)
+		}, cells: []tuiCell{timeCell(c.At), toneCell(c.Status, tones[c.Status]), textCell(c.DeclarationID), textCell(why)}})
+	}
+	return pane, nil
+}
+
+func loadGates(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	r, err := e.trading(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Test"}, {title: "Result", width: 12}, {title: "Strategy", width: 18}, {title: "Declared", width: 13, optional: true}, {title: "Stocks", width: 12, optional: true}}, empty: "No strategy has been tested yet."}
+	for _, g := range r.Gates {
+		spec, _ := decodeOrdered(g.Spec)
+		name, _ := scalarText(jsonPath(spec, "name"))
+		result, t := "not decided", toneWarn
+		if g.Decision != nil {
+			result = strings.ReplaceAll(g.Decision.Status, "_", " ")
+			t = wordTone(g.Decision.Status)
+		}
+		detail := func(width int) []string {
+			out := append([]string{titleLine(plainText(g.ID))}, factLines([][2]string{{"Strategy", name}, {"Result", result}, {"Rules", plainText(g.Policy)}, {"Stocks", strings.Join(g.Assets, ", ")}, {"Compared with", plainText(g.Benchmark)}, {"Family", plainText(g.Family)}}, width)...)
+			if d := g.Decision; d != nil {
+				out = append(out, headed("Checks", nil)...)
+				for _, c := range d.Checks {
+					mark, t := "✗", toneBad
+					switch {
+					case c.Skipped:
+						mark, t = "–", toneDim
+					case c.Passed:
+						mark, t = "✓", toneGood
+					}
+					for i, line := range wrapText(strings.ReplaceAll(plainText(c.Code), "_", " ")+": "+strings.ReplaceAll(plainText(c.Reason), "_", " "), width-2) {
+						if i > 0 {
+							mark = " "
+						}
+						out = append(out, paint(t, mark)+" "+line)
+					}
+				}
+			}
+			return append(out, headed("Full record", structLines(g, width))...)
+		}
+		pane.rows = append(pane.rows, tuiRow{key: g.ID, value: g, detail: detail, cells: []tuiCell{textCell(g.ID), toneCell(result, t), textCell(name), timeCell(g.DeclaredAt), textCell(strings.Join(g.Assets, " "))}})
+	}
+	return pane, nil
+}
+
+// loadIdeas lists every registered strategy idea and what became of it.
+func loadIdeas(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	r, err := e.trading(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Idea", width: 18}, {title: "State", width: 16}, {title: "Claim"}}, empty: "No strategy idea is registered."}
+	for _, name := range []string{"k8-2026-12", "k4-2026-12"} {
+		registry, err := programme.LoadProgramme(name)
+		if err != nil {
+			return tuiPane{}, err
+		}
+		for _, h := range registry.Hypotheses {
+			state, t := "not tested", toneNone
+			var run *storage.ProgrammeRun
+			for i := range r.Runs {
+				if r.Runs[i].Programme == registry.Programme && r.Runs[i].Hypothesis == h.Name {
+					run = &r.Runs[i]
+				}
+			}
+			facts := [][2]string{{"Programme", registry.Programme}, {"Registered", h.Registered}, {"Idea from", h.Proposer.Kind}, {"Signal", h.Signal}, {"Trades", h.Cadence}, {"Stocks", h.Universe.Rule}, {"Compared with", h.Benchmark}, {"Tested over", h.TestWindow}, {"Source", h.Citation.Text}}
+			switch {
+			case run != nil && run.Outcome != nil:
+				state = strings.ReplaceAll(run.Outcome.Status, "_", " ")
+				t = wordTone(run.Outcome.Status)
+				facts = append(facts, [2]string{"Result", run.Outcome.Status + " " + run.Outcome.Error})
+			case run != nil:
+				state, t = "running", toneWarn
+			case h.Spent != nil:
+				state, t = "tested", toneDim
+				facts = append(facts, [2]string{"Result", h.Spent.Result}, [2]string{"Tested on", h.Spent.Ran})
+			case h.Hold != "":
+				state, t = "on hold", toneWarn
+				facts = append(facts, [2]string{"On hold", h.Hold})
+			}
+			for i := range facts {
+				facts[i][1] = plainText(facts[i][1])
+			}
+			pane.rows = append(pane.rows, tuiRow{key: registry.Programme + "/" + h.Name, value: h, cells: []tuiCell{textCell(h.Name), toneCell(state, t), textCell(h.Statement)}, detail: func(width int) []string {
+				out := []string{titleLine(plainText(h.Name)), paint(t, state), ""}
+				out = append(out, wrapText(plainText(h.Statement), width)...)
+				out = append(out, "")
+				out = append(out, factLines(facts, width)...)
+				if run != nil {
+					out = append(out, headed("Run", structLines(run, width))...)
+				}
+				return out
+			}})
+		}
+	}
+	return pane, nil
+}
+
+func loadTrials(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	r, err := e.trading(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Strategy family"}, {title: "Trials", width: 8, right: true}, {title: "Latest", width: 13}}, empty: "No strategy trial is registered."}
+	for _, t := range r.Trials {
+		pane.rows = append(pane.rows, tuiRow{key: t.Family, detail: func(width int) []string {
+			return append([]string{titleLine(plainText(t.Family))}, append(structLines(t, width), append([]string{""}, paragraph(toneDim, "Every trial counts against the family: more tries need stronger evidence to pass.", width)...)...)...)
+		}, cells: []tuiCell{textCell(t.Family), numCell(fmt.Sprint(t.Starts), float64(t.Starts)), timeCell(t.Last)}})
+	}
+	return pane, nil
+}
+
+func loadDecisions(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	items := []any{}
+	for _, part := range []struct{ kind, path, list string }{{"decision", "/v1/paper-decisions", "proposals|decisions|records|items"}, {"outcome", "/v1/paper-outcomes", "outcomes|records|items"}, {"attribution", "/v1/paper-attribution", "rows"}} {
+		raw, err := e.raw(ctx, part.path, tuiSlower)
+		if isStatus(err, 404) {
+			continue
+		}
+		if err != nil {
+			return tuiPane{}, err
+		}
+		v, err := decodeOrdered(raw)
+		if err != nil {
+			continue
+		}
+		for list := range strings.SplitSeq(part.list, "|") {
+			found, _ := jsonPath(v, list).([]any)
+			for _, item := range found {
+				if o, ok := item.(jsonObjectValue); ok {
+					items = append(items, append(jsonObjectValue{{"record", part.kind}}, o...))
+				}
+			}
+		}
+	}
+	columns := []recordColumn{{tuiColumn{title: "Record", width: 12}, "record"}, {tuiColumn{title: "ID"}, "id|decision_id|outcome_id|command.id"}, {tuiColumn{title: "Action", width: 14, optional: true}, "action|status|outcome|command.action"}, {tuiColumn{title: "When", width: 13}, "at|finalized_at|recorded_at|created_at|decided_at"}}
+	return recordPane(items, columns, true, "No decision is finalized yet. Open trading windows and their decisions appear here."), nil
+}
+
+// --- research ----------------------------------------------------------------
+
+func loadNotes(_ context.Context, e *tuiEnv) (tuiPane, error) {
+	notes, err := e.notes()
+	if err != nil {
+		return tuiPane{}, err
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "When", width: 13}, {title: "Stock", width: 8}, {title: "Facts", width: 6, right: true, optional: true}, {title: "What it found"}}, empty: "No investigations yet. Press n to start one."}
+	for _, n := range notes {
+		text := "No write-up. " + n.WriteUpFailure
+		if n.WriteUp != nil {
+			text = n.WriteUp.Summary
+		}
+		pane.rows = append(pane.rows, tuiRow{key: n.At.Format(time.RFC3339) + n.Symbol, value: n.Symbol, detail: func(width int) []string { return colourNote(stockNoteLines(n, min(width, 110))) }, cells: []tuiCell{timeCell(n.At), textCell(n.Symbol), numCell(fmt.Sprint(len(n.Evidence)), float64(len(n.Evidence))), textCell(text)}})
+	}
+	return pane, nil
+}
+
+// colourNote paints the headings of a plain-text note.
+func colourNote(lines []string) []string {
+	for i, line := range lines {
+		if i == 0 || line != "" && line == strings.ToUpper(line) && !strings.HasPrefix(line, " ") {
+			lines[i] = titleLine(line)
+		}
+	}
+	return lines
+}
+
+// --- system ------------------------------------------------------------------
+
+func loadHealth(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	ops, err := e.operations(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Part"}, {title: "State", width: 16}, {title: "Why", optional: true}, {title: "Last worked", width: 13}}}
+	for _, name := range sortedKeys(ops.Readiness.Capabilities) {
+		c := ops.Readiness.Capabilities[name]
+		state, t := strings.ReplaceAll(c.Status, "_", " "), toneBad
+		switch {
+		case c.Ready:
+			state, t = "working", toneGood
+		case c.Status == "not_configured":
+			state, t = "off", toneDim
+		}
+		worker, has := ops.Workers[name]
+		last := tuiCell{}
+		if has {
+			last = timeCell(worker.LastSuccessAt)
+		}
+		pane.rows = append(pane.rows, tuiRow{key: name, cells: []tuiCell{textCell(capabilityName(name)), toneCell(state, t), textCell(strings.ReplaceAll(c.Code, "_", " ")), last}, detail: func(width int) []string {
+			out := append([]string{titleLine(capabilityName(name))}, structLines(c, width)...)
+			if has {
+				out = append(out, headed("Worker", structLines(worker, width))...)
+			}
+			return out
+		}})
+	}
+	slices.SortStableFunc(pane.rows, func(a, b tuiRow) int {
+		rank := map[tone]int{toneBad: 0, toneGood: 1, toneDim: 2}
+		return rank[a.cells[1].tone] - rank[b.cells[1].tone]
+	})
+	return pane, nil
+}
+
+func loadProblems(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	page, err := tuiGet[domain.ExceptionPage](ctx, e, "/v1/exceptions?limit=100", tuiFresh)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Seen", width: 13}, {title: "State", width: 10}, {title: "Problem"}, {title: "Part", width: 24, optional: true}}, empty: "No problem has been recorded."}
+	items := page.Items
+	slices.SortStableFunc(items, func(a, b domain.OperationalException) int {
+		if (a.Status == "open") != (b.Status == "open") {
+			if a.Status == "open" {
+				return -1
+			}
+			return 1
+		}
+		return b.At.Compare(a.At)
+	})
+	if page.HasMore {
+		pane.head = func(width int) []string {
+			return paragraph(toneDim, "These are 100 of the recorded problems. The rest are in Records.", width)
+		}
+	}
+	for _, x := range items {
+		pane.rows = append(pane.rows, tuiRow{key: x.ID, value: x, detail: func(width int) []string {
+			return append([]string{titleLine(strings.ReplaceAll(plainText(x.Code), "_", " "))}, structLines(x, width)...)
+		}, cells: []tuiCell{timeCell(x.At), toneCell(x.Status, wordTone(x.Status)), textCell(strings.ReplaceAll(x.Code, "_", " ")), textCell(capabilityName(x.Capability))}})
+	}
+	return pane, nil
+}
+
+func loadUnits(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	pane := tuiPane{columns: []tuiColumn{{title: "Service", width: 30}, {title: "State", width: 18}, {title: "Next run", width: 13, optional: true}, {title: "What it does", optional: true}}, empty: "Mantik has no background services on this machine."}
+	for _, u := range e.units(ctx) {
+		t := toneDim
+		if u.Active == "active" {
+			t = toneGood
+		}
+		if u.down() {
+			t = toneBad
+		}
+		next := tuiCell{}
+		if !u.Next.IsZero() {
+			next = timeCell(u.Next)
+		}
+		head := func(width int) []string {
+			facts := [][2]string{{"What it does", plainText(u.Description)}, {"State", u.Active + " (" + u.Sub + ")"}}
+			if !u.Next.IsZero() {
+				facts = append(facts, [2]string{"Next run", u.Next.Local().Format("Mon 2 Jan 2006 15:04")}, [2]string{"Last run", shortTime(u.Last)})
+			}
+			return append([]string{titleLine(u.Unit)}, factLines(facts, width)...)
+		}
+		pane.rows = append(pane.rows, tuiRow{key: u.Unit, value: u, detail: head, cells: []tuiCell{textCell(u.Unit), toneCell(u.Active+" ("+u.Sub+")", t), next, textCell(u.Description)}, load: func() (func(int) []string, error) {
+			lines, err := e.log(e.ctx, u)
+			if err != nil {
+				return nil, err
+			}
+			return func(width int) []string {
+				out := append(head(width), headed("Log, newest first", nil)...)
+				for _, line := range lines {
+					out = append(out, wrapText(plainText(line), width)...)
+				}
+				return out
+			}, nil
+		}})
+	}
+	return pane, nil
+}
+
+func loadData(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	r, err := e.trading(ctx)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Stock", width: 10}, {title: "Days", width: 8, right: true}, {title: "From", width: 12}, {title: "To", width: 12}}, empty: "No daily price is retained."}
+	pane.head = func(width int) []string {
+		var out []string
+		for _, c := range r.CashRates {
+			out = append(out, "Cash rate "+plainText(c.Series)+": "+trimDecimal(c.Percent)+"% on "+c.Last+paint(toneDim, " ("+plural(int(c.Days), "day")+")"))
+		}
+		return append(out, "")
+	}
+	for _, b := range r.DailyBars {
+		pane.rows = append(pane.rows, tuiRow{key: b.Symbol, value: b.Symbol, cells: []tuiCell{textCell(b.Symbol), numCell(fmt.Sprint(b.Days), float64(b.Days)), textCell(b.First), textCell(b.Last)}, load: func() (func(int) []string, error) { return loadStock(e, b.Symbol, nil) }})
+	}
+	return pane, nil
+}
+
+func loadActivity(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	page, err := tuiGet[domain.ActivityPage](ctx, e, "/v1/activity?limit=1", 2*time.Second)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	limit := max(1, min(100, e.limit))
+	after := max(0, page.Through-int64(limit))
+	raw, err := e.raw(ctx, fmt.Sprintf("/v1/activity?limit=%d&after=%d&through=%d", limit, after, page.Through), tuiSlower)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	v, err := decodeOrdered(raw)
+	if err != nil {
+		return tuiPane{}, errors.New("the service's answer could not be read")
+	}
+	items, _ := jsonPath(v, "items").([]any)
+	pane := tuiPane{columns: []tuiColumn{{title: "When", width: 13}, {title: "Number", width: 8, right: true, optional: true}, {title: "What happened"}, {title: "About", optional: true}}, empty: "Nothing has happened yet."}
+	for _, item := range slices.Backward(items) {
+		number, _ := scalarText(jsonPath(item, "sequence"))
+		kind, _ := scalarText(jsonPath(item, "event.kind"))
+		at, _ := jsonTime(jsonPath(item, "event.at"))
+		about := "—"
+		for _, path := range []string{"event.exception.code", "event.case_id", "event.observation_id", "event.exception_id"} {
+			if text, ok := scalarText(jsonPath(item, path)); ok && text != "—" {
+				about = strings.ReplaceAll(text, "_", " ")
+				break
+			}
+		}
+		pane.rows = append(pane.rows, tuiRow{key: number, detail: func(width int) []string {
+			return append([]string{titleLine(strings.ReplaceAll(kind, ".", " "))}, recordLines(jsonPath(item, "event"), width)...)
+		}, cells: []tuiCell{timeCell(at), textCell(number), textCell(strings.ReplaceAll(strings.ReplaceAll(kind, ".", " "), "_", " ")), textCell(about)}})
+	}
+	return pane, nil
+}
+
+// --- records -----------------------------------------------------------------
+
+// recordLists are the service's catalogues, in the reader's words.
+var recordLists = [][2]string{
+	{"Books, gates, windows and price history", "/v1/trading-records"}, {"Research cases", "/v1/cases"}, {"Recorded problems", "/v1/exceptions?limit=100"}, {"Activity", "/v1/activity?limit=100"},
+	{"Followed accounts and posts", "/v1/social-history"}, {"Research started from posts", "/v1/social-research-dispatches"}, {"How quickly posts arrive", "/v1/social-delay-profile"},
+	{"Methods", "/v1/library"}, {"News cases", "/v1/news-cases"}, {"News extractions", "/v1/news-extractions"}, {"Local news captures", "/v1/news-local-captures"}, {"Switchyard news captures", "/v1/news-switchyard-captures"},
+	{"Research questions", "/v1/hypotheses"}, {"Research candidates", "/v1/candidates"}, {"Generated candidates", "/v1/generated-candidates"}, {"Candidate runs planned", "/v1/candidate-generation-intents"}, {"Candidate runs finished", "/v1/candidate-generation-outcomes"},
+	{"Candidate worker runs planned", "/v1/candidate-worker-intents"}, {"Candidate worker runs finished", "/v1/candidate-worker-outcomes"}, {"Admission reviews", "/v1/admission-reviews"},
+	{"Paper strategies", "/v1/paper-strategies"}, {"Paper decisions", "/v1/paper-decisions"}, {"Paper outcomes", "/v1/paper-outcomes"}, {"Paper attribution", "/v1/paper-attribution"}, {"Paper accounts", "/v1/paper-accounts"}, {"Decision reviews", "/v1/paper-decision-reviews"}, {"Decision review cases", "/v1/decision-review-cases"},
+	{"Paper evaluation plans", "/v1/paper-evaluation-declarations"}, {"Paper evaluation results", "/v1/paper-evaluation-assessments"}, {"Paper record archives", "/v1/paper-record-archives"},
+	{"Allocation rules", "/v1/allocation-policies"}, {"Allocation comparisons", "/v1/allocation-comparisons"}, {"Feed collectors", "/v1/feed-collectors"}, {"Feed archives", "/v1/feed-archives"}, {"Feed rules", "/v1/feed-readiness-policy"},
+	{"Corporate action sources", "/v1/corporate-action-sources"}, {"Corporate reference sources", "/v1/corporate-reference-sources"}, {"Health", "/v1/operations"}, {"Service status", "/v1/status"}, {"Supervision tools", "/v1/supervision/tools"}, {"Broker account", "/v1/broker-account"},
+}
+
+func loadRecordLists(_ context.Context, e *tuiEnv) (tuiPane, error) {
+	pane := tuiPane{columns: []tuiColumn{{title: "Records", width: 42}, {title: "Service path"}}}
+	for _, l := range recordLists {
+		pane.rows = append(pane.rows, tuiRow{key: l[1], value: l[1], cells: []tuiCell{textCell(l[0]), toneCell(l[1], toneDim)}, load: func() (func(int) []string, error) {
+			raw, err := e.raw(e.ctx, l[1], tuiSlower)
+			if err != nil {
+				return nil, err
+			}
+			v, err := decodeOrdered(raw)
+			if err != nil {
+				return nil, errors.New("the service's answer could not be read")
+			}
+			return func(width int) []string { return append([]string{titleLine(l[0])}, recordLines(v, width)...) }, nil
+		}})
+	}
+	return pane, nil
+}
+
+// loadRecordList shows one service answer: its largest list as a table, or
+// the whole answer as a page.
+func loadRecordList(ctx context.Context, e *tuiEnv) (tuiPane, error) {
+	e.mu.Lock()
+	path := e.path
+	e.mu.Unlock()
+	if path == "" {
+		return tuiPane{page: func(int) []string {
+			return []string{"", paint(toneDim, "Open a list from All records, or press o to open any service path.")}
+		}}, nil
+	}
+	raw, err := e.raw(ctx, path, tuiFresh)
+	if err != nil {
+		return tuiPane{}, err
+	}
+	v, err := decodeOrdered(raw)
+	if err != nil {
+		return tuiPane{}, errors.New("the service's answer could not be read")
+	}
+	var best []any
+	var rest jsonObjectValue
+	name := ""
+	if o, ok := v.(jsonObjectValue); ok {
+		for _, f := range o {
+			if list, ok := f.value.([]any); ok && len(list) > len(best) {
+				if _, object := list[0].(jsonObjectValue); object {
+					best, name = list, f.key
+				}
+			}
+		}
+		for _, f := range o {
+			if f.key != name {
+				rest = append(rest, f)
+			}
+		}
+	}
+	if len(best) < 2 {
+		return tuiPane{page: func(width int) []string { return append([]string{titleLine(path)}, recordLines(v, width)...) }}, nil
+	}
+	pane := recordPane(best, nil, false, "")
+	pane.head = func(width int) []string {
+		return []string{titleLine(path) + "  " + paint(toneDim, fieldName(name)), ""}
+	}
+	if len(rest) > 0 {
+		pane.rows = append(pane.rows, tuiRow{key: "everything else", cells: []tuiCell{toneCell("everything else in this answer", toneDim)}, detail: func(width int) []string { return recordLines(rest, width) }})
+	}
+	return pane, nil
+}
+
+func openRecords(m *tuiModel, path string) tea.Cmd {
+	if !strings.HasPrefix(path, "/v1/") {
+		m.say(toneBad, "A service path starts with /v1/.")
+		return nil
+	}
+	m.env.mu.Lock()
+	m.env.path = path
+	m.env.mu.Unlock()
+	s, _, _ := m.find("records", "list")
+	st := m.state(s)
+	*st = *newSectionState()
+	return m.goTo("records", "list")
+}
