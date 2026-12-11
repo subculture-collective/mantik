@@ -22,6 +22,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	zone "github.com/lrstanley/bubblezone"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/experiment"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -244,6 +245,7 @@ type tuiModel struct {
 
 	contents  map[string][]string
 	sidebar   []string
+	bookID    string
 	runCursor int
 	runLog    []string
 	form      *tuiForm
@@ -356,15 +358,43 @@ func (m tuiModel) fetchCmd() tea.Cmd {
 	if tab == "runs" {
 		return nil
 	}
-	base, limit, width := m.base, m.limit, m.width
+	base, limit, width, bookID := m.base, m.limit, m.width, m.bookID
 	return func() tea.Msg {
-		lines, err := fetchTUITab(context.Background(), base, limit, width, tab)
+		lines, err := fetchTUITab(context.Background(), base, limit, width, bookID, tab)
 		return tuiFetchMsg{tab: tab, lines: lines, err: err}
 	}
 }
 
+// appendBookSection renders the capped paper book owner view below the
+// fixture-capital readback when a book is configured (--book/MANTIK_BOOK_ID).
+// Without a book it explains what is missing instead of pretending the
+// synthetic fixture portfolio is the real one.
+func appendBookSection(ctx context.Context, base, bookID string) ([]string, error) {
+	if strings.TrimSpace(bookID) == "" {
+		return []string{
+			"",
+			"No capped paper book configured in this TUI.",
+			"Point it at one with: mantik tui --book <book-id>  (or env MANTIK_BOOK_ID)",
+			"Create/bind the book first (mantik book / incubation init); see docs/reference/owner-book-controls.md.",
+		}, nil
+	}
+	var v account.OwnerBookView
+	if err := ownerBookRequest(ctx, base, "/v1/capped-books/"+bookID+"/owner-view", nil, &v); err != nil {
+		return []string{"", fmt.Sprintf("CAPPED BOOK %q: unavailable (%s)", bookID, err.Error())}, nil
+	}
+	if v.Config.ID != bookID {
+		return []string{"", fmt.Sprintf("CAPPED BOOK %q: readback identity differs", bookID)}, nil
+	}
+	var buf bytes.Buffer
+	if err := outputOwnerBook(&buf, v, "terminal"); err != nil {
+		return nil, err
+	}
+	lines := []string{"", fmt.Sprintf("CAPPED BOOK %q:", bookID)}
+	return append(lines, strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")...), nil
+}
+
 // fetchTUITab renders one supervised readback to plain lines.
-func fetchTUITab(ctx context.Context, base string, limit, width int, tab string) ([]string, error) {
+func fetchTUITab(ctx context.Context, base string, limit, width int, bookID, tab string) ([]string, error) {
 	var buf bytes.Buffer
 	render := func(err error) ([]string, error) {
 		if err != nil {
@@ -421,7 +451,8 @@ func fetchTUITab(ctx context.Context, base string, limit, width int, tab string)
 		}
 		chartLines := portfolioBarChart(p, width-8)
 		textLines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
-		return append(chartLines, textLines...), nil
+		bookLines, _ := appendBookSection(ctx, base, bookID)
+		return append(append(chartLines, textLines...), bookLines...), nil
 	case "decisions":
 		var c storage.PaperDecisionCatalog
 		if err := requestBounded(ctx, base, "/v1/paper-decisions", nil, &c, nil, 1<<20, true); err != nil {
@@ -953,6 +984,7 @@ func runBubbleTUI(ctx context.Context, args []string, out, errOut io.Writer) err
 	base := fs.String("api-url", defaultURL, "service HTTP origin")
 	limit := fs.Int("limit", 10, "items per page, 1..100")
 	view := fs.String("view", "overview", "overview, activity, cases, news, portfolio, decisions, exceptions, library or runs")
+	book := fs.String("book", os.Getenv("MANTIK_BOOK_ID"), "capped paper book ID shown on the Portfolio tab (or env MANTIK_BOOK_ID)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -967,6 +999,9 @@ func runBubbleTUI(ctx context.Context, args []string, out, errOut io.Writer) err
 	if fs.NArg() != 0 || tab < 0 {
 		return errors.New("unexpected tui arguments")
 	}
+	if *book != "" && !ownerBookID.MatchString(*book) {
+		return errors.New("invalid book ID")
+	}
 	if err := (storage.ActivityQuery{Limit: *limit}).Validate(); err != nil {
 		return err
 	}
@@ -979,6 +1014,7 @@ func runBubbleTUI(ctx context.Context, args []string, out, errOut io.Writer) err
 		return runSupervise(ctx, []string{"--api-url", *base, "--limit", strconv.Itoa(*limit), "--view", legacy}, out, errOut)
 	}
 	model := newTUIModel(*base, *limit, tab)
+	model.bookID = *book
 	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithContext(ctx))
 	if _, err := p.Run(); err != nil {
 		if errors.Is(err, tea.ErrInterrupted) || errors.Is(err, context.Canceled) {
