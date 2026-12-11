@@ -15,20 +15,25 @@ import (
 
 type paperAccountFlags struct{ credentials, account string }
 
-// openPaperAccount builds the read-only account view. With neither flag set
-// the service shows no broker account.
-func openPaperAccount(f paperAccountFlags) (*alpaca.PaperAccountReader, error) {
+// openPaperAccount builds the read-only account and market views. With neither
+// flag set the service shows no broker account and no stock prices.
+func openPaperAccount(f paperAccountFlags) (*alpaca.PaperAccountReader, *alpaca.MarketView, error) {
 	if f == (paperAccountFlags{}) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if f.credentials == "" || f.account == "" {
-		return nil, errors.New("the paper account view requires paper-account-credentials-file and paper-account-id together")
+		return nil, nil, errors.New("the paper account view requires paper-account-credentials-file and paper-account-id together")
 	}
 	var creds alpaca.PaperCredentials
 	if err := readPaperJSON(f.credentials, &creds, true); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return alpaca.NewPaperAccountReader(creds, f.account)
+	reader, err := alpaca.NewPaperAccountReader(creds, f.account)
+	if err != nil {
+		return nil, nil, err
+	}
+	market, err := alpaca.NewMarketView(creds)
+	return reader, market, err
 }
 
 // brokerAccount is what the service knows about its broker account. Failure

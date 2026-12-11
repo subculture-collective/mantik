@@ -84,7 +84,7 @@ func RunSocialResearchCycle(ctx context.Context, store SocialResearchWorkerStore
 		if request.EvidenceClass == "synthetic_unqualified" {
 			continue
 		}
-		view, err := socialwatch.InspectApplicability(journal, request.CaptureID, at)
+		view, err := socialwatch.InspectValidated(journal, request.CaptureID, at)
 		if err != nil {
 			return err
 		}

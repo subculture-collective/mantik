@@ -75,10 +75,22 @@ func newForward(d forward.Declaration, at time.Time, starts []strategytrial.Star
 
 func validateForward(r forward.Record, g strategygate.Record, b account.CappedState) error {
 	want, e := newForward(r.Declaration, r.DeclaredAt, slices.Clone(r.SearchStarts), g, b)
-	if e != nil || !sameGate(want, r) {
+	if e != nil {
 		return forward.ErrInvalid
 	}
-	return nil
+	if sameGate(want, r) {
+		return nil
+	}
+	// Earlier versions hashed the gate's declaration time as the declaring
+	// machine's time zone wrote it. Accept any zone's text for that instant, so
+	// those windows read the same on every machine.
+	for minutes := -12 * 60; minutes <= 14*60; minutes += 15 {
+		g.DeclaredAt = g.DeclaredAt.In(time.FixedZone("", minutes*60))
+		if want, e = newForward(r.Declaration, r.DeclaredAt, slices.Clone(r.SearchStarts), g, b); e == nil && sameGate(want, r) {
+			return nil
+		}
+	}
+	return forward.ErrInvalid
 }
 
 // DeclareForward captures all starts under the same mutex as trial registration.

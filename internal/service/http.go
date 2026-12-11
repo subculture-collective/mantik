@@ -43,6 +43,9 @@ type ServiceOptions struct {
 	// PaperAccount shows the broker paper account. When nil the route reports
 	// that none is configured.
 	PaperAccount PaperAccountSource
+	// Market shows stock prices and news. When nil the routes report that
+	// none is configured.
+	Market MarketSource
 }
 
 func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy) http.Handler {
@@ -65,6 +68,8 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	libraryRoutes(mux)
 	incubationHealthRoutes(mux, store, clock)
 	brokerAccountRoutes(mux, opts.PaperAccount, clock)
+	marketRoutes(mux, opts.Market, clock)
+	tradingRecordRoutes(mux, store)
 	paperAccountRoutes(mux, store, clock)
 	allocationPolicyRoutes(mux, store, clock)
 	paperStrategyRoutes(mux, store, clock)

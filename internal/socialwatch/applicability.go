@@ -63,6 +63,16 @@ func InspectApplicability(j Journal, id string, at time.Time) (Applicability, er
 	return inspectApplicability(j, id, at, catalog.HeadSHA256)
 }
 
+// InspectValidated is InspectApplicability for a journal, or a prefix of one,
+// that Read has already accepted. Replaying it again for every source would
+// cost seconds on a full journal.
+func InspectValidated(j Journal, id string, at time.Time) (Applicability, error) {
+	if !validTime(at) || len(j.Entries) == 0 {
+		return Applicability{}, ErrInvalid
+	}
+	return inspectApplicability(j, id, at, j.Entries[len(j.Entries)-1].SHA256)
+}
+
 // The caller has already validated every entry in this journal prefix. Keeping
 // this inspection separate avoids recursive journal replay during issuance.
 func inspectApplicability(j Journal, id string, at time.Time, head string) (Applicability, error) {

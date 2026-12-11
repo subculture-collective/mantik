@@ -169,11 +169,13 @@ func register(s *domain.RoutingState, d domain.TriggerDefinition, ownedSocial bo
 	}
 	count := 0
 	for _, old := range next.Definitions {
-		if old.Owner != "operations" {
+		// Social research definitions have their own bound, so retained posts
+		// do not use up the operator's triggers.
+		if old.Owner != "operations" && old.Owner != OwnedSocialResearchSource {
 			count++
 		}
 	}
-	if count >= 32 {
+	if !ownedSocial && count >= 32 {
 		return s, fmt.Errorf("%w: operator trigger limit reached", ErrInvalid)
 	}
 	next.Definitions = append(next.Definitions, d)

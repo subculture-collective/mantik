@@ -42,13 +42,31 @@ func socialDispatchPrefix(j socialwatch.Journal, head string) (socialwatch.Journ
 	return j, socialwatch.ErrConflict
 }
 
+// MaxSocialResearchDispatches bounds the retained receipts.
+const MaxSocialResearchDispatches = 256
+
+// retainedResearchRequest finds a request issued inside this journal prefix.
+func retainedResearchRequest(j socialwatch.Journal, id string) *socialwatch.ResearchRequest {
+	for _, e := range j.Entries {
+		var r *socialwatch.ResearchRequest
+		switch {
+		case e.Research != nil:
+			r = &e.Research.Request
+		case e.Capture != nil:
+			r = e.Capture.ResearchRequest
+		}
+		if r != nil && r.ID == id {
+			return r
+		}
+	}
+	return nil
+}
+
+// constructSocialDispatch requires a journal, or a prefix of one, that
+// socialwatch.Read accepted.
 func constructSocialDispatch(j socialwatch.Journal, c SocialResearchDispatchCommand, at time.Time, state *domain.RoutingState) (*domain.RoutingState, domain.SocialResearchDispatch, error) {
 	fail := func(err error) (*domain.RoutingState, domain.SocialResearchDispatch, error) {
 		return state, domain.SocialResearchDispatch{}, err
-	}
-	cat, err := socialwatch.Read(j)
-	if err != nil {
-		return fail(err)
 	}
 	if !validSocialDispatch(c) || c.ReceiverID != j.ReceiverID || !declarationTime(at) {
 		return fail(socialwatch.ErrInvalid)
@@ -56,21 +74,14 @@ func constructSocialDispatch(j socialwatch.Journal, c SocialResearchDispatchComm
 	if len(j.Entries) == 0 || at.Before(j.Entries[len(j.Entries)-1].At) {
 		return fail(socialwatch.ErrConflict)
 	}
-	var request *socialwatch.ResearchRequest
-	for _, candidate := range cat.ResearchRequests {
-		if candidate.ID == c.RequestID {
-			v := candidate
-			request = &v
-			break
-		}
-	}
+	request := retainedResearchRequest(j, c.RequestID)
 	if request == nil {
 		return fail(socialwatch.ErrNotFound)
 	}
 	if request.SHA256 != c.RequestSHA256 || request.ReceiverID != c.ReceiverID || at.Before(request.RequestedAt) || request.EvidenceClass == "synthetic_unqualified" {
 		return fail(socialwatch.ErrConflict)
 	}
-	view, err := socialwatch.InspectApplicability(j, request.CaptureID, at)
+	view, err := socialwatch.InspectValidated(j, request.CaptureID, at)
 	if err != nil {
 		return fail(err)
 	}
@@ -90,7 +101,7 @@ func constructSocialDispatch(j socialwatch.Journal, c SocialResearchDispatchComm
 	if source == nil || policy == nil || policy.SHA256 != request.PolicySHA256 || source.Command.OriginalSHA256 != request.OriginalSHA256 || source.ClaimGroupSHA256 != request.ClaimGroupSHA256 || len(source.Source.Symbols) == 0 {
 		return fail(socialwatch.ErrConflict)
 	}
-	r := domain.SocialResearchDispatch{Schema: "mantik-owned-social-research-dispatch-v1", Command: c, At: at.UTC(), SocialHeadSHA256: cat.HeadSHA256, Links: []domain.SocialResearchDispatchLink{}, Authority: "service_owned_unverified_assertion_research_case_only"}
+	r := domain.SocialResearchDispatch{Schema: "mantik-owned-social-research-dispatch-v1", Command: c, At: at.UTC(), SocialHeadSHA256: j.Entries[len(j.Entries)-1].SHA256, Links: []domain.SocialResearchDispatchLink{}, Authority: "service_owned_unverified_assertion_research_case_only"}
 	next := state
 	for _, symbol := range source.Source.Symbols {
 		i := domain.RoutingInput{Kind: "event", Source: routing.OwnedSocialResearchSource, Symbol: symbol, EvidenceClass: request.EvidenceClass, OccurredAt: source.Source.OccurredAt, ReceivedAt: at.UTC(), EventName: "social_research_requested", Provenance: &domain.InputProvenance{RecordKey: "social-" + workerplan.Digest([]byte(request.ID+"/"+symbol)), Revision: 1, RawRef: "social-recording:" + source.Command.ID, SHA256: source.Command.OriginalSHA256, AvailableAt: source.RetainedAt, SourceSymbol: symbol, MappingVersion: "social-asserted-symbol-v1", AccessRef: "owner-retained-unverified-social-assertion", Quality: "usable"}}
@@ -112,7 +123,7 @@ func socialDispatchCatalog(owner string, j socialwatch.Journal, state *domain.Ro
 	if _, err := socialwatch.Read(j); err != nil {
 		return out, err
 	}
-	if owner != j.ReceiverID || state == nil || len(state.SocialDispatches) > 32 {
+	if owner != j.ReceiverID || state == nil || len(state.SocialDispatches) > MaxSocialResearchDispatches {
 		return out, socialwatch.ErrInvalid
 	}
 	seen := map[string]bool{}
@@ -205,7 +216,7 @@ func appendSocialDispatch(owner string, j socialwatch.Journal, state *domain.Rou
 			return state, SocialResearchDispatchReceipt{Record: r, Duplicate: true}, nil
 		}
 	}
-	if len(cat.Records) >= 32 {
+	if len(cat.Records) >= MaxSocialResearchDispatches {
 		return state, SocialResearchDispatchReceipt{}, socialwatch.ErrCapacity
 	}
 	at := now().UTC()

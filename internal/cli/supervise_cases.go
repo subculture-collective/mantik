@@ -10,7 +10,12 @@ import (
 	"strings"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
+
+// maxCatalogCases covers the operator's cases and one per symbol of every
+// retained social research dispatch.
+const maxCatalogCases = 260 + 16*storage.MaxSocialResearchDispatches
 
 type caseCatalogFetch func(context.Context) (domain.CaseCatalog, error)
 type caseDetailFetch func(context.Context, string) (domain.CaseInspection, error)
@@ -20,7 +25,7 @@ const caseSupervisionHelp = "Commands (then Enter): n next | p previous | r refr
 var supervisionCaseID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func validateSupervisionCaseCatalog(c domain.CaseCatalog) error {
-	if c.Mode != "paper_fixture" || !supervisionCaseID.MatchString(c.Fixture.ID) || len(c.Routing) > 260 {
+	if c.Mode != "paper_fixture" || !supervisionCaseID.MatchString(c.Fixture.ID) || len(c.Routing) > maxCatalogCases {
 		return errors.New("invalid case catalogue mode, fixture identity or capacity")
 	}
 	previous := ""

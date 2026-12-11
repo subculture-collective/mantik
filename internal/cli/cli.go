@@ -569,7 +569,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	if dailyJournal != nil {
 		defer func() { _ = dailyJournal.Close() }()
 	}
-	accountReader, err := openPaperAccount(paperAccount)
+	accountReader, market, err := openPaperAccount(paperAccount)
 	if err != nil {
 		return err
 	}
@@ -702,6 +702,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	}
 	if accountReader != nil { // a nil pointer in the interface would not be nil
 		options.PaperAccount = accountReader
+		options.Market = market
 	}
 	handler, err := service.HandlerWithOptions(store, token, service.WallClock{}, options)
 	if err != nil {
