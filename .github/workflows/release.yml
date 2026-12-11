@@ -67,6 +67,8 @@ jobs:
 
       - name: Build release image through preflight
         id: preflight
+        env:
+          MANTIK_VERSION: ${{ steps.tag.outputs.tag }}
         run: |
           out="$RUNNER_TEMP/mantik-release"
           python3 scripts/release_preflight.py --out-dir "$out"
