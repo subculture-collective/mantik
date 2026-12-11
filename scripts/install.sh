@@ -17,6 +17,9 @@ umask 077
 STATE_DIR="${MANTIK_STATE_DIR:-$HOME/.local/state/mantik-deploy}"
 PREFIX="${PREFIX:-$HOME/.local}"
 IMAGE="${MANTIK_IMAGE:-}"
+# Compose project name; override to run a second isolated install (tests,
+# previews) side by side without adopting the main stack's containers/volume.
+PROJECT_NAME="${COMPOSE_PROJECT_NAME:-mantik-dev}"
 PORT="${MANTIK_PORT:-40880}"
 PGPORT="${POSTGRES_PORT:-45432}"
 export MANTIK_PORT="$PORT" POSTGRES_PORT="$PGPORT"
@@ -49,7 +52,7 @@ set -a; . ./.env; set +a
 # --- compose file (pinned by image digest in release mode) ---
 if [ -n "$IMAGE" ]; then
   cat > docker-compose.yml <<EOF
-name: mantik-dev
+name: $PROJECT_NAME
 services:
   postgres:
     image: postgres:17
@@ -101,7 +104,7 @@ EOF
 else
   [ -f "$src/Dockerfile" ] || { echo "install: no source checkout at $src (set MANTIK_SRC or MANTIK_IMAGE)" >&2; exit 1; }
   cat > docker-compose.yml <<EOF
-name: mantik-dev
+name: $PROJECT_NAME
 services:
   postgres:
     image: postgres:17
@@ -166,7 +169,7 @@ Done. Supervise it with:
   export MANTIK_API_TOKEN="\$(sed -n 's/^MANTIK_API_TOKEN=//p' "$STATE_DIR/.env")"
   mantik            # supervision TUI (or: mantik tui)
 
-State lives in $STATE_DIR (.env mode 0600, database in the mantik-dev_postgres-data volume).
+State lives in $STATE_DIR (.env mode 0600, database in the $PROJECT_NAME_postgres-data volume).
 Logs: docker compose -f "$STATE_DIR/docker-compose.yml" logs -f
 Stop: docker compose -f "$STATE_DIR/docker-compose.yml" down
 EOF

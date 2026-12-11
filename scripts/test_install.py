@@ -19,6 +19,12 @@ class InstallScriptTest(unittest.TestCase):
         self.assertNotIn("echo \"$MANTIK_API_TOKEN\"", SCRIPT)
         self.assertNotIn('echo "${MANTIK_API_TOKEN}"', SCRIPT)
 
+    def test_project_name_overridable(self):
+        # Regression guard: a second install/test with the default project
+        # name adopted the live mantik-dev containers and volume.
+        self.assertIn('PROJECT_NAME="${COMPOSE_PROJECT_NAME:-mantik-dev}"', SCRIPT)
+        self.assertIn("name: $PROJECT_NAME", SCRIPT)
+
     def test_long_running_and_loopback_only(self):
         self.assertGreaterEqual(SCRIPT.count("restart: unless-stopped"), 2)
         self.assertIn('"127.0.0.1:', SCRIPT)
