@@ -256,3 +256,35 @@ func TestPooledGateWithoutRunsFails(t *testing.T) {
 		}
 	}
 }
+
+// #166: the v3 minimum check compares against the incubation budget (5% of
+// balance), not the whole balance; fractional minimum plans fit it.
+func TestPooledGateMinimumUsesIncubationBudget(t *testing.T) {
+	minimumCheck := func(t *testing.T, dec strategygate.Decision) bool {
+		t.Helper()
+		for _, c := range dec.Checks {
+			if c.Code == "minimum" {
+				return c.Passed
+			}
+		}
+		t.Fatalf("no minimum check in %+v", dec.Checks)
+		return false
+	}
+
+	// Whole-share plan needing $300 against a $100 incubation budget fails
+	// even though the $2,000 whole balance could fund it.
+	g, retained, pages, rates := pooledFixture(t, 290, 0.002)
+	g.Candidates[0].Minimum.Requirements[0].Price = "300"
+	_, _, dec := runPooledGate(t, g, retained, pages, rates)
+	if minimumCheck(t, dec) {
+		t.Fatal("whole-share $300 minimum passed against $100 incubation budget")
+	}
+
+	// Fractional plan (0.01 share at $100) needs ~$1 and fits the budget.
+	g, retained, pages, rates = pooledFixture(t, 290, 0.002)
+	g.Candidates[0].Minimum.Requirements[0].Quantity = "0.01"
+	_, _, dec = runPooledGate(t, g, retained, pages, rates)
+	if !minimumCheck(t, dec) {
+		t.Fatal("fractional minimum plan failed the incubation budget check")
+	}
+}

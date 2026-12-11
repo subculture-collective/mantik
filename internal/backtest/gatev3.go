@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -233,8 +234,8 @@ func alphaDiagnostic(period string, y, x []float64, lag int) (*strategygate.Alph
 //   - cost_stress: the base candidate's alpha at stress cost is above zero;
 //   - neighbour_sensitivity: every neighbour's alpha at base cost is above
 //     zero, the sign a passing base alpha has;
-//   - minimum: the declared balance and account fit the base candidate's
-//     frozen minimum trade plan.
+//   - minimum: the incubation budget (5% of the declared balance) fits the
+//     base candidate's frozen minimum trade plan (#166).
 //
 // Calendar years of the base run are reported as diagnostics, never checked.
 func evaluatePooled(d strategygate.Declaration, declaredAt time.Time, family []strategytrial.Record, out *strategygate.Decision, check func(string, bool, string)) error {
@@ -349,7 +350,15 @@ func evaluatePooled(d strategygate.Declaration, declaredAt time.Time, family []s
 	check("neighbour_sensitivity", neighbours, "every_predeclared_neighbour_alpha_must_be_positive_at_base_cost")
 	need, ok := decimal(out.Minimum)
 	balance, bok := decimal(d.Balance)
-	check("minimum", ok && bok && balance.Cmp(need) >= 0, "current_book_and_account_must_fit_predeclared_trade_plan")
+	// #166: a v3 pass must be incubatable. The incubation pool is a fixed 5%
+	// of book equity (shared equally by incubation sleeves in the
+	// distributor), so the frozen minimum plan must fit that budget, not
+	// the whole balance. v1/v2 keep the whole-balance comparison above.
+	budget := new(big.Rat)
+	if bok {
+		budget.Mul(balance, big.NewRat(5, 100))
+	}
+	check("minimum", ok && bok && budget.Cmp(need) >= 0, "incubation_budget_must_fit_predeclared_trade_plan")
 	// Calendar years of the base run: sub-periods, reported and never checked.
 	for from := 0; from < len(baseDates); {
 		to := from
