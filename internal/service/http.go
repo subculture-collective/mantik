@@ -40,6 +40,9 @@ type ServiceOptions struct {
 	// orders. Its readiness is reported under copy_follow_exit; when nil the
 	// capability stays not_configured and exits remain manual.
 	FollowExit *FollowExitWorker
+	// PaperAccount shows the broker paper account. When nil the route reports
+	// that none is configured.
+	PaperAccount PaperAccountSource
 }
 
 func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy) http.Handler {
@@ -61,6 +64,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	})
 	libraryRoutes(mux)
 	incubationHealthRoutes(mux, store, clock)
+	brokerAccountRoutes(mux, opts.PaperAccount, clock)
 	paperAccountRoutes(mux, store, clock)
 	allocationPolicyRoutes(mux, store, clock)
 	paperStrategyRoutes(mux, store, clock)

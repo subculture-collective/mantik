@@ -165,6 +165,25 @@ To install from a published release image instead of building from a
 checkout, set `MANTIK_IMAGE=<image-ref>` (for example a digest-pinned
 `ghcr.io/...` reference); no source checkout or Go toolchain is then needed.
 
+The installer rewrites `docker-compose.yml` on every run. Keep your own
+settings, such as [worker flags](#configuration) and the folders they need, in
+`docker-compose.override.yml` beside it; Compose merges that file and the
+installer leaves it alone. Credentials must belong to the user the container
+runs as:
+
+```yaml
+services:
+  mantik:
+    user: "1000:1000" # your own uid:gid
+    command:
+      - serve
+      - --listen=0.0.0.0:40880
+      - --paper-account-credentials-file=/live/paper-credentials.json
+      - --paper-account-id=YOUR-PAPER-ACCOUNT-ID
+    volumes:
+      - ./live:/live
+```
+
 Manual equivalent:
 
 ```bash
@@ -237,6 +256,7 @@ The background workers are off by default. Each is a `mantik serve` flag:
 | `--social-bluesky-journal` | Enables live Bluesky intake (decision 31, #14) into a dedicated private journal; no account or key needed ([reference](docs/reference/owned-social-watches.md#bluesky-intake-14)) |
 | `--sec-copy-journal` + `--sec-edgar-user-agent` | Enables live SEC EDGAR copy intake (#15, Form 4/Form 144) into a dedicated private journal; EDGAR's declared User-Agent is required ([reference](docs/reference/owned-copy-sources.md#sec-filings-connector-15)) |
 | `--follow-paper-journal` + `--follow-paper-credentials-file` + `--follow-paper-account-id` | Enables placement of retained follow execution intents against the paper broker (#15); off unless all three are given ([reference](docs/reference/owned-copy-sources.md#bounded-follow-proposals)) |
+| `--paper-account-credentials-file` + `--paper-account-id` | Shows the Alpaca paper account in the TUI, read-only ([reference](docs/reference/alpaca-paper.md#account-view)) |
 | `--automatic-paper-retention` | Archives and retires sealed decisions and outcomes and rotates feed sources at half of each working limit ([reference](docs/reference/paper-record-archives.md#automatic-retention)) |
 
 Retention does not cover assessments or decision reviews; they keep their
