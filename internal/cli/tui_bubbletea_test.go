@@ -9,6 +9,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/fixturecapital"
 	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
@@ -285,5 +287,53 @@ func TestPortfolioBarChart(t *testing.T) {
 	}
 	if len(lines) < 6 {
 		t.Fatalf("chart produced too few lines (%d)", len(lines))
+	}
+}
+
+func TestSidebarLayoutAndFetch(t *testing.T) {
+	s := tuiTestServer(t)
+	defer s.Close()
+
+	m := newTUIModel(s.URL, 10, 0)
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 140, Height: 32})
+	m = asTUI(t, updated)
+	for _, msg := range execAll(m.sidebarCmd()) {
+		updated, _ = m.Update(msg)
+		m = asTUI(t, updated)
+	}
+	if !strings.Contains(strings.Join(m.sidebar, "\n"), "demo-case-v1") {
+		t.Fatalf("sidebar missing case id: %v", m.sidebar)
+	}
+	if !strings.Contains(m.View(), "AT A GLANCE") {
+		t.Fatalf("wide view missing sidebar:\n%s", m.View())
+	}
+
+	updated, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 32})
+	m = asTUI(t, updated)
+	if strings.Contains(m.View(), "AT A GLANCE") {
+		t.Fatalf("narrow view still shows sidebar:\n%s", m.View())
+	}
+}
+
+func TestColorizeLines(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(termenv.Ascii)
+
+	activity := colorizeLines("activity", []string{
+		`7  2026-12-10T00:00:00Z  "operations.exception.open"  "ops-1"`,
+		`8  2026-12-10T00:00:01Z  "operations.exception.resolved"  "ops-2"`,
+	})
+	joined := strings.Join(activity, "\n")
+	if !strings.Contains(joined, "\x1b[") {
+		t.Fatalf("activity lines not styled:\n%q", joined)
+	}
+	if !strings.Contains(joined, "exception.open") || !strings.Contains(joined, "exception.resolved") {
+		t.Fatalf("activity kinds lost in styling:\n%q", joined)
+	}
+
+	overview := colorizeLines("overview", []string{"STATE         waiting", "MODE          paper_fixture"})
+	joined = strings.Join(overview, "\n")
+	if !strings.Contains(joined, "\x1b[") || !strings.Contains(joined, "waiting") {
+		t.Fatalf("overview lines not styled:\n%q", joined)
 	}
 }
