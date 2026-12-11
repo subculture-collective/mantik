@@ -1,0 +1,12 @@
+[Unit]
+Description=Mantik nightly backup: database and private files, encrypted
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Owner-edited settings: see docs/runbooks/backup.md.
+EnvironmentFile=%h/.config/mantik/backup.env
+ExecStart=%h/.local/share/mantik/backup.sh
+Nice=10
+IOSchedulingClass=idle

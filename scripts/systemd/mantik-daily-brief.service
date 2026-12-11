@@ -1,0 +1,12 @@
+[Unit]
+Description=Mantik daily brief for the paper book
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# scripts/install.sh keeps MANTIK_API_TOKEN in this file. QUAL_BOOK names the book.
+EnvironmentFile=%h/.local/state/mantik-deploy/.env
+EnvironmentFile=%h/.config/mantik/qual-collect.env
+UMask=0077
+ExecStart=/bin/sh -c 'exec "$HOME/.local/bin/mantik" daily-brief --url "http://127.0.0.1:$${MANTIK_PORT:-40880}" --book "$$QUAL_BOOK" --date "$$(TZ=America/New_York date +%%F)" --outbox "$HOME/.local/state/mantik/briefs"'

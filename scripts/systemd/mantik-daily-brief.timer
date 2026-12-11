@@ -1,0 +1,10 @@
+[Unit]
+Description=Write Mantik's daily brief near the end of each trading day
+
+[Timer]
+# A position is valued from quotes under a minute old, so before the close.
+OnCalendar=Mon..Fri *-*-* 15:50:00 America/New_York
+Persistent=false
+
+[Install]
+WantedBy=timers.target

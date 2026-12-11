@@ -21,12 +21,12 @@ loopback service on the port in that file. When output is not a terminal,
 
 | Tab | What it shows |
 | --- | --- |
-| Home | What needs attention, the account, the paper book, trading windows, markets, posts, background services |
+| Home | What needs attention, the account, the paper book, trading windows, markets, posts, background services. The top line says which session the market is in |
 | Stocks | Prices and moves of every stock that Mantik holds, follows, trades or keeps history for. One stock opens to a year's chart, numbers, posts, news and corporate actions |
 | Portfolio | Account holdings and orders, the paper book's strategies, fills and deposits |
 | Social | Followed Bluesky accounts, their posts, the research they started, retention limits |
 | Trading | Trading windows, collector runs, strategy tests and ideas, decisions |
-| Research | Investigations, research cases, news cases, questions, trials, methods |
+| Research | Investigations, daily briefs, research cases, news cases, questions, trials, methods |
 | System | Readiness, problems, background services and their logs, kept data, the activity log |
 | Runs | Things to start, the output of what was started, every `mantik` command |
 | Records | Every list the service publishes; any record opens, whatever its shape |
@@ -76,6 +76,37 @@ day, counted with any others that use `~/.local/state/mantik/model-journal`.
 Notes are saved with mode 0600 under `~/.local/state/mantik/investigations`.
 A note is advisory research. Nothing in Mantik reads it back as evidence, and
 it cannot open a case, finalize a decision or place an order.
+
+### On a schedule
+
+```bash
+mantik research --show      # the stocks that are due, without investigating
+mantik research --max 2     # investigate the first two
+```
+
+`mantik research` investigates the stocks that are due. First come those that a
+followed account posted about; the saved note closes their research case. Then
+come the stocks you hold, watch or follow, in that order, each starting with
+the largest price move. A stock is due again after 20 hours (`--again`), or
+when an account posts about it again.
+
+[`mantik-research.timer`](../../scripts/systemd/mantik-research.timer) runs it
+every hour from 7:10 to 19:10 New York time on weekdays, two stocks a time:
+
+```bash
+cp scripts/systemd/mantik-research.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now mantik-research.timer
+```
+
+## Trading hours
+
+US stocks trade from 21:00 to 20:00 New York time, five days a week, but only
+on some exchanges overnight. In regular hours (9:30 to 16:00) the app shows
+IEX's live price. Outside them it shows the last price of all exchanges, 15
+minutes late, and says so. Daily prices still come from regular hours alone.
+
+Mantik itself trades and protects positions in regular hours only.
 
 ## Following a Bluesky account
 

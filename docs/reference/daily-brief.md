@@ -28,6 +28,12 @@ otherwise the service supplies its read clock. The requested clock cannot be in
 the future or precede the last event of the returned finalized journal prefix.
 A history prefix is never silently truncated to make a historical clock fit.
 
+[`mantik-daily-brief.timer`](../../scripts/systemd/mantik-daily-brief.timer)
+writes the brief at 15:50 New York time on weekdays, for the book and the
+deployment that the [collector](../runbooks/qual-collector.md#install-owner-step)
+uses. Its receipts go to `~/.local/state/mantik/briefs`, where the terminal app
+shows them.
+
 The authenticated read operation is
 `POST /v1/capped-books/{book}/daily-brief-source`, with body `{}` or an object
 containing `AsOf`. It rejects query parameters, unknown fields and trailing JSON.

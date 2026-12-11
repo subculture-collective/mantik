@@ -11,6 +11,7 @@ Each attempt adds one line to `<journal>/qual-cycles.jsonl`:
 | --- | --- |
 | `collected` | The book retained the cycle. |
 | `missed` | No cycle happened; `reason` says why. The timer's service tries again ten minutes later, at most five attempts a session, each with a new decision. A session without a cycle is **never** back-filled. |
+| `early` | The window has not opened yet, so the collector did nothing. |
 | `failed` | A setting or input is wrong, or a read failed. Fix it before the next session. |
 
 ## Limits
