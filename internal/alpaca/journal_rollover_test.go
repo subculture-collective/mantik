@@ -140,3 +140,79 @@ func TestJournalRolloverRefusesUnacknowledgedInputs(t *testing.T) {
 		t.Fatal("refused rollover removed evidence", status, err)
 	}
 }
+
+// A loop archives its journal after a failed run or when the next run would
+// not fit, and archives inputs still undelivered after the run that carried
+// them, so neither stops collection.
+func TestPrepareLoopRunArchivesWhatWouldStopTheLoop(t *testing.T) {
+	ctx := context.Background()
+	j, s, control, receiver := collectorFixture(t)
+	archives := t.TempDir()
+	rolloverRun(t, j, s, control, receiver, "run-one")
+	if carried, err := j.PrepareLoopRun(ctx, archives, 3, false, nil); err != nil || len(carried) != 0 {
+		t.Fatal(carried, err)
+	}
+	if status, err := j.Status(); err != nil || status.Captures == 0 {
+		t.Fatal("a healthy journal was archived", status, err)
+	}
+	if _, err := j.PrepareLoopRun(ctx, archives, 3, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := j.Status(); err != nil || status.Captures != 0 {
+		t.Fatal("not archived after a failed run", status, err)
+	}
+	rolloverRun(t, j, s, control, receiver, "run-two")
+	if _, err := j.PrepareLoopRun(ctx, archives, MaxCaptures, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := j.Status(); err != nil || status.Captures != 0 {
+		t.Fatal("not archived before a run that would not fit", status, err)
+	}
+
+	stuck := testOpenJournal(t, filepath.Join(t.TempDir(), "journal"))
+	if _, err := stuck.Retain(recording(goodQuotes)); err != nil {
+		t.Fatal(err)
+	}
+	carried, err := stuck.PrepareLoopRun(ctx, archives, 3, true, nil)
+	if err != nil || len(carried) == 0 {
+		t.Fatal("undelivered inputs got no run to deliver them", carried, err)
+	}
+	if _, err := stuck.PrepareLoopRun(ctx, archives, 3, true, carried); err != nil {
+		t.Fatal(err)
+	}
+	status, err := stuck.Status()
+	if err != nil || status.Captures != 0 || status.Pending != 0 {
+		t.Fatal("carried inputs were not archived", status, err)
+	}
+	_, sequence, err := stuck.latestRollover()
+	if err != nil || sequence != 1 {
+		t.Fatal(sequence, err)
+	}
+	raw, err := stuck.read(rolloverName(1), 4096)
+	if err != nil || !strings.Contains(string(raw), fmt.Sprintf(`"undelivered":%d`, len(carried))) {
+		t.Fatal("record does not count the undelivered inputs", string(raw), err)
+	}
+}
+
+// An export that stopped before its record was written is set aside, and the
+// next rollover uses its name.
+func TestJournalRolloverSetsAsideAnInterruptedExport(t *testing.T) {
+	j, s, control, receiver := collectorFixture(t)
+	archives := t.TempDir()
+	rolloverRun(t, j, s, control, receiver, "run-one")
+	partial := filepath.Join(archives, fmt.Sprintf("%s-%06d", j.ID, 1))
+	if err := os.MkdirAll(filepath.Join(partial, "files"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	record, err := j.Rollover(context.Background(), archives)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyArchive(context.Background(), partial, record.ArchiveSHA256); err != nil {
+		t.Fatal(err)
+	}
+	aside, err := filepath.Glob(partial + ".interrupted-*")
+	if err != nil || len(aside) != 1 {
+		t.Fatal("partial export not set aside", aside, err)
+	}
+}

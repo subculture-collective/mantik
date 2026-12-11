@@ -259,13 +259,26 @@ The credentials file holds either `key` and `secret`, or one `oauth_token`, as
 for the other Alpaca read commands. The loop and the other collection commands
 never print the token.
 
-With `--archive-root`, the loop rolls the journal over before a run that would
-not fit in its 256 captures. A rollover exports the journal to a new
-`JOURNAL_ID-NNNNNN` directory, verifies the export, records it in a hash-chained
-`rollover-NNNNNN.json` kept in the journal, and removes the exported working
-files. It refuses while any input is unacknowledged. A crash partway through
-finishes the next time the journal opens, and the journal keeps its identity and
-binding. Each export can be checked and restored with the existing
+With `--archive-root`, the loop rolls the journal over before a run in three
+cases, so nothing an earlier run left can stop it:
+
+- The run would not fit in the journal's 256 captures or 256 collection slots.
+- The last run failed. The receiver's retention worker may have rotated away
+  inputs the journal had delivered, which the journal checks on every delivery,
+  or failed reads may have used up its collection slots.
+- Inputs that the last run carried are still undelivered. A run first delivers
+  what its predecessor left, so each input gets one more run. After that, such
+  as for an input the receiver keeps refusing, the rollover archives it
+  undelivered and counts it in the record's `undelivered` field.
+
+A rollover exports the journal to a new `JOURNAL_ID-NNNNNN` directory, verifies
+the export, records it in a hash-chained `rollover-NNNNNN.json` kept in the
+journal, and removes the exported working files. Apart from that third case, a
+rollover refuses while any input is unacknowledged. A crash partway
+through finishes the next time the journal opens, and the journal keeps its
+identity and binding. An export that stopped before its record was written is
+renamed `JOURNAL_ID-NNNNNN.interrupted-TIME` and the next rollover uses the
+name. Each export can be checked and restored with the existing
 [archive commands](alpaca-archives.md).
 
 Without `--archive-root`, or once the server's feed limits are reached, the loop

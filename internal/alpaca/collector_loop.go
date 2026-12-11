@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -112,4 +114,50 @@ func nextRegularOpen(now time.Time) time.Time {
 		open = open.AddDate(0, 0, 1)
 	}
 	return open
+}
+
+// PrepareLoopRun archives a loop's journal under root before the next run
+// when that run could not otherwise start or succeed, so the loop does not
+// stop on what earlier runs left. A run first delivers the inputs its
+// predecessor left undelivered, so each gets one more run; any still
+// undelivered after that, such as one the receiver keeps refusing, are
+// archived undelivered. A journal with every input delivered is archived when
+// the run's captures would not fit, or after a failed run: the receiver may
+// have rotated away acknowledged inputs the journal still checks, or failed
+// reads may have used up its collection slots. captures is the run's declared
+// captures plus its calendar. It returns the inputs the next run carries.
+func (j *Journal) PrepareLoopRun(ctx context.Context, root string, captures int, lastFailed bool, carried []string) ([]string, error) {
+	status, err := j.Status()
+	if err != nil || status.Captures == 0 {
+		return nil, err
+	}
+	if status.Pending != 0 {
+		next := []string{}
+		for _, p := range status.PendingInputs {
+			if slices.Contains(carried, p.ID) {
+				_, err := j.RolloverUndelivered(ctx, root)
+				return nil, err
+			}
+			next = append(next, p.ID)
+		}
+		return next, nil
+	}
+	names, err := directoryNames(j.root)
+	if err != nil {
+		return nil, err
+	}
+	collections, sessions := 0, 0
+	for _, name := range names {
+		if strings.HasSuffix(name, "-intent.json") {
+			if strings.HasPrefix(name, "collection-") {
+				collections++
+			} else if strings.HasPrefix(name, "session-") {
+				sessions++
+			}
+		}
+	}
+	if lastFailed || status.Captures+captures > MaxCaptures || collections+captures > MaxCollections || sessions+1 >= 128 {
+		_, err = j.Rollover(ctx, root)
+	}
+	return nil, err
 }
