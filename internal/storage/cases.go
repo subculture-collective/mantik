@@ -19,8 +19,9 @@ type CaseReader interface {
 }
 
 func caseCatalog(f domain.DecisionCase, cases []domain.RoutingCase) (domain.CaseCatalog, error) {
-	// Routing retains up to 128 research, 128 decide and 4 act cases.
-	if len(cases) > 260 {
+	// Routing retains up to 128 research, 128 decide and 4 act cases, and
+	// social research dispatches open up to 16 cases each.
+	if len(cases) > 260+16*MaxSocialResearchDispatches {
 		return domain.CaseCatalog{}, errCaseCapacity
 	}
 	if cases == nil {

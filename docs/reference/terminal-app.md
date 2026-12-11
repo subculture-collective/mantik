@@ -24,7 +24,7 @@ loopback service on the port in that file. When output is not a terminal,
 | Home | What needs attention, the account, the paper book, trading windows, markets, posts, background services. The top line says which session the market is in |
 | Stocks | Prices and moves of every stock that Mantik holds, follows, trades or keeps history for. One stock opens to a year's chart, numbers, posts, news and corporate actions |
 | Portfolio | Account holdings and orders, the paper book's strategies, fills and deposits |
-| Social | Followed Bluesky accounts, their posts, the research they started, retention limits |
+| Social | Followed Bluesky accounts, their posts (with the newest page of archived posts), the research they started, retention limits |
 | Trading | Trading windows, collector runs, strategy tests and ideas, decisions |
 | Research | Investigations, daily briefs, research cases, news cases, questions, trials, methods |
 | System | Readiness, problems, background services and their logs, kept data, the activity log |

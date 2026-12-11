@@ -285,6 +285,12 @@ A cycle runs on startup and then every minute:
    2,048 collector commands (half of each limit), it rotates the feed. This runs
    after the paper step because rotation keeps every source an active decision
    or outcome still reads.
+3. When the social journal holds 256 entries or 4 MiB, or there are 128 social
+   research dispatches, it rotates the social journal
+   ([rotation and archive](owned-social-watches.md#rotation-and-archive)). It
+   names the copy-follow records whose orders or shares the capped books still
+   show, so they stay in the working journal. This step runs even when an
+   earlier step failed. After a rotation that moved nothing, it waits an hour.
 
 Each new paper archive holds the whole active set, so the worker does not write
 one per cycle. After an archive that retired nothing, it waits until the active

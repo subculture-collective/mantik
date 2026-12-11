@@ -124,8 +124,10 @@ mapping and provider access remain unverified.
 
 ## API readback and capability scope
 
-`GET /v1/social-history` returns the actual receiver, journal head, complete
-history and current watches. `GET /v1/social-watches/{id}` selects a watch.
+`GET /v1/social-history` returns the actual receiver, journal head, working
+history and current watches. `archived` names the part of the history that is in
+the archive (see [Rotation and archive](#rotation-and-archive)).
+`GET /v1/social-watches/{id}` selects a watch.
 Without a configured connector, each watch reports `connector_not_configured`
 for its provider/account scope, with provider access and dispatch false. With
 the Bluesky connector configured, a Bluesky watch instead reports its latest
@@ -139,10 +141,72 @@ bytes, capture requests to 64 KiB, originals to 16 KiB and text to 8 KiB. New
 entries return 201, exact retries 200, invalid shape/time 422, policy/identity or
 capacity conflicts 409, missing watches 404 and storage failures 503.
 
-The journal is limited to 512 entries, 32 watch identities and 8 MiB, with no
-eviction/delete endpoint. Capacity errors preserve existing history and retries.
-It is a research retention registry, not a protective-operation queue or a
-provider streaming capacity claim.
+The working journal is limited to 512 entries, 32 watch identities and 8 MiB.
+There is no delete endpoint; rotation moves old entries to the archive. Capacity
+errors preserve existing history and retries. It is a research retention
+registry, not a protective-operation queue or a provider streaming capacity
+claim.
+
+## Rotation and archive
+
+`mantik serve --automatic-paper-retention` keeps the working journal and the
+working dispatch list under their limits. When the journal holds 256 entries or
+4 MiB, or the service holds 128 dispatch receipts, the retention worker rotates
+the journal. Without the flag nothing rotates, and a full journal refuses new
+posts as before.
+
+Rotation copies every entry up to the head into an append-only archive. The
+working journal then keeps only what later work still reads:
+
+- the newest 128 entries (at most 2 MiB) and every entry from the last day;
+- the newest policy of each watch;
+- the request and capture of each working dispatch, and the entry and capture
+  that an active decision review cites;
+- copy-follow records whose order may still fill, whose exit may still work, or
+  whose shares are still held, according to the capped book;
+- every entry those entries cite.
+
+No policy accepts a post more than a day after it occurred, so an older request
+can no longer be dispatched and an older proposal can no longer be placed.
+
+A dispatch moves to the archive when every case it opened is closed, it is more
+than a day old, and no feed retention keeps its routing inputs. Its inputs,
+definitions, runtime and cases leave the working state with it. Open cases keep
+their dispatch in the working list.
+
+The working journal's `archived` mark names the archived head (`through`,
+`head_sha256`, `at`) and the head of the dispatch archive (`dispatches`,
+`dispatch_head_sha256`). Its hash chain and sequence numbers continue from that
+head. Every archive row is checked against its own hash when it is read, and a
+page is checked against the chain down from the mark; a changed row is refused.
+The rows cannot be updated or deleted.
+
+Reads by ID look in the archive when the record is not in the working journal:
+`/v1/social-recordings/{id}`, `/v1/copy-recordings/{id}`, applicability,
+`/v1/social-research-requests/{id}` and the copy-follow routes. A write that
+cites an archived record brings it back into the working journal. A retry of an
+archived command returns the archived receipt, and a different command with the
+same ID is a conflict. A post already in the archive is still recognized: a new
+capture of it, under any command ID, is a duplicate. A new post that asks for
+research on the same claim as an archived request is refused with 409, as the
+full history refuses it, so the claim gets no second request. A dispatch retry
+for an archived dispatch returns its receipt.
+
+`GET /v1/social-archive?kind=entry|dispatch&before=N&limit=N` reads one page of
+the archive, newest first, at most 100 rows. `kind` defaults to `entry`.
+`next_before` reads the page below. Each page is checked against the chain from
+the mark or from the page above it. The terminal app's Social › Posts page shows
+the newest archive page together with the working posts.
+
+Limits: a working journal that gains more than 512 entries within a day still
+fills. A repost of a post that is only in the archive is kept but starts no
+research. Dispatches whose routing inputs an older feed retention keeps wait
+for the next feed rotation.
+
+PostgreSQL schema 134 adds `mantik_social_archive`. A rotation writes the
+archive rows, the working journal and the routing state in one transaction, so
+a failed or cancelled rotation changes nothing. Older binaries refuse schema
+134. Rollback uses a private pre-upgrade backup with its matching binary.
 
 ## Storage, verification and rollback
 
@@ -176,7 +240,7 @@ recording against the service clock and the retained history. Authentication is
 required. The endpoint accepts no query parameters or caller-supplied cutoff,
 source history, provider verification, admission, or effect assertions.
 
-The read validates the complete journal, including entries newer than the
+The read validates the working journal, including entries newer than the
 cutoff, before selecting the available prefix. The response pins both the full
 history and that prefix. `selected` identifies the exact capture and original
 byte digest; `current` identifies the latest accepted revision available at the
@@ -329,7 +393,8 @@ and enforces a 20-second cycle deadline. Its attempt window rotates each polling
 interval so a failing prefix cannot monopolize every cycle. It skips stale, changed, deleted,
 not-yet-available and synthetic sources; the owner rechecks applicability in its
 write transaction. Completed request identities are not reopened after restart.
-The service retains at most 256 dispatch receipts; later requests are refused.
+The working list holds at most 256 dispatch receipts; when it is full, later
+requests are refused. Rotation moves finished dispatches to the archive.
 Scoped failures are aggregated after unrelated eligible requests are attempted.
 
 The worker is disabled by default. Its separate `social_research_dispatch`

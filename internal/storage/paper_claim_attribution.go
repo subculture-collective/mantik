@@ -72,7 +72,7 @@ func (h PaperClaimReviewHistory) Validate(d PaperDecisionRecord) error {
 			} else if b.Kind != "social" {
 				return ErrPaperAttributionInvalid
 			}
-			if r.Command.Source == nil || r.Command.Validate() != nil || b.CaptureID != r.Command.Source.CaptureID || b.CaptureSHA256 != r.Command.Source.CaptureSHA256 || !decisionPin.MatchString(b.OriginalSHA256) || !decisionPin.MatchString(b.PolicySHA256) || !decisionPin.MatchString(b.ClaimGroupSHA256) || !decisionPin.MatchString(b.JournalHeadSHA256) || !decisionPin.MatchString(b.ApplicabilitySHA256) || b.JournalEntries < 1 || b.JournalEntries > socialwatch.MaxEntries || b.RecordPath != path+b.CaptureID || b.ClaimsExtractionVerified || b.ProviderAccessVerified || index >= len(h.SourceTimings) {
+			if r.Command.Source == nil || r.Command.Validate() != nil || b.CaptureID != r.Command.Source.CaptureID || b.CaptureSHA256 != r.Command.Source.CaptureSHA256 || !decisionPin.MatchString(b.OriginalSHA256) || !decisionPin.MatchString(b.PolicySHA256) || !decisionPin.MatchString(b.ClaimGroupSHA256) || !decisionPin.MatchString(b.JournalHeadSHA256) || !decisionPin.MatchString(b.ApplicabilitySHA256) || b.JournalEntries < 1 || b.RecordPath != path+b.CaptureID || b.ClaimsExtractionVerified || b.ProviderAccessVerified || index >= len(h.SourceTimings) {
 				return ErrPaperAttributionInvalid
 			}
 			want.Schema, want.Method, want.Command, want.Source = "mantik-finalized-decision-review-v2", "owned-social-copy-decision-claims-v1", clone(r.Command), clone(b)
@@ -125,8 +125,8 @@ func withClaimReviewAttribution(ctx context.Context, out PaperAttributionCatalog
 			}
 			found := false
 			// Only the source prefix bound by the actual reviewed record applies.
-			for index, e := range sources[0].Entries {
-				if index >= r.Source.JournalEntries {
+			for _, e := range sources[0].Entries {
+				if e.Sequence > r.Source.JournalEntries {
 					break
 				}
 				c := e.Capture

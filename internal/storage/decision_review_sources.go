@@ -78,7 +78,7 @@ func sourceDecisionReview(c DecisionReviewCommand, d PaperDecisionRecord, at tim
 		}
 		end++
 	}
-	journal.Entries = journal.Entries[:end]
+	journal = journal.Prefix(end)
 	catalog, err := socialwatch.Read(journal)
 	if err != nil {
 		return DecisionReviewRecord{}, err
@@ -120,7 +120,7 @@ func sourceDecisionReview(c DecisionReviewCommand, d PaperDecisionRecord, at tim
 	r.Schema = "mantik-finalized-decision-review-v2"
 	r.Method = "owned-social-copy-decision-claims-v1"
 	r.Command = clone(c)
-	r.Source = &DecisionReviewSourceBinding{Kind: kind, CaptureID: capture.Command.ID, CaptureSHA256: capture.SHA256, OriginalSHA256: capture.Command.OriginalSHA256, PolicySHA256: capture.Command.PolicySHA256, ClaimGroupSHA256: capture.ClaimGroupSHA256, JournalEntries: len(journal.Entries), JournalHeadSHA256: catalog.HeadSHA256, ApplicabilitySHA256: applicability.SHA256, RecordPath: path + capture.Command.ID}
+	r.Source = &DecisionReviewSourceBinding{Kind: kind, CaptureID: capture.Command.ID, CaptureSHA256: capture.SHA256, OriginalSHA256: capture.Command.OriginalSHA256, PolicySHA256: capture.Command.PolicySHA256, ClaimGroupSHA256: capture.ClaimGroupSHA256, JournalEntries: journal.Entries[len(journal.Entries)-1].Sequence, JournalHeadSHA256: catalog.HeadSHA256, ApplicabilitySHA256: applicability.SHA256, RecordPath: path + capture.Command.ID}
 	r.SHA256 = ""
 	r.SHA256 = workerplan.Hash(r)
 	// Include the binding in the same existing record byte bound.

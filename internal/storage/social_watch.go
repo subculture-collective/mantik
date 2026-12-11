@@ -16,12 +16,16 @@ type SocialWatchStore interface {
 
 func (m *Memory) socialJournalLocked() (socialwatch.Journal, error) {
 	if m.socialJournal == nil {
+		if m.socialArchive.last("entry") != 0 {
+			return socialwatch.Journal{}, socialwatch.ErrInvalid
+		}
 		return socialwatch.New(m.receiverID)
 	}
 	if m.socialJournal.ReceiverID != m.receiverID {
 		return socialwatch.Journal{}, ErrReceiverMismatch
 	}
-	return clone(*m.socialJournal), nil
+	j := clone(*m.socialJournal)
+	return j, verifySocialArchive(context.Background(), m.socialArchive, j, m.socialArchive.last("entry"), m.socialArchive.last("dispatch"))
 }
 func (m *Memory) ApplySocialCommand(ctx context.Context, c socialwatch.Command, now func() time.Time) (socialwatch.Receipt, error) {
 	m.mu.Lock()
@@ -33,7 +37,7 @@ func (m *Memory) ApplySocialCommand(ctx context.Context, c socialwatch.Command, 
 	if err != nil {
 		return socialwatch.Receipt{}, err
 	}
-	next, r, err := socialwatch.Append(old, c, now)
+	next, r, err := appendSocialCommand(ctx, m.socialArchive, old, c, now)
 	if err != nil {
 		return socialwatch.Receipt{}, err
 	}
@@ -60,10 +64,25 @@ func (m *Memory) SocialHistory(ctx context.Context) (socialwatch.Catalog, error)
 	}
 	return socialwatch.Read(j)
 }
+
+// readSocialJournal also matches the journal to its archive. The archive's
+// last rows are read in the same statement as the journal, so a rotation that
+// commits in between cannot make them disagree.
 func readSocialJournal(ctx context.Context, tx pgx.Tx, owner string) (socialwatch.Journal, error) {
 	var raw []byte
-	err := tx.QueryRow(ctx, "SELECT payload FROM mantik_social_watch_journal WHERE singleton").Scan(&raw)
+	var lastEntry, lastDispatch int64
+	err := tx.QueryRow(ctx, `SELECT payload,
+ coalesce((SELECT max(sequence) FROM mantik_social_archive WHERE kind='entry'),0),
+ coalesce((SELECT max(sequence) FROM mantik_social_archive WHERE kind='dispatch'),0)
+ FROM mantik_social_watch_journal WHERE singleton`).Scan(&raw, &lastEntry, &lastDispatch)
 	if err == pgx.ErrNoRows {
+		var archived bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM mantik_social_archive)").Scan(&archived); err != nil {
+			return socialwatch.Journal{}, err
+		}
+		if archived {
+			return socialwatch.Journal{}, socialwatch.ErrInvalid
+		}
 		return socialwatch.New(owner)
 	}
 	if err != nil {
@@ -76,7 +95,7 @@ func readSocialJournal(ctx context.Context, tx pgx.Tx, owner string) (socialwatc
 	if j.ReceiverID != owner {
 		return j, ErrReceiverMismatch
 	}
-	return j, nil
+	return j, verifySocialArchive(ctx, pgSocialArchive{tx}, j, lastEntry, lastDispatch)
 }
 func (p *Postgres) ApplySocialCommand(ctx context.Context, c socialwatch.Command, now func() time.Time) (socialwatch.Receipt, error) {
 	tx, err := p.pool.Begin(ctx)
@@ -94,7 +113,7 @@ func (p *Postgres) ApplySocialCommand(ctx context.Context, c socialwatch.Command
 	if err != nil {
 		return socialwatch.Receipt{}, err
 	}
-	next, r, err := socialwatch.Append(j, c, now)
+	next, r, err := appendSocialCommand(ctx, pgSocialArchive{tx}, j, c, now)
 	if err != nil {
 		return socialwatch.Receipt{}, err
 	}
@@ -120,27 +139,7 @@ func (p *Postgres) ApplySocialCommand(ctx context.Context, c socialwatch.Command
 	return r, nil
 }
 func (p *Postgres) SocialHistory(ctx context.Context) (socialwatch.Catalog, error) {
-	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return socialwatch.Catalog{}, err
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	var owner string
-	if err = tx.QueryRow(ctx, "SELECT id FROM mantik_research_receiver WHERE singleton").Scan(&owner); err != nil {
-		return socialwatch.Catalog{}, err
-	}
-	j, err := readSocialJournal(ctx, tx, owner)
-	if err != nil {
-		return socialwatch.Catalog{}, err
-	}
-	out, err := socialwatch.Read(j)
-	if err != nil {
-		return socialwatch.Catalog{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return socialwatch.Catalog{}, err
-	}
-	return out, nil
+	return p.SocialHistoryWith(ctx, nil)
 }
 
 var _ SocialWatchStore = (*Memory)(nil)

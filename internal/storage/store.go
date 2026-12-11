@@ -96,6 +96,7 @@ type Memory struct {
 	paperEvaluationPlans        map[string]PaperEvaluationDeclaration
 	evaluationAssessments       map[string]PaperEvaluationAssessment
 	socialJournal               *socialwatch.Journal
+	socialArchive               memorySocialArchive
 	ownedAllocations            ownedAllocationJournal
 	ownedAllocationArchive      []retainedOwnedAllocation
 	ownedAllocationIndex        ownedAllocationArchiveIndex

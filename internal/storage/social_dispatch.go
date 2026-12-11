@@ -245,7 +245,7 @@ func (m *Memory) DispatchSocialResearch(ctx context.Context, c SocialResearchDis
 	if err != nil {
 		return SocialResearchDispatchReceipt{}, err
 	}
-	next, receipt, err := appendSocialDispatch(m.receiverID, j, m.state.Routing, c, now)
+	next, receipt, err := dispatchArchivedSocial(ctx, m.socialArchive, m.receiverID, j, m.state.Routing, c, now)
 	if err != nil {
 		return SocialResearchDispatchReceipt{}, err
 	}
@@ -303,7 +303,7 @@ func (p *Postgres) socialDispatchAccess(ctx context.Context, c *SocialResearchDi
 	}
 	var receipt SocialResearchDispatchReceipt
 	if c != nil {
-		state.Routing, receipt, err = appendSocialDispatch(owner, j, state.Routing, *c, now)
+		state.Routing, receipt, err = dispatchArchivedSocial(ctx, pgSocialArchive{tx}, owner, j, state.Routing, *c, now)
 		if err != nil {
 			return SocialResearchDispatchCatalog{}, SocialResearchDispatchReceipt{}, err
 		}

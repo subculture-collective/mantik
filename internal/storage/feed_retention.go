@@ -16,6 +16,11 @@ import (
 
 const MaxFeedRetentionBytes = 2 << 20
 
+// A v1 retention also kept every social research input. Since v2 the social
+// journal rotation owns those inputs, and a retention names none of them.
+const feedRetentionV1 = "mantik-feed-retention-v1"
+const feedRetentionV2 = "mantik-feed-retention-v2"
+
 // A retirement names the actual paper checkpoint verified before the owner
 // removes sources. Kept hashes distinguish intentional retirement from loss of
 // a source which ongoing coverage or routing still owns. Prefixes keep the
@@ -41,7 +46,7 @@ type FeedKeptSource struct {
 func (r FeedRetention) Validate() error {
 	sha := r.SHA256
 	r.SHA256 = ""
-	if r.Schema != "mantik-feed-retention-v1" || !ValidReceiverID(r.ReceiverID) || r.Sequence < 1 ||
+	if r.Schema != feedRetentionV1 && r.Schema != feedRetentionV2 || !ValidReceiverID(r.ReceiverID) || r.Sequence < 1 ||
 		r.Sequence == 1 && r.PreviousSHA256 != "" || r.Sequence > 1 && !decisionPin.MatchString(r.PreviousSHA256) ||
 		r.Checkpoint.Validate() != nil || r.Checkpoint.ReceiverID != r.ReceiverID || r.Prefixes == nil || r.Kept == nil ||
 		len(r.Prefixes) != r.Checkpoint.Archive.Registrations || workerplan.Hash(r.Prefixes) != r.Checkpoint.PrefixesSHA256 ||
@@ -196,12 +201,12 @@ func retainedFeedSources(feed FeedEvidenceSnapshot, checkpoint PaperFeedCheckpoi
 	if checkpoint.Validate() != nil {
 		return FeedEvidenceSnapshot{}, nil, ErrFeedArchiveConflict
 	}
-	return planRetainedFeed(feed, checkpoint.PaperFeedCheckpointHeader, checkpoint.Prefixes, previous)
+	return planRetainedFeed(feedRetentionV2, feed, checkpoint.PaperFeedCheckpointHeader, checkpoint.Prefixes, previous)
 }
 
-func planRetainedFeed(feed FeedEvidenceSnapshot, checkpoint PaperFeedCheckpointHeader, prefixes []PaperFeedPrefix, previous *FeedRetention) (FeedEvidenceSnapshot, *FeedRetention, error) {
+func planRetainedFeed(schema string, feed FeedEvidenceSnapshot, checkpoint PaperFeedCheckpointHeader, prefixes []PaperFeedPrefix, previous *FeedRetention) (FeedEvidenceSnapshot, *FeedRetention, error) {
 	canonical, err := canonicalArchiveSource(feed)
-	if err != nil || checkpoint.Validate() != nil || checkpoint.ReceiverID != feed.ReceiverID || workerplan.Hash(canonical) != checkpoint.Archive.SourceSHA256 {
+	if err != nil || schema != feedRetentionV1 && schema != feedRetentionV2 || checkpoint.Validate() != nil || checkpoint.ReceiverID != feed.ReceiverID || workerplan.Hash(canonical) != checkpoint.Archive.SourceSHA256 {
 		return FeedEvidenceSnapshot{}, nil, ErrFeedArchiveConflict
 	}
 	index := newFeedPrefixIndex(feed)
@@ -309,7 +314,7 @@ func planRetainedFeed(feed FeedEvidenceSnapshot, checkpoint PaperFeedCheckpointH
 			}
 		}
 	}
-	r := &FeedRetention{Schema: "mantik-feed-retention-v1", ReceiverID: feed.ReceiverID, Sequence: 1, Checkpoint: checkpoint, Prefixes: clone(prefixes), Kept: []FeedKeptSource{}}
+	r := &FeedRetention{Schema: schema, ReceiverID: feed.ReceiverID, Sequence: 1, Checkpoint: checkpoint, Prefixes: clone(prefixes), Kept: []FeedKeptSource{}}
 	if previous != nil {
 		if previous.Validate() != nil || previous.ReceiverID != feed.ReceiverID {
 			return FeedEvidenceSnapshot{}, nil, ErrFeedArchiveConflict
@@ -330,8 +335,10 @@ func planRetainedFeed(feed FeedEvidenceSnapshot, checkpoint PaperFeedCheckpointH
 		add("admission", id)
 	}
 	if out.Routing != nil {
-		for id := range out.Routing.Inputs {
-			add("input", id)
+		for id, i := range out.Routing.Inputs {
+			if schema == feedRetentionV1 || i.Input.Source != routing.OwnedSocialResearchSource {
+				add("input", id)
+			}
 		}
 	}
 	slices.SortFunc(r.Kept, func(a, b FeedKeptSource) int {
@@ -412,7 +419,7 @@ func auditFeedRetention(feed FeedEvidenceSnapshot, original FeedArchive) error {
 	if original.FeedArchiveHeader != r.Checkpoint.Archive || original.Validate() != nil {
 		return ErrFeedArchiveConflict
 	}
-	_, expected, err := planRetainedFeed(original.Source, r.Checkpoint, r.Prefixes, original.Source.Retention)
+	_, expected, err := planRetainedFeed(r.Schema, original.Source, r.Checkpoint, r.Prefixes, original.Source.Retention)
 	if err != nil || !reflect.DeepEqual(expected, r) {
 		return ErrFeedArchiveConflict
 	}

@@ -33,9 +33,11 @@ their original receipt and do not read a new clock.
 status: `connector_not_configured` by default, or the SEC connector's latest
 checked status for an `sec-edgar` watch when intake is configured. The social
 endpoints remain compatible; both sets of routes operate on the same owner and
-immutable history. Full source history is read through
-`GET /v1/social-history`, including all policy revisions, social records and
-copy records. These reads contact no connector.
+immutable history. The working history is read through
+`GET /v1/social-history`, including policy revisions, social records and copy
+records; older entries move to the archive
+([rotation and archive](owned-social-watches.md#rotation-and-archive)). These
+reads contact no connector.
 
 [Typed supervision](supervision-tools.md) exposes the same owner through
 `change_copy_watch_policy` and `inspect_record` kinds `copy_watch` and
@@ -280,8 +282,8 @@ A retained copy capture under a `bounded_paper_follow` watch can be selected
 for a follow proposal with `POST /v1/copy-follow-proposals`, accepting only
 `id`, `receiver_id`, `capture_id` and `capture_sha256` (the hash pins the
 complete retained capture receipt). `GET /v1/copy-follow-proposals/{id}`
-reads one canonical proposal back, and `GET /v1/social-history` includes all
-of them under `follow_proposals`.
+reads one canonical proposal back, from the archive if it moved there, and
+`GET /v1/social-history` includes the working ones under `follow_proposals`.
 
 Eligibility is checked by the owner at issuance and replayed: the capture
 must be accepted under the current policy pin, within its observation-delay
