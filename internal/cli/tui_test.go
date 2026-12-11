@@ -28,6 +28,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/workhealth"
 )
 
 func TestTUIAliasDispatch(t *testing.T) {
@@ -155,9 +156,10 @@ func testTUI(t *testing.T, base string) *tuiModel {
 	m := newTUIModel(context.Background(), base, t.TempDir(), "", 100)
 	m.rest, m.width, m.height = 0, 130, 40
 	m.env.binary = "/bin/echo" // commands only print their arguments
-	m.env.units = func(context.Context) []tuiUnit {
-		return []tuiUnit{{Unit: "mantik-supervisor.service", Active: "active", Sub: "running"}, {Unit: "mantik-qual-collect.timer", Active: "failed", Sub: "failed"}}
+	m.env.units = func(context.Context) ([]tuiUnit, error) {
+		return []tuiUnit{{Unit: supervisorUnit, Active: "active", Sub: "running"}, {Unit: "mantik-qual-collect.timer", Active: "failed", Sub: "failed"}}, nil
 	}
+	m.env.safety = func(context.Context, tuiUnit) safetyResult { return safetyResult{current: true} }
 	m.env.log = func(context.Context, tuiUnit) ([]string, error) { return []string{"the log says hello"}, nil }
 	t.Cleanup(m.env.stopJobs)
 	m.View()
@@ -247,21 +249,92 @@ func TestTUIEveryPageFitsTheScreen(t *testing.T) {
 func TestTUIHome(t *testing.T) {
 	m := testTUI(t, tuiService(t, nil))
 	wantOnScreen(t, m, "$100,234.50", "-$65.50 (-0.07%)", "Paper book book-1", "Rehearsal window-1", "opens in 3 days", "what a day for $TEST", "TEST", "open until",
-		"Bluesky posts is not working", "mantik-qual-collect.timer is failed")
+		"Bluesky posts is not working", "mantik-qual-collect.timer is failed", "checks pass")
 	for _, demo := range []string{"demo-case", "fixture"} {
 		if strings.Contains(m.screen(), demo) {
 			t.Errorf("home shows the demo: %s", demo)
 		}
 	}
 
-	m = testTUI(t, tuiService(t, map[string]any{"/v1/broker-account": 502}))
-	wantOnScreen(t, m, "The paper account cannot be read", "the test refuses")
+	for _, status := range []int{500, 502} {
+		m = testTUI(t, tuiService(t, map[string]any{"/v1/broker-account": status}))
+		wantOnScreen(t, m, "Cannot read the paper account", "the test refuses")
+	}
+	m = testTUI(t, tuiService(t, map[string]any{"/v1/trading-records": 500}))
+	wantOnScreen(t, m, "Cannot read the paper books and trading windows")
 	m = testTUI(t, tuiService(t, map[string]any{"/v1/broker-account": 404, "/v1/trading-records": 404}))
 	wantOnScreen(t, m, "started without an Alpaca paper account")
 	m = testTUI(t, "http://127.0.0.1:1")
-	wantOnScreen(t, m, "cannot be reached")
+	if n := strings.Count(m.screen(), "• The Mantik service cannot be reached"); n != 1 {
+		t.Errorf("the unreachable service is reported %d times:\n%s", n, m.screen())
+	}
 	m = testTUI(t, tuiService(t, map[string]any{"/v1/operations": 401}))
 	wantOnScreen(t, m, "MANTIK_API_TOKEN")
+}
+
+// A safety check that does not pass must never look healthy.
+func TestTUIHomeSafety(t *testing.T) {
+	load := func(replace map[string]any, safety safetyResult) *tuiModel {
+		m := testTUI(t, tuiService(t, replace))
+		m.env.safety = func(context.Context, tuiUnit) safetyResult { return safety }
+		m.press("r")
+		return m
+	}
+	const alarm = "safety check does not pass (the quotes are old)"
+	old := safetyResult{text: "the quotes are old"}
+	wantOnScreen(t, load(nil, old), alarm)
+	wantOnScreen(t, load(map[string]any{"/v1/broker-account": 502}, old), alarm)
+	m := load(map[string]any{"/v1/broker-account": alpaca.PaperAccountStatus{Status: "ACTIVE"}}, old)
+	wantOnScreen(t, m, "waits for the market to open")
+	if strings.Contains(m.screen(), alarm) {
+		t.Error("an alarm while the market is closed")
+	}
+	m.env.units = func(context.Context) ([]tuiUnit, error) { return nil, errors.New("systemctl does not answer") }
+	m.press("r")
+	wantOnScreen(t, m, "Cannot read the background services. systemctl does not answer")
+}
+
+func TestReadSafety(t *testing.T) {
+	now := time.Date(2025, 1, 6, 15, 0, 0, 0, time.UTC)
+	event := func(code string, ready bool, at time.Time) string {
+		var out bytes.Buffer
+		if err := emit(&out, incubationSupervisionEvent{Kind: "safety", At: at, Health: &workhealth.Check{Ready: ready, Code: code, At: at}}); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	pass, begun := event("book_safety_workers_current", true, now), event("book_safety_cycle_in_progress", false, now)
+	for name, c := range map[string]struct {
+		log  string
+		want string // empty when the check passes
+	}{
+		"passes":             {"half an object\n}\nStarted.\n" + begun + pass + "a warning\n" + begun, ""},
+		"silent":             {"Started.\n", "not reported yet"},
+		"checking":           {begun, "not reported yet"},
+		"failing":            {pass + event("book_safety_cycle_failed", false, now), "book safety cycle failed"},
+		"quotes went away":   {pass + event("independent_safety_quotes_unavailable", false, now.Add(-time.Hour)) + strings.Repeat("a warning\n", 500), "independent safety quotes unavailable"},
+		"stopped reporting":  {event("book_safety_workers_current", true, now.Add(-6*time.Minute)), "its last report was 6m ago"},
+		"another kind of it": {strings.ReplaceAll(pass, `"safety"`, `"cycle"`), "not reported yet"},
+	} {
+		got := readSafety(c.log, now)
+		if got.current != (c.want == "") || !strings.Contains(got.text, c.want) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	if got := supervisorSafety(t.Context(), tuiUnit{Unit: supervisorUnit, Active: "inactive"}); got.current || got.text == "" {
+		t.Error(got)
+	}
+}
+
+func TestUnitDown(t *testing.T) {
+	for _, c := range []struct {
+		unit, active string
+		down         bool
+	}{{supervisorUnit, "active", false}, {supervisorUnit, "inactive", true}, {quotesUnit, "activating", true}, {collectorUnit, "inactive", false}, {collectorUnit, "failed", true}, {"mantik-qual-collect.timer", "inactive", true}} {
+		if got := (tuiUnit{Unit: c.unit, Active: c.active}).down(); got != c.down {
+			t.Error(c, got)
+		}
+	}
 }
 
 func TestTUIStocks(t *testing.T) {
@@ -332,7 +405,7 @@ func TestTUIFollowsAccounts(t *testing.T) {
 	m.press("b", "@someone.else.com", "enter", "enter")
 	wantOnScreen(t, m, "Name at least one stock")
 	m.press("$test, spy", "enter")
-	if got, want := m.lastRun(t), "bluesky-watch --api-url "+m.env.base+" --account someone.else.com --symbols SPY,TEST"; got != want {
+	if got, want := m.lastRun(t), "bluesky-watch --api-url "+m.env.base+" --account someone.else.com --symbols SPY,TEST --resume"; got != want {
 		t.Errorf("started %q, want %q", got, want)
 	}
 	m.press("4", "e", ", qqq", "enter")
@@ -366,6 +439,12 @@ func TestTUIBookActionsNeedAYes(t *testing.T) {
 			t.Errorf("%q lacks %q", got, want)
 		}
 	}
+	m.env.setBook("book-2") // which has not loaded yet
+	m.press("p")
+	if m.overlay != nil {
+		t.Fatal("an action on one book was offered for another")
+	}
+	m.env.setBook("book-1")
 	m.press("c")
 	wantOnScreen(t, m, "not halted")
 	m.press("u")
@@ -388,6 +467,13 @@ func TestTUIPaletteAndCommands(t *testing.T) {
 	}
 	if m.section().id != "jobs" {
 		t.Errorf("the output is not shown but %s", m.section().id)
+	}
+	jobs := len(m.env.jobList())
+	m.press(":", "mantik incubation", "enter", "--action run", "enter")
+	wantOnScreen(t, m, "Run mantik incubation?", "paper account")
+	m.press("esc", ":", "mantik incubation", "enter", "--action show", "enter")
+	if got := m.lastRun(t); got != "incubation --action show" || len(m.env.jobList()) != jobs+1 {
+		t.Errorf("started %q", got)
 	}
 	m.press(":", "zzzz", "esc", "9", "enter") // the first list of records
 	if m.section().id != "list" || m.env.path != "/v1/trading-records" {

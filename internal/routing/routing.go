@@ -169,8 +169,8 @@ func register(s *domain.RoutingState, d domain.TriggerDefinition, ownedSocial bo
 	}
 	count := 0
 	for _, old := range next.Definitions {
-		// Social research definitions have their own bound, so retained posts
-		// do not use up the operator's triggers.
+		// The dispatch limit bounds social research, so retained posts do not
+		// use up the operator's triggers. The same holds for cases below.
 		if old.Owner != "operations" && old.Owner != OwnedSocialResearchSource {
 			count++
 		}
@@ -376,7 +376,7 @@ func routeCase(s *domain.RoutingState, d domain.TriggerDefinition, at time.Time,
 	latest := -1
 	count := 0
 	for index, c := range s.Cases {
-		if c.Behavior == d.Behavior {
+		if c.Behavior == d.Behavior && c.Owner != OwnedSocialResearchSource {
 			count++
 		}
 		if c.Owner == d.Owner && c.CaseKey == d.CaseKey {
@@ -404,7 +404,7 @@ func routeCase(s *domain.RoutingState, d domain.TriggerDefinition, at time.Time,
 	if d.Behavior == "act" {
 		limit = 4
 	}
-	if count >= limit {
+	if count >= limit && d.Owner != OwnedSocialResearchSource {
 		return domain.RoutingMatch{}, false
 	}
 	hash := sha256.Sum256([]byte(d.Owner + "/" + d.CaseKey))

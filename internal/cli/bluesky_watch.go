@@ -98,7 +98,11 @@ func saveBlueskyWatch(ctx context.Context, base string, profiles blueskyProfiles
 			p.Enabled = *edit.Enabled
 		}
 		if slices.Equal(before.Symbols, p.Symbols) && before.Enabled == p.Enabled {
-			_, err := fmt.Fprintf(out, "No change: already following %s for %s.\n", label, strings.Join(p.Symbols, ", "))
+			state := "already following"
+			if !p.Enabled {
+				state = "still paused:"
+			}
+			_, err := fmt.Fprintf(out, "No change: %s %s for %s.\n", state, label, strings.Join(p.Symbols, ", "))
 			return err
 		}
 		policy, previous, verb = p, w.Policy.SHA256, "Updated"

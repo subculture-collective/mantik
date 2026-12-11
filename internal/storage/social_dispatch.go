@@ -42,7 +42,8 @@ func socialDispatchPrefix(j socialwatch.Journal, head string) (socialwatch.Journ
 	return j, socialwatch.ErrConflict
 }
 
-// MaxSocialResearchDispatches bounds the retained receipts.
+// MaxSocialResearchDispatches bounds the retained receipts, and so the
+// triggers and research cases that retained posts create.
 const MaxSocialResearchDispatches = 256
 
 // retainedResearchRequest finds a request issued inside this journal prefix.

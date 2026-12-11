@@ -105,6 +105,8 @@ func marketRoutes(mux *http.ServeMux, source MarketSource, clock Clock) {
 	// serve runs load at most once per age for key. A client that hangs up
 	// must not leave its cancellation behind as the kept reply.
 	serve := func(w http.ResponseWriter, r *http.Request, key string, age time.Duration, load func(context.Context) (any, error)) {
+		// The server's own limit is shorter than a slow provider needs.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
 		value, err := cache.read(clock, key, age, func() (any, error) {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 25*time.Second)
 			defer cancel()
@@ -179,7 +181,8 @@ func marketRoutes(mux *http.ServeMux, source MarketSource, clock Clock) {
 	})
 }
 
-// readMarketStock reads every part it can. Only an unknown symbol fails.
+// readMarketStock reads every part it can. It fails when the symbol is unknown
+// or no part could be read.
 func readMarketStock(ctx context.Context, source MarketSource, symbol string, now time.Time) (MarketStock, error) {
 	out := MarketStock{Symbol: symbol, Days: []alpaca.StockDay{}, Benchmark: []alpaca.StockDay{}, News: []alpaca.StockNews{}, Events: []alpaca.StockEvent{}, Unavailable: map[string]string{}, ReadAt: now.UTC()}
 	var err error
@@ -228,5 +231,8 @@ func readMarketStock(ctx context.Context, source MarketSource, symbol string, no
 		}
 	})
 	wg.Wait()
+	if len(out.Unavailable) == 5 {
+		return out, errors.New(out.Unavailable["quote"])
+	}
 	return out, nil
 }

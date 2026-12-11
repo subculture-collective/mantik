@@ -82,7 +82,7 @@ func mantikStateDir() (string, error) {
 func gatherInvestigation(ctx context.Context, base, symbol, question string, now time.Time) (stockNote, error) {
 	out := stockNote{Schema: investigationSchema, Authority: "advisory_research_only", Symbol: symbol, Question: question, At: now.UTC().Truncate(time.Second), Evidence: []noteEvidence{}, Missing: map[string]string{}}
 	var stock service.MarketStock
-	if err := request(ctx, base, "/v1/market/stocks/"+symbol, nil, &stock); err != nil {
+	if err := requestBoundedWithTimeout(ctx, base, "/v1/market/stocks/"+symbol, nil, &stock, nil, 8<<20, false, 30*time.Second); err != nil {
 		var failure *httpFailure
 		if errors.As(err, &failure) && failure.Code == service.MarketNotConfigured {
 			return out, errors.New("the service has no market view; start it with paper-account-credentials-file and paper-account-id")
@@ -397,6 +397,9 @@ func writeUpInvestigation(ctx context.Context, journal string, provider model.Pr
 		return noteWriteUp{}, err
 	}
 	record, err := j.Call(ctx, model.Call{Provider: provider, Model: name, RestrictedTools: true, Prompt: investigationModelPrompt(v), Timeout: 2 * time.Minute}, investigationDailyCalls)
+	if errors.Is(err, model.ErrBudgetExhausted) {
+		return noteWriteUp{}, errors.New("today's model calls are used up")
+	}
 	if err != nil {
 		return noteWriteUp{}, err
 	}

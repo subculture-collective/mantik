@@ -37,9 +37,10 @@ from anywhere.
 
 ## What it can change
 
-Every change runs a `mantik` or `systemctl --user` command, shown with its
-output under Runs › Output. Changes to a paper book and to background services
-ask first and start only after `y`. The service keeps its own checks: an owner
+Everything but the stock watchlist changes through a `mantik` or
+`systemctl --user` command, shown with its output under Runs › Output. Changes
+to a paper book or a background service, and commands that can place paper
+orders, start only after `y`. The service keeps its own checks: an owner
 action names the book version it was decided on, and the service refuses it if
 the book has changed.
 
@@ -47,11 +48,11 @@ the book has changed.
 | --- | --- |
 | Social › Accounts | `b` follow an account, `e` change its stocks, `p` pause or resume it |
 | Stocks | `i` investigate, `w` watch |
-| Portfolio › Paper book | halt or resume entries, pause, resume or retire a strategy, record a deposit |
-| Trading › Collector | start a collection run now |
-| System › Problems | recheck a problem or restore its work |
-| System › Services | restart, start or stop Mantik's user services |
-| Runs | start a run, or any command with its options |
+| Portfolio › Paper book | `p` pause, `u` resume or `x` retire a strategy, `c` clear a halt, `d` record a deposit |
+| Trading › Collector | `a` run the collector now |
+| System › Problems | `x` recheck a problem |
+| System › Services | `a` start, `t` restart or `x` stop one of Mantik's user services |
+| Runs | start a run, or any `mantik` command with its options |
 
 The app never places an order itself. The collector run and the commands under
 Runs do what they do from a shell.
@@ -69,7 +70,8 @@ mantik investigate AAPL --writer none       # the facts without a write-up
 An investigation collects prices, corporate actions, news and retained posts
 about one stock and numbers each fact. A subscription model (`--writer claude`
 or `codex`) can then write them up. Statements that cite no collected fact are
-left out, and the note says how many. At most 40 write-ups run per UTC day.
+left out, and the note says how many. Write-ups stop at 40 model calls in a UTC
+day, counted with any others that use `~/.local/state/mantik/model-journal`.
 
 Notes are saved with mode 0600 under `~/.local/state/mantik/investigations`.
 A note is advisory research. Nothing in Mantik reads it back as evidence, and

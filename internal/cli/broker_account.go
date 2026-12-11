@@ -43,6 +43,11 @@ type brokerAccount struct {
 	Status     alpaca.PaperAccountStatus
 }
 
+// marketClosed is false when the account could not be read.
+func (a brokerAccount) marketClosed() bool {
+	return a.Configured && a.Failure == "" && !a.Status.MarketOpen
+}
+
 // dayMove is the change in equity since the last close.
 func dayMove(s brokerAccountStatus) (dollars, percentage float64) {
 	now, before := decimal(s.Equity), decimal(s.LastEquity)

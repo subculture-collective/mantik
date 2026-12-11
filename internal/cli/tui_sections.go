@@ -733,7 +733,11 @@ func loadProblems(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 
 func loadUnits(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	pane := tuiPane{columns: []tuiColumn{{title: "Service", width: 30}, {title: "State", width: 18}, {title: "Next run", width: 13, optional: true}, {title: "What it does", optional: true}}, empty: "Mantik has no background services on this machine."}
-	for _, u := range e.units(ctx) {
+	units, err := e.units(ctx)
+	if err != nil {
+		return pane, err
+	}
+	for _, u := range units {
 		t := toneDim
 		if u.Active == "active" {
 			t = toneGood
@@ -915,6 +919,8 @@ func openRecords(m *tuiModel, path string) tea.Cmd {
 	m.env.mu.Unlock()
 	s, _, _ := m.find("records", "list")
 	st := m.state(s)
+	loading := st.loading
 	*st = *newSectionState()
+	st.loading, st.again = loading, loading // the old path may still be loading
 	return m.goTo("records", "list")
 }

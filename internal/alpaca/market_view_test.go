@@ -42,7 +42,7 @@ func TestMarketViewReads(t *testing.T) {
 		body := ""
 		switch r.URL.Path {
 		case "/v2/stocks/snapshots":
-			body = `{"TEST":{"latestTrade":{"p":10.5,"t":"2026-01-05T15:00:00Z"},"latestQuote":{"bp":10.4,"ap":10.6},"dailyBar":{"o":10,"h":11,"l":9,"c":10.5,"v":100},"prevDailyBar":{"c":10}},"IDLE":{},"bad symbol":{"latestTrade":{"p":1}}}`
+			body = `{"TEST":{"latestTrade":{"p":10.5,"t":"2026-01-05T15:00:00Z"},"latestQuote":{"bp":10.4,"ap":10.6},"dailyBar":{"o":10,"h":11,"l":9,"c":10.5,"v":100,"t":"2026-01-05T05:00:00Z"},"prevDailyBar":{"c":10}},"IDLE":{},"bad symbol":{"latestTrade":{"p":1}}}`
 		case "/v2/stocks/bars":
 			if r.URL.Query().Get("page_token") == "" {
 				body = `{"bars":{"TEST":[{"t":"2026-01-02T05:00:00Z","o":9,"h":10,"l":8,"c":9.5,"v":50}]},"next_page_token":"more"}`
@@ -62,10 +62,18 @@ func TestMarketViewReads(t *testing.T) {
 		_, _ = w.Write([]byte(body))
 	})
 	ctx := t.Context()
+	v.now = func() time.Time { return time.Date(2026, 1, 5, 15, 0, 0, 0, time.UTC) }
 	quotes, err := v.Quotes(ctx, []string{"TEST", "IDLE", "TEST"})
 	if err != nil || len(quotes) != 1 || quotes[0].Symbol != "TEST" || quotes[0].Price != 10.5 || quotes[0].PreviousClose != 10 || quotes[0].Volume != 100 {
 		t.Fatal(quotes, err)
 	}
+	// Before the stock trades on the next day, that bar is the last session's.
+	v.now = func() time.Time { return time.Date(2026, 1, 6, 13, 0, 0, 0, time.UTC) }
+	quotes, err = v.Quotes(ctx, []string{"TEST"})
+	if err != nil || len(quotes) != 1 || quotes[0].PreviousClose != 10.5 || quotes[0].High != 0 {
+		t.Fatal(quotes, err)
+	}
+	queries = queries[:1]
 	days, err := v.Days(ctx, []string{"TEST"}, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	if err != nil || len(days["TEST"]) != 2 || days["TEST"][0].Date != "2026-01-02" || days["TEST"][1].Close != 10 {
 		t.Fatal(days, err)

@@ -37,7 +37,7 @@ type homeData struct {
 	quotes  []quoteLine
 	movers  []quoteLine // best first
 	units   []tuiUnit
-	safety  string // the supervisor's newest safety result
+	safety  safetyResult
 	notes   []stockNote
 	cycles  []service.QualCycleRecord
 
@@ -56,8 +56,6 @@ type tuiAlert struct {
 	where string
 }
 
-const safetyCurrent = "book_safety_workers_current"
-
 func loadHome(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	h := &homeData{at: time.Now()}
 	var mu sync.Mutex
@@ -66,23 +64,39 @@ func loadHome(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		defer mu.Unlock()
 		h.attention = append(h.attention, tuiAlert{t, text, where})
 	}
+	// Several parts that fail for one reason are reported once.
+	failures := map[string][]string{}
+	failed := func(part string, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		failures[err.Error()] = append(failures[err.Error()], part)
+	}
 	var group sync.WaitGroup
 	run := func(f func()) { group.Go(f) }
 	run(func() {
 		a, err := e.account(ctx)
+		if err != nil {
+			a = brokerAccount{Configured: true, Failure: err.Error()}
+		}
 		h.account = a
 		switch {
-		case err != nil: // the service itself; reported once below
+		case err != nil:
+			failed("the paper account", err)
 		case a.Failure != "":
-			alert(toneBad, "The paper account cannot be read. "+a.Failure, "")
+			alert(toneBad, "Cannot read the paper account. "+a.Failure, "")
 		case a.Status.Blocked:
 			alert(toneBad, "Alpaca has blocked trading in the paper account.", "")
 		}
 	})
-	run(func() { h.readQuotes(ctx, e) })
+	run(func() {
+		if err := h.readQuotes(ctx, e); err != nil && !isStatus(err, 404) { // 404: no prices are configured
+			failed("the stock prices", err)
+		}
+	})
 	run(func() {
 		records, err := e.trading(ctx)
 		if err != nil {
+			failed("the paper books and trading windows", err)
 			return
 		}
 		h.records = records
@@ -91,7 +105,7 @@ func loadHome(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		}
 		view, err := tuiGet[account.OwnerBookView](ctx, e, "/v1/capped-books/"+h.book+"/owner-view", tuiFresh)
 		if err != nil {
-			alert(toneBad, "The paper book "+h.book+" cannot be read. "+err.Error(), "Portfolio, Paper book")
+			failed("the paper book "+h.book, err)
 			return
 		}
 		h.view = &view
@@ -102,7 +116,7 @@ func loadHome(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	run(func() {
 		ops, err := e.operations(ctx)
 		if err != nil {
-			alert(toneBad, err.Error(), "")
+			failed("Mantik's own checks", err)
 			return
 		}
 		h.ops = &ops
@@ -125,6 +139,7 @@ func loadHome(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	run(func() {
 		social, err := e.social(ctx)
 		if err != nil {
+			failed("the followed posts", err)
 			return
 		}
 		h.social = &social
@@ -133,9 +148,9 @@ func loadHome(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 				alert(toneWarn, "Posts by "+watchName(w)+" cannot be read ("+strings.ReplaceAll(w.ConnectorError, "_", " ")+").", "Social, Accounts")
 			}
 		}
-		var sent struct{ Records []struct{} }
-		if v, err := tuiGet[struct{ Records []struct{} }](ctx, e, "/v1/social-research-dispatches", tuiSlower); err == nil {
-			sent = v
+		sent, err := tuiGet[struct{ Records []struct{} }](ctx, e, "/v1/social-research-dispatches", tuiSlower)
+		if err != nil {
+			failed("the research started from posts", err)
 		}
 		h.sent = len(sent.Records)
 		if len(social.History)*5 >= socialwatch.MaxEntries*4 || h.sent*5 >= storage.MaxSocialResearchDispatches*4 {
@@ -143,20 +158,27 @@ func loadHome(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		}
 	})
 	run(func() {
-		h.units = e.units(ctx)
-		if slices.ContainsFunc(h.units, func(u tuiUnit) bool { return u.Unit == "mantik-supervisor.service" }) {
-			h.safety = supervisorSafety(ctx, e)
+		var err error
+		if h.units, err = e.units(ctx); err != nil {
+			failed("the background services", err)
 		}
 		for _, u := range h.units {
+			if u.Unit == supervisorUnit {
+				h.safety = e.safety(ctx, u)
+			}
 			if u.down() {
 				alert(toneBad, "The background service "+u.Unit+" is "+u.Active+".", "System, Services")
 			}
 		}
 	})
 	run(func() {
-		h.notes, _ = e.notes()
-		settings := collectorSettings()
-		h.cycles, _ = collectorCycles(settings["QUAL_JOURNAL"])
+		var err error
+		if h.notes, err = e.notes(); err != nil {
+			failed("the investigations", err)
+		}
+		if h.cycles, err = collectorCycles(collectorSettings()["QUAL_JOURNAL"]); err != nil {
+			failed("the collector's runs", err)
+		}
 		if len(h.cycles) > 0 && h.cycles[0].Status == "failed" {
 			alert(toneBad, "The last collector run failed: "+h.cycles[0].Reason, "Trading, Collector")
 		}
@@ -165,9 +187,15 @@ func loadHome(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		}
 	})
 	group.Wait()
-	// Outside trading hours there are no prices, so the check fails then.
-	if h.safety != "" && h.safety != safetyCurrent && h.account.Status.MarketOpen {
-		alert(toneBad, "The supervisor's safety check fails while the market is open ("+strings.ReplaceAll(h.safety, "_", " ")+").", "System, Services")
+	for reason, parts := range failures {
+		text := reason
+		if slices.Sort(parts); len(parts) < 4 { // more than that is the whole service
+			text = sentence("Cannot read " + strings.Join(parts, " or ") + ". " + reason)
+		}
+		alert(toneBad, text, "")
+	}
+	if h.safety.text != "" && !h.account.marketClosed() {
+		alert(toneBad, "The supervisor's safety check does not pass ("+h.safety.text+").", "System, Services")
 	}
 	slices.SortStableFunc(h.attention, func(a, b tuiAlert) int {
 		if (a.tone == toneBad) != (b.tone == toneBad) {
@@ -183,14 +211,14 @@ func loadHome(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 
 // readQuotes fills in the market, the holdings and watchlist, and the largest
 // moves among every collected stock.
-func (h *homeData) readQuotes(ctx context.Context, e *tuiEnv) {
+func (h *homeData) readQuotes(ctx context.Context, e *tuiEnv) error {
 	u, err := e.stocks(ctx)
 	if err != nil {
-		return
+		return err
 	}
 	q, err := e.quotes(ctx, u.symbols)
 	if err != nil {
-		return
+		return err
 	}
 	line := func(s string) (quoteLine, bool) {
 		v, ok := q[s]
@@ -207,13 +235,14 @@ func (h *homeData) readQuotes(ctx context.Context, e *tuiEnv) {
 		}
 	}
 	slices.SortFunc(h.movers, func(a, b quoteLine) int { return cmp.Compare(b.move, a.move) })
+	return nil
 }
 
 // uniqueSymbols drops repeated and unreadable names and keeps the order.
 func uniqueSymbols(list []string) []string {
 	var out []string
 	for _, s := range list {
-		if stockSymbol.MatchString(s) && !slices.Contains(out, s) && len(out) < 100 {
+		if stockSymbol.MatchString(s) && !slices.Contains(out, s) {
 			out = append(out, s)
 		}
 	}
@@ -495,12 +524,12 @@ func (h *homeData) windowCard(width int) []string {
 		}
 	}
 	switch {
-	case h.safety == safetyCurrent:
+	case h.safety.current:
 		lines = append(lines, paint(toneDim, clip("Safety", 8))+"  "+paint(toneGood, "checks pass"))
-	case h.safety != "" && !h.account.Status.MarketOpen:
+	case h.safety.text != "" && h.account.marketClosed(): // there are no prices to check with
 		lines = append(lines, paint(toneDim, clip("Safety", 8))+"  waits for the market to open")
-	case h.safety != "":
-		lines = append(lines, paint(toneDim, clip("Safety", 8))+"  "+paint(toneBad, "checks fail"))
+	case h.safety.text != "":
+		lines = append(lines, paint(toneDim, clip("Safety", 8))+"  "+paint(toneBad, h.safety.text))
 	}
 	if len(h.cycles) > 0 {
 		c := h.cycles[0]

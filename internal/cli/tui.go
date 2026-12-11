@@ -42,13 +42,15 @@ type tuiEnv struct {
 	binary string // this program, for the commands the app starts
 	limit  int
 	// What runs in the background on this machine.
-	units func(context.Context) []tuiUnit
-	log   func(context.Context, tuiUnit) ([]string, error)
+	units  func(context.Context) ([]tuiUnit, error)
+	log    func(context.Context, tuiUnit) ([]string, error)
+	safety func(context.Context, tuiUnit) safetyResult
 
 	mu      sync.Mutex
 	book    string
 	cache   map[string]tuiCached
 	jobs    []*tuiJob
+	started int      // jobs so far
 	lookups []string // stocks opened by name
 	path    string   // record list to show
 }
@@ -98,6 +100,7 @@ type sectionState struct {
 	pane     tuiPane
 	loadedAt time.Time
 	loading  bool
+	again    bool // load once more when the current load ends
 	err      error
 
 	rows   []tuiRow // after filter and sort
@@ -188,7 +191,7 @@ func newTUIModel(ctx context.Context, base, dir, book string, limit int) *tuiMod
 		binary = "mantik"
 	}
 	m := &tuiModel{
-		env: &tuiEnv{ctx: ctx, base: base, dir: dir, binary: binary, book: book, limit: limit, units: serviceUnits, log: unitLog}, tabs: tuiTabs(),
+		env: &tuiEnv{ctx: ctx, base: base, dir: dir, binary: binary, book: book, limit: limit, units: serviceUnits, log: unitLog, safety: supervisorSafety}, tabs: tuiTabs(),
 		states: map[*tuiSection]*sectionState{}, filter: tuiInput(""), now: time.Now, rest: 200 * time.Millisecond,
 	}
 	m.current = make([]int, len(m.tabs))
@@ -258,6 +261,7 @@ func (m *tuiModel) refresh(force bool) tea.Cmd {
 	}
 	if force {
 		m.env.forget()
+		st.again = st.loading
 		for _, d := range st.details {
 			d.at = time.Time{}
 		}
@@ -363,6 +367,10 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tuiLoadedMsg:
 		st := m.state(msg.section)
 		st.loading, st.err, st.loadedAt = false, msg.err, msg.at
+		if st.again { // what was loading when the reader asked again is old
+			st.again = false
+			return m, m.loadSection(msg.section)
+		}
 		if msg.err == nil || len(st.pane.rows) == 0 && st.pane.page == nil {
 			st.pane = msg.pane
 			st.arrange()
@@ -689,7 +697,9 @@ func (m *tuiModel) headline(long bool) string {
 	if n := m.env.runningJobs(); n > 0 {
 		parts = append(parts, plural(n, "run")+" going")
 	}
-	parts = append(parts, m.now().Format("15:04:05"))
+	if long {
+		parts = append(parts, m.now().Format("15:04:05"))
+	}
 	return strings.Join(parts, " · ") + " "
 }
 

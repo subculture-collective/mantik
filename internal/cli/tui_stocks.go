@@ -40,7 +40,7 @@ func (e *tuiEnv) stocks(ctx context.Context) (stockUniverse, error) {
 		return u, err
 	}
 	u.symbols = append(sortedKeys(u.held), u.watched...)
-	if records, err := e.trading(ctx); err == nil {
+	if records, err := e.trading(ctx); err == nil { // the list is only shorter without them
 		for _, b := range records.DailyBars {
 			u.symbols = append(u.symbols, b.Symbol)
 		}
@@ -59,7 +59,7 @@ func loadStocks(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	}
 	symbols, held := u.symbols, u.held
 	quotes, problem := e.quotes(ctx, symbols)
-	history, historyErr := tuiGet[service.MarketHistory](ctx, e, "/v1/market/history?symbols="+strings.Join(symbols, ","), tuiSlower)
+	history, historyErr := e.closes(ctx, symbols)
 	if problem == nil {
 		problem = historyErr
 	}
@@ -73,7 +73,7 @@ func loadStocks(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	}
 	for _, s := range symbols {
 		q, hasQuote := quotes[s]
-		closes := history.Closes[s]
+		closes := history[s]
 		last, today := math.NaN(), math.NaN()
 		if n := len(closes); n > 0 {
 			last = closes[n-1]

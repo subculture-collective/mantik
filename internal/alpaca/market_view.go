@@ -138,6 +138,7 @@ func (v *MarketView) Quotes(ctx context.Context, symbols []string) ([]StockQuote
 	type bar struct {
 		O, H, L, C float64
 		V          int64
+		T          time.Time
 	}
 	var reply map[string]struct {
 		LatestTrade struct {
@@ -154,11 +155,20 @@ func (v *MarketView) Quotes(ctx context.Context, symbols []string) ([]StockQuote
 	if err := v.get(ctx, v.data+"/v2/stocks/snapshots?"+url.Values{"symbols": {joined}, "feed": {"iex"}}.Encode(), &reply); err != nil {
 		return nil, err
 	}
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		return nil, err
+	}
+	today := v.now().In(newYork).Format(time.DateOnly)
 	out := []StockQuote{}
 	for _, symbol := range slices.Sorted(maps.Keys(reply)) {
 		s := reply[symbol]
 		if !ValidStockSymbol(symbol) || s.LatestTrade.P <= 0 {
 			continue
+		}
+		// Until a stock trades today, its daily bar is the last session's.
+		if s.DailyBar.C > 0 && s.DailyBar.T.In(newYork).Format(time.DateOnly) < today {
+			s.PrevDailyBar, s.DailyBar = s.DailyBar, bar{}
 		}
 		out = append(out, StockQuote{
 			Symbol: symbol, Price: s.LatestTrade.P, At: s.LatestTrade.T, Bid: s.LatestQuote.BP, Ask: s.LatestQuote.AP,

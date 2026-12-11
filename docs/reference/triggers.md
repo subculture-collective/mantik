@@ -67,6 +67,8 @@ endpoint remains the fixture evaluation and paper execution path.
 
 The aggregate admits 32 operator definitions, 4,096 manual inputs, 128 retained
 cases for each of research and decision behavior, and four action cases.
+Triggers and cases from retained social posts do not count; their own limit is
+256 dispatches.
 Definitions and inputs over their limits are rejected. Case-capacity, closed
 case, and out-of-order matches appear in `rejected_definitions`; they do not
 interrupt protective quote ingestion. Status exposes this bounded routing

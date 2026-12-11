@@ -40,7 +40,10 @@ type tuiJob struct {
 	err    error
 }
 
-const maxJobOutput = 256 << 10
+const (
+	maxJobOutput = 256 << 10
+	maxJobs      = 50
+)
 
 func (j *tuiJob) Write(p []byte) (int, error) {
 	j.mu.Lock()
@@ -50,6 +53,12 @@ func (j *tuiJob) Write(p []byte) (int, error) {
 		j.output = j.output[over:]
 	}
 	return len(p), nil
+}
+
+func (j *tuiJob) running() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.ended.IsZero()
 }
 
 func (j *tuiJob) state() (lines []string, ended time.Time, err error) {
@@ -86,7 +95,7 @@ func (e *tuiEnv) jobList() []*tuiJob {
 func (e *tuiEnv) runningJobs() int {
 	n := 0
 	for _, j := range e.jobList() {
-		if _, ended, _ := j.state(); ended.IsZero() {
+		if j.running() {
 			n++
 		}
 	}
@@ -114,7 +123,11 @@ func (m *tuiModel) startJob(title string, env []string, argv ...string) tea.Cmd 
 	ctx, cancel := context.WithCancel(m.env.ctx)
 	j := &tuiJob{title: title, argv: argv, started: m.now(), cancel: cancel, done: make(chan struct{})}
 	m.env.mu.Lock()
-	j.id = len(m.env.jobs) + 1
+	m.env.started++
+	j.id = m.env.started
+	if len(m.env.jobs) >= maxJobs && !m.env.jobs[0].running() {
+		m.env.jobs = slices.Delete(m.env.jobs, 0, 1)
+	}
 	m.env.jobs = append(m.env.jobs, j)
 	m.env.mu.Unlock()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
@@ -254,7 +267,7 @@ func jobActions() []tuiAction {
 			return nil
 		}
 		j := row.value.(*tuiJob)
-		if _, ended, _ := j.state(); !ended.IsZero() {
+		if !j.running() {
 			return nil
 		}
 		m.overlay = &confirmOverlay{title: "Stop this run?", lines: []string{j.title}, yes: func(*tuiModel) tea.Cmd { j.cancel(); return nil }}
@@ -338,7 +351,7 @@ func (m *tuiModel) askBluesky(account string, symbols []string) tea.Cmd {
 			if len(list) == 0 {
 				return nil, errors.New("name at least one stock to look for")
 			}
-			return m.startMantik("Following "+actor, nil, "bluesky-watch", "--api-url", m.env.base, "--account", actor, "--symbols", strings.Join(list, ",")), nil
+			return m.startMantik("Following "+actor, nil, "bluesky-watch", "--api-url", m.env.base, "--account", actor, "--symbols", strings.Join(list, ","), "--resume"), nil
 		},
 	})
 }
@@ -454,9 +467,9 @@ func recordActions() []tuiAction {
 
 // --- the paper book --------------------------------------------------------------
 
-// bookAction shows the exact terms of an owner action, then sends it.
-func (m *tuiModel) bookAction(title string, warning string, terms account.OwnerBookAction, id string) tea.Cmd {
-	book := m.env.bookID()
+// bookAction shows the exact terms of an owner action on the book they were
+// read from, then sends it.
+func (m *tuiModel) bookAction(book, title, warning string, terms account.OwnerBookAction, id string) tea.Cmd {
 	terms.Confirmation = terms.ConfirmationPin(book, id)
 	if err := terms.Validate(book, id); err != nil {
 		m.say(toneBad, err.Error())
@@ -479,7 +492,7 @@ func (m *tuiModel) bookAction(title string, warning string, terms account.OwnerB
 
 // book is the paper book as last read.
 func (m *tuiModel) book() *account.OwnerBookView {
-	if m.home == nil || m.home.view == nil {
+	if m.home == nil || m.home.view == nil || m.home.view.Config.ID != m.env.bookID() {
 		m.say(toneWarn, "The paper book has not been read yet.")
 		return nil
 	}
@@ -508,7 +521,7 @@ func bookActions() []tuiAction {
 				return nil
 			}
 			return m.ask(&formOverlay{title: title, intro: warning, fields: []*formField{choiceField("Strategy", "Use ← and → to choose.", ids...)}, submit: func(m *tuiModel, values []string) (tea.Cmd, error) {
-				return m.bookAction(title+" "+values[0], warning, account.OwnerBookAction{ExpectedVersion: v.Version, Action: action, StrategyID: values[0]}, ownerActionID(action, m.now())), nil
+				return m.bookAction(v.Config.ID, title+" "+values[0], warning, account.OwnerBookAction{ExpectedVersion: v.Version, Action: action, StrategyID: values[0]}, ownerActionID(action, m.now())), nil
 			}})
 		}
 	}
@@ -523,7 +536,7 @@ func bookActions() []tuiAction {
 			case !v.Halted:
 				m.say(toneNone, "The book is not halted.")
 			default:
-				return m.bookAction("Clear the halt", "Trading may start again. Find out why it halted first.", account.OwnerBookAction{ExpectedVersion: v.Version, Action: "owner_clear_halt"}, ownerActionID("owner_clear_halt", m.now()))
+				return m.bookAction(v.Config.ID, "Clear the halt", "Trading may start again. Find out why it halted first.", account.OwnerBookAction{ExpectedVersion: v.Version, Action: "owner_clear_halt"}, ownerActionID("owner_clear_halt", m.now()))
 			}
 			return nil
 		}},
@@ -569,7 +582,7 @@ func bookActions() []tuiAction {
 				if values[1] == "" {
 					return nil, errors.New("name the receipt")
 				}
-				return m.bookAction("Record a $500 deposit", "Received "+at.Local().Format("2 Jan 2006 15:04")+", "+values[1]+".", account.OwnerBookAction{ExpectedVersion: v.Version, Action: "deposit", Amount: "500", Source: values[1], EffectiveAt: at.UTC()}, due[0].ID), nil
+				return m.bookAction(v.Config.ID, "Record a $500 deposit", "Received "+at.Local().Format("2 Jan 2006 15:04")+", "+values[1]+".", account.OwnerBookAction{ExpectedVersion: v.Version, Action: "deposit", Amount: "500", Source: values[1], EffectiveAt: at.UTC()}, due[0].ID), nil
 			}})
 		}},
 	}
@@ -786,7 +799,15 @@ func (m *tuiModel) askCommand(name, args string) tea.Cmd {
 			if err != nil {
 				return nil, err
 			}
-			return tea.Batch(m.startMantik("mantik "+name, env, append([]string{name}, list...)...), m.goTo("runs", "jobs")), nil
+			run := func(m *tuiModel) tea.Cmd {
+				return tea.Batch(m.startMantik("mantik "+name, env, append([]string{name}, list...)...), m.goTo("runs", "jobs"))
+			}
+			reads := slices.Contains(list, "--help") || strings.Contains(strings.Join(list, " ")+" ", "-action show ")
+			if slices.Contains([]string{"alpaca-paper", "incubation", "qual-collect"}, name) && !reads {
+				m.overlay = &confirmOverlay{title: "Run mantik " + name + "?", lines: []string{"This command can place or cancel orders in the paper account."}, yes: run}
+				return nil, nil
+			}
+			return run(m), nil
 		},
 	})
 }

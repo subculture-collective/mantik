@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/workhealth"
 )
 
 // How long the app reuses an answer, so sections that share a source do not
@@ -52,7 +52,7 @@ func (e *tuiEnv) raw(ctx context.Context, path string, ttl time.Duration) (json.
 		values = nil
 	}
 	var raw json.RawMessage
-	if err := requestWithQuery(ctx, e.base, p, nil, &raw, values, 8<<20); err != nil {
+	if err := requestBoundedWithTimeout(ctx, e.base, p, nil, &raw, values, 8<<20, false, 30*time.Second); err != nil {
 		return nil, readable(err)
 	}
 	e.mu.Lock()
@@ -143,13 +143,31 @@ func (e *tuiEnv) account(ctx context.Context) (brokerAccount, error) {
 	return brokerAccount{}, err
 }
 
+// quotes and closes ask for many stocks in as many requests as that takes.
 func (e *tuiEnv) quotes(ctx context.Context, symbols []string) (map[string]alpaca.StockQuote, error) {
-	v, err := tuiGet[service.MarketQuotes](ctx, e, "/v1/market/quotes?symbols="+strings.Join(symbols, ","), tuiFresh)
 	out := map[string]alpaca.StockQuote{}
-	for _, q := range v.Quotes {
-		out[q.Symbol] = q
+	for part := range slices.Chunk(symbols, alpaca.MaxViewSymbols) {
+		v, err := tuiGet[service.MarketQuotes](ctx, e, "/v1/market/quotes?symbols="+strings.Join(part, ","), tuiFresh)
+		if err != nil {
+			return out, err
+		}
+		for _, q := range v.Quotes {
+			out[q.Symbol] = q
+		}
 	}
-	return out, err
+	return out, nil
+}
+
+func (e *tuiEnv) closes(ctx context.Context, symbols []string) (map[string][]float64, error) {
+	out := map[string][]float64{}
+	for part := range slices.Chunk(symbols, alpaca.MaxViewSymbols) {
+		v, err := tuiGet[service.MarketHistory](ctx, e, "/v1/market/history?symbols="+strings.Join(part, ","), tuiSlower)
+		if err != nil {
+			return out, err
+		}
+		maps.Copy(out, v.Closes)
+	}
+	return out, nil
 }
 
 // --- private files -----------------------------------------------------------
@@ -257,30 +275,44 @@ type tuiUnit struct {
 	Docker                               bool      `json:"-"`
 }
 
+const (
+	supervisorUnit = "mantik-supervisor.service"
+	quotesUnit     = "mantik-safety-quotes.service"
+)
+
 func (u tuiUnit) down() bool {
-	if u.Docker {
+	switch {
+	case u.Docker:
 		return u.Active != "active" || strings.Contains(u.Sub, "unhealthy")
+	case u.Unit == supervisorUnit, u.Unit == quotesUnit, strings.HasSuffix(u.Unit, ".timer"):
+		return u.Active != "active" // these always run
 	}
-	return u.Active == "failed" || strings.HasSuffix(u.Unit, ".timer") && u.Active != "active"
+	return u.Active == "failed"
 }
 
 // systemdUnits lists Mantik's user services. Without systemd there are none.
-func systemdUnits(ctx context.Context) []tuiUnit {
-	read := func(out any, args ...string) bool {
+func systemdUnits(ctx context.Context) ([]tuiUnit, error) {
+	read := func(out any, args ...string) error {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		raw, err := exec.CommandContext(ctx, "systemctl", append([]string{"--user", "--no-pager", "--output=json", "--all"}, args...)...).Output()
-		return err == nil && json.Unmarshal(raw, out) == nil
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, out)
 	}
 	var units []tuiUnit
-	if !read(&units, "list-units", "mantik-*") {
-		return nil
+	switch err := read(&units, "list-units", "mantik-*"); {
+	case errors.Is(err, exec.ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, errors.New("systemctl does not answer")
 	}
 	var timers []struct {
 		Next, Last float64
 		Unit       string
 	}
-	read(&timers, "list-timers", "mantik-*")
+	_ = read(&timers, "list-timers", "mantik-*") // only adds the next run
 	for i := range units {
 		for _, t := range timers {
 			if t.Unit == units[i].Unit && t.Next > 0 {
@@ -289,12 +321,13 @@ func systemdUnits(ctx context.Context) []tuiUnit {
 		}
 	}
 	slices.SortFunc(units, func(a, b tuiUnit) int { return strings.Compare(a.Unit, b.Unit) })
-	return units
+	return units, nil
 }
 
 // serviceUnits lists everything Mantik runs in the background here.
-func serviceUnits(ctx context.Context) []tuiUnit {
-	return append(systemdUnits(ctx), dockerUnits(ctx)...)
+func serviceUnits(ctx context.Context) ([]tuiUnit, error) {
+	units, err := systemdUnits(ctx)
+	return append(units, dockerUnits(ctx)...), err
 }
 
 // dockerUnits lists the containers scripts/install.sh runs the service in.
@@ -341,21 +374,62 @@ func unitLog(ctx context.Context, u tuiUnit) ([]string, error) {
 	return lines, nil
 }
 
-var safetyCode = regexp.MustCompile(`"code": "(book_safety_[a-z_]+)"`)
+// safetyResult is the newest result of the supervisor's safety check.
+type safetyResult struct {
+	current bool
+	text    string // why it is not current; empty without a supervisor
+}
 
-// supervisorSafety is the newest result of the supervisor's safety check,
-// which only its log holds. Empty means unknown.
-func supervisorSafety(ctx context.Context, e *tuiEnv) string {
-	lines, err := e.log(ctx, tuiUnit{Unit: "mantik-supervisor.service"})
-	if err != nil {
-		return ""
+// safetyAge is how old a passing result may be. The check runs every minute.
+const safetyAge = 5 * time.Minute
+
+// supervisorSafety reads the supervisor's log, the only place that holds the
+// result. Anything it cannot establish is not current.
+func supervisorSafety(ctx context.Context, u tuiUnit) safetyResult {
+	if u.Active != "active" {
+		return safetyResult{text: "the supervisor is not running"}
 	}
-	for _, line := range lines {
-		if m := safetyCode.FindStringSubmatch(line); m != nil && m[1] != "book_safety_cycle_in_progress" {
-			return m[1]
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	raw, err := exec.CommandContext(ctx, "systemctl", "--user", "show", u.Unit, "--property=ActiveEnterTimestamp", "--value", "--timestamp=unix").Output()
+	started := strings.TrimSpace(string(raw))
+	if err != nil || !strings.HasPrefix(started, "@") {
+		return safetyResult{text: "the supervisor's state cannot be read"}
+	}
+	raw, err = exec.CommandContext(ctx, "journalctl", "--user", "--no-pager", "--output=cat", "--lines=2000", "--since="+started, "--unit", u.Unit).Output()
+	if err != nil {
+		return safetyResult{text: "the supervisor's log cannot be read"}
+	}
+	return readSafety(string(raw), time.Now())
+}
+
+// readSafety finds the newest safety result in the supervisor's output: JSON
+// objects of several lines, with other lines between them.
+func readSafety(log string, now time.Time) safetyResult {
+	newest := workhealth.Check{}
+	var object strings.Builder
+	for line := range strings.SplitSeq(log, "\n") {
+		if line == "{" {
+			object.Reset()
+		}
+		object.WriteString(line + "\n")
+		var event incubationSupervisionEvent
+		if line != "}" || json.Unmarshal([]byte(object.String()), &event) != nil {
+			continue
+		}
+		if event.Kind == "safety" && event.Health != nil && event.Health.Code != "book_safety_cycle_in_progress" {
+			newest = *event.Health
 		}
 	}
-	return ""
+	switch {
+	case newest.Code == "":
+		return safetyResult{text: "it has not reported yet"}
+	case !newest.Ready:
+		return safetyResult{text: strings.ReplaceAll(plainText(newest.Code), "_", " ")}
+	case now.Sub(newest.At) > safetyAge:
+		return safetyResult{text: "its last report was " + ago(now.Sub(newest.At))}
+	}
+	return safetyResult{current: true}
 }
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
