@@ -139,7 +139,7 @@ bytes, capture requests to 64 KiB, originals to 16 KiB and text to 8 KiB. New
 entries return 201, exact retries 200, invalid shape/time 422, policy/identity or
 capacity conflicts 409, missing watches 404 and storage failures 503.
 
-The journal is limited to 128 entries, 32 watch identities and 8 MiB, with no
+The journal is limited to 512 entries, 32 watch identities and 8 MiB, with no
 eviction/delete endpoint. Capacity errors preserve existing history and retries.
 It is a research retention registry, not a protective-operation queue or a
 provider streaming capacity claim.
@@ -329,6 +329,7 @@ and enforces a 20-second cycle deadline. Its attempt window rotates each polling
 interval so a failing prefix cannot monopolize every cycle. It skips stale, changed, deleted,
 not-yet-available and synthetic sources; the owner rechecks applicability in its
 write transaction. Completed request identities are not reopened after restart.
+The service retains at most 256 dispatch receipts; later requests are refused.
 Scoped failures are aggregated after unrelated eligible requests are attempted.
 
 The worker is disabled by default. Its separate `social_research_dispatch`

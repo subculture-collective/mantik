@@ -457,3 +457,31 @@ func TestForwardDeclarationSafetyBounds(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+// A window declared by an earlier version on a machine outside UTC must still
+// be readable by a service that runs in UTC.
+func TestForwardWindowReadsInAnyTimeZone(t *testing.T) {
+	m := NewMemory()
+	d, at := forwardFixture(t, m)
+	gate, err := m.StrategyGate(t.Context(), d.GateID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := m.cappedBooks[d.BookID]
+	for _, offset := range []int{0, -6 * 3600, 5*3600 + 45*60, 14 * 3600} {
+		declared := gate
+		declared.DeclaredAt = gate.DeclaredAt.In(time.FixedZone("", offset))
+		r, err := newForward(d, at, nil, declared, book)
+		if err != nil {
+			t.Fatal(offset, err)
+		}
+		if err := validateForward(r, gate, book); err != nil {
+			t.Error("zone offset", offset, err)
+		}
+		moved := gate
+		moved.DeclaredAt = gate.DeclaredAt.Add(-time.Minute)
+		if err := validateForward(r, moved, book); !errors.Is(err, forward.ErrInvalid) {
+			t.Error("a different declaration time was accepted at offset", offset)
+		}
+	}
+}

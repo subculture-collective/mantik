@@ -1,0 +1,107 @@
+# Terminal app
+
+`mantik`, or `mantik tui`, opens the terminal app. It shows everything the
+service retains, the Alpaca paper account and stock prices, and it starts
+runs. The service sends it the account and the prices only when it was started with
+[`--paper-account-credentials-file` and `--paper-account-id`](alpaca-paper.md#account-view).
+
+```bash
+mantik                              # the service on 127.0.0.1:40880
+mantik tui --view stocks            # open on one tab
+mantik tui --api-url URL            # another service
+```
+
+The app takes the service token from `MANTIK_API_TOKEN`. Without it, the app
+reads the token from the [deploy script](../../scripts/install.sh)'s `.env`
+(`${MANTIK_STATE_DIR:-~/.local/state/mantik-deploy}/.env`), but only for a
+loopback service on the port in that file. When output is not a terminal,
+`mantik tui` prints the line-based `mantik supervise` views.
+
+## Tabs
+
+| Tab | What it shows |
+| --- | --- |
+| Home | What needs attention, the account, the paper book, trading windows, markets, posts, background services |
+| Stocks | Prices and moves of every stock that Mantik holds, follows, trades or keeps history for. One stock opens to a year's chart, numbers, posts, news and corporate actions |
+| Portfolio | Account holdings and orders, the paper book's strategies, fills and deposits |
+| Social | Followed Bluesky accounts, their posts, the research they started, retention limits |
+| Trading | Trading windows, collector runs, strategy tests and ideas, decisions |
+| Research | Investigations, research cases, news cases, questions, trials, methods |
+| System | Readiness, problems, background services and their logs, kept data, the activity log |
+| Runs | Things to start, the output of what was started, every `mantik` command |
+| Records | Every list the service publishes; any record opens, whatever its shape |
+
+`:` searches everything the app can do, `?` lists the keys of the page, and
+`g`, `i` and `b` look up a stock, investigate one and follow a Bluesky account
+from anywhere.
+
+## What it can change
+
+Everything but the stock watchlist changes through a `mantik` or
+`systemctl --user` command, shown with its output under Runs › Output. Changes
+to a paper book or a background service, and commands that can place paper
+orders, start only after `y`. The service keeps its own checks: an owner
+action names the book version it was decided on, and the service refuses it if
+the book has changed.
+
+| Where | Keys |
+| --- | --- |
+| Social › Accounts | `b` follow an account, `e` change its stocks, `p` pause or resume it |
+| Stocks | `i` investigate, `w` watch |
+| Portfolio › Paper book | `p` pause, `u` resume or `x` retire a strategy, `c` clear a halt, `d` record a deposit |
+| Trading › Collector | `a` run the collector now |
+| System › Problems | `x` recheck a problem |
+| System › Services | `a` start, `t` restart or `x` stop one of Mantik's user services |
+| Runs | start a run, or any `mantik` command with its options |
+
+The app never places an order itself. The collector run and the commands under
+Runs do what they do from a shell.
+
+The app's own files are private to the user, under `~/.local/state/mantik`:
+the stock watchlist, investigations and daily briefs.
+
+## Stock investigations
+
+```bash
+mantik investigate AAPL --question "Why did it fall?"
+mantik investigate AAPL --writer none       # the facts without a write-up
+```
+
+An investigation collects prices, corporate actions, news and retained posts
+about one stock and numbers each fact. A subscription model (`--writer claude`
+or `codex`) can then write them up. Statements that cite no collected fact are
+left out, and the note says how many. Write-ups stop at 40 model calls in a UTC
+day, counted with any others that use `~/.local/state/mantik/model-journal`.
+
+Notes are saved with mode 0600 under `~/.local/state/mantik/investigations`.
+A note is advisory research. Nothing in Mantik reads it back as evidence, and
+it cannot open a case, finalize a decision or place an order.
+
+## Following a Bluesky account
+
+```bash
+mantik bluesky-watch --account name.bsky.social --symbols AAPL,SPY
+mantik bluesky-watch --account name.bsky.social --pause
+```
+
+This resolves the account's permanent ID on Bluesky's public API and writes a
+`research` [social watch](owned-social-watches.md). Repeating it with other
+symbols edits the watch. Posts are read only while the service runs with
+[`--social-bluesky-journal`](owned-social-watches.md#bluesky-intake-14).
+
+## Service routes
+
+All four need the service token and only read.
+
+| Route | Reply | Kept for |
+| --- | --- | --- |
+| `GET /v1/market/quotes?symbols=A,B` | Latest IEX price and the previous close, for 1 to 100 stocks | 15 s |
+| `GET /v1/market/history?symbols=A,B` | About a year of adjusted daily closes | 10 min |
+| `GET /v1/market/stocks/{symbol}` | One stock's description, quote, daily prices, news and corporate actions; a part that could not be read is named in `unavailable` | 1 min |
+| `GET /v1/trading-records` | Paper books, strategy tests, trading windows, trial counts and retained price history | not kept |
+
+The market routes answer 404 with code `market_view_not_configured` without an
+account, 404 with `unknown_stock` for a symbol Alpaca does not know, 422 for a
+malformed symbol and 502 when Alpaca could not be read. Market readings are
+for people: the service does not retain them, and they are not evidence for a
+decision, a fill or qualification.

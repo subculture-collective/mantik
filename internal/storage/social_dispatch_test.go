@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/routing"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
@@ -234,5 +235,54 @@ func TestPostgresContractsSocialDispatchCommitRecovery(t *testing.T) {
 	final, err := reopened.SocialResearchDispatches(ctx)
 	if err != nil || len(final.Records) != 1 || final.Records[0].SHA256 != first.Record.SHA256 {
 		t.Fatal(final, err)
+	}
+}
+
+// A watched account posts far more than 32 times, and each post may open a
+// research case. Dispatch must keep working, and an operator must still be able
+// to register triggers.
+func TestSocialDispatchContinuesPastOperatorTriggerLimit(t *testing.T) {
+	m := NewMemory()
+	ctx := t.Context()
+	h, err := m.SocialHistory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	now := func() time.Time { return at }
+	p := socialPolicy(h.ReceiverID)
+	policy, err := m.ApplySocialCommand(ctx, socialwatch.Command{Policy: &p}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const posts = 40
+	for i := range posts {
+		c := socialCapture(h.ReceiverID, policy.Entry.Policy.SHA256, at)
+		var original socialwatch.Original
+		if err := json.Unmarshal([]byte(c.Original), &original); err != nil {
+			t.Fatal(err)
+		}
+		original.Source.PostID = fmt.Sprintf("post-%d", i)
+		original.Text = fmt.Sprintf("SPY source assertion %d", i)
+		raw, err := json.Marshal(original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.ID, c.Original, c.OriginalSHA256, c.RequestResearch = fmt.Sprintf("capture-%d", i), string(raw), workerplan.Digest(raw), true
+		r, err := m.ApplySocialCommand(ctx, socialwatch.Command{Capture: &c}, now)
+		if err != nil {
+			t.Fatal(i, err)
+		}
+		request := r.Entry.Capture.ResearchRequest
+		if request == nil {
+			t.Fatal("post requested no research", i)
+		}
+		if _, err = m.DispatchSocialResearch(ctx, SocialResearchDispatchCommand{ReceiverID: h.ReceiverID, RequestID: request.ID, RequestSHA256: request.SHA256}, now); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	all, err := m.SocialResearchDispatches(ctx)
+	if err != nil || len(all.Records) != posts {
+		t.Fatal(len(all.Records), err)
 	}
 }

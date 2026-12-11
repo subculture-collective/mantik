@@ -1,5 +1,8 @@
 # Reference
 
+- [Terminal app](terminal-app.md) — its tabs and what it can start, stock
+  investigations, following Bluesky accounts, and the market routes.
+
 - [Feed archive custody](feed-archives.md) — atomic source snapshots with chained
   identities and paged headers; active pruning remains separate work.
 

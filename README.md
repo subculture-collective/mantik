@@ -21,16 +21,12 @@ quotes and zero fees or slippage.
   `exceptions`, `library` and `operations` read the service state, and
   `supervise` gives interactive read-only views of activity, cases, news,
   portfolio, decisions, exceptions and the method library.
-- **Interactive TUI**: bare `mantik` (or `mantik tui`) opens a Bubble Tea
-  interface on a TTY — tabbed overview/activity/cases/exceptions/portfolio/
-  decisions/news/library views with auto-refresh, a follow-mode log viewport,
-  spring-animated tab indicator, mouse-clickable tabs/runs, an ntcharts
-  capital-allocation chart on the Portfolio tab, and a Runs tab that launches
-  CLI runs (status, operations, readiness, incubation show/run with parameter
-  prompts and confirmation) in the same terminal. `incubation run` places paper
-  orders and starts only after you press `y`. Each run's output stays on screen
-  until you press Enter. Off-TTY it falls back to the line-based `supervise`
-  views.
+- **Terminal app**: `mantik` (or `mantik tui`) shows the paper account, stock
+  prices and news, followed Bluesky accounts, trading windows and tests,
+  research, background services and every retained record. It also starts
+  things: investigate a stock, follow an account, run the collector, control a
+  paper book, or run any `mantik` command
+  ([reference](docs/reference/terminal-app.md)).
 - **Conversational supervision**: `converse` routes operator messages through
   model-selected supervision tools, and `supervision-mcp` serves the same typed
   tools over MCP stdio.
@@ -203,12 +199,10 @@ survives crashes and host reboots (with Docker enabled at boot) until you run
 `POSTGRES_PASSWORD` in `.env` for anything beyond a disposable local checkout;
 the `.env.example` defaults are local-development only.
 
-To supervise a running service interactively, install the CLI on your PATH
-and run bare `mantik` (or explicit `mantik tui`); both open the supervision TUI
-against the default service URL (`http://127.0.0.1:40880`). Its views only
-read; the Runs tab can start `incubation run`, which places paper orders after
-confirmation. `mantik supervise` is the separate line-based, read-only
-interface:
+To use a running service, install the CLI on your PATH and run `mantik` (or
+`mantik tui`). Both open the [terminal app](docs/reference/terminal-app.md)
+against the default service URL (`http://127.0.0.1:40880`). `mantik supervise`
+is the separate line-based, read-only interface:
 
 ```bash
 make install          # builds bin/mantik and installs it to ~/.local/bin/mantik
@@ -256,7 +250,7 @@ The background workers are off by default. Each is a `mantik serve` flag:
 | `--social-bluesky-journal` | Enables live Bluesky intake (decision 31, #14) into a dedicated private journal; no account or key needed ([reference](docs/reference/owned-social-watches.md#bluesky-intake-14)) |
 | `--sec-copy-journal` + `--sec-edgar-user-agent` | Enables live SEC EDGAR copy intake (#15, Form 4/Form 144) into a dedicated private journal; EDGAR's declared User-Agent is required ([reference](docs/reference/owned-copy-sources.md#sec-filings-connector-15)) |
 | `--follow-paper-journal` + `--follow-paper-credentials-file` + `--follow-paper-account-id` | Enables placement of retained follow execution intents against the paper broker (#15); off unless all three are given ([reference](docs/reference/owned-copy-sources.md#bounded-follow-proposals)) |
-| `--paper-account-credentials-file` + `--paper-account-id` | Shows the Alpaca paper account in the TUI, read-only ([reference](docs/reference/alpaca-paper.md#account-view)) |
+| `--paper-account-credentials-file` + `--paper-account-id` | Shows the Alpaca paper account and stock prices in the terminal app, read-only ([reference](docs/reference/alpaca-paper.md#account-view)) |
 | `--automatic-paper-retention` | Archives and retires sealed decisions and outcomes and rotates feed sources at half of each working limit ([reference](docs/reference/paper-record-archives.md#automatic-retention)) |
 
 Retention does not cover assessments or decision reviews; they keep their

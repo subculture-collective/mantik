@@ -151,6 +151,7 @@ func loadGate(ctx context.Context, q cappedQuery, id string) (strategygate.Recor
 	if e != nil {
 		return r, e
 	}
+	r.DeclaredAt = r.DeclaredAt.UTC() // the record is hashed, so its text must not depend on the machine
 	if e = json.Unmarshal(raw, &r.Declaration); e != nil {
 		return r, e
 	}

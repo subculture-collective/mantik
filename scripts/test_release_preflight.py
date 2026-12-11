@@ -170,8 +170,8 @@ class HelpMarkerTests(unittest.TestCase):
     def test_markers_appear_in_the_cli_help(self):
         # The preflight rejects an executable whose help lacks these lines, so
         # they must follow the real help text when it changes.
-        source = (Path(__file__).resolve().parent.parent / "internal/cli/cli.go").read_text()
-        self.assertIn('"' + release.HELP_FIRST_LINE.replace("\n", "\\n"), source)
+        source = (Path(__file__).resolve().parent.parent / "internal/cli/command_help.go").read_text()
+        self.assertIn("`" + release.HELP_FIRST_LINE, source)
         for marker in release.HELP_MARKERS:
             self.assertIn(marker, source)
 

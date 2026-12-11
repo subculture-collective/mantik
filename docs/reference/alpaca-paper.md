@@ -96,10 +96,10 @@ account must be included explicitly; they are never canceled or adjusted.
 ## Account view
 
 `mantik serve --paper-account-credentials-file FILE --paper-account-id ID`
-shows the paper account in the TUI: equity, cash, buying power, positions and
-the latest orders, on the Overview and Portfolio tabs and in the sidebar. The
-Overview also says which live data sources are on. The synthetic demo stays
-hidden while an account is configured.
+shows the paper account in the [terminal app](terminal-app.md): equity, cash,
+buying power, positions and the latest orders. The same credentials read stock
+prices, news and corporate actions for the app's
+[market routes](terminal-app.md#service-routes).
 
 The service reads the account with GET requests only, at most once every 15
 seconds, and refuses an account whose ID differs. It cannot place or cancel an

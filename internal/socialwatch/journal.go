@@ -18,7 +18,7 @@ import (
 )
 
 const Schema = "mantik-owned-social-journal-v1"
-const MaxEntries = 128
+const MaxEntries = 512
 const MaxWatches = 32
 const MaxOriginalBytes = 16 << 10
 const MaxJournalBytes = 8 << 20
