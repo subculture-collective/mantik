@@ -196,8 +196,11 @@ A second programme, `k4-2026-12` (K=4: cross-sectional momentum, covered-call
 hold, a hedged momentum/reversal pair, and cross-sectional low volatility;
 see `docs/plans/k2-candidates.md`), is selected explicitly. All four entries
 are on hold since 2026-12-11, because the gate cannot run any of them; the
-registry gives each entry's reason. No slot is spent, and the owner decides
-what replaces them.
+registry gives each entry's reason. No slot is spent.
+
+A third programme, `k4r-2026-12` (K=4), tests the same four ideas in forms the
+gate can run: three on country funds and one on a covered-call fund. See
+[its plan](../plans/k4r-candidates.md).
 
 ```sh
 mise exec -- go run ./cmd/mantik programme --action show --programme k4-2026-12
