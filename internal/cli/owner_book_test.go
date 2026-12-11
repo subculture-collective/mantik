@@ -120,6 +120,14 @@ func ownerBookFillReadbackContract(t *testing.T, activity string) {
 	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil || decoded.Execution == nil || decoded.Execution.Fills[0].Fill.ID != activity {
 		t.Fatal("JSON changed original activity identity", err)
 	}
+	charged := *v.Execution
+	charged.BorrowFees, charged.FinancingInterest, charged.ReconciledCash = "1", "0.5", "1985.99"
+	withCarry := v
+	withCarry.Execution, withCarry.Cash = &charged, "1985.990000000"
+	out.Reset()
+	if err := outputOwnerBook(&out, withCarry, "terminal"); err != nil || !strings.Contains(out.String(), `borrow_fees="1" financing_interest="0.5"`) {
+		t.Fatal("terminal omitted charged carry", err, out.String())
+	}
 	v.Execution.ReconciledCash = "2000"
 	for _, format := range []string{"terminal", "json"} {
 		out.Reset()

@@ -140,6 +140,9 @@ type bookReplay struct {
 	borrowClocks   map[string]time.Time
 	financingFees  *big.Rat
 	financingClock time.Time
+	// credits are the sale credits unsettled at financingClock. Later commands
+	// release them from funds; a read still needs their settlement dates.
+	credits []credit
 }
 
 func bookRat(s string) (*big.Rat, error) {
@@ -672,15 +675,16 @@ func SnapshotCapped(s CappedState, prices map[string]string, at time.Time) (Capp
 	if at.Before(s.Config.OpenedAt) || len(s.Events) > 0 && at.Before(s.Events[len(s.Events)-1].At) {
 		return CappedSnapshot{}, errors.New("snapshot precedes book history")
 	}
-	r.funds.Advance(civil(at))
 	// Borrow accrual through the snapshot clock (detached replay only; the
 	// journal is unchanged). r is rebuilt per snapshot call.
+	r.funds.credits = r.credits
 	if r.borrowFees != nil {
 		accrueBorrowWindow(r.funds, r.positions, s.Config.BorrowRates, r.borrowClocks, r.borrowBySymbol, r.borrowFees, prices, at)
 	}
 	if r.financingFees != nil {
 		accrueFinancingWindow(r.funds, s.Config.FinancingRate, &r.financingClock, r.financingFees, at)
 	}
+	r.funds.Advance(civil(at))
 	ps, e := marks(r.positions, prices)
 	if e != nil {
 		return CappedSnapshot{}, e
@@ -823,6 +827,7 @@ func accrueBorrowWindow(funds *Book, positions map[string]*big.Rat, rates map[st
 // settled cash) balance for whole civil days since the last financing
 // clock, ACT/365 at the declared rate (#257). Applied after borrow accrual
 // in each window, so financing accrues on the post-borrow settled balance.
+// Call it before Advance, which forgets when a credit settled.
 func accrueFinancingWindow(funds *Book, rateText string, clock *time.Time, total *big.Rat, until time.Time) {
 	if rateText == "" || total == nil || clock == nil {
 		return
@@ -836,17 +841,11 @@ func accrueFinancingWindow(funds *Book, rateText string, clock *time.Time, total
 		*clock = end
 		return
 	}
-	days := int(end.Sub(*clock).Hours() / 24)
-	if days <= 0 {
+	if !end.After(*clock) {
 		return
 	}
-	settled := funds.Settled()
-	if settled.Sign() >= 0 {
-		*clock = end
-		return
-	}
-	fee := new(big.Rat).Mul(new(big.Rat).Abs(settled), rate)
-	fee.Mul(fee, big.NewRat(int64(days), 365))
+	fee := new(big.Rat).Mul(funds.DebitDays(*clock, end), rate)
+	fee.Mul(fee, big.NewRat(1, 365))
 	fee = truncLedger9(fee)
 	if fee.Sign() > 0 {
 		funds.AddCash(new(big.Rat).Neg(fee))
@@ -893,7 +892,7 @@ func rebuildFinancial(r *bookReplay, cfg CappedConfig, events []BookCommand, thr
 		if event.Kind == "deposit" {
 			amount, _ := bookRat(event.Amount)
 			funds.AddCash(amount)
-			prevMarks = event.Marks
+			// A deposit carries no marks; shorts keep their last valuation.
 			continue
 		}
 		f := event.Fill
@@ -904,12 +903,15 @@ func rebuildFinancial(r *bookReplay, cfg CappedConfig, events []BookCommand, thr
 		if err := applyTrade(funds, positions, o, q, p, fee, event.Marks, f.At); err != nil {
 			return err
 		}
-		if pos := positions[f.Symbol]; pos != nil && pos.Sign() < 0 {
-			if _, seen := clocks[f.Symbol]; !seen {
-				clocks[f.Symbol] = civil(clock(event))
-			}
+		if positions[f.Symbol].Sign() >= 0 {
+			// Covered: a later short starts its own borrow clock.
+			delete(clocks, f.Symbol)
+		} else if _, seen := clocks[f.Symbol]; !seen {
+			clocks[f.Symbol] = civil(clock(event))
 		}
-		prevMarks = event.Marks
+		if len(event.Marks) > 0 {
+			prevMarks = event.Marks
+		}
 	}
 	accrueBorrowWindow(funds, positions, cfg.BorrowRates, clocks, feesBySymbol, total, prevMarks, through)
 	accrueFinancingWindow(funds, cfg.FinancingRate, &financingClock, financingTotal, through)
@@ -921,6 +923,7 @@ func rebuildFinancial(r *bookReplay, cfg CappedConfig, events []BookCommand, thr
 	r.borrowClocks = clocks
 	r.financingFees = financingTotal
 	r.financingClock = financingClock
+	r.credits = slices.Clone(funds.credits)
 	return nil
 }
 
