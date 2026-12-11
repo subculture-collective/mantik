@@ -29,7 +29,11 @@ func windowCalendarSpec(s CollectorSpec, at time.Time) CollectionSpec {
 	calendar.Start = at.In(zone).Format("2006-01-02")
 	calendar.End = calendar.Start
 	if s.RegularSession != nil {
-		calendar.End = at.Add(time.Duration(s.RegularSession.MaxDurationSeconds) * time.Second).In(zone).Format("2006-01-02")
+		// Coverage needs the inspected New York date inside the calendar's range,
+		// and a calendar stays usable for 24 hours. The next date keeps a
+		// closed-market refresh valid after midnight until the next refresh.
+		end := at.Add(time.Duration(s.RegularSession.MaxDurationSeconds) * time.Second)
+		calendar.End = max(end.In(zone).Format("2006-01-02"), at.In(zone).AddDate(0, 0, 1).Format("2006-01-02"))
 	}
 	return calendar
 }

@@ -131,6 +131,7 @@ func feedReadiness(ctx context.Context, store storage.Store, at time.Time, polic
 		cap.Code = "feed_receiver_mismatch"
 		return cap
 	}
+	closedOnly := false
 	for _, id := range policy.RequiredRegistrations {
 		if ctx.Err() != nil {
 			return cap
@@ -144,6 +145,10 @@ func feedReadiness(ctx context.Context, store storage.Store, at time.Time, polic
 				cap.Code = "feed_registration_missing"
 			}
 			return cap
+		}
+		if !report.OperationalEvidenceSatisfied && marketClosedWithoutLease(report, at) {
+			closedOnly = true
+			continue
 		}
 		if !report.OperationalEvidenceSatisfied {
 			cap.EvidenceRefs = append(cap.EvidenceRefs, "feed_requirement:"+id)
@@ -170,7 +175,30 @@ func feedReadiness(ctx context.Context, store storage.Store, at time.Time, polic
 	cap.Ready = true
 	cap.Status = "ready"
 	cap.Code = "validated_feed_evidence_current"
+	if closedOnly {
+		cap.Code = "validated_feed_evidence_market_closed"
+	}
 	return cap
+}
+
+// marketClosedWithoutLease accepts a stopped or expired collector lease while
+// a retained, fresh, published calendar shows the regular session closed: no
+// quote is due, and the collector is not expected to hold a lease. A missing,
+// stale, conflicting, future or unpublished-newer calendar leaves the session
+// status unknown, so those cases stay not ready. So does a clock fault.
+func marketClosedWithoutLease(report serverFeedCoverage, at time.Time) bool {
+	if report.LeaseStatus != "stopped" && report.LeaseStatus != "expired" {
+		return false
+	}
+	if report.Evidence.Session.Status != "closed" || report.Evidence.PriceRequired || !report.Evidence.RequiredEvidenceSatisfied {
+		return false
+	}
+	for _, p := range report.Publications {
+		if p.PublishedAt.After(at) {
+			return false
+		}
+	}
+	return true
 }
 
 func applyFeedReadiness(ctx context.Context, store storage.Store, at time.Time, policy *FeedReadinessPolicy, storageOK bool, report *domain.ReadinessReport) {

@@ -54,14 +54,18 @@ service clock. It calls the same raw validation and coverage derivation as
 - Validate original capture bytes and provenance against retained normalized
   inputs and canonical collector admission receipts.
 - Require coherent service/collector/publication time and an unexpired,
-  unstopped collector lease.
+  unstopped collector lease, except while the calendar shows the market closed.
 - Require a usable calendar for the requested New York regular session. Unknown,
   stale, conflicting, future, or unpublished newer calendar evidence fails.
 - During an open regular session, require a usable fresh quote whose admission
   belongs to the current lease owner and generation. Claiming a replacement
   generation does not refresh an earlier quote.
-- During a known closed regular session, no quote is required. Calendar evidence
-  and current lease authority remain required.
+- During a known closed regular session, no quote is required. A stopped or
+  expired lease is accepted while the retained calendar is fresh and shows the
+  session closed, and the code says so
+  (`validated_feed_evidence_market_closed`). A missing, stale, conflicting,
+  future or unpublished-newer calendar, or a clock fault, keeps the scope not
+  ready. During an open session a stopped or expired lease is not ready.
 
 The fixed server limits remain 60 seconds for quote age, 300 seconds for quote
 capture age, and 86,400 seconds for calendar age. A capture's declared quote-age
@@ -90,7 +94,9 @@ for registration selection within the matching receiver.
 `GET /readyz?scope=feed_coverage` returns HTTP 200 only when all requirements pass;
 otherwise it returns 503. `GET /v1/readiness/feed_coverage` returns the same report
 with HTTP 200 for inspection. `/v1/operations` uses the same derivation. Successful
-coverage has code `validated_feed_evidence_current`. Failure reports receiver,
+coverage has code `validated_feed_evidence_current`, or
+`validated_feed_evidence_market_closed` when a closed market is accepted
+without a lease. Failure reports receiver,
 registration, evidence, lease, clock, or quote/calendar reason codes. References
 identify the pinned receiver, all required collectors, and the failing
 `feed_requirement` when a registration check fails. Multiple failures are

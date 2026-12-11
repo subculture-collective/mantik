@@ -1,0 +1,17 @@
+[Unit]
+Description=Mantik feed collector loop for feed_coverage readiness
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Owner-edited environment, mode 0600: see docs/reference/finite-collector.md, "Running the loop as a service".
+Environment=FEED_API_URL=http://127.0.0.1:40880
+EnvironmentFile=%h/.config/mantik/feed-collector.env
+UMask=0077
+ExecStart=%h/.local/bin/mantik alpaca-collector-loop --journal ${FEED_JOURNAL} --archive-root ${FEED_ARCHIVES} --spec ${FEED_SPEC} --credentials-file ${FEED_CREDENTIALS} --api-url ${FEED_API_URL} --receiver-id ${FEED_RECEIVER_ID} --collector-registration-id ${FEED_REGISTRATION}
+# The loop ends on purpose after five failed runs in a row. Try again later.
+Restart=on-failure
+RestartSec=10min
+
+[Install]
+WantedBy=default.target

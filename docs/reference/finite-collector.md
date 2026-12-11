@@ -73,8 +73,8 @@ flag, or passing zero, preserves the existing quote-only behavior. A new run
 identity is required when changing the mode or duration.
 
 After claiming the fixed generation, the collector acquires one fresh calendar
-for the intent's New York date through the deadline's New York date, at most two
-dates. It uses the registered symbol/access reference and derives the calendar
+for the intent's New York date through the later of the deadline's New York date
+and the next date, at most two dates. It uses the registered symbol/access reference and derives the calendar
 capture identity as `RUN_ID-calendar`. It retains, admits and publishes the
 calendar before any quote request. A known closed session ends the run without
 waiting for a future open or making a quote request. Unknown/failed calendar
@@ -235,10 +235,27 @@ prefix: each run's session and owner are that prefix plus the UTC second it
 started. `--regular-session-seconds` limits each run and defaults to 480.
 
 Runs follow one another directly during a session. When a run finds the market
-closed, the loop waits for the next weekday 09:30 New York. A market holiday
-therefore costs one calendar read. Any other stop waits one minute, and five
-consecutive failed runs end the process with an error. Each run's status is
+closed, the loop waits until the next weekday 09:30 New York, but at most three
+hours. It then runs again, which reads and publishes a fresh calendar. This keeps
+the calendar inside the 24-hour age limit that
+[feed readiness](feed-readiness.md) enforces, with room for seven missed
+attempts. Each calendar read covers its own New York date and the next one, so
+the evidence still covers the hours after midnight. A market holiday costs
+refreshes until the loop reaches the next weekday morning, and a run on a
+holiday weekday finds the market closed. Any other stop waits one minute, and
+five consecutive failed runs end the process with an error. Each run's status is
 printed as JSON.
+
+A closed run reads one calendar and sends four registry commands (claim, two
+renewals and stop). A weekend, from Friday's close to Monday's open, takes about
+22 of them. A four-day holiday weekend takes about 30: 30 of the journal's 256
+captures and 120 of the registry's 4,096 commands. The paper retention worker
+rotates the feed registry at 2,048 commands, so closed hours stay far from both
+limits.
+
+The credentials file holds either `key` and `secret`, or one `oauth_token`, as
+for the other Alpaca read commands. The loop and the other collection commands
+never print the token.
 
 With `--archive-root`, the loop rolls the journal over before a run that would
 not fit in its 256 captures. A rollover exports the journal to a new
@@ -252,3 +269,119 @@ binding. Each export can be checked and restored with the existing
 Without `--archive-root`, or once the server's feed limits are reached, the loop
 ends with an error rather than pruning anything. It does not yet support
 unattended operation past the server limits; #285 tracks that work.
+
+## Running the loop as a service
+
+These steps keep the `feed_coverage` readiness scope ready through a week,
+including nights and weekends. Replace every placeholder with your own value.
+The symbol is a parameter; nothing here is specific to one stock.
+
+1. Initialize the journal and a private archive directory. Both paths must be
+   absolute. The result contains `journal_id`.
+
+   ```bash
+   mkdir -p -m 0700 "$HOME/.local/share/mantik/feed-archives"
+   ./bin/mantik alpaca-journal --journal "$HOME/.local/share/mantik/feed-journal" --init
+   ```
+
+2. Write the credentials file, mode 0600, with one of these bodies:
+
+   ```json
+   {"key": "KEY_ID", "secret": "SECRET"}
+   ```
+
+   ```json
+   {"oauth_token": "TOKEN"}
+   ```
+
+3. Write the session template. Its `id` is at most 15 characters and prefixes
+   each run. `collection.id` stays empty. The default 480-second window fits 16
+   quotes 30 seconds apart.
+
+   ```json
+   {
+     "id": "feed",
+     "count": 16,
+     "interval_seconds": 30,
+     "collection": {
+       "id": "",
+       "capability": "latest_quotes",
+       "feed": "iex",
+       "symbols": ["SYMBOL"],
+       "access_ref": "ACCESS_REF",
+       "max_quote_age_seconds": 60
+     }
+   }
+   ```
+
+4. Read the receiver id, then register the collector. The `journal_id` is from
+   step 1, `access_ref` matches the spec, and the lease must be 300 seconds.
+   Do not claim the lease: the loop claims it for every run.
+
+   ```bash
+   curl -s -H "Authorization: Bearer $MANTIK_API_TOKEN" http://127.0.0.1:40880/v1/feed-collectors
+   curl -s -H "Authorization: Bearer $MANTIK_API_TOKEN" -H 'Content-Type: application/json' \
+     -X POST http://127.0.0.1:40880/v1/feed-collectors -d '{
+       "receiver_id": "RECEIVER_ID",
+       "command": {
+         "request_id": "register-feed-1",
+         "operation": "register",
+         "registration_id": "REGISTRATION_ID",
+         "registration": {
+           "id": "REGISTRATION_ID",
+           "provider": "alpaca",
+           "feed": "iex",
+           "symbol": "SYMBOL",
+           "evidence_class": "prospective_market_unqualified",
+           "journal_id": "JOURNAL_ID",
+           "access_ref": "ACCESS_REF",
+           "lease_seconds": 300
+         }
+       }
+     }'
+   ```
+
+5. Write the readiness policy file and start `serve` with it. Restart the
+   service once; the file is read at startup.
+
+   ```json
+   {
+     "schema": "mantik-feed-readiness-policy-v1",
+     "receiver_id": "RECEIVER_ID",
+     "required_registrations": ["REGISTRATION_ID"]
+   }
+   ```
+
+   ```bash
+   ./bin/mantik serve --listen 127.0.0.1:40880 --feed-readiness-policy /private/mantik/feed-readiness.json
+   ```
+
+6. Write `~/.config/mantik/feed-collector.env`, mode 0600. It holds the API
+   token, so keep it private:
+
+   ```text
+   MANTIK_API_TOKEN=...
+   FEED_JOURNAL=/home/USER/.local/share/mantik/feed-journal
+   FEED_ARCHIVES=/home/USER/.local/share/mantik/feed-archives
+   FEED_SPEC=/home/USER/.config/mantik/feed-session.json
+   FEED_CREDENTIALS=/home/USER/.config/mantik/alpaca-credentials.json
+   FEED_RECEIVER_ID=RECEIVER_ID
+   FEED_REGISTRATION=REGISTRATION_ID
+   ```
+
+   Add `FEED_API_URL=...` to override the default `http://127.0.0.1:40880`.
+
+7. Install and start the unit:
+
+   ```bash
+   mkdir -p ~/.config/systemd/user
+   cp scripts/systemd/mantik-feed-collector.service ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now mantik-feed-collector
+   journalctl --user -u mantik-feed-collector --since today
+   curl -s -H "Authorization: Bearer $MANTIK_API_TOKEN" 'http://127.0.0.1:40880/readyz?scope=feed_coverage'
+   ```
+
+The unit restarts the loop ten minutes after it ends with an error, which
+happens after five failed runs in a row. Run the paper retention worker as
+well, so the registry rotates before its limits.

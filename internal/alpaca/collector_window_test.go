@@ -330,3 +330,31 @@ func TestRegularCollectorDeadlineWithUnknownStopRetainsTruthAndNeverResumes(t *t
 		})
 	}
 }
+
+// A calendar read stays usable for 24 hours, so its range reaches the next New
+// York date. A closed-market refresh then still covers the hours after midnight.
+func TestWindowCalendarRangeCoversTheNextDate(t *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name       string
+		at         time.Time
+		seconds    int
+		start, end string
+	}{
+		{"evening", time.Date(2026, 11, 13, 22, 0, 0, 0, zone), 480, "2026-11-13", "2026-11-14"},
+		{"morning", time.Date(2026, 11, 14, 6, 0, 0, 0, zone), 480, "2026-11-14", "2026-11-15"},
+		{"window across midnight", time.Date(2026, 11, 13, 23, 59, 0, 0, zone), 3600, "2026-11-13", "2026-11-14"},
+		{"month end", time.Date(2026, 11, 30, 12, 0, 0, 0, zone), 480, "2026-11-30", "2026-12-01"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := CollectorSpec{Session: SessionSpec{ID: "x", Collection: CollectionSpec{Symbols: []string{"QQQ"}}}, RegularSession: &RegularSessionWindow{MaxDurationSeconds: c.seconds}}
+			spec := windowCalendarSpec(s, c.at.UTC())
+			if spec.Start != c.start || spec.End != c.end {
+				t.Fatal(spec.Start, spec.End)
+			}
+		})
+	}
+}

@@ -3,9 +3,12 @@ package alpaca
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/feedcollector"
 )
 
 type loopScript struct {
@@ -65,19 +68,90 @@ func TestCollectorLoopRepeatsRunsWithFreshIdentities(t *testing.T) {
 	}
 }
 
-// A closed market waits for the next open instead of reading every interval.
-func TestCollectorLoopWaitsForTheNextOpen(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	// Friday 17:00 New York.
-	friday := time.Date(2026, 11, 13, 22, 0, 0, 0, time.UTC)
-	s := &loopScript{at: friday, cancel: cancel, stops: []string{"regular_session_closed"}}
-	if err := s.loop().RunCollectorLoop(ctx); err != nil {
+// A closed market reads the calendar every closedCalendarRefresh and never
+// waits past the next open.
+func TestCollectorLoopRefreshesTheCalendarUntilTheNextOpen(t *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
 		t.Fatal(err)
 	}
-	monday := time.Date(2026, 11, 16, 14, 30, 0, 0, time.UTC)
-	if len(s.waits) == 0 || friday.Add(s.waits[0]) != monday {
-		t.Fatal(s.waits)
+	for _, c := range []struct {
+		name    string
+		start   time.Time
+		waits   []time.Duration
+		reopens time.Time
+	}{
+		{"before the open", time.Date(2026, 11, 9, 6, 0, 0, 0, zone), []time.Duration{3 * time.Hour, 30 * time.Minute}, time.Date(2026, 11, 9, 9, 30, 0, 0, zone)},
+		{"after the close", time.Date(2026, 11, 9, 17, 0, 0, 0, zone), []time.Duration{3 * time.Hour, 3 * time.Hour, 3 * time.Hour, 3 * time.Hour, 3 * time.Hour, 90 * time.Minute}, time.Date(2026, 11, 10, 9, 30, 0, 0, zone)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			stops := make([]string, len(c.waits))
+			for i := range stops {
+				stops[i] = "regular_session_closed"
+			}
+			s := &loopScript{at: c.start.UTC(), cancel: cancel, stops: stops}
+			if err := s.loop().RunCollectorLoop(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(s.waits[:len(c.waits)], c.waits) || !s.at.Equal(c.reopens) {
+				t.Fatal(s.waits, s.at)
+			}
+		})
+	}
+}
+
+// A weekend and a holiday weekend stay far from the journal's 256 captures
+// and the registry's 4096 commands. A closed run reads one calendar and sends
+// four commands: claim, two renewals and stop.
+func TestCollectorLoopClosedRunsFitAWeekendAndAHoliday(t *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const commandsPerClosedRun = 4
+	for name, c := range map[string]struct {
+		start time.Time
+		after time.Time
+	}{
+		"weekend": {time.Date(2026, 11, 13, 16, 0, 0, 0, zone), time.Date(2026, 11, 16, 9, 30, 0, 0, zone)},
+		// Thursday close to Monday open, as around Good Friday.
+		"holiday weekend": {time.Date(2027, 3, 25, 16, 0, 0, 0, zone), time.Date(2027, 3, 29, 9, 30, 0, 0, zone)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			s := &loopScript{at: c.start.UTC(), cancel: cancel, stops: slices.Repeat([]string{"regular_session_closed"}, 200)}
+			loop := s.loop()
+			stopAtOpen := loop.Wait
+			loop.Wait = func(ctx context.Context, d time.Duration) error {
+				if err := stopAtOpen(ctx, d); err != nil {
+					return err
+				}
+				if !s.at.Before(c.after) {
+					cancel()
+				}
+				return ctx.Err()
+			}
+			if err := loop.RunCollectorLoop(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if !s.at.Equal(c.after) {
+				t.Fatal("loop did not stop at the open", s.at)
+			}
+			// 90 hours is 30 refreshes, so a run's captures and commands stay
+			// under an eighth of the journal and the retention worker's limits.
+			if len(s.runs) > 31 || len(s.runs) > MaxCaptures/8 || len(s.runs)*commandsPerClosedRun > feedcollector.MaxCommands/16 {
+				t.Fatal(len(s.runs))
+			}
+			// A calendar read stays well inside the 24-hour freshness limit.
+			for _, d := range s.waits {
+				if d > closedCalendarRefresh {
+					t.Fatal(d)
+				}
+			}
+		})
 	}
 }
 

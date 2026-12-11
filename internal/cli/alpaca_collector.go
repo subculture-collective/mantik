@@ -37,7 +37,7 @@ func runAlpacaCollectorLoop(ctx context.Context, args []string, out, errOut io.W
 	windowSeconds := 480
 	fs.StringVar(&root, "journal", "", "absolute private journal directory")
 	fs.StringVar(&path, "spec", "", "quote session template JSON; its id, at most 15 characters, prefixes each run")
-	fs.StringVar(&credentials, "credentials-file", "", "private mode-0600 provider credentials file")
+	fs.StringVar(&credentials, "credentials-file", "", "private mode-0600 JSON with key/secret or oauth_token")
 	fs.StringVar(&base, "api-url", defaultURL, "exact receiver service origin")
 	fs.StringVar(&receiver, "receiver-id", "", "expected persistent receiver identity")
 	fs.StringVar(&registration, "collector-registration-id", "", "existing immutable registration")
@@ -56,11 +56,7 @@ func runAlpacaCollectorLoop(ctx context.Context, args []string, out, errOut io.W
 	if err != nil {
 		return err
 	}
-	key, secret, err := collectionCredentials(credentials)
-	if err != nil {
-		return err
-	}
-	client, err := alpaca.NewClient(key, secret, session.Collection.Feed)
+	client, err := collectionClient(credentials, session.Collection.Feed)
 	if err != nil {
 		return err
 	}
@@ -119,7 +115,7 @@ func runAlpacaCollector(ctx context.Context, command string, args []string, out,
 	} else {
 		fs.IntVar(&windowSeconds, "regular-session-seconds", 0, "opt in to calendar-first regular-session quotes for 1–3600 seconds (max quote interval 30s)")
 		fs.StringVar(&path, "spec", "", "finite quote session spec JSON")
-		fs.StringVar(&credentials, "credentials-file", "", "private mode-0600 provider credentials file")
+		fs.StringVar(&credentials, "credentials-file", "", "private mode-0600 JSON with key/secret or oauth_token")
 		fs.StringVar(&base, "api-url", defaultURL, "exact receiver service origin")
 		fs.StringVar(&receiver, "receiver-id", "", "expected persistent receiver identity")
 		fs.StringVar(&registration, "collector-registration-id", "", "existing immutable registration")
@@ -156,11 +152,7 @@ func runAlpacaCollector(ctx context.Context, command string, args []string, out,
 	if err != nil {
 		return err
 	}
-	key, secret, err := collectionCredentials(credentials)
-	if err != nil {
-		return err
-	}
-	client, err := alpaca.NewClient(key, secret, session.Collection.Feed)
+	client, err := collectionClient(credentials, session.Collection.Feed)
 	if err != nil {
 		return err
 	}
