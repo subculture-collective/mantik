@@ -142,7 +142,7 @@ func (m *Memory) AssessForward(ctx context.Context, id string, now func() time.T
 		at = now()
 	}
 	pending := m.strategyFamilyReadyLocked(w.Declaration.Family) != nil
-	a := evaluateForward(p, w, b, sortedStarts(m.strategyTrials, w.Declaration.Family), pending, at)
+	a := m.evaluateAssessment(p, w, b, sortedStarts(m.strategyTrials, w.Declaration.Family), pending, at)
 	if a.Status == "unavailable" {
 		return a, nil
 	}
@@ -304,7 +304,7 @@ func (p *Postgres) AssessForward(ctx context.Context, id string, now func() time
 	} else if e = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&at); e != nil {
 		return forward.Assessment{}, e
 	}
-	a := evaluateForward(plan, w, b, starts, pending, at)
+	a := evaluateAssessmentForGate(plan, w, b, starts, pending, at, g)
 	if a.Status == "unavailable" {
 		return a, tx.Commit(ctx)
 	}

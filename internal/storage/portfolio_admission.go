@@ -240,12 +240,23 @@ func checkQualificationCollection(s account.CappedState, c account.BookCommand, 
 	if v.ID != d.SleeveID || v.StrategyID != d.StrategyID || v.GateID != d.GateID || c.Incubation.ForwardDeclarations[v.ID] != d.ID {
 		return forward.ErrConflict
 	}
+	// A prior window that concluded aborted_operational (#167) frees the
+	// sleeve for a new declared window: its events stop voiding collections.
+	aborted := false
+	for _, event := range s.Events {
+		if event.Kind == "qualification" && event.Qualification != nil && event.Qualification.Status == "aborted_operational" && event.Qualification.SleeveID == d.SleeveID {
+			aborted = true
+		}
+	}
 	for _, event := range s.Events {
 		if event.Incubation != nil {
 			for _, owner := range event.Incubation.Rebalance.Sleeves {
 				// A protective safety exit is a backstop, not a competing
 				// incubation decision (#165): it must not void the window.
 				// Its fills are classified by the assessor instead.
+				if aborted && (event.Incubation.Qualification == nil || event.Incubation.Qualification.PlanID != p.Plan.ID) {
+					continue
+				}
 				if owner.ID == d.SleeveID && !event.Incubation.Protective() && (event.Kind != "qualification_plan" || event.Incubation.Qualification == nil || event.Incubation.Qualification.PlanID != p.Plan.ID) {
 					return errors.New("qualification_requires_separate_new_window_owner")
 				}

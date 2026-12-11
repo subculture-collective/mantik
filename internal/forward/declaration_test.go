@@ -136,3 +136,39 @@ func TestForwardExpectedMaxCycleGapBounds(t *testing.T) {
 		t.Fatal("zero gap must keep v2 bytes", string(raw), e)
 	}
 }
+
+func TestForwardAssessmentV2PlanValidation(t *testing.T) {
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	spec := strategyidentity.Spec{Name: "trend", Version: "1", Data: []string{"daily_bars_adjusted"}}
+	bench := strategyidentity.Spec{Name: "cash", Version: "1", Data: []string{"daily_bars_adjusted"}}
+	sid, _ := spec.ID()
+	bid, _ := bench.ID()
+	d := Declaration{ID: "j6-window", Family: "j6-family", GateID: "j6-gate", BookID: "book", SleeveID: "j6", StrategyID: sid, Spec: spec, Benchmark: Benchmark{StrategyID: bid, Spec: bench}, WindowStart: start, WindowEnd: start.Add(180 * 24 * time.Hour), OutcomeDeadline: start.Add(200 * 24 * time.Hour), MaxHoldingSeconds: 7 * 86400, EligibilityTTLSeconds: 28 * 86400, MinSessions: 126, MinIndependentDecisions: 2, MinimumNetExcess: "0", MaximumDrawdown: "0.05", MaxSearchTrials: 18}
+	if e := d.Validate(); e != nil {
+		t.Fatalf("126-session declaration refused by the 90-day cap: %v", e)
+	}
+	p := AssessmentPlan{ID: "j6-plan", DeclarationID: d.ID, Policy: AssessmentPolicyV2, TrainEnd: start, HoldoutStart: start.Add(15 * 24 * time.Hour), PurgeSeconds: 7 * 86400, EmbargoSeconds: 7 * 86400, AlphaBasisPoints: 500, ReplayTolerance: "0.01"}
+	if e := p.Validate(d, start.Add(-time.Hour)); e != nil {
+		t.Fatalf("valid v2 plan refused: %v", e)
+	}
+	for name, mutate := range map[string]func(*AssessmentPlan, *Declaration){
+		"min sessions not 126": func(p *AssessmentPlan, d *Declaration) { d.MinSessions = 90 },
+		"window too short":     func(p *AssessmentPlan, d *Declaration) { d.WindowEnd = start.Add(90 * 24 * time.Hour) },
+		"missing tolerance":    func(p *AssessmentPlan, d *Declaration) { p.ReplayTolerance = "" },
+		"negative tolerance":   func(p *AssessmentPlan, d *Declaration) { p.ReplayTolerance = "-0.01" },
+		"v1 with tolerance": func(p *AssessmentPlan, d *Declaration) {
+			p.Policy = AssessmentPolicy
+		},
+	} {
+		d2, p2 := d, p
+		mutate(&p2, &d2)
+		if e := p2.Validate(d2, start.Add(-time.Hour)); e == nil {
+			t.Fatalf("%s: invalid v2 plan accepted", name)
+		}
+	}
+	// The 90-day cap still refuses short-session long windows.
+	d.MinSessions = 2
+	if e := d.Validate(); e == nil {
+		t.Fatal("180-day window with MinSessions=2 accepted past the cap")
+	}
+}
