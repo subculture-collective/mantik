@@ -393,8 +393,8 @@ func (c Client) halt(ctx context.Context, kind string, at time.Time, marks map[s
 }
 
 // ErrFillsBehindOrder means the venue reports a terminal order with more
-// filled quantity than its listed fill activities. The order stays pending and
-// a later sync retries; it does not halt the book.
+// filled quantity than its fill activities listed up to the sync clock. The
+// order stays pending and a later sync retries; it does not halt the book.
 var ErrFillsBehindOrder = errors.New("venue fill activities are behind a terminal order; retry sync")
 
 func sameDecimal(a, b string) bool {
@@ -407,8 +407,9 @@ func sameDecimal(a, b string) bool {
 // each activity hash and refuses changed IDs, overfills, fees/price breaches or
 // a terminal order with fewer filled shares than its recorded fills. Any such
 // discrepancy halts new admission; raw venue responses remain in the broker
-// journal for inspection. A terminal order whose fill activities are not
-// listed yet returns ErrFillsBehindOrder without halting.
+// journal for inspection. A fill newer than at waits for a later sync. A
+// terminal order whose fills are not all recorded yet returns
+// ErrFillsBehindOrder without halting.
 func (c Client) Sync(ctx context.Context, at time.Time, marks map[string]string) (account.CappedSnapshot, error) {
 	s, err := c.SyncState(ctx, at, marks)
 	if err != nil {
@@ -456,11 +457,13 @@ func (c Client) SyncState(ctx context.Context, at time.Time, marks map[string]st
 		return account.CappedState{}, errors.Join(err, haltErr)
 	}
 	orders := map[string]account.BookOrder{}
-	rejected := map[string]bool{}
+	closed := map[string]bool{}
 	bound := map[string]string{}
 	for _, v := range s.Events {
-		if v.Kind == "reject" {
-			rejected[v.OrderID] = true
+		// A release already matched the venue's final filled quantity, so the
+		// order needs no further lookup. Its activities are still read below.
+		if v.Kind == "reject" || v.Kind == "release" {
+			closed[v.OrderID] = true
 		}
 		if v.Kind == "reserve" || v.Kind == "portfolio_reserve" {
 			orders[v.Order.ID] = *v.Order
@@ -476,7 +479,7 @@ func (c Client) SyncState(ctx context.Context, at time.Time, marks map[string]st
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		if rejected[id] {
+		if closed[id] {
 			continue
 		}
 		v, err := c.Broker.Order(ctx, id)
@@ -588,6 +591,11 @@ func (c Client) SyncState(ctx context.Context, at time.Time, marks map[string]st
 			if string(a) != string(b) {
 				return fail(errors.New("retained venue fill changed"))
 			}
+			continue
+		}
+		// The venue can fill after this sync's clock was read. The journal
+		// cannot hold a fill from its own future; the next sync records it.
+		if f.At.After(at) {
 			continue
 		}
 		model, modelErr := account.ModelIncubationFill(s, f)

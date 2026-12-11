@@ -554,6 +554,98 @@ func TestTerminalOrderAheadOfItsFillActivitiesRetriesWithoutHalting(t *testing.T
 	}
 }
 
+// The venue can fill an order between a sync's clock and its fill read.
+func TestFillNewerThanTheSyncClockWaitsForTheNextSync(t *testing.T) {
+	for _, status := range []string{"filled", "partially_filled", "canceled"} {
+		t.Run(status, func(t *testing.T) {
+			ctx := context.Background()
+			c, b, at := paperFixture(t)
+			marks := map[string]string{"SPY": "100"}
+			o := account.BookOrder{ID: "owned", Symbol: "SPY", Quantity: "10", Limit: "100", Side: "buy", Fee: "0", At: at}
+			if _, e := c.submitLedgerTest(ctx, o, marks); e != nil {
+				t.Fatal(e)
+			}
+			total := "6"
+			if status == "filled" {
+				total = "10"
+			}
+			syncAt := at.Add(time.Minute)
+			v := b.orders["owned"]
+			v.FilledQty, v.Status = total, status
+			b.orders["owned"] = v
+			late := map[string]string{"6": "4", "10": "8"}[total]
+			b.fills = []json.RawMessage{rawFill("early", "owned", "2", syncAt), rawFill("late", "owned", late, syncAt.Add(300*time.Millisecond))}
+			_, e := c.Sync(ctx, syncAt, marks)
+			if terminal := status != "partially_filled"; terminal != errors.Is(e, ErrFillsBehindOrder) || !terminal && e != nil {
+				t.Fatal("newer fill was not deferred", e)
+			}
+			state, e := c.Store.CappedBook(ctx, "book")
+			if e != nil {
+				t.Fatal(e)
+			}
+			snap, e := account.SnapshotCapped(state, marks, syncAt)
+			if e != nil || snap.Halted || len(snap.Pending) != 1 || snap.Positions["SPY"] != "2.000000000" {
+				t.Fatal("a newer fill halted the book, released its order or was recorded early", snap, e)
+			}
+			snap, e = c.Sync(ctx, syncAt.Add(time.Second), marks)
+			pending := 0
+			if status == "partially_filled" {
+				pending = 1
+			}
+			if e != nil || snap.Halted || len(snap.Pending) != pending || snap.Positions["SPY"] != total+".000000000" {
+				t.Fatal("the next sync did not record the deferred fill", snap, e)
+			}
+		})
+	}
+}
+
+type lookupPaper struct {
+	*fakePaper
+	lookups []string
+}
+
+func (b *lookupPaper) Order(ctx context.Context, id string) (alpaca.PaperOrder, error) {
+	b.lookups = append(b.lookups, id)
+	return b.fakePaper.Order(ctx, id)
+}
+
+func TestSyncLooksUpOnlyOrdersWithoutARelease(t *testing.T) {
+	ctx := context.Background()
+	c, f, at := paperFixture(t)
+	b := &lookupPaper{fakePaper: f}
+	c.Broker = b
+	marks := map[string]string{"SPY": "100"}
+	for _, id := range []string{"done", "open"} {
+		if _, e := c.submitLedgerTest(ctx, account.BookOrder{ID: id, Symbol: "SPY", Quantity: "5", Limit: "100", Side: "buy", Fee: "0", At: at}, marks); e != nil {
+			t.Fatal(e)
+		}
+	}
+	v := f.orders["done"]
+	v.FilledQty, v.Status = "2", "canceled"
+	f.orders["done"] = v
+	f.fills = []json.RawMessage{rawFill("part", "done", "2", at.Add(time.Second))}
+	if _, e := c.Sync(ctx, at.Add(time.Minute), marks); e != nil {
+		t.Fatal(e)
+	}
+	b.lookups = nil
+	snap, e := c.Sync(ctx, at.Add(2*time.Minute), marks)
+	if e != nil || len(snap.Pending) != 1 || fmt.Sprint(b.lookups) != "[open]" {
+		t.Fatal("a released order was looked up again", b.lookups, snap, e)
+	}
+	// An activity listed after release is still owned and still halts.
+	f.fills = append(f.fills, rawFill("after-release", "done", "1", at.Add(2*time.Second)))
+	if _, e = c.Sync(ctx, at.Add(3*time.Minute), marks); e == nil {
+		t.Fatal("a fill after release was ignored")
+	}
+	state, e := c.Store.CappedBook(ctx, "book")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if snap, e = account.SnapshotCapped(state, marks, at.Add(3*time.Minute)); e != nil || !snap.Halted {
+		t.Fatal("a fill after release did not halt", snap, e)
+	}
+}
+
 func TestTerminalOrderBelowItsRecordedFillsHalts(t *testing.T) {
 	c, b, at := paperFixture(t)
 	marks := map[string]string{"SPY": "100"}
