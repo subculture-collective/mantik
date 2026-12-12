@@ -185,9 +185,12 @@ func TestSecMarketWorkerOpensBoundedResearchCasesForLargeInsiderBuys(t *testing.
 		{4, "0000777774", accepted(4), testForm4("0000777774", "DELT", []testOwner{{cik: "0000100005", name: "Fund", ten: true}}, []testTx{buy("20000", "25")})},
 		{5, "0000777775", accepted(5), testForm4("0000777775", "EPSI", []testOwner{director("0000100006")}, []testTx{buy("2000", "25")})},
 		{6, "0000777776", accepted(6), testForm4("0000777776", "ZETA", []testOwner{{cik: "0000100007", name: "Ceo", officer: true, title: "CEO"}}, []testTx{{"S", "100000", "40", "D"}})},
-		{7, "0000555555", accepted(7), testForm4("0000555555", "TWOA", []testOwner{director("0000100008")}, []testTx{buy("20000", "25")})},
+		{7, "0000555555", accepted(7), testForm4("0000555555", "TWOC", []testOwner{director("0000100008")}, []testTx{buy("20000", "25")})},
 		{8, "0000444444", accepted(8), testForm4("0000444444", "NONE", []testOwner{director("0000100009")}, []testTx{buy("20000", "25")})},
 		{9, "0000777779", accepted(9), testForm4("0000777779", "IOTA", []testOwner{{cik: "0000100010", name: "Trust", other: true}}, []testTx{buy("20000", "25")})},
+		// The filing names one of its issuer's two tickers, so it qualifies;
+		// the day's three cases are already open.
+		{10, "0000555555", accepted(10), testForm4("0000555555", "TWOB", []testOwner{director("0000100011")}, []testTx{buy("20000", "25")})},
 	}}
 	server := httptest.NewServer(loopbacktest.GoClientOnly(edgar))
 	defer server.Close()
@@ -224,11 +227,14 @@ func TestSecMarketWorkerOpensBoundedResearchCasesForLargeInsiderBuys(t *testing.
 		outcomes[f.Accession[len(f.Accession)-1:]] = f
 	}
 	want := map[string]string{"1": "case_opened", "2": "case_opened", "3": "case_opened", "4": "daily_limit", "5": "below_threshold",
-		"6": "sale_recorded", "7": "multi_ticker_issuer", "8": "unmapped_issuer", "9": "not_insider"}
+		"6": "sale_recorded", "7": "multi_ticker_issuer", "8": "unmapped_issuer", "9": "not_insider", "0": "daily_limit"}
 	for n, outcome := range want {
 		if outcomes[n].Outcome != outcome {
 			t.Errorf("filing %s: outcome %q, want %q", n, outcomes[n].Outcome, outcome)
 		}
+	}
+	if outcomes["0"].Symbol != "TWOB" {
+		t.Errorf("filing 10 symbol = %q, want TWOB", outcomes["0"].Symbol)
 	}
 	if q := outcomes["3"].Question; q != "Two directors bought $1.2M of GAMA on the open market. What in the other evidence explains the purchase?" {
 		t.Errorf("question = %q", q)
