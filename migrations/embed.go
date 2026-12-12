@@ -453,3 +453,8 @@ var SocialArchive string
 //
 //go:embed 0135_market_scans.sql
 var MarketScans string
+
+// TheorySets records the theories each investigation proposed.
+//
+//go:embed 0136_theory_sets.sql
+var TheorySets string

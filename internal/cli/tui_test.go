@@ -30,6 +30,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/theory"
 	"git.subcult.tv/subculture-collective/mantik/internal/workhealth"
 )
 
@@ -123,17 +124,19 @@ func tuiService(t *testing.T, replace map[string]any) string {
 			{Accession: "0000999999-26-000002", Form: "4", AcceptedAt: now, ProcessedAt: now, IssuerCIK: "0000777777", IssuerName: "Test Corp", Symbol: "TEST", Owners: []secfilings.MarketOwner{{CIK: "0000888889", Name: "An Officer", Roles: []string{"officer"}, OfficerTitle: "Chief Executive Officer"}}, Sales: 2, Outcome: "sale_recorded"},
 			{Accession: "0000999999-26-000001", Form: "4", AcceptedAt: now, ProcessedAt: now, IssuerCIK: "0000777777", IssuerName: "Test Corp", Symbol: "TEST", Owners: []secfilings.MarketOwner{{CIK: "0000888888", Name: "A Director", Roles: []string{"director"}}},
 				PurchaseShares: 10000, PurchaseCents: 250_000_00, Outcome: "case_opened", Question: "A director bought $250K of TEST on the open market. What in the other evidence explains the purchase?", CaseID: "case-1"}}},
-		"/v1/sec-market-research": storage.SECMarketResearchCatalog{Capacity: storage.MaxSECMarketDispatches, Records: []domain.SECMarketResearchDispatch{{CaseID: "case-1", At: now, Command: domain.SECMarketResearchCommand{Symbol: "TEST"}}}},
-		"/v1/market/quotes":       quotes,
-		"/v1/market/scan":         testScan(now),
-		"/v1/market/history":      service.MarketHistory{Closes: closes},
-		"/v1/market/stocks/TEST":  testStock("TEST"),
-		"/v1/market/stocks/SPY":   testStock("SPY"),
-		"/v1/cases":               map[string]any{"routing": []any{map[string]any{"id": "case-1", "status": "open", "owner": "someone", "updated_at": now}}},
-		"/v1/exceptions":          domain.ExceptionPage{Items: []domain.OperationalException{{ID: "exception-1", Code: "worker_failed", Status: "open", At: now}}},
-		"/v1/activity":            map[string]any{"through": 1, "items": []any{map[string]any{"sequence": 1, "event": map[string]any{"kind": "case.opened", "at": now, "case_id": "case-1"}}}},
-		"/v1/library":             map[string]any{"methods": []any{map[string]any{"id": "method-1"}}},
-		"/v1/paper-decisions":     map[string]any{"records": []any{map[string]any{"id": "decision-1", "action": "enter", "at": now}}},
+		"/v1/sec-market-research":            storage.SECMarketResearchCatalog{Capacity: storage.MaxSECMarketDispatches, Records: []domain.SECMarketResearchDispatch{{CaseID: "case-1", At: now, Command: domain.SECMarketResearchCommand{Symbol: "TEST"}}}},
+		"/v1/market/quotes":                  quotes,
+		"/v1/market/scan":                    testScan(now),
+		"/v1/theories":                       map[string]any{"sets": []theory.Summary{testTheorySet().Summarize()}},
+		"/v1/theories/" + testTheorySet().ID: testTheorySet(),
+		"/v1/market/history":                 service.MarketHistory{Closes: closes},
+		"/v1/market/stocks/TEST":             testStock("TEST"),
+		"/v1/market/stocks/SPY":              testStock("SPY"),
+		"/v1/cases":                          map[string]any{"routing": []any{map[string]any{"id": "case-1", "status": "open", "owner": "someone", "updated_at": now}}},
+		"/v1/exceptions":                     domain.ExceptionPage{Items: []domain.OperationalException{{ID: "exception-1", Code: "worker_failed", Status: "open", At: now}}},
+		"/v1/activity":                       map[string]any{"through": 1, "items": []any{map[string]any{"sequence": 1, "event": map[string]any{"kind": "case.opened", "at": now, "case_id": "case-1"}}}},
+		"/v1/library":                        map[string]any{"methods": []any{map[string]any{"id": "method-1"}}},
+		"/v1/paper-decisions":                map[string]any{"records": []any{map[string]any{"id": "decision-1", "action": "enter", "at": now}}},
 	}
 	for path, v := range replace {
 		answers[path] = v
@@ -156,6 +159,20 @@ func tuiService(t *testing.T, replace map[string]any) string {
 	})))
 	t.Cleanup(s.Close)
 	return s.URL
+}
+
+// testTheorySet is one investigation of TEST with a kept and a dropped
+// theory.
+func testTheorySet() theory.Set {
+	at := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+	return theory.Set{ID: theory.SetID("TEST", at), Schema: theory.Schema, Symbol: "TEST", NoteAt: at, RecordedAt: at.Add(time.Minute),
+		Proposer: theory.Proposer{Provider: "claude", Model: "claude-sonnet-5-5", PromptSHA256: strings.Repeat("e", 64)},
+		Evidence: []theory.Fact{{ID: "P1", Kind: "price", At: "2026-12-10", Source: "Alpaca prices", Text: "Move: -6.0%"}},
+		Theories: []theory.Theory{
+			{Number: 1, Spec: json.RawMessage(`{"name":"test_fall","score":{"op":"field","field":"close"}}`), Symbols: []string{"TEST"}, Reason: "Big falls in TEST reverse within a week.",
+				Evidence: []string{"P1"}, Status: theory.Kept, StrategyID: "strategy-test", Name: "test_fall", Kind: "expression", Cadence: "weekly", Warmup: 6},
+			{Number: 2, Spec: json.RawMessage(`{"name":"magic"}`), Symbols: []string{"TEST"}, Reason: "Magic.", Evidence: []string{"P1"}, Status: theory.Dropped, Dropped: "its spec does not compile: unknown operator"},
+		}}
 }
 
 // testScan has TEST as its one pick: it rose 14% on five times its volume.
@@ -379,6 +396,21 @@ func TestTUIStocks(t *testing.T) {
 	wantOnScreen(t, m, "no stock has the symbol NOPE")
 	m.press("g", "not a symbol!", "enter")
 	wantOnScreen(t, m, "is not a stock symbol")
+}
+
+func TestTUITheories(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	m.width, m.height = 160, 90
+	for i, tab := range m.tabs {
+		for j, sec := range tab.sections {
+			if sec.id == "theories" {
+				m.tab, m.current[i] = i, j
+			}
+		}
+	}
+	m.do(m.refresh(true))
+	wantOnScreen(t, m, "1 theory kept from 1 investigation", "kept", "test_fall (weekly)", "dropped", "its spec does not compi", "Big falls in TEST reverse",
+		"Theory 1 from TEST: test_fall", "claude (claude-sonnet-5-5)", "Warm-up", "6 sessions", "SPEC", `"name": "test_fall"`, "EVIDENCE CITED", "P1 2026-12-10 Alpaca prices: Move: -6.0%")
 }
 
 func TestTUIMarketScan(t *testing.T) {

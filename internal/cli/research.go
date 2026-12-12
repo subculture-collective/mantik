@@ -205,6 +205,7 @@ func (r autoResearch) run(ctx context.Context) error {
 			switch {
 			case err == nil:
 				note.WriteUp = &w
+				recordTheories(ctx, r.env.base, &note)
 			case errors.Is(err, errCallsUsedUp):
 				_, err = fmt.Fprintln(r.out, sentence(err.Error()))
 				return errors.Join(append(problems, err)...)
