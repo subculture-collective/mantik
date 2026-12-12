@@ -32,4 +32,20 @@ func TestPostgresContractsTradingRecords(t *testing.T) {
 	if !found {
 		t.Fatalf("%+v", got.Gates)
 	}
+	// Each stored date counts once, corrections included, and the totals
+	// cover every stock.
+	bar := func(asset, symbol, date, price string, at time.Time) DailyBar {
+		return DailyBar{AssetID: asset, Symbol: symbol, Date: date, Open: price, High: price, Low: price, Close: price, VWAP: price, Volume: 1, TradeCount: 1, PublishedAt: at, ObservedAt: at, AvailableAt: at}
+	}
+	fetched := time.Date(2026, 12, 11, 22, 0, 0, 0, time.UTC)
+	if _, err := p.RecordDailyBars(t.Context(), []DailyBar{bar("asset-spy", "SPY", "2026-12-10", "600", fetched), bar("asset-spy", "SPY", "2026-12-11", "601", fetched), bar("asset-qqq", "QQQ", "2026-12-09", "500", fetched)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.RecordDailyBars(t.Context(), []DailyBar{bar("asset-spy", "SPY", "2026-12-11", "602", fetched.Add(time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = p.TradingRecords(t.Context()); err != nil || got.DailyBarStocks != 2 || got.DailyBarLast != "2026-12-11" || len(got.DailyBars) != 2 ||
+		got.DailyBars[1] != (DailyBarListing{Symbol: "SPY", Days: 2, First: "2026-12-10", Last: "2026-12-11"}) || got.DailyBars[0].Days != 1 {
+		t.Fatalf("%+v %v", got.DailyBars, err)
+	}
 }

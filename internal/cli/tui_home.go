@@ -580,7 +580,7 @@ func (h *homeData) socialCard(width int) []string {
 	return card("Latest posts", lines)
 }
 
-var feedNames = [][2]string{{"daily_bars", "Daily stock prices"}, {"social_bluesky_intake", "Bluesky posts"}, {"sec_copy_intake", "SEC insider filings"}, {"feed_coverage", "Live quote feed"}}
+var feedNames = [][2]string{{"daily_bars", "Daily stock prices"}, {"social_bluesky_intake", "Bluesky posts"}, {"sec_copy_intake", "SEC insider filings"}, {"market_scan", "Market scan"}, {"feed_coverage", "Live quote feed"}}
 
 func (h *homeData) feedCard(width int) []string {
 	if h.ops == nil {
@@ -598,12 +598,13 @@ func (h *homeData) feedCard(width int) []string {
 		}
 		lines = append(lines, clip(f[1], 22)+paint(t, state))
 	}
-	last := ""
+	last := h.records.DailyBarLast
 	for _, b := range h.records.DailyBars {
 		last = max(last, b.Last)
 	}
 	if last != "" {
-		lines = append(lines, paint(toneDim, plural(len(h.records.DailyBars), "stock")+" with daily prices, to "+last))
+		stocks := max(int(h.records.DailyBarStocks), len(h.records.DailyBars))
+		lines = append(lines, paint(toneDim, plural(stocks, "stock")+" with daily prices, to "+last))
 	}
 	for _, r := range h.records.CashRates {
 		lines = append(lines, paint(toneDim, "Cash rate "+trimDecimal(r.Percent)+"% on "+r.Last))

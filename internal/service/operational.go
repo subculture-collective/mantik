@@ -12,7 +12,25 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
-func readinessResponse(w http.ResponseWriter, r *http.Request, store storage.Store, clock Clock, policy *FeedReadinessPolicy, bars *DailyBarWorker, bluesky *SocialBlueskyWorker, secCopy *SecCopyWorker, followExit *FollowExitWorker, scope string, enforce bool) {
+// readinessWorkers are the optional workers that report their own readiness.
+// A nil worker reports not_configured.
+type readinessWorkers struct {
+	bars       *DailyBarWorker
+	bluesky    *SocialBlueskyWorker
+	secCopy    *SecCopyWorker
+	followExit *FollowExitWorker
+	marketScan *MarketScanWorker
+}
+
+func (k readinessWorkers) apply(at time.Time, storageOK bool, report *domain.ReadinessReport) {
+	applyDailyBarReadiness(k.bars, at, storageOK, report)
+	applyBlueskyReadiness(k.bluesky, at, storageOK, report)
+	applySecCopyReadiness(k.secCopy, at, storageOK, report)
+	applyFollowExitReadiness(k.followExit, at, storageOK, report)
+	applyCapability("market_scan", k.marketScan.Readiness(at), storageOK, report)
+}
+
+func readinessResponse(w http.ResponseWriter, r *http.Request, store storage.Store, clock Clock, policy *FeedReadinessPolicy, workers readinessWorkers, scope string, enforce bool) {
 	if !slices.Contains(operational.Scopes, scope) {
 		write(w, 400, map[string]string{"error": "unknown readiness scope"})
 		return
@@ -23,10 +41,7 @@ func readinessResponse(w http.ResponseWriter, r *http.Request, store storage.Sto
 	at := clock.Now()
 	report := operational.Readiness(snapshot.State, at, err == nil, scope)
 	applyFeedReadiness(ctx, store, at, policy, err == nil, &report)
-	applyDailyBarReadiness(bars, at, err == nil, &report)
-	applyBlueskyReadiness(bluesky, at, err == nil, &report)
-	applySecCopyReadiness(secCopy, at, err == nil, &report)
-	applyFollowExitReadiness(followExit, at, err == nil, &report)
+	workers.apply(at, err == nil, &report)
 	status := 200
 	if enforce && !report.Ready {
 		status = 503
@@ -34,9 +49,9 @@ func readinessResponse(w http.ResponseWriter, r *http.Request, store storage.Sto
 	write(w, status, report)
 }
 
-func operationalRoutes(mux *http.ServeMux, store storage.Store, clock Clock, policy *FeedReadinessPolicy, bars *DailyBarWorker, bluesky *SocialBlueskyWorker, secCopy *SecCopyWorker, followExit *FollowExitWorker) {
+func operationalRoutes(mux *http.ServeMux, store storage.Store, clock Clock, policy *FeedReadinessPolicy, workers readinessWorkers) {
 	mux.HandleFunc("GET /v1/readiness/{scope}", func(w http.ResponseWriter, r *http.Request) {
-		readinessResponse(w, r, store, clock, policy, bars, bluesky, secCopy, followExit, r.PathValue("scope"), false)
+		readinessResponse(w, r, store, clock, policy, workers, r.PathValue("scope"), false)
 	})
 	mux.HandleFunc("GET /v1/operations", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -49,10 +64,7 @@ func operationalRoutes(mux *http.ServeMux, store storage.Store, clock Clock, pol
 		at := clock.Now()
 		report := operational.Inspect(snapshot.State, at)
 		applyFeedReadiness(ctx, store, at, policy, true, &report.Readiness)
-		applyDailyBarReadiness(bars, at, true, &report.Readiness)
-		applyBlueskyReadiness(bluesky, at, true, &report.Readiness)
-		applySecCopyReadiness(secCopy, at, true, &report.Readiness)
-		applyFollowExitReadiness(followExit, at, true, &report.Readiness)
+		workers.apply(at, true, &report.Readiness)
 		write(w, 200, report)
 	})
 	backend, ok := store.(storage.OperationalStore)
@@ -147,6 +159,24 @@ func applyFollowExitReadiness(followExit *FollowExitWorker, at time.Time, storag
 	}
 	report.Capabilities["copy_follow_exit"] = cap
 	if report.Scope == "copy_follow_exit" {
+		report.Ready = cap.Ready
+		report.Status = "not_ready"
+		if cap.Ready {
+			report.Status = "ready"
+		}
+	}
+}
+
+// applyCapability reports one optional worker's readiness, and the report's
+// readiness when the scope names it.
+func applyCapability(name string, cap domain.CapabilityReadiness, storageOK bool, report *domain.ReadinessReport) {
+	if !storageOK {
+		cap.Ready = false
+		cap.Status = "unavailable"
+		cap.Code = "storage_unavailable"
+	}
+	report.Capabilities[name] = cap
+	if report.Scope == name {
 		report.Ready = cap.Ready
 		report.Status = "not_ready"
 		if cap.Ready {

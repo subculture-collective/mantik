@@ -30,9 +30,19 @@ type AssetSnapshot struct {
 // Asset lists have no paging and exceed the ordinary 1 MiB data-page bound;
 // each is capped at 16 MiB and retained in <=1 MiB chunks plus a digest manifest.
 func (j *Journal) StockAssets(ctx context.Context, c *Client) (AssetSnapshot, error) {
+	return j.stockAssets(ctx, c, "active", "inactive")
+}
+
+// ActiveStockAssets fetches and retains only the active list, for a reader
+// that needs today's stocks and not delisted ones.
+func (j *Journal) ActiveStockAssets(ctx context.Context, c *Client) (AssetSnapshot, error) {
+	return j.stockAssets(ctx, c, "active")
+}
+
+func (j *Journal) stockAssets(ctx context.Context, c *Client, statuses ...string) (AssetSnapshot, error) {
 	out := AssetSnapshot{Assets: []StockAsset{}}
 	seen := map[string]bool{}
-	for _, status := range []string{"active", "inactive"} {
+	for _, status := range statuses {
 		res, err := c.Fetch(ctx, Query{Capability: "stock_assets", Status: status})
 		if err != nil {
 			return out, err

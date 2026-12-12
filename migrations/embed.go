@@ -448,3 +448,8 @@ var CashRateBoardSeries string
 //
 //go:embed 0134_social_archive.sql
 var SocialArchive string
+
+// MarketScans records one ranked market scan per trading session.
+//
+//go:embed 0135_market_scans.sql
+var MarketScans string

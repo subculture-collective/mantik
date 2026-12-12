@@ -299,13 +299,16 @@ func oneStock(text string) (string, error) {
 	return list[0], nil
 }
 
-func (m *tuiModel) askInvestigate(symbol string) tea.Cmd {
+func (m *tuiModel) askInvestigate(symbol string) tea.Cmd { return m.askInvestigateAbout(symbol, "") }
+
+// askInvestigateAbout fills the form with a stock and a question.
+func (m *tuiModel) askInvestigateAbout(symbol, question string) tea.Cmd {
 	return m.ask(&formOverlay{
 		title: "Investigate a stock",
 		intro: "Mantik collects its prices, news, corporate actions and posts, and a model can write them up. The result is a private note. It is not trading advice and cannot place an order.",
 		fields: []*formField{
 			textField("Stock", "Its symbol, for example AAPL.", symbol),
-			textField("Question (optional)", "What you want to know, for example: why did it fall this week?", ""),
+			textField("Question (optional)", "What you want to know, for example: why did it fall this week?", question),
 			choiceField("Written up by", "This uses your own subscription. \"nobody\" collects the facts only.", "claude", "codex", "nobody"),
 		},
 		submit: func(m *tuiModel, v []string) (tea.Cmd, error) {
