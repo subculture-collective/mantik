@@ -126,9 +126,12 @@ func tuiService(t *testing.T, replace map[string]any) string {
 			{Accession: "0000999999-26-000002", Form: "4", AcceptedAt: now, ProcessedAt: now, IssuerCIK: "0000777777", IssuerName: "Test Corp", Symbol: "TEST", Owners: []secfilings.MarketOwner{{CIK: "0000888889", Name: "An Officer", Roles: []string{"officer"}, OfficerTitle: "Chief Executive Officer"}}, Sales: 2, Outcome: "sale_recorded"},
 			{Accession: "0000999999-26-000001", Form: "4", AcceptedAt: now, ProcessedAt: now, IssuerCIK: "0000777777", IssuerName: "Test Corp", Symbol: "TEST", Owners: []secfilings.MarketOwner{{CIK: "0000888888", Name: "A Director", Roles: []string{"director"}}},
 				PurchaseShares: 10000, PurchaseCents: 250_000_00, Outcome: "case_opened", Question: "A director bought $250K of TEST on the open market. What in the other evidence explains the purchase?", CaseID: "case-1"}}},
-		"/v1/sec-market-research":                        storage.SECMarketResearchCatalog{Capacity: storage.MaxSECMarketDispatches, Records: []domain.SECMarketResearchDispatch{{CaseID: "case-1", At: now, Command: domain.SECMarketResearchCommand{Symbol: "TEST"}}}},
-		"/v1/market/quotes":                              quotes,
-		"/v1/market/daily-universe":                      service.DailyUniverse{Configured: true, Symbols: []string{"XLK"}},
+		"/v1/sec-market-research":   storage.SECMarketResearchCatalog{Capacity: storage.MaxSECMarketDispatches, Records: []domain.SECMarketResearchDispatch{{CaseID: "case-1", At: now, Command: domain.SECMarketResearchCommand{Symbol: "TEST"}}}},
+		"/v1/market/quotes":         quotes,
+		"/v1/market/daily-universe": service.DailyUniverse{Configured: true, Symbols: []string{"XLK"}},
+		"/v1/market/closes": service.MarketCloses{Session: "2026-12-11", Stocks: []storage.LatestClose{
+			{AssetID: "asset-test", Symbol: "TEST", Date: "2026-12-11", Close: "110", Volume: 2500000, PreviousDate: "2026-12-10", PreviousClose: "100"},
+			{AssetID: "asset-zzz", Symbol: "ZZZ", Date: "2026-12-04", Close: "3.5", Volume: 900}}},
 		"/v1/market/scan":                                testScan(now),
 		"/v1/theories":                                   map[string]any{"sets": []theory.Summary{testTheorySet().Summarize()}},
 		"/v1/theories/" + testTheorySet().ID:             testTheorySet(),
@@ -521,6 +524,26 @@ func TestTUIStocksListsTheDailyUniverse(t *testing.T) {
 	m.height = 60
 	m.press("2")
 	wantOnScreen(t, m, "XLK", "TEST", "SPY", "QQQ")
+}
+
+func TestTUIAllStocks(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	m.width, m.height = 160, 60
+	m.tab, m.current[1] = 1, 2
+	m.do(m.refresh(true))
+	wantOnScreen(t, m, "All stocks", "2 stocks with stored daily prices, to the session of 2026-12-11", "not adjusted for splits", "TEST", "110.00", "+10.00%", "2.5M", "ZZZ", "3.50", "2026-12-04")
+	// A stock opens to its live view, and the stock actions act on it.
+	m.press("/", "test", "esc", "enter")
+	wantOnScreen(t, m, "TEST Incorporated")
+	m.press("esc", "w")
+	if list, err := m.env.watchlist(); err != nil || !slices.Equal(list, []string{"TEST"}) {
+		t.Fatal(list, err)
+	}
+	// A failed read is shown in the section.
+	m = testTUI(t, tuiService(t, map[string]any{"/v1/market/closes": 500}))
+	m.tab, m.current[1] = 1, 2
+	m.do(m.refresh(true))
+	wantOnScreen(t, m, "the test refuses")
 }
 
 func TestTUIStocksWithoutPrices(t *testing.T) {

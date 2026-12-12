@@ -29,6 +29,7 @@ func tuiTabs() []tuiTab {
 		{"stocks", "Stocks", []*tuiSection{
 			{id: "stocks", title: "Stocks", every: 20 * time.Second, load: loadStocks, actions: stockActions()},
 			{id: "scan", title: "Market scan", every: slow, load: loadMarketScan, actions: stockActions()},
+			{id: "all", title: "All stocks", every: allStocksEvery, load: loadAllStocks, actions: stockActions()},
 		}},
 		{"portfolio", "Portfolio", []*tuiSection{
 			{id: "account", title: "Holdings", every: quick, load: loadHoldings, actions: stockActions()},

@@ -218,3 +218,30 @@ func TestDailyUniverseRoute(t *testing.T) {
 		t.Fatal("a query was accepted", code)
 	}
 }
+
+func TestMarketClosesRoute(t *testing.T) {
+	store := storage.NewMemory()
+	at := time.Date(2026, 12, 11, 22, 0, 0, 0, time.UTC)
+	bar := func(symbol, date, closePrice string) storage.DailyBar {
+		return storage.DailyBar{AssetID: "asset-" + symbol, Symbol: symbol, Date: date, Open: "1", High: "100", Low: "1", Close: closePrice, VWAP: "2", Volume: 500, TradeCount: 5, PublishedAt: at, ObservedAt: at, AvailableAt: at}
+	}
+	if _, err := store.RecordDailyBars(t.Context(), []storage.DailyBar{bar("BBB", "2026-12-10", "20"), bar("BBB", "2026-12-11", "22"), bar("AAA", "2026-12-10", "5")}); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) (int, MarketCloses) {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Authorization", "Bearer token")
+		w := httptest.NewRecorder()
+		handlerWithOptions(store, "token", WallClock{}, ServiceOptions{}).ServeHTTP(w, r)
+		var out MarketCloses
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	code, got := get("/v1/market/closes")
+	if code != 200 || got.Session != "2026-12-11" || len(got.Stocks) != 2 || got.Stocks[0].Symbol != "AAA" || got.Stocks[1].PreviousClose != "20" {
+		t.Fatal(code, got)
+	}
+	if code, _ := get("/v1/market/closes?x=1"); code != 400 {
+		t.Fatal("a query was accepted", code)
+	}
+}
