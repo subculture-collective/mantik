@@ -52,17 +52,24 @@ nothing. The full report, with the private evidence digests, is
 | `covered-call-fund` | Ran 2026-12-11, failed: alpha t −1.666 against 2.2414, about −2.4% a year with a beta of 0.64. Also failed the stress-cost and neighbour checks. |
 | `country-momentum` | Ran 2026-12-11, failed: alpha t −0.806 against 2.2414, about −1.1% a year with a beta of 0.95. Also failed the stress-cost and neighbour checks. |
 | `country-lowvol` | Ran 2026-12-11, failed: alpha t −0.079 against 2.2414, about −0.1% a year with a beta of 0.80. Also failed the stress-cost and neighbour checks. |
-| `country-long-short` | Not run; its slot is unspent. See below. |
+| `country-long-short` | Ran 2026-12-12 with $100,000 declared, failed: alpha t −4.086 against 2.2414, about −4.0% a year with a beta of −0.01. Also failed the stress-cost and neighbour checks. |
 
-`country-long-short` cannot fit the incubation budget. It shorts, so it needs
-a margin account, and Mantik, like Alpaca, treats a margin account with less
-than $2,000 of equity as a cash account. Its smallest plan therefore needs
-just over $2,000, however little it shorts, against a budget of $100. The gate
-capital is a run input, not part of the frozen entry, so a run declaring at
-least $41,000 would fit. Even if it passed, it could not trade as registered:
-on 2026-12-11 Alpaca would not short 10 of the 17 funds (EWA, EWD, EWG, EWH,
-EWI, EWK, EWN, EWO, EWQ, EWU). Whether to run it with more capital or close
-the slot is the owner's decision.
+`country-long-short` could not fit the incubation budget of the $2,000 gate
+capital. It shorts, so it needs a margin account, and Mantik, like Alpaca,
+treats a margin account with less than $2,000 of equity as a cash account. The
+gate capital is a run input, not part of the frozen entry, so at the owner's
+request the run declared $100,000, the paper account's cash. Its smallest plan
+was one share short of each fund, $2,017.
+
+It lost steadily rather than missing the bar by chance: its alpha t of −4.086
+is significant in the wrong direction, and only 4 of its 27 calendar years
+(2010, 2012, 2013 and 2023) had a positive alpha. Both neighbours lost too
+(about −4.4% and −3.0% a year). The costs include the assumed 3% a year to
+borrow and 8% on margin below. Even a pass could not have traded as
+registered: on 2026-12-11 Alpaca would not short 10 of the 17 funds (EWA, EWD,
+EWG, EWH, EWI, EWK, EWN, EWO, EWQ, EWU).
+
+All four entries have now run and failed, so the programme's budget is spent.
 
 ## Assumptions
 
