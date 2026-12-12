@@ -352,7 +352,7 @@ Every processed filing is recorded with one outcome:
 | `no_open_market_purchase` | grants, gifts, option exercises and other codes only |
 | `amendment_recorded` | a 4/A; amendments open no case |
 | `unmapped_issuer` | the issuer CIK has no ticker |
-| `multi_ticker_issuer` | the issuer CIK has more than one ticker |
+| `multi_ticker_issuer` | the issuer CIK has more than one ticker and the filing's symbol is none of them |
 | `symbol_mismatch` | the filing's symbol differs from EDGAR's ticker |
 | `stale_disclosure` | accepted 23 hours or more ago |
 | `unreadable` | no Form 4 XML could be read; not fetched again |

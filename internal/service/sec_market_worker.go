@@ -401,14 +401,18 @@ func (w *SecMarketWorker) decide(s *secfilings.MarketFiling, doc *secfilings.For
 			s.Other++
 		}
 	}
+	// An issuer with preferred shares, warrants or units has several
+	// tickers; the filing's own symbol says which one it reports.
 	tickers := w.tickers[doc.IssuerCIK]
-	if len(tickers) == 1 && sameTicker(tickers[0], doc.IssuerSymbol) {
-		s.Symbol = tickers[0]
+	for _, t := range tickers {
+		if sameTicker(t, doc.IssuerSymbol) {
+			s.Symbol = t
+		}
 	}
 	switch {
 	case len(tickers) == 0:
 		s.Outcome = "unmapped_issuer"
-	case len(tickers) > 1:
+	case len(tickers) > 1 && s.Symbol == "":
 		s.Outcome = "multi_ticker_issuer"
 	case s.Symbol == "":
 		s.Outcome = "symbol_mismatch"
