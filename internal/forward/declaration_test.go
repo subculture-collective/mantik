@@ -217,3 +217,81 @@ func TestForwardRehearsalSchema(t *testing.T) {
 		t.Fatalf("legacy bytes changed: %s", raw)
 	}
 }
+
+func TestForwardHoldToWindowEnd(t *testing.T) {
+	start := time.Date(2026, 12, 14, 14, 30, 0, 0, time.UTC)
+	spec := strategyidentity.Spec{Name: "trend", Version: "1", Data: []string{"daily_bars_adjusted"}}
+	bench := strategyidentity.Spec{Name: "hold", Version: "1", Data: []string{"daily_bars_adjusted"}}
+	sid, e1 := spec.ID()
+	bid, e2 := bench.ID()
+	if e1 != nil || e2 != nil {
+		t.Fatal(e1, e2)
+	}
+	end := start.AddDate(0, 0, 189)
+	lead := int64(5 * 86400)
+	d := Declaration{ID: "hold-window", Family: "hold-family", GateID: "hold-gate", BookID: "book", SleeveID: "hold", StrategyID: sid, Spec: spec, Benchmark: Benchmark{StrategyID: bid, Spec: bench}, WindowStart: start, WindowEnd: end, OutcomeDeadline: end.AddDate(0, 0, 14), HoldToWindowEnd: true, EligibilityTTLSeconds: int64(end.Sub(start) / time.Second), MinSessions: AssessmentPolicyV2Sessions, MinIndependentDecisions: 2, MinimumNetExcess: "0", MaximumDrawdown: "0.3", MaxSearchTrials: 1, ExitLeadSeconds: lead, ExpectedMaxCycleGapSeconds: 4 * 86400}
+	if err := d.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if d.RecordSchema() != SchemaV5 {
+		t.Fatal(d.RecordSchema())
+	}
+	raw, e := json.Marshal(d)
+	if e != nil || !strings.Contains(string(raw), `"hold_to_window_end":true`) {
+		t.Fatal(string(raw), e)
+	}
+
+	// A position opened on the first day is held well past 90 days: only the
+	// window's end limits it.
+	r := Record{Declaration: d}
+	opened := start.Add(time.Hour)
+	exit := end.Add(-time.Duration(lead) * time.Second)
+	for _, tc := range []struct {
+		name                    string
+		at, opened              time.Time
+		entry, exitDue, expired bool
+	}{
+		{"day 100 held", start.AddDate(0, 0, 100), opened, true, false, false},
+		{"day 100 flat", start.AddDate(0, 0, 100), time.Time{}, true, false, false},
+		{"before exit", exit.Add(-time.Nanosecond), opened, true, false, false},
+		{"exit held", exit, opened, false, true, false},
+		{"exit flat buys nothing", exit, time.Time{}, false, false, false},
+		{"opened late, exit due at the same time", exit, exit.Add(-time.Hour), false, true, false},
+		{"window end", end, opened, false, true, true},
+	} {
+		v := r.Clocks(tc.at, 1, tc.opened)
+		if v.EntryEligible != tc.entry || v.ExitDue != tc.exitDue || v.HoldExpired != tc.expired || !v.OutcomeOpen {
+			t.Fatal(tc.name, v)
+		}
+	}
+	if !d.EntryEnd().Equal(exit) || !d.HoldLimit(opened).Equal(end) {
+		t.Fatal(d.EntryEnd(), d.HoldLimit(opened))
+	}
+
+	for name, change := range map[string]func(*Declaration){
+		"a limit per position":         func(d *Declaration) { d.MaxHoldingSeconds = 90 * 86400 },
+		"no exit lead":                 func(d *Declaration) { d.ExitLeadSeconds, d.ExpectedMaxCycleGapSeconds = 0, 0 },
+		"a lead as long as the window": func(d *Declaration) { d.ExitLeadSeconds = int64(end.Sub(start) / time.Second) },
+		"a rehearsal":                  func(d *Declaration) { d.Rehearsal = true },
+		"an outcome at the window end": func(d *Declaration) { d.OutcomeDeadline = end },
+	} {
+		bad := d
+		change(&bad)
+		if bad.Validate() == nil {
+			t.Fatal("accepted", name)
+		}
+	}
+
+	// Without the mode, the same declaration is a legacy one and needs a
+	// limit per position.
+	legacy := d
+	legacy.HoldToWindowEnd = false
+	if legacy.Validate() == nil {
+		t.Fatal("a legacy declaration without a holding limit was accepted")
+	}
+	legacy.MaxHoldingSeconds = 90 * 86400
+	legacy.OutcomeDeadline = end.AddDate(0, 0, 90)
+	if legacy.Validate() != nil || legacy.RecordSchema() != SchemaV3 || !legacy.HoldLimit(opened).Equal(opened.Add(90*24*time.Hour)) || !legacy.EntryEnd().Equal(end) {
+		t.Fatal(legacy.Validate(), legacy.RecordSchema())
+	}
+}

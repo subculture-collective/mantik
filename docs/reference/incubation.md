@@ -210,7 +210,8 @@ retried (#225), unless a strategy carries a `Universe`: a universe must be as
 of the decision clock, so that cycle keeps its refusal.
 
 The safety configuration contains `QuotesFile` (an absolute path), `Symbols`,
-`Fees`, `MaximumHoldingSeconds` (1 second through 90 days), and `IntervalSeconds`
+`Fees`, `MaximumHoldingSeconds` (1 second through 189 days, the length of a
+[forward trial](forward-trials.md)'s window), and `IntervalSeconds`
 (1–60 seconds). It is read once when supervision starts. The holding limit
 applies to every sleeve except a qualified one, which holds as long as its
 rule says; a demoted or retired sleeve is limited again. `QuotesFile` must differ

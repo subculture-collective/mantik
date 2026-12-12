@@ -188,6 +188,14 @@ func TestBuildDeclaresTheWindowBeforeItOpens(t *testing.T) {
 	if d.Benchmark.Spec.Name != "hold" || d.Benchmark.Spec.Params["asset"] != BenchmarkAsset {
 		t.Fatal(d.Benchmark)
 	}
+	// A trial holds each position as long as its rule says and sells
+	// everything before its window ends; its outcome closes 14 days later.
+	if !d.HoldToWindowEnd || d.MaxHoldingSeconds != 0 || d.RecordSchema() != forward.SchemaV5 || !d.WindowEnd.Equal(start.AddDate(0, 0, WindowDays)) || !d.OutcomeDeadline.Equal(d.WindowEnd.AddDate(0, 0, 14)) || !d.EntryEnd().Equal(d.WindowEnd.Add(-ExitLeadSeconds*time.Second)) {
+		t.Fatal(d)
+	}
+	if SafetyHoldingSeconds < int64(d.WindowEnd.Sub(d.WindowStart)/time.Second) {
+		t.Fatal("the safety policy's limit is shorter than a window")
+	}
 	if p.Policy != forward.AssessmentPolicyForwardOnly || p.DeclarationID != d.ID || p.Validate(d, at) != nil || p.Validate(d, start) == nil {
 		t.Fatal(p)
 	}

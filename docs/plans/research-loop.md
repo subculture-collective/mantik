@@ -66,7 +66,11 @@ missing.
   2026-12-12, and the trial book `trial-book` opened on it with $100,000.
 - **Promoted strategies have no time limit.** A strategy that passes its
   forward trial holds a position as long as its rule says; its breakers,
-  reviews and the book's brakes still apply. A trial keeps its fixed terms.
+  reviews and the book's brakes still apply.
+- **Trial positions run to the end of the trial.** A trial holds each
+  position as long as its rule says, with no limit per position, and sells
+  everything 5 days before its window ends. Its outcome deadline is 14 days
+  after the window's end, not 90.
 - **Data does not block a later try.** A history-check drop for the theory's
   data (a stock not listed and tradable, too little history, or a corporate
   action the check cannot adjust for) gives no verdict, so a later theory with

@@ -15,12 +15,20 @@ import (
 )
 
 // Window and plan rules. A trial's window opens at the next session and is
-// long enough for 126 sessions under the policy v2 timing rules; its outcome
-// stays open long enough for the longest hold to end.
+// long enough for 126 sessions under the policy v2 timing rules. A position is
+// held as long as the rule says until the window ends: the exit is due, and
+// entry closes, ExitLeadSeconds before it. The outcome deadline follows
+// OutcomeTailDays later, so an exit that could not fill by then still can.
 const (
-	WindowDays              = 189
-	OutcomeTailDays         = 90
-	MaxHoldingSeconds       = forward.MaxSeconds
+	WindowDays      = 189
+	OutcomeTailDays = 14
+	// SafetyHoldingSeconds is the trial book's holding limit in its safety
+	// policy, a backstop to each window's own end: no trial position can be
+	// held longer than its whole window.
+	SafetyHoldingSeconds = WindowDays * 24 * 60 * 60
+	// PurgeSeconds is the plan's purge and embargo. The forward-only policy
+	// reads no holdout, so they only meet the plan's validation.
+	PurgeSeconds            = forward.MaxSeconds
 	ExitLeadSeconds         = 5 * 24 * 60 * 60
 	ExpectedGapSeconds      = 4 * 24 * 60 * 60
 	MinIndependentDecisions = 2
@@ -96,17 +104,17 @@ func Build(l forwardtrial.Lead, book, run string, start, at time.Time) (Records,
 	decl := forward.Declaration{
 		ID: ids.Declaration, Family: ids.Family, GateID: ids.Gate, BookID: book, SleeveID: ids.Sleeve, StrategyID: l.Theory.StrategyID, Spec: meta, Benchmark: bench,
 		WindowStart: start.UTC(), WindowEnd: end.UTC(), OutcomeDeadline: end.AddDate(0, 0, OutcomeTailDays).UTC(),
-		MaxHoldingSeconds: MaxHoldingSeconds, EligibilityTTLSeconds: int64(end.Sub(start) / time.Second),
+		HoldToWindowEnd: true, EligibilityTTLSeconds: int64(end.Sub(start) / time.Second),
 		MinSessions: forward.AssessmentPolicyV2Sessions, MinIndependentDecisions: MinIndependentDecisions, MinimumNetExcess: "0", MaximumDrawdown: MaximumDrawdown, MaxSearchTrials: 1,
 		ExitLeadSeconds: ExitLeadSeconds, ExpectedMaxCycleGapSeconds: ExpectedGapSeconds,
 	}
 	if err = decl.Validate(); err != nil {
 		return Records{}, err
 	}
-	purge := time.Duration(MaxHoldingSeconds) * time.Second
+	purge := time.Duration(PurgeSeconds) * time.Second
 	plan := forward.AssessmentPlan{
 		ID: ids.Plan, DeclarationID: ids.Declaration, Policy: forward.AssessmentPolicyForwardOnly,
-		TrainEnd: decl.WindowStart, HoldoutStart: decl.WindowStart.Add(2 * purge), PurgeSeconds: MaxHoldingSeconds, EmbargoSeconds: MaxHoldingSeconds,
+		TrainEnd: decl.WindowStart, HoldoutStart: decl.WindowStart.Add(2 * purge), PurgeSeconds: PurgeSeconds, EmbargoSeconds: PurgeSeconds,
 		AlphaBasisPoints: AlphaBasisPoints, ReplayTolerance: ReplayTolerance,
 	}
 	if err = plan.Validate(decl, at); err != nil {

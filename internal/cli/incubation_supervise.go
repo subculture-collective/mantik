@@ -13,6 +13,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/analyst"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial/admit"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/workhealth"
 )
@@ -138,8 +139,9 @@ func runIncubationSupervision(ctx context.Context, runner service.IncubationRunn
 	if err := readPaperJSON(configPath, &cfg, true); err != nil {
 		return err
 	}
-	if !filepath.IsAbs(cfg.QuotesFile) || filepath.Clean(cfg.QuotesFile) == filepath.Clean(cyclePath) || filepath.Clean(cfg.QuotesFile) == filepath.Clean(configPath) || cfg.MaximumHoldingSeconds < 1 || cfg.MaximumHoldingSeconds > 90*86400 || cfg.IntervalSeconds < 1 || cfg.IntervalSeconds > 60 {
-		return errors.New("supervise requires an independent absolute quote path, a holding duration from 1 second through 90 days and a 1–60 second interval")
+	if !filepath.IsAbs(cfg.QuotesFile) || filepath.Clean(cfg.QuotesFile) == filepath.Clean(cyclePath) || filepath.Clean(cfg.QuotesFile) == filepath.Clean(configPath) || cfg.MaximumHoldingSeconds < 1 || cfg.MaximumHoldingSeconds > admit.SafetyHoldingSeconds || cfg.IntervalSeconds < 1 || cfg.IntervalSeconds > 60 {
+		// The longest holding limit is a forward trial's whole window.
+		return errors.New("supervise requires an independent absolute quote path, a holding duration from 1 second through 189 days and a 1–60 second interval")
 	}
 	source := incubationSafetyFile(cfg.QuotesFile)
 	interval := time.Duration(cfg.IntervalSeconds) * time.Second

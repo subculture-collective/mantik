@@ -331,7 +331,7 @@ func evaluateDailyAlpha(p forward.AssessmentPlanRecord, w forward.Record, b acco
 		if opened.IsZero() {
 			opened = f.At
 		}
-		if f.At.Sub(opened) > time.Duration(d.MaxHoldingSeconds)*time.Second {
+		if f.At.After(d.HoldLimit(opened)) {
 			reducing := false
 			if pos := positions[f.Symbol]; pos != nil {
 				reducing = f.Side == "buy" && pos.Sign() < 0 || f.Side != "buy" && pos.Sign() > 0

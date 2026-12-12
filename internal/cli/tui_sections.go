@@ -482,7 +482,7 @@ func loadWindows(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 			out = append(out, factLines([][2]string{
 				{"Kind", kind}, {"Strategy", plainText(d.Spec.Name) + " " + plainText(d.Spec.Version)}, {"Paper book", plainText(d.BookID)}, {"Compared with", plainText(d.Benchmark.Spec.Name)},
 				{"Opens", d.WindowStart.Local().Format("2 Jan 2006 15:04")}, {"Buys until", windowEntryEnd(d).Local().Format("2 Jan 2006 15:04")}, {"Ends", d.WindowEnd.Local().Format("2 Jan 2006 15:04")}, {"All sold by", d.OutcomeDeadline.Local().Format("2 Jan 2006 15:04")},
-				{"Holds each for", "at most " + plural(int(d.MaxHoldingSeconds/86400), "day")}, {"Needs", plural(d.MinSessions, "session") + " and " + plural(d.MinIndependentDecisions, "decision")}, {"Must beat by", plainText(d.MinimumNetExcess)}, {"Largest fall", plainText(d.MaximumDrawdown)},
+				{"Holds each for", holdingText(d)}, {"Needs", plural(d.MinSessions, "session") + " and " + plural(d.MinIndependentDecisions, "decision")}, {"Must beat by", plainText(d.MinimumNetExcess)}, {"Largest fall", plainText(d.MaximumDrawdown)},
 			}, width)...)
 			for _, p := range r.Plans {
 				if p.Plan.DeclarationID == d.ID {

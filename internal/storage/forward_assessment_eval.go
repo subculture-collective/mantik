@@ -169,7 +169,7 @@ func evaluateForward(p forward.AssessmentPlanRecord, w forward.Record, b account
 			episodeLow.SetInt64(0)
 			episodeDD.SetInt64(0)
 		}
-		if f.At.Sub(opened) > time.Duration(d.MaxHoldingSeconds)*time.Second {
+		if f.At.After(d.HoldLimit(opened)) {
 			// A protective backstop necessarily fires at/past the hard
 			// holding limit. When it reduces the position it still closes
 			// the episode (usually a losing day) instead of voiding it.

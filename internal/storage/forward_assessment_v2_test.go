@@ -232,6 +232,29 @@ func TestForwardAssessmentV2PassPromotesAndTrades(t *testing.T) {
 	}
 }
 
+// A window that holds to its end has no limit per position: the store
+// collects a hold far longer than a week, and the assessment counts it. Entry
+// closes when the exit falls due, before the window ends.
+func TestForwardAssessmentV2HoldsToTheWindowEnd(t *testing.T) {
+	w := v2Fixture(t, func(d *forward.Declaration, _ *strategygate.Record) {
+		d.MaxHoldingSeconds, d.HoldToWindowEnd, d.ExitLeadSeconds = 0, true, 5*86400
+	})
+	for day := range 30 {
+		w.cycle(day, "100", "1.2", true)
+	}
+	w.cycle(30, "104", "1.2", false)
+	w.cycle(31, "100", "1.2", true)
+	w.cycle(32, "103", "1.2", false)
+	a := w.evaluate()
+	if a.Status != "passed" || a.IndependentDecisions != 2 {
+		t.Fatal(a.Status, a.Reason, a.IndependentDecisions)
+	}
+	late := w.plan(177, "100", "1.2", true)
+	if e := w.apply(account.BookCommand{ID: "late-entry", Kind: "qualification_plan", At: late.Rebalance.At, Incubation: &late}); e == nil {
+		t.Fatal("an entry was collected after the exit fell due")
+	}
+}
+
 func TestForwardAssessmentV2LossIsRetainedAsFailed(t *testing.T) {
 	w := v2Fixture(t, func(d *forward.Declaration, _ *strategygate.Record) { d.MaximumDrawdown = "0.15" })
 	w.collect(130, map[int]string{2: "98", 6: "97"})

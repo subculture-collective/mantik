@@ -46,7 +46,7 @@ func TestTrialSafetyPolicyChangesOnlyWithTheSymbols(t *testing.T) {
 	if err := readPaperJSON(path, &policy, true); err != nil {
 		t.Fatal("the supervisor could not read the policy", err)
 	}
-	if policy.QuotesFile != quotes || !slices.Equal(policy.Symbols, []string{"GCI", "LEE"}) || policy.Fees["LEE"] != "1" || policy.MaximumHoldingSeconds != 90*86400 || policy.IntervalSeconds != 60 {
+	if policy.QuotesFile != quotes || !slices.Equal(policy.Symbols, []string{"GCI", "LEE"}) || policy.Fees["LEE"] != "1" || policy.MaximumHoldingSeconds != 189*86400 || policy.IntervalSeconds != 60 {
 		t.Fatal(policy)
 	}
 	before, _ := os.Stat(path)

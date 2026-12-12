@@ -28,11 +28,14 @@ The JSON declaration contains:
   `minimum_net_excess` and `maximum_drawdown` as decimal return fractions, and
   `max_search_trials` as a prospective bound on the actual registry family.
 - `max_holding_seconds` and `eligibility_ttl_seconds`, each from one second
-  through 90 days. Eligibility TTL starts at the window start. New target
+  through 90 days; `max_holding_seconds` is zero for a declaration that
+  [holds to its window's end](#holding-to-the-windows-end). Eligibility TTL starts at the window start. New target
   decisions stop at the earlier of TTL expiry and window end. With
   `min_sessions` of 126 or more, the TTL may be as long as the window.
 - Optional `exit_lead_seconds`, from zero up to but not including
   `max_holding_seconds`. See [Exit lead](#exit-lead).
+- Optional `hold_to_window_end`. See
+  [Holding to the window's end](#holding-to-the-windows-end).
 
 The window may last up to 90 days, or longer with `min_sessions` of 126 or more,
 and start at most 365 days after registration.
@@ -150,6 +153,27 @@ A declaration with a positive lead is retained under schema
 `mantik-forward-declaration-v3`. A declaration without either omits both
 fields and keeps schema `mantik-forward-declaration-v1`, with its original
 bytes and hashes.
+
+## Holding to the window's end
+
+A declaration with `hold_to_window_end: true` (schema
+`mantik-forward-declaration-v5`) has no limit per position: a position is
+held as long as the strategy says, until the window ends. [Forward
+trials](forward-trials.md) use it. In place of the clocks measured from
+`opened`:
+
+- `exit_due` is true from `window_end - exit_lead_seconds` while the sleeve
+  holds anything, and `hold_expired` from `window_end`. The runner flattens at
+  `exit_due` and the safety worker at `hold_expired`, as above.
+- Entry closes at `window_end - exit_lead_seconds` too, or at the TTL expiry
+  if that is earlier, so the sleeve never buys after its exit falls due.
+- The assessor reports `maximum_holding_exceeded` for a fill after
+  `window_end`, unless it is a protective fill that reduces the position.
+
+The declaration must set `max_holding_seconds` to zero and a positive
+`exit_lead_seconds` shorter than the window, and cannot be a rehearsal. The
+outcome deadline must still follow the window's end. Declarations without the
+field keep their schema, bytes and hashes.
 
 ## Rehearsal declarations (#169)
 

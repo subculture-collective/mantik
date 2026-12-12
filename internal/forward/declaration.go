@@ -27,6 +27,11 @@ const SchemaV3 = "mantik-forward-declaration-v3"
 // windows that may use operational probes. They earn no qualification
 // credit and can never promote.
 const SchemaV4 = "mantik-forward-declaration-v4"
+
+// SchemaV5 marks a declaration that holds to its window's end: positions are
+// held as the rule says, with no limit per position, and all are sold before
+// the window ends. Declarations without it keep their schema and bytes.
+const SchemaV5 = "mantik-forward-declaration-v5"
 const MaxSeconds int64 = 90 * 24 * 60 * 60
 
 var (
@@ -79,12 +84,20 @@ type Declaration struct {
 	// may use operational probe strategies; its assessments never pass and
 	// never promote. False keeps all prior schemas and bytes.
 	Rehearsal bool `json:"rehearsal,omitempty"`
+	// HoldToWindowEnd replaces the limit per position with the window's end:
+	// a position may be held as long as the rule says until WindowEnd, the
+	// exit is due ExitLeadSeconds before it, and entries close then too.
+	// MaxHoldingSeconds must be zero. False keeps all prior schemas and bytes.
+	HoldToWindowEnd bool `json:"hold_to_window_end,omitempty"`
 }
 
 // RecordSchema names the schema a record of this declaration carries.
 func (d Declaration) RecordSchema() string {
 	if d.Rehearsal {
 		return SchemaV4
+	}
+	if d.HoldToWindowEnd {
+		return SchemaV5
 	}
 	if d.ExpectedMaxCycleGapSeconds > 0 {
 		return SchemaV3
@@ -103,7 +116,12 @@ func (d Declaration) Validate() error {
 	bid, be := d.Benchmark.Spec.ID()
 	excess, ex := new(big.Rat).SetString(d.MinimumNetExcess)
 	drawdown, dd := new(big.Rat).SetString(d.MaximumDrawdown)
-	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidID(d.GateID) || !strategytrial.ValidID(d.BookID) || !strategytrial.ValidID(d.SleeveID) || len(d.SleeveID) > 64 || !strategytrial.ValidFamily(d.Family) || se != nil || be != nil || sid != d.StrategyID || bid != d.Benchmark.StrategyID || !validTime(d.WindowStart) || !validTime(d.WindowEnd) || !validTime(d.OutcomeDeadline) || !d.WindowEnd.After(d.WindowStart) || d.WindowEnd.Sub(d.WindowStart) > time.Duration(MaxSeconds)*time.Second && d.MinSessions < AssessmentPolicyV2Sessions || d.MaxHoldingSeconds < 1 || d.MaxHoldingSeconds > MaxSeconds || d.EligibilityTTLSeconds < 1 || d.EligibilityTTLSeconds > MaxSeconds && (d.MinSessions < AssessmentPolicyV2Sessions || d.EligibilityTTLSeconds > int64(d.WindowEnd.Sub(d.WindowStart)/time.Second)) || !d.OutcomeDeadline.After(d.WindowEnd) || d.OutcomeDeadline.Before(d.WindowEnd.Add(time.Duration(d.MaxHoldingSeconds)*time.Second)) || d.OutcomeDeadline.Sub(d.WindowEnd) > time.Duration(MaxSeconds)*time.Second || d.MinSessions < 2 || d.MinSessions > 1000000 || d.MinIndependentDecisions < 2 || d.MinIndependentDecisions > 1000000 || d.MaxSearchTrials < 1 || d.MaxSearchTrials > 1000000 || len(d.MinimumNetExcess) > 32 || len(d.MaximumDrawdown) > 32 || !decimal.MatchString(d.MinimumNetExcess) || !decimal.MatchString(d.MaximumDrawdown) || !ex || !dd || excess.Cmp(big.NewRat(-1, 1)) < 0 || excess.Cmp(big.NewRat(1, 1)) > 0 || drawdown.Sign() < 0 || drawdown.Cmp(big.NewRat(1, 1)) > 0 || d.ExitLeadSeconds < 0 || d.ExitLeadSeconds >= d.MaxHoldingSeconds || d.ExpectedMaxCycleGapSeconds < 0 || d.ExpectedMaxCycleGapSeconds > 0 && d.ExitLeadSeconds <= d.ExpectedMaxCycleGapSeconds {
+	holding := d.MaxHoldingSeconds >= 1 && d.MaxHoldingSeconds <= MaxSeconds && d.ExitLeadSeconds < d.MaxHoldingSeconds
+	if d.HoldToWindowEnd {
+		// The exit is due before the window ends and after it opens.
+		holding = d.MaxHoldingSeconds == 0 && !d.Rehearsal && d.ExitLeadSeconds > 0 && d.WindowEnd.Add(-time.Duration(d.ExitLeadSeconds)*time.Second).After(d.WindowStart)
+	}
+	if !strategytrial.ValidID(d.ID) || !strategytrial.ValidID(d.GateID) || !strategytrial.ValidID(d.BookID) || !strategytrial.ValidID(d.SleeveID) || len(d.SleeveID) > 64 || !strategytrial.ValidFamily(d.Family) || se != nil || be != nil || sid != d.StrategyID || bid != d.Benchmark.StrategyID || !validTime(d.WindowStart) || !validTime(d.WindowEnd) || !validTime(d.OutcomeDeadline) || !d.WindowEnd.After(d.WindowStart) || d.WindowEnd.Sub(d.WindowStart) > time.Duration(MaxSeconds)*time.Second && d.MinSessions < AssessmentPolicyV2Sessions || !holding || d.EligibilityTTLSeconds < 1 || d.EligibilityTTLSeconds > MaxSeconds && (d.MinSessions < AssessmentPolicyV2Sessions || d.EligibilityTTLSeconds > int64(d.WindowEnd.Sub(d.WindowStart)/time.Second)) || !d.OutcomeDeadline.After(d.WindowEnd) || d.OutcomeDeadline.Before(d.WindowEnd.Add(time.Duration(d.MaxHoldingSeconds)*time.Second)) || d.OutcomeDeadline.Sub(d.WindowEnd) > time.Duration(MaxSeconds)*time.Second || d.MinSessions < 2 || d.MinSessions > 1000000 || d.MinIndependentDecisions < 2 || d.MinIndependentDecisions > 1000000 || d.MaxSearchTrials < 1 || d.MaxSearchTrials > 1000000 || len(d.MinimumNetExcess) > 32 || len(d.MaximumDrawdown) > 32 || !decimal.MatchString(d.MinimumNetExcess) || !decimal.MatchString(d.MaximumDrawdown) || !ex || !dd || excess.Cmp(big.NewRat(-1, 1)) < 0 || excess.Cmp(big.NewRat(1, 1)) > 0 || drawdown.Sign() < 0 || drawdown.Cmp(big.NewRat(1, 1)) > 0 || d.ExitLeadSeconds < 0 || d.ExpectedMaxCycleGapSeconds < 0 || d.ExpectedMaxCycleGapSeconds > 0 && d.ExitLeadSeconds <= d.ExpectedMaxCycleGapSeconds {
 		return ErrInvalid
 	}
 	return nil
@@ -133,21 +151,44 @@ type Eligibility struct {
 	HoldExpired   bool      `json:"hold_expired"`
 	// ExitDue is true from the holding limit minus the declared exit lead. The
 	// runner flattens then; HoldExpired stays the hard limit for safety workers.
+	// Both use HoldLimit, the window's end for a declaration that holds to it.
 	ExitDue             bool `json:"exit_due,omitempty"`
 	QualificationCredit bool `json:"qualification_credit"`
+}
+
+// HoldLimit is when a position opened at opened must have been sold:
+// MaxHoldingSeconds after it opened, or the window's end for a declaration
+// that holds to it.
+func (d Declaration) HoldLimit(opened time.Time) time.Time {
+	if d.HoldToWindowEnd {
+		return d.WindowEnd
+	}
+	return opened.Add(time.Duration(d.MaxHoldingSeconds) * time.Second)
+}
+
+// EntryEnd is when entry closes: the earlier of the eligibility expiry and
+// the window's end, and for a declaration that holds to its window's end, no
+// later than its exit.
+func (d Declaration) EntryEnd() time.Time {
+	end := d.WindowStart.Add(time.Duration(d.EligibilityTTLSeconds) * time.Second)
+	if d.WindowEnd.Before(end) {
+		end = d.WindowEnd
+	}
+	if exit := d.WindowEnd.Add(-time.Duration(d.ExitLeadSeconds) * time.Second); d.HoldToWindowEnd && exit.Before(end) {
+		end = exit
+	}
+	return end
 }
 
 // Clocks uses half-open entry/holding/outcome intervals. Equality at an expiry
 // fails closed; equality at WindowStart permits a new decision.
 func (r Record) Clocks(at time.Time, n int64, opened time.Time) Eligibility {
 	d := r.Declaration
-	end := d.WindowStart.Add(time.Duration(d.EligibilityTTLSeconds) * time.Second)
-	if d.WindowEnd.Before(end) {
-		end = d.WindowEnd
-	}
+	end := d.EntryEnd()
+	limit := d.HoldLimit(opened)
 	out := Eligibility{DeclarationID: d.ID, At: at.UTC(), SearchTotal: n}
-	out.HoldExpired = !opened.IsZero() && !at.Before(opened.Add(time.Duration(d.MaxHoldingSeconds)*time.Second))
-	out.ExitDue = !opened.IsZero() && !at.Before(opened.Add(time.Duration(d.MaxHoldingSeconds-d.ExitLeadSeconds)*time.Second))
+	out.HoldExpired = !opened.IsZero() && !at.Before(limit)
+	out.ExitDue = !opened.IsZero() && !at.Before(limit.Add(-time.Duration(d.ExitLeadSeconds)*time.Second))
 	out.OutcomeOpen = !at.Before(d.WindowStart) && at.Before(d.OutcomeDeadline) && n >= r.SearchTotal && n <= d.MaxSearchTrials
 	out.EntryEligible = out.OutcomeOpen && at.Before(end) && !out.ExitDue
 	return out

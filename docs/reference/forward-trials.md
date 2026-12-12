@@ -152,10 +152,11 @@ probe spec.
 | --- | --- |
 | Window start | The open of the next session after admission |
 | Window end | Start + 189 days, enough for 126 sessions |
-| Outcome deadline | Window end + 90 days |
+| Outcome deadline | Window end + 14 days |
 | `MinSessions` | 126 |
 | `MinIndependentDecisions` | 2 |
-| `MaxHoldingSeconds` | 90 days |
+| `HoldToWindowEnd` | `true`: no limit per position (schema `mantik-forward-declaration-v5`) |
+| `MaxHoldingSeconds` | 0 |
 | `ExitLeadSeconds` | 5 days |
 | `ExpectedMaxCycleGapSeconds` | 4 days |
 | `MinimumNetExcess` | `0` |
@@ -165,6 +166,13 @@ probe spec.
 
 The benchmark is the same for every trial, whatever stocks it trades: holding
 SPY over the same window.
+
+A trial holds each position as long as its rule says (owner decision,
+2026-12-12). Its exit is due 5 days before the window ends: from then on the
+sleeve sells everything it holds and buys nothing. Nothing is held after the
+window, so the outcome deadline is only 14 days after it, which leaves time
+for an exit that could not fill before the window ended. See
+[holding to the window's end](forward-declarations.md#holding-to-the-windows-end).
 
 The plan's policy, `prospective-forward-only-v1`, follows the policy v2 timing
 rules: 126 sessions, a window of at least 168 days, an outcome at least 189
@@ -226,10 +234,10 @@ execution. SPY's quote is kept in the cycle only if a trial trades SPY.
 The runner treats each trial sleeve by its forward declaration:
 
 - Before the window opens, the sleeve holds nothing.
-- While entry is open, the rule decides the sleeve's targets.
-- After entry closes, the sleeve buys nothing new and keeps what it holds.
-- When the exit is due (5 days before the 90-day holding limit), the sleeve
-  sells everything.
+- Until 5 days before the window ends, the rule decides the sleeve's targets,
+  and a position is held as long as the rule says.
+- From 5 days before the window ends, the exit is due: the sleeve sells
+  everything and buys nothing.
 
 A trial past its window stays in the cycle until its sleeve has sold
 everything and has no open order.
@@ -242,7 +250,9 @@ must name every symbol the book has ever ordered, so admission writes it:
 
 - `forward-trials --action admit --safety-config <path> --quotes-file <path>`
   writes a policy with every symbol of every trial admitted to the book, a fee
-  allowance for each, the 90-day holding limit and a 60-second interval.
+  allowance for each, a 189-day holding limit and a 60-second interval. The
+  limit is as long as a window, so it is only a backstop: every trial position
+  is sold before its window ends.
 - It rewrites the file only when that symbol set changes. A run that admits
   nothing, or admits only stocks the book already covers, leaves the file
   untouched.
@@ -257,8 +267,9 @@ worker watches at most 64 symbols, which is why admission caps the book at 64.
 
 Every safeguard of the rehearsal applies to each trial sleeve:
 
-- the safety worker sells a trial sleeve's shares at the 90-day holding
-  limit; a [promoted](#promotion) sleeve has no time limit;
+- the safety worker sells a trial sleeve's shares when its window ends, if
+  the sleeve has not sold them by then; a [promoted](#promotion) sleeve has no
+  time limit;
 - risk breakers, retirement and review exits act on that sleeve alone;
 - no trial buys unless the book's own orders and fills were reconciled with
   the account within the last minute and the safety worker is running and
@@ -406,14 +417,10 @@ step.
 
 A promoted sleeve has no time limit (owner decision, 2026-12-12): it holds a
 position as long as its rule says. The safety worker skips the policy's
-90-day holding limit for a qualified sleeve. Its risk breakers, retirement,
+holding limit for a qualified sleeve. Its risk breakers, retirement,
 daily reviews, the book's loss brakes and owner controls still apply. A
 demoted or retired sleeve is no longer qualified, so the limit applies to it
 again and it sells what it holds.
-
-A trial sleeve keeps its trial's terms: it sells a position 5 days before it
-has been held 90 days, and buys again only if its rule says so. The trial is
-a fixed test, and its assessment counts on positions inside those terms.
 
 ### Daily reviews
 

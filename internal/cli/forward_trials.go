@@ -149,7 +149,7 @@ func writeTrialSafety(path, quotes, fee string, symbols []string) (bool, error) 
 		return false, nil
 	}
 	policy := incubationSafetyInput{QuotesFile: quotes, Symbols: slices.Clone(symbols), Fees: map[string]string{},
-		MaximumHoldingSeconds: admit.MaxHoldingSeconds, IntervalSeconds: 60}
+		MaximumHoldingSeconds: admit.SafetyHoldingSeconds, IntervalSeconds: 60}
 	for _, s := range symbols {
 		policy.Fees[s] = fee
 	}

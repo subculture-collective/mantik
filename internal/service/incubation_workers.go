@@ -246,8 +246,7 @@ func (w *IncubationSafetyWorker) coverageWithClock(ctx context.Context, store In
 		}
 		deadline := p.record.Declaration.OutcomeDeadline
 		if !p.opened.IsZero() {
-			holding := p.opened.Add(time.Duration(p.record.Declaration.MaxHoldingSeconds) * time.Second)
-			if holding.Before(deadline) {
+			if holding := p.record.Declaration.HoldLimit(p.opened); holding.Before(deadline) {
 				deadline = holding
 			}
 		}

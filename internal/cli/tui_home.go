@@ -519,12 +519,14 @@ func windowState(w forward.Record, all []forward.Record, now time.Time) (string,
 }
 
 // windowEntryEnd is when a window stops opening new positions.
-func windowEntryEnd(d forward.Declaration) time.Time {
-	expiry := d.WindowStart.Add(time.Duration(d.EligibilityTTLSeconds) * time.Second)
-	if expiry.Before(d.WindowEnd) {
-		return expiry
+func windowEntryEnd(d forward.Declaration) time.Time { return d.EntryEnd() }
+
+// holdingText says how long a window holds each position.
+func holdingText(d forward.Declaration) string {
+	if d.HoldToWindowEnd {
+		return "as long as its rule says, until the window ends"
 	}
-	return d.WindowEnd
+	return "at most " + plural(int(d.MaxHoldingSeconds/86400), "day")
 }
 
 func (h *homeData) windowCard(width int) []string {
