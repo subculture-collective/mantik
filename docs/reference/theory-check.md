@@ -296,7 +296,8 @@ three periods and the deflated Sharpe.
   front of the queue; they then stay `failed`. A theory whose own reads keep
   failing holds up the queue for about 2 hours an attempt.
 - A theory that sometimes asks for a short position is dropped, though it may
-  be long most of the time. The check has no margin account to run it on.
+  be long most of the time. The check has no margin account to run it on. The
+  investigation prompt asks for `long_only: true` so that few theories are.
 - Sharpe ratios are per session, not annualized.
 - The check is a filter for research. It is not a backtest gate result, earns
   no qualification credit, and nothing reads it as evidence for a decision.

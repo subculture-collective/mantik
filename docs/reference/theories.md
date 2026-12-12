@@ -29,8 +29,10 @@ The prompt teaches the model the reviewed spec vocabulary: price and volume
 fields, lags, returns, means, standard deviations, ranks and arithmetic, or one
 of the library recipes (trend, momentum, reversal, low volatility). There is no
 news, filing, insider, earnings or economic data in it, so a theory can only
-use what the evidence suggests about prices and volume. Theories are optional;
-most write-ups may have none.
+use what the evidence suggests about prices and volume. It asks for
+`long_only: true`, because the [history check](theory-check.md) trades a cash
+account that cannot sell short and drops a rule that would. Theories are
+optional; most write-ups may have none.
 
 After the write-up, the CLI sends the theories with the note's evidence and the
 proposer to `POST /v1/theories`. The note records what the service kept. If the
