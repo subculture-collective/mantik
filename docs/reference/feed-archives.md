@@ -284,10 +284,12 @@ Rotation keeps the current coverage window, including receipt-time ties, the
 current lease's original command proof, unpublished admissions and their routed
 inputs, and every current routing fact/case reference. Unreadable publication
 metadata conservatively keeps the affected registration's admissions. A new
-retention (`mantik-feed-retention-v2`) does not keep the routing inputs of
-social research dispatches; the social rotation archives them with their
-dispatch. Routing inputs owned by other workflows remain active until those
-owners support their own archival. Registrations, current leases, projections and finalized paper
+retention (`mantik-feed-retention-v3`) does not keep the routing inputs of
+social research dispatches or of market-wide SEC insider cases; the social
+rotation and the SEC case rotation archive them with their dispatch or case.
+A v2 retention still names SEC inputs, and a case whose input the newest
+retention names waits for the next one. Routing inputs owned by other workflows
+remain active until those owners support their own archival. Registrations, current leases, projections and finalized paper
 envelopes keep their original identities. Rotation supplies no admission,
 execution or qualification authority.
 

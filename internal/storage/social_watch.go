@@ -77,7 +77,7 @@ func readSocialJournal(ctx context.Context, tx pgx.Tx, owner string) (socialwatc
  FROM mantik_social_watch_journal WHERE singleton`).Scan(&raw, &lastEntry, &lastDispatch)
 	if err == pgx.ErrNoRows {
 		var archived bool
-		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM mantik_social_archive)").Scan(&archived); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM mantik_social_archive WHERE kind IN ('entry','dispatch'))").Scan(&archived); err != nil {
 			return socialwatch.Journal{}, err
 		}
 		if archived {

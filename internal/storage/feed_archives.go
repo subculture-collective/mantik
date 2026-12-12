@@ -154,8 +154,9 @@ func extendsActiveFeed(previous, current FeedEvidenceSnapshot) error {
 			if current.Routing != nil {
 				next, kept = current.Routing.Inputs[id]
 			}
-			// Social journal rotation archives finished research inputs.
-			if !kept && old.Input.Source == routing.OwnedSocialResearchSource {
+			// Social journal rotation and SEC insider-case rotation archive
+			// finished research inputs.
+			if !kept && (old.Input.Source == routing.OwnedSocialResearchSource || old.Input.Source == routing.OwnedSECMarketSource) {
 				continue
 			}
 			if !kept || !reflect.DeepEqual(old, next) {

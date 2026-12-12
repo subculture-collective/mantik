@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"regexp"
@@ -14,11 +13,11 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/routing"
 	"git.subcult.tv/subculture-collective/mantik/internal/secfilings"
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
-	"github.com/jackc/pgx/v5"
 )
 
-// MaxSECMarketDispatches bounds the retained receipts, and so the triggers,
-// routing inputs and research cases, that market-wide SEC filings create.
+// MaxSECMarketDispatches bounds the working receipts, and so the triggers,
+// routing inputs and research cases, that market-wide SEC filings create. A
+// finished case moves to the archive and no longer counts.
 const MaxSECMarketDispatches = 256
 
 var ErrSECMarketCapacity = errors.New("sec market research capacity reached")
@@ -32,9 +31,13 @@ type SECMarketResearchReceipt struct {
 	Duplicate bool                             `json:"duplicate"`
 }
 
+// SECMarketResearchCatalog lists the cases still working, and counts the
+// finished ones the archive holds. Capacity bounds only the working cases.
 type SECMarketResearchCatalog struct {
-	Capacity int                                `json:"capacity"`
-	Records  []domain.SECMarketResearchDispatch `json:"records"`
+	Capacity          int                                `json:"capacity"`
+	Records           []domain.SECMarketResearchDispatch `json:"records"`
+	Archived          int64                              `json:"archived"`
+	ArchiveHeadSHA256 string                             `json:"archive_head_sha256,omitempty"`
 }
 
 // SECMarketResearchStore opens research-only cases for market-wide SEC
@@ -97,6 +100,12 @@ func secMarketCatalog(state *domain.RoutingState) (SECMarketResearchCatalog, err
 	}
 	if len(state.SECMarketDispatches) > MaxSECMarketDispatches {
 		return out, routing.ErrInvalid
+	}
+	if m := state.SECMarketArchive; m != nil {
+		if m.Count < 1 || !decisionPin.MatchString(m.HeadSHA256) {
+			return out, routing.ErrInvalid
+		}
+		out.Archived, out.ArchiveHeadSHA256 = m.Count, m.HeadSHA256
 	}
 	seen := map[string]bool{}
 	inputs, definitions, cases := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -186,62 +195,6 @@ func appendSECMarket(state *domain.RoutingState, c domain.SECMarketResearchComma
 func normalizeSECMarket(c domain.SECMarketResearchCommand) domain.SECMarketResearchCommand {
 	c.AcceptedAt, c.RetainedAt = c.AcceptedAt.UTC(), c.RetainedAt.UTC()
 	return c
-}
-
-func (m *Memory) OpenSECMarketResearch(ctx context.Context, c domain.SECMarketResearchCommand, now func() time.Time) (SECMarketResearchReceipt, error) {
-	if err := ctx.Err(); err != nil {
-		return SECMarketResearchReceipt{}, err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	next, receipt, err := appendSECMarket(m.state.Routing, c, now)
-	if err != nil {
-		return SECMarketResearchReceipt{}, err
-	}
-	if !receipt.Duplicate {
-		m.state.Routing = next
-	}
-	return clone(receipt), nil
-}
-
-func (m *Memory) SECMarketResearch(ctx context.Context) (SECMarketResearchCatalog, error) {
-	if err := ctx.Err(); err != nil {
-		return SECMarketResearchCatalog{}, err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return secMarketCatalog(m.state.Routing)
-}
-
-func (p *Postgres) OpenSECMarketResearch(ctx context.Context, c domain.SECMarketResearchCommand, now func() time.Time) (SECMarketResearchReceipt, error) {
-	value, err := p.routingMutation(ctx, func(s *domain.RoutingState) (*domain.RoutingState, any, error) {
-		next, receipt, err := appendSECMarket(s, c, now)
-		if err != nil || receipt.Duplicate {
-			return s, receipt, err
-		}
-		return next, receipt, nil
-	})
-	if err != nil {
-		return SECMarketResearchReceipt{}, err
-	}
-	return value.(SECMarketResearchReceipt), nil
-}
-
-func (p *Postgres) SECMarketResearch(ctx context.Context) (SECMarketResearchCatalog, error) {
-	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return SECMarketResearchCatalog{}, err
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	var raw []byte
-	if err := tx.QueryRow(ctx, "SELECT payload FROM mantik_state WHERE id='demo'").Scan(&raw); err != nil {
-		return SECMarketResearchCatalog{}, err
-	}
-	var state domain.State
-	if err := json.Unmarshal(raw, &state); err != nil {
-		return SECMarketResearchCatalog{}, err
-	}
-	return secMarketCatalog(state.Routing)
 }
 
 var _ SECMarketResearchStore = (*Memory)(nil)

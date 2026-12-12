@@ -120,6 +120,7 @@ type RetainedRoutingInput struct {
 type RoutingState struct {
 	SocialDispatches    []SocialResearchDispatch        `json:"social_dispatches,omitempty"`
 	SECMarketDispatches []SECMarketResearchDispatch     `json:"sec_market_dispatches,omitempty"`
+	SECMarketArchive    *SECMarketArchiveMark           `json:"sec_market_archive,omitempty"`
 	InputContract       string                          `json:"input_contract"`
 	Definitions         []TriggerDefinition             `json:"definitions"`
 	Runtime             map[string]TriggerRuntime       `json:"runtime"`
@@ -185,6 +186,14 @@ type SECMarketResearchDispatch struct {
 	ExecutionAvailable  bool                     `json:"execution_available"`
 	QualificationCredit bool                     `json:"qualification_credit"`
 	SHA256              string                   `json:"sha256"`
+}
+
+// SECMarketArchiveMark names the head of the archive that finished SEC
+// insider-filing cases moved to: how many it holds and the hash of the last.
+// The working state pins the head, so a removed or changed row is noticed.
+type SECMarketArchiveMark struct {
+	Count      int64  `json:"count"`
+	HeadSHA256 string `json:"head_sha256"`
 }
 
 // ResearchSnapshot binds retained research inputs to a logical storage receiver.

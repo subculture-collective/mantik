@@ -775,3 +775,33 @@ func TestTUIShowsInsiderFilings(t *testing.T) {
 	m.state(section).open = true
 	wantOnScreen(t, m, "A director bought $250K of TEST")
 }
+
+// A finished insider-filing case that has left the working list is still shown,
+// with the filing's accession and document hash.
+func TestTUIShowsArchivedInsiderCases(t *testing.T) {
+	now := time.Now().UTC()
+	cmd := domain.SECMarketResearchCommand{SignalID: storage.SECMarketSignalID("0000999999-26-000007"), Accession: "0000999999-26-000007", IssuerCIK: "0000777777", Symbol: "OLD", PurchaseCents: 125_000_00,
+		Question: "A director bought $125K of OLD on the open market. What in the other evidence explains the purchase?", AcceptedAt: now.Add(-72 * time.Hour), DocumentSHA256: strings.Repeat("ab", 32)}
+	finished := storage.ArchivedSECMarketCase{Sequence: 1, ArchivedAt: now, Dispatch: domain.SECMarketResearchDispatch{Command: cmd, At: now.Add(-71 * time.Hour), CaseID: "case-old"}, Case: domain.RoutingCase{ID: "case-old", Status: "closed", UpdatedAt: now.Add(-70 * time.Hour)}}
+	m := testTUI(t, tuiService(t, map[string]any{
+		"/v1/sec-market-research":         storage.SECMarketResearchCatalog{Capacity: storage.MaxSECMarketDispatches, Archived: 1},
+		"/v1/sec-market-research/archive": storage.SECMarketArchivePage{Archived: 1, Cases: []storage.ArchivedSECMarketCase{finished}},
+	}))
+	var section *tuiSection
+	for i, tab := range m.tabs {
+		for j, s := range tab.sections {
+			if s.id == "insider" {
+				m.tab, m.current[i], section = i, j, s
+			}
+		}
+	}
+	m.do(m.refresh(true))
+	wantOnScreen(t, m, "0 of 256 cases used. 1 finished and", "archived.", "research finished", "OLD")
+	lines := strings.Join(archivedInsiderLines(finished, 100), "\n")
+	for _, want := range []string{"A director bought $125K of OLD", cmd.Accession, cmd.DocumentSHA256, "case-old", "Archived"} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("the case detail lacks %q:\n%s", want, lines)
+		}
+	}
+	_ = section
+}
