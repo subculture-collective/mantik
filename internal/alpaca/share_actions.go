@@ -103,12 +103,24 @@ func shareActions(raw string) ([]ShareAction, string, error) {
 					break
 				}
 			}
+			named := false // the record names some security, ticker or not
 			for key := range fields {
-				if s := textField(fields, key); strings.HasSuffix(key, "symbol") && symbolPattern.MatchString(s) && !slices.Contains(a.Symbols, s) {
+				s := textField(fields, key)
+				if !strings.HasSuffix(key, "symbol") || s == "" {
+					continue
+				}
+				named = true
+				if symbolPattern.MatchString(s) && !slices.Contains(a.Symbols, s) {
 					a.Symbols = append(a.Symbols, s)
 				}
 			}
 			slices.Sort(a.Symbols)
+			// Some records name their security only by CUSIP, such as
+			// "09175M606". No listed ticker matches one, so the record cannot
+			// change a ranked stock's basis; it stays in the journal unread.
+			if named && len(a.Symbols) == 0 {
+				continue
+			}
 			if a.SourceID == "" || len(a.SourceID) > 128 || !shareActionDate.MatchString(a.ExDate) || len(a.Symbols) == 0 {
 				return nil, "", fmt.Errorf("%s record %q lacks an ID, a date or a symbol", kind, a.SourceID)
 			}

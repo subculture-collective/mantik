@@ -30,7 +30,8 @@ func TestShareActionsReadTheWholeMarket(t *testing.T) {
 			return
 		}
 		fmt.Fprint(w, `{"corporate_actions":{"unit_splits":[{"id":"unit-1","old_symbol":"EEE","new_symbol":"EEE.U","effective_date":"2026-11-06","process_date":"2026-11-07"}],
-			"reverse_splits":[{"id":"split-1","symbol":"AAA","ex_date":"2026-11-03"}]},"next_page_token":null}`)
+			"reverse_splits":[{"id":"split-1","symbol":"AAA","ex_date":"2026-11-03"},
+				{"id":"cusip-1","symbol":"09175M606","new_symbol":"09175M861","old_cusip":"09175M606","ex_date":"2026-11-06"}]},"next_page_token":null}`)
 	})
 	dir := filepath.Join(t.TempDir(), "journal")
 	j := testOpenJournal(t, dir)
@@ -42,7 +43,8 @@ func TestShareActionsReadTheWholeMarket(t *testing.T) {
 	for _, a := range actions {
 		got = append(got, a.SourceID+" "+a.ExDate+" "+strings.Join(a.Symbols, ","))
 	}
-	// A cash dividend is not a share-basis action; a repeated ID is read once.
+	// A cash dividend is not a share-basis action; a repeated ID is read once;
+	// a record that names its security only by CUSIP names no ticker.
 	if want := []string{"split-1 2026-11-03 AAA", "spin-1 2026-11-04 BBB,CCC", "unit-1 2026-11-06 EEE,EEE.U"}; !slices.Equal(got, want) {
 		t.Fatal(got)
 	}
@@ -56,11 +58,12 @@ func TestShareActionsReadTheWholeMarket(t *testing.T) {
 		t.Fatal("a long range reached the provider")
 	}
 	for name, body := range map[string]string{
-		"no envelope": `{"next_page_token":null}`,
-		"no token":    `{"corporate_actions":{}}`,
-		"no date":     `{"corporate_actions":{"forward_splits":[{"id":"x","symbol":"AAA"}]},"next_page_token":null}`,
-		"no symbol":   `{"corporate_actions":{"forward_splits":[{"id":"x","ex_date":"2026-11-03"}]},"next_page_token":null}`,
-		"empty token": `{"corporate_actions":{},"next_page_token":""}`,
+		"no envelope":     `{"next_page_token":null}`,
+		"no token":        `{"corporate_actions":{}}`,
+		"no date":         `{"corporate_actions":{"forward_splits":[{"id":"x","symbol":"AAA"}]},"next_page_token":null}`,
+		"no symbol":       `{"corporate_actions":{"forward_splits":[{"id":"x","ex_date":"2026-11-03"}]},"next_page_token":null}`,
+		"ticker, no date": `{"corporate_actions":{"reverse_splits":[{"id":"x","symbol":"AAA","new_symbol":"09175M861"}]},"next_page_token":null}`,
+		"empty token":     `{"corporate_actions":{},"next_page_token":""}`,
 	} {
 		if _, _, err := shareActions(body); err == nil {
 			t.Error(name)
