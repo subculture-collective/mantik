@@ -82,6 +82,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	brokerAccountRoutes(mux, opts.PaperAccount, clock)
 	marketRoutes(mux, opts.Market, clock)
 	marketScanRoutes(mux, store)
+	dailyUniverseRoutes(mux, bars)
 	theoryRoutes(mux, store, clock)
 	theoryCheckRoutes(mux, store)
 	theoryRecordRoutes(mux, store, clock)

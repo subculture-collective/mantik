@@ -44,6 +44,9 @@ bars retain their revision. Original successful calendar and bar responses are
 kept in the private journal; monitor its disk use under the existing private
 journal policy.
 
+`GET /v1/market/daily-universe` lists the universe's symbols, so a client can
+tell them from the stocks the market scan and the history check store bars for.
+
 `mantik readiness --scope daily_bars` and `/v1/readiness/daily_bars` expose
 coverage and cycle freshness. `/readyz?scope=daily_bars` returns 503 unless the
 capability is ready. Missing bars, failed reads and heartbeats older than three

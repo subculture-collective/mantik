@@ -41,12 +41,10 @@ func (e *tuiEnv) stocks(ctx context.Context) (stockUniverse, error) {
 		return u, err
 	}
 	u.symbols = append(sortedKeys(u.held), u.watched...)
-	// The stocks with daily prices, unless the market scan stored the whole
-	// market: its picks are in their own section.
-	if records, err := e.trading(ctx); err == nil && max(records.DailyBarStocks, int64(len(records.DailyBars))) <= alpaca.MaxViewSymbols {
-		for _, b := range records.DailyBars {
-			u.symbols = append(u.symbols, b.Symbol)
-		}
+	// The reviewed universe the service collects daily prices for. The market
+	// scan stores prices for the whole market; its picks have their own section.
+	if v, err := tuiGet[service.DailyUniverse](ctx, e, "/v1/market/daily-universe", tuiSlower); err == nil { // the list is only shorter without them
+		u.symbols = append(u.symbols, v.Symbols...)
 	}
 	e.mu.Lock()
 	lookups := slices.Clone(e.lookups)

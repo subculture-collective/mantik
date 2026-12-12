@@ -22,7 +22,7 @@ loopback service on the port in that file. When output is not a terminal,
 | Tab | What it shows |
 | --- | --- |
 | Home | What needs attention, the account, the paper book, trading windows, markets, posts, background services. The top line says which session the market is in |
-| Stocks | Prices and moves of every stock that Mantik holds, follows, trades or keeps history for. One stock opens to a year's chart, numbers, posts, news and corporate actions. The [market scan](market-scan.md) of the latest session, every list and row |
+| Stocks | Prices and moves of the stocks the paper account holds, the reviewed universe the service collects daily prices for, the stocks you watch or looked up, SPY and QQQ. One stock opens to a year's chart, numbers, posts, news and corporate actions. The [market scan](market-scan.md) of the latest session, every list and row |
 | Portfolio | Account holdings and orders, the paper book's strategies, fills and deposits |
 | Social | Followed Bluesky accounts, their posts (with the newest page of archived posts), the research they started, retention limits |
 | Trading | Trading windows, [forward trials](forward-trials.md#in-the-terminal-app-and-the-daily-brief) and their admission runs, collector runs, strategy tests and ideas, decisions |
@@ -162,13 +162,14 @@ symbol is a listed stock. Posts are read only while the service runs with
 
 ## Service routes
 
-All four need the service token and only read.
+All five need the service token and only read.
 
 | Route | Reply | Kept for |
 | --- | --- | --- |
 | `GET /v1/market/quotes?symbols=A,B` | Latest IEX price and the previous close, for 1 to 100 stocks | 15 s |
 | `GET /v1/market/history?symbols=A,B` | About a year of adjusted daily closes | 10 min |
 | `GET /v1/market/stocks/{symbol}` | One stock's description, quote, daily prices, news and corporate actions; a part that could not be read is named in `unavailable` | 1 min |
+| `GET /v1/market/daily-universe` | The reviewed universe the daily collector keeps current: `configured`, and `symbols` in order (empty without a collector). The market scan stores prices for many more stocks | not kept |
 | `GET /v1/trading-records` | Paper books, strategy tests, trading windows, trial counts and retained price history | not kept |
 
 The market routes answer 404 with code `market_view_not_configured` without an

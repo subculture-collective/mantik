@@ -128,6 +128,7 @@ func tuiService(t *testing.T, replace map[string]any) string {
 				PurchaseShares: 10000, PurchaseCents: 250_000_00, Outcome: "case_opened", Question: "A director bought $250K of TEST on the open market. What in the other evidence explains the purchase?", CaseID: "case-1"}}},
 		"/v1/sec-market-research":                        storage.SECMarketResearchCatalog{Capacity: storage.MaxSECMarketDispatches, Records: []domain.SECMarketResearchDispatch{{CaseID: "case-1", At: now, Command: domain.SECMarketResearchCommand{Symbol: "TEST"}}}},
 		"/v1/market/quotes":                              quotes,
+		"/v1/market/daily-universe":                      service.DailyUniverse{Configured: true, Symbols: []string{"XLK"}},
 		"/v1/market/scan":                                testScan(now),
 		"/v1/theories":                                   map[string]any{"sets": []theory.Summary{testTheorySet().Summarize()}},
 		"/v1/theories/" + testTheorySet().ID:             testTheorySet(),
@@ -511,6 +512,15 @@ func TestTUIMarketScan(t *testing.T) {
 	m.tab, m.current[1] = 1, 1
 	m.do(m.refresh(true))
 	wantOnScreen(t, m, "No market scan yet", "--market-scan")
+}
+
+// The Stocks list has the stocks the service collects daily prices for, even
+// though the market scan stored prices for thousands more.
+func TestTUIStocksListsTheDailyUniverse(t *testing.T) {
+	m := testTUI(t, tuiService(t, map[string]any{"/v1/trading-records": storage.TradingRecords{DailyBarStocks: 6000}}))
+	m.height = 60
+	m.press("2")
+	wantOnScreen(t, m, "XLK", "TEST", "SPY", "QQQ")
 }
 
 func TestTUIStocksWithoutPrices(t *testing.T) {

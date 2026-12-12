@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http/httptest"
@@ -189,5 +190,31 @@ func TestDailyBarsLongCycleUsesCompletionHeartbeat(t *testing.T) {
 	}
 	if w.Readiness(clock.finish.Add(4 * time.Minute)).Ready {
 		t.Fatal("completion heartbeat never expires")
+	}
+}
+
+func TestDailyUniverseRoute(t *testing.T) {
+	get := func(opts ServiceOptions, path string) (int, DailyUniverse) {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Authorization", "Bearer token")
+		w := httptest.NewRecorder()
+		handlerWithOptions(storage.NewMemory(), "token", WallClock{}, opts).ServeHTTP(w, r)
+		var out DailyUniverse
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	if code, got := get(ServiceOptions{}, "/v1/market/daily-universe"); code != 200 || got.Configured || got.Symbols == nil || len(got.Symbols) != 0 {
+		t.Fatal("without a collector", code, got)
+	}
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	w, err := NewDailyBarWorker([]marketdata.BackfillAsset{{Symbol: "SPY", AssetID: "spy"}, {Symbol: "AAPL", AssetID: "aapl"}}, start, &dailySourceFixture{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, got := get(ServiceOptions{Daily: w}, "/v1/market/daily-universe"); code != 200 || !got.Configured || strings.Join(got.Symbols, ",") != "AAPL,SPY" {
+		t.Fatal("with a collector", code, got)
+	}
+	if code, _ := get(ServiceOptions{Daily: w}, "/v1/market/daily-universe?x=1"); code != 400 {
+		t.Fatal("a query was accepted", code)
 	}
 }
