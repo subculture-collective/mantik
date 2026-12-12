@@ -320,9 +320,11 @@ marked `unreadable` and not fetched again.
 **What opens a case.** All of these must hold:
 
 - the form is an original Form 4 (an amendment, 4/A, is recorded only);
-- the issuer CIK maps to exactly one ticker in EDGAR's tickers file, and that
-  ticker matches the filing's trading symbol;
-- at least one reporting owner is an officer, director or 10% owner;
+- the filing's trading symbol is one of its issuer's tickers in EDGAR's
+  tickers file;
+- at least one reporting owner is an officer or director. A purchase by 10%
+  owners alone opens no case: activist funds that hold 10% of closed-end
+  funds buy them most days, which says little about the issuer;
 - the non-derivative open-market purchases (code `P`, acquired) total
   **$100,000 or more** in the filing, counting only exact share counts and
   exact prices;
@@ -348,6 +350,7 @@ Every processed filing is recorded with one outcome:
 | `case_capacity` | qualified, but the 256 cases this intake may hold are used |
 | `below_threshold` | insider purchase under $100,000 |
 | `not_insider` | purchase by an owner who is not an officer, director or 10% owner |
+| `ten_percent_owner_only` | purchase by 10% owners, with no officer or director among the filers |
 | `sale_recorded` | sales and no purchase; sales never open a case |
 | `no_open_market_purchase` | grants, gifts, option exercises and other codes only |
 | `amendment_recorded` | a 4/A; amendments open no case |
