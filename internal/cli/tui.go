@@ -24,6 +24,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/hostjob"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
@@ -46,11 +47,11 @@ type tuiEnv struct {
 	log    func(context.Context, tuiUnit) ([]string, error)
 	safety func(context.Context, tuiUnit) safetyResult
 
+	runner *hostjob.Runner // commands the app started
+
 	mu      sync.Mutex
 	book    string
 	cache   map[string]tuiCached
-	jobs    []*tuiJob
-	started int      // jobs so far
 	lookups []string // stocks opened by name
 	path    string   // record list to show
 }
@@ -191,7 +192,7 @@ func newTUIModel(ctx context.Context, base, dir, book string, limit int) *tuiMod
 		binary = "mantik"
 	}
 	m := &tuiModel{
-		env: &tuiEnv{ctx: ctx, base: base, dir: dir, binary: binary, book: book, limit: limit, units: serviceUnits, log: unitLog, safety: supervisorSafety}, tabs: tuiTabs(),
+		env: &tuiEnv{ctx: ctx, runner: hostjob.NewRunner(ctx), base: base, dir: dir, binary: binary, book: book, limit: limit, units: serviceUnits, log: unitLog, safety: supervisorSafety}, tabs: tuiTabs(),
 		states: map[*tuiSection]*sectionState{}, filter: tuiInput(""), now: time.Now, rest: 200 * time.Millisecond,
 	}
 	m.current = make([]int, len(m.tabs))

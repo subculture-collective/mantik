@@ -126,9 +126,14 @@ A part that could not be read is empty (or left out) and named in `failed`; the
 answer is still `200`. A list with nothing in it is `[]`, not `null`. The route
 shows the first paper book; picking another is not yet possible.
 
+## On the tailnet
+
+[Web app on the tailnet](../runbooks/web-app.md) runs `mantik web` as a user
+service (`scripts/systemd/mantik-web.service`) and publishes it over HTTPS with
+`tailscale serve`, with rollback steps. Tailscale accepts tailnet traffic
+before the host firewall sees it, so the sign-in is what limits access.
+
 ## Not yet
 
 - The React app and its build.
-- Running `mantik web` as a user service and publishing it with
-  `tailscale serve`.
 - Local routes for logs, private files and jobs.

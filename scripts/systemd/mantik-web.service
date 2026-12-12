@@ -1,0 +1,16 @@
+[Unit]
+Description=Mantik web app on loopback, published to the tailnet with tailscale serve
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# mantik web finds the service token the way the terminal app does, and keeps
+# its sign-in key in ~/.local/state/mantik (mode 0600). It refuses a
+# non-loopback address; tailscale serve publishes it on the tailnet.
+UMask=0077
+ExecStart=%h/.local/bin/mantik web --addr 127.0.0.1:40881
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
