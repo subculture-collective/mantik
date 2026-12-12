@@ -42,6 +42,24 @@ lose that unpersisted observation; logs and stale persisted heartbeats remain
 separate evidence. The latest capability report is not an inventory of every
 worker instance. Economic effects still use the existing generation fencing.
 
+### Paper book safety workers
+
+A paper book's supervisor runs that book's own safety worker in another
+process. It reports `protective_monitoring` and `action_delivery` to records of
+its own, under `state.operations.book_workers` keyed `<book>/<capability>`,
+with the book named in each record. The service's records above are only the
+service's workers. The two never replace each other, so a report is refused as
+`scheduler clock precedes durable watermark` only when its own record already
+holds a later time.
+
+A book's records do not change service readiness or open exceptions: the
+safety worker fails every cycle while it has no fresh quote, which is every
+night and weekend. They show in that book's admission health, whose
+`worker_liveness` check reads only the book's own records and the running
+safety worker, and in `GET /v1/operations` as `book_workers`, each with the
+book, capability, current readiness and the record. The terminal app lists
+them under System, Health.
+
 ## Exception records
 
 `GET /v1/operations` returns current readiness, persisted worker records, and

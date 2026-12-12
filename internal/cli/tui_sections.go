@@ -784,6 +784,20 @@ func loadHealth(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 			return out
 		}})
 	}
+	// Each paper book's safety worker keeps its own records. They fail while the
+	// market is closed, and they do not change the service's readiness above.
+	for _, b := range ops.BookWorkers {
+		c := b.Readiness
+		state, t := strings.ReplaceAll(c.Status, "_", " "), toneBad
+		if c.Ready {
+			state, t = "working", toneGood
+		}
+		name := capabilityName(b.Capability) + ", " + b.Book
+		pane.rows = append(pane.rows, tuiRow{key: "book:" + b.Book + "/" + b.Capability, cells: []tuiCell{textCell(name), toneCell(state, t), textCell(strings.ReplaceAll(c.Code, "_", " ")), timeCell(b.Worker.LastSuccessAt)}, detail: func(width int) []string {
+			out := append([]string{titleLine(name)}, structLines(c, width)...)
+			return append(out, headed("Worker", structLines(b.Worker, width))...)
+		}})
+	}
 	slices.SortStableFunc(pane.rows, func(a, b tuiRow) int {
 		rank := map[tone]int{toneBad: 0, toneGood: 1, toneDim: 2}
 		return rank[a.cells[1].tone] - rank[b.cells[1].tone]

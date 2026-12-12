@@ -11,6 +11,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/operational"
+	"git.subcult.tv/subculture-collective/mantik/internal/routing"
 	"git.subcult.tv/subculture-collective/mantik/internal/workflow"
 )
 
@@ -341,5 +342,61 @@ func TestPostgresContractsV4OperationalUpgrade(t *testing.T) {
 	if changed, err := OpenPostgres(ctx, config); err == nil {
 		changed.Close()
 		t.Fatal("operational checksum change accepted")
+	}
+}
+
+func TestMemoryInterleavedWorkerWriters(t *testing.T) { interleavedWorkerWriters(t, NewQueuedMemory()) }
+func TestPostgresContractsInterleavedWorkerWriters(t *testing.T) {
+	interleavedWorkerWriters(t, timerPostgres(t, "workerwriters"))
+}
+
+// The service and a book's supervisor report the same capabilities from two
+// processes. Each takes its time before waiting for the state lock, so their
+// commits interleave out of time order; neither may refuse the other.
+func interleavedWorkerWriters(t *testing.T, store operationalBackend) {
+	t.Helper()
+	ctx := context.Background()
+	at := workflow.Fixtures()[0].ReceivedAt
+	const rounds = 40
+	var wg sync.WaitGroup
+	errs := make(chan error, 4*rounds)
+	write := func(book string, offset time.Duration) {
+		defer wg.Done()
+		for i := range rounds {
+			for _, cap := range operational.BookWorkerCapabilities {
+				r := health(cap, at.Add(time.Duration(i)*2*time.Millisecond+offset))
+				if book != "" {
+					r.WorkerID, r.Book = "incubation-"+book, book
+				}
+				if err := store.ReportWorker(ctx, r); err != nil {
+					errs <- err
+				}
+			}
+		}
+	}
+	wg.Add(2)
+	go write("", 0)
+	go write("book-a", time.Millisecond)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal("one writer refused the other", err)
+	}
+	snapshot, err := store.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := at.Add((rounds - 1) * 2 * time.Millisecond)
+	for _, cap := range operational.BookWorkerCapabilities {
+		service, book := snapshot.State.Operations.Workers[cap], snapshot.State.Operations.BookWorkers[operational.BookWorkerKey("book-a", cap)]
+		if !service.At.Equal(last) || service.Book != "" || !book.At.Equal(last.Add(time.Millisecond)) || book.Book != "book-a" || book.WorkerID != "incubation-book-a" {
+			t.Fatal("records crossed", cap, service, book)
+		}
+	}
+	// A record still refuses its own writer going back in time.
+	r := health("action_delivery", at)
+	r.WorkerID, r.Book = "incubation-book-a", "book-a"
+	if err := store.ReportWorker(ctx, r); !errors.Is(err, routing.ErrClockBackwards) {
+		t.Fatal("book clock rewind accepted", err)
 	}
 }

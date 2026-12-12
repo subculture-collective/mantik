@@ -6,12 +6,17 @@ import "time"
 type OperationalState struct {
 	LastClock time.Time               `json:"last_clock"`
 	Workers   map[string]WorkerHealth `json:"workers"`
+	// BookWorkers holds each paper book's own safety workers, keyed by book and
+	// capability, apart from the service's records so neither overwrites the other.
+	BookWorkers map[string]WorkerHealth `json:"book_workers,omitempty"`
 }
 
-// WorkerHealth is the latest persisted cycle result for one capability.
+// WorkerHealth is the latest persisted cycle result for one capability. Book
+// names the paper book whose own safety worker reported it, if any.
 type WorkerHealth struct {
 	Capability     string    `json:"capability"`
 	WorkerID       string    `json:"worker_id"`
+	Book           string    `json:"book,omitempty"`
 	At             time.Time `json:"at"`
 	LastSuccessAt  time.Time `json:"last_success_at"`
 	IntervalMillis int64     `json:"interval_millis"`
@@ -67,7 +72,17 @@ type ReadinessReport struct {
 
 // OperationsSnapshot exposes persisted evidence together with current readiness.
 type OperationsSnapshot struct {
-	Readiness  ReadinessReport         `json:"readiness"`
-	Workers    map[string]WorkerHealth `json:"workers"`
-	Exceptions []OperationalException  `json:"exceptions"`
+	Readiness   ReadinessReport         `json:"readiness"`
+	Workers     map[string]WorkerHealth `json:"workers"`
+	BookWorkers []BookWorkerStatus      `json:"book_workers"`
+	Exceptions  []OperationalException  `json:"exceptions"`
+}
+
+// BookWorkerStatus is one paper book's own safety worker record and what it
+// currently shows. It does not change the service's readiness.
+type BookWorkerStatus struct {
+	Book       string              `json:"book"`
+	Capability string              `json:"capability"`
+	Readiness  CapabilityReadiness `json:"readiness"`
+	Worker     WorkerHealth        `json:"worker"`
 }

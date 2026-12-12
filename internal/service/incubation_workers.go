@@ -20,6 +20,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/cappedbook"
 	"git.subcult.tv/subculture-collective/mantik/internal/executioncost"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/operational"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/workhealth"
 )
@@ -118,14 +119,14 @@ func (w *IncubationSafetyWorker) Run(ctx context.Context, clock Clock) error {
 	w.running, w.ctx = true, ctx
 	w.mu.Unlock()
 	pending := [2]pendingFailure{}
-	capabilities := []string{"protective_monitoring", "action_delivery"}
+	capabilities := operational.BookWorkerCapabilities
 	defer func() {
 		w.mu.Lock()
 		w.running = false
 		w.check = healthCheck(false, "book_safety_worker_stopped", clock.Now())
 		w.mu.Unlock()
 		for i, capability := range capabilities {
-			recordWorkerCycle(context.Background(), w.runner.Store, "incubation-"+w.runner.BookID, capability, clock, w.interval, nil, true, &pending[i])
+			recordBookWorkerCycle(context.Background(), w.runner.Store, w.runner.BookID, capability, clock, w.interval, nil, true, &pending[i])
 		}
 	}()
 	for ctx.Err() == nil {
@@ -152,7 +153,7 @@ func (w *IncubationSafetyWorker) Run(ctx context.Context, clock Clock) error {
 			slog.Error("incubation safety cycle failed", "book", w.runner.BookID, "error", err)
 		}
 		for i, capability := range capabilities {
-			recordWorkerCycle(ctx, w.runner.Store, "incubation-"+w.runner.BookID, capability, clock, w.interval, err, false, &pending[i])
+			recordBookWorkerCycle(ctx, w.runner.Store, w.runner.BookID, capability, clock, w.interval, err, false, &pending[i])
 		}
 		w.mu.Lock()
 		w.check, w.config = check, state.Config

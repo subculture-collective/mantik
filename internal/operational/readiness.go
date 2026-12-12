@@ -3,6 +3,7 @@ package operational
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
@@ -52,19 +53,7 @@ func Readiness(state domain.State, now time.Time, storageOK bool, scope string) 
 			if state.Operations != nil {
 				w, ok := state.Operations.Workers[name]
 				if ok {
-					limit := 10*time.Second + 3*time.Duration(w.IntervalMillis)*time.Millisecond
-					switch {
-					case now.Before(w.At):
-						value = cap(false, "degraded", "clock_backwards", "worker:"+w.WorkerID)
-					case w.Stopped:
-						value = cap(false, "stopped", "worker_stopped", "worker:"+w.WorkerID)
-					case now.Sub(w.At) > limit:
-						value = cap(false, "stale", "worker_heartbeat_stale", "worker:"+w.WorkerID)
-					case w.ErrorCode != "":
-						value = cap(false, "degraded", w.ErrorCode, "worker:"+w.WorkerID)
-					default:
-						value = cap(true, "ready", "worker_cycle_observed", "worker:"+w.WorkerID)
-					}
+					value = WorkerReadiness(w, now)
 				}
 			}
 			if err != nil {
@@ -98,12 +87,42 @@ func Readiness(state domain.State, now time.Time, storageOK bool, scope string) 
 	return report
 }
 
+// WorkerReadiness derives what one persisted worker record shows at now.
+func WorkerReadiness(w domain.WorkerHealth, now time.Time) domain.CapabilityReadiness {
+	cap := func(ready bool, status, code string) domain.CapabilityReadiness {
+		return domain.CapabilityReadiness{Ready: ready, Status: status, Code: code, EvidenceRefs: []string{"worker:" + w.WorkerID}}
+	}
+	limit := 10*time.Second + 3*time.Duration(w.IntervalMillis)*time.Millisecond
+	switch {
+	case now.Before(w.At):
+		return cap(false, "degraded", "clock_backwards")
+	case w.Stopped:
+		return cap(false, "stopped", "worker_stopped")
+	case now.Sub(w.At) > limit:
+		return cap(false, "stale", "worker_heartbeat_stale")
+	case w.ErrorCode != "":
+		return cap(false, "degraded", w.ErrorCode)
+	default:
+		return cap(true, "ready", "worker_cycle_observed")
+	}
+}
+
 // Inspect combines persisted exception records with fresh readiness derivation.
 func Inspect(state domain.State, now time.Time) domain.OperationsSnapshot {
 	workers := map[string]domain.WorkerHealth{}
+	books := []domain.BookWorkerStatus{}
 	if state.Operations != nil {
 		workers = state.Operations.Workers
+		for _, w := range state.Operations.BookWorkers {
+			books = append(books, domain.BookWorkerStatus{Book: w.Book, Capability: w.Capability, Readiness: WorkerReadiness(w, now), Worker: w})
+		}
 	}
+	slices.SortFunc(books, func(a, b domain.BookWorkerStatus) int {
+		if c := strings.Compare(a.Book, b.Book); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Capability, b.Capability)
+	})
 	exceptions := []domain.OperationalException{}
 	if state.Routing != nil && state.Routing.Timers != nil {
 		for _, e := range state.Routing.Timers.Exceptions {
@@ -119,5 +138,5 @@ func Inspect(state domain.State, now time.Time) domain.OperationsSnapshot {
 		}
 		return 0
 	})
-	return domain.OperationsSnapshot{Readiness: Readiness(state, now, true, "storage"), Workers: workers, Exceptions: exceptions}
+	return domain.OperationsSnapshot{Readiness: Readiness(state, now, true, "storage"), Workers: workers, BookWorkers: books, Exceptions: exceptions}
 }

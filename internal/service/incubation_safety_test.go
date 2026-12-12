@@ -157,7 +157,7 @@ func TestIncubationActualAdapterChecksClockAfterPreparation(t *testing.T) {
 					raw = `{"id":"paper-fixture","status":"ACTIVE"}`
 				case "/v2/assets/SPY":
 					if name == "worker-death" {
-						if e := r.Store.(storage.OperationalStore).ReportWorker(context.Background(), domain.WorkerReport{WorkerHealth: domain.WorkerHealth{Capability: "protective_monitoring", WorkerID: "fixture-worker", At: req.ExecuteAt, IntervalMillis: 60000, Stopped: true}}); e != nil {
+						if e := r.Store.(storage.OperationalStore).ReportWorker(context.Background(), domain.WorkerReport{WorkerHealth: domain.WorkerHealth{Capability: "protective_monitoring", WorkerID: "fixture-worker", Book: r.BookID, At: req.ExecuteAt, IntervalMillis: 60000, Stopped: true}}); e != nil {
 							t.Fatal(e)
 						}
 					}

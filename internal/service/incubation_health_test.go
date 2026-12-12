@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +74,7 @@ func TestIncubationHealthAdmissionFailures(t *testing.T) {
 					t.Fatal(e)
 				}
 			case "dead-worker", "expired-worker", "future-worker", "failed-worker":
-				w := domain.WorkerHealth{Capability: "protective_monitoring", WorkerID: "fixture-worker", At: req.ExecuteAt, IntervalMillis: 100}
+				w := domain.WorkerHealth{Capability: "protective_monitoring", WorkerID: "fixture-worker", Book: r.BookID, At: req.ExecuteAt, IntervalMillis: 100}
 				switch name {
 				case "dead-worker":
 					w.Stopped = true
@@ -135,7 +136,7 @@ func TestIncubationHealthProtectiveExitAndSettlementIndependent(t *testing.T) {
 	if _, e = c.Control(ctx, "kill", next.DecidedAt, risk.Control{Action: "kill"}); e != nil {
 		t.Fatal(e)
 	}
-	if e = r.Store.(storage.OperationalStore).ReportWorker(ctx, domain.WorkerReport{WorkerHealth: domain.WorkerHealth{Capability: "protective_monitoring", WorkerID: "dead-fixture", At: next.ExecuteAt, IntervalMillis: 100, Stopped: true}}); e != nil {
+	if e = r.Store.(storage.OperationalStore).ReportWorker(ctx, domain.WorkerReport{WorkerHealth: domain.WorkerHealth{Capability: "protective_monitoring", WorkerID: "dead-fixture", Book: r.BookID, At: next.ExecuteAt, IntervalMillis: 100, Stopped: true}}); e != nil {
 		t.Fatal(e)
 	}
 	exit, e := r.Run(ctx, next)
@@ -371,7 +372,7 @@ func TestIncubationHealthSlowSnapshotCannotExtendLivenessOrHideOwnerPause(t *tes
 			r, req, _, b := incubationFixture(t, false)
 			at := req.ExecuteAt
 			r.now = func() time.Time { return at }
-			if e := r.Store.(storage.OperationalStore).ReportWorker(context.Background(), domain.WorkerReport{WorkerHealth: domain.WorkerHealth{Capability: "protective_monitoring", WorkerID: "short-heartbeat", At: at, IntervalMillis: 100}}); e != nil {
+			if e := r.Store.(storage.OperationalStore).ReportWorker(context.Background(), domain.WorkerReport{WorkerHealth: domain.WorkerHealth{Capability: "protective_monitoring", WorkerID: "short-heartbeat", Book: r.BookID, At: at, IntervalMillis: 100}}); e != nil {
 				t.Fatal(e)
 			}
 			store := &boundaryHealthStore{IncubationStore: r.Store}
@@ -403,5 +404,24 @@ func TestIncubationHealthSlowSnapshotCannotExtendLivenessOrHideOwnerPause(t *tes
 				t.Fatal(e)
 			}
 		})
+	}
+}
+
+// The service's workers report the same capabilities from another process.
+// Their records cannot stand in for this book's safety worker, or block it.
+func TestIncubationHealthReadsOnlyItsOwnWorkers(t *testing.T) {
+	r, req, _, b := incubationFixture(t, false)
+	for _, name := range []string{"protective_monitoring", "action_delivery"} {
+		if e := r.Store.(storage.OperationalStore).ReportWorker(context.Background(), domain.WorkerReport{WorkerHealth: domain.WorkerHealth{Capability: name, WorkerID: "service-worker", At: req.ExecuteAt, IntervalMillis: 1000, Stopped: true}}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	out, e := r.Run(context.Background(), req)
+	if e != nil || b.posts != 1 {
+		t.Fatal("a stopped service worker blocked the book", out.Admission, e, b.posts)
+	}
+	workers := out.Admission.Checks["worker_liveness"]
+	if !workers.Ready || !slices.Contains(workers.EvidenceRefs, "worker:incubation-"+r.BookID) || slices.Contains(workers.EvidenceRefs, "worker:service-worker") {
+		t.Fatal("book check read another process's worker", workers)
 	}
 }

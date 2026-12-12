@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/actions"
@@ -168,6 +169,8 @@ func Sync(s *domain.State, now time.Time) []domain.Event {
 			upsert("protective_monitoring", "missing_protection", s.Case.ID, "critical", "", "", now, []string{"case:" + s.Case.ID, "decision:" + s.Case.Entry.DecisionID})
 		}
 	}
+	// A paper book's own safety worker fails every cycle while its market is
+	// closed, so its records show in that book's health, not as service faults.
 	for cap, w := range s.Operations.Workers {
 		if w.ErrorCode != "" {
 			refs := []string{"worker:" + w.WorkerID}
@@ -214,13 +217,32 @@ func Sync(s *domain.State, now time.Time) []domain.Event {
 	return events
 }
 
+// BookWorkerCapabilities are the capabilities a paper book's own safety worker reports.
+var BookWorkerCapabilities = []string{"protective_monitoring", "action_delivery"}
+
+// BookWorkerKey names a paper book's own record for one capability.
+func BookWorkerKey(book, capability string) string { return book + "/" + capability }
+
 // Report persists worker progress and previously unrecordable outage evidence.
+// The service's workers and each paper book's safety worker keep separate
+// records, so one process's report never stands for, or refuses, another's.
 func Report(s *domain.State, r domain.WorkerReport) ([]domain.Event, error) {
 	Normalize(s)
 	if !slices.Contains([]string{"action_delivery", "protective_monitoring", "paper_outcome_collection", "paper_evaluation_assessment", "social_research_dispatch", "paper_execution", "paper_decision", "paper_retention"}, r.Capability) || r.WorkerID == "" || len(r.WorkerID) > 80 || r.At.IsZero() || r.IntervalMillis < 100 || r.IntervalMillis > 60000 || len(r.EvidenceRefs) > MaxWorkerFailureRefs {
 		return nil, errors.New("invalid worker report")
 	}
-	if r.At.Before(s.Operations.Workers[r.Capability].At) {
+	records, key := s.Operations.Workers, r.Capability
+	if r.Book != "" {
+		if len(r.Book) > 80 || strings.Contains(r.Book, "/") || !slices.Contains(BookWorkerCapabilities, r.Capability) {
+			return nil, errors.New("invalid worker report")
+		}
+		if s.Operations.BookWorkers == nil {
+			s.Operations.BookWorkers = map[string]domain.WorkerHealth{}
+		}
+		records, key = s.Operations.BookWorkers, BookWorkerKey(r.Book, r.Capability)
+	}
+	// One record has one writer, so an older report means its own clock went back.
+	if r.At.Before(records[key].At) {
 		return nil, routing.ErrClockBackwards
 	}
 	events := []domain.Event{}
@@ -230,10 +252,10 @@ func Report(s *domain.State, r domain.WorkerReport) ([]domain.Event, error) {
 		}
 		prior := r.WorkerHealth
 		prior.At, prior.ErrorCode = r.PriorFailureAt, r.PriorErrorCode
-		s.Operations.Workers[r.Capability] = prior
+		records[key] = prior
 		events = append(events, Sync(s, r.At)...)
 	}
-	previous := s.Operations.Workers[r.Capability]
+	previous := records[key]
 	w := r.WorkerHealth
 	w.LastSuccessAt = previous.LastSuccessAt
 	if w.Stopped && w.ErrorCode == "" {
@@ -242,7 +264,7 @@ func Report(s *domain.State, r domain.WorkerReport) ([]domain.Event, error) {
 	if w.ErrorCode == "" && !w.Stopped {
 		w.LastSuccessAt = w.At
 	}
-	s.Operations.Workers[r.Capability] = w
+	records[key] = w
 	if r.At.After(s.Operations.LastClock) {
 		s.Operations.LastClock = r.At.UTC()
 	}

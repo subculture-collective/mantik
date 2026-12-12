@@ -11,6 +11,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/executioncost"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/operational"
@@ -64,12 +65,17 @@ func (r IncubationRunner) admission(ctx context.Context, state account.CappedSta
 	workers := healthCheck(false, "worker_liveness_unavailable", time.Time{})
 	snapshot, snapshotErr := r.Store.Snapshot(ctx)
 	if snapshotErr == nil {
-		readiness := operational.Readiness(snapshot.State, at, true, "storage")
 		workers = healthCheck(true, "safety_workers_current", time.Time{})
-		for _, name := range []string{"protective_monitoring", "action_delivery"} {
-			c := readiness.Capabilities[name]
+		// Read only this book's own safety worker records. The service's workers
+		// for the same capabilities report elsewhere and cannot stand in for them.
+		for _, name := range operational.BookWorkerCapabilities {
+			w, ok := domain.WorkerHealth{}, false
 			if snapshot.State.Operations != nil {
-				w := snapshot.State.Operations.Workers[name]
+				w, ok = snapshot.State.Operations.BookWorkers[operational.BookWorkerKey(r.BookID, name)]
+			}
+			c := domain.CapabilityReadiness{Status: "not_configured", Code: "worker_not_observed"}
+			if ok {
+				c = operational.WorkerReadiness(w, at)
 				if workers.At.IsZero() || w.At.Before(workers.At) {
 					workers.At = w.At
 				}
@@ -81,7 +87,6 @@ func (r IncubationRunner) admission(ctx context.Context, state account.CappedSta
 				workers.Ready, workers.Status, workers.Code = false, "unavailable", name+":"+c.Code
 				break
 			}
-			w := snapshot.State.Operations.Workers[name]
 			// A report from before this book existed cannot establish its worker era.
 			if w.LastSuccessAt.IsZero() || w.LastSuccessAt.Before(state.Config.OpenedAt) {
 				workers = healthCheck(false, name+":worker_success_unavailable", w.At, "worker:"+w.WorkerID)

@@ -76,16 +76,27 @@ func failureRefs(err error) ([]string, int) {
 }
 
 func recordWorkerCycle(ctx context.Context, store any, worker, capability string, clock Clock, interval time.Duration, cycleErr error, stopped bool, pending *pendingFailure) {
+	reportWorkerCycle(ctx, store, domain.WorkerHealth{Capability: capability, WorkerID: worker}, clock, interval, cycleErr, stopped, pending)
+}
+
+// recordBookWorkerCycle reports a paper book's own safety worker to that
+// book's records, apart from the service's workers for the same capability.
+func recordBookWorkerCycle(ctx context.Context, store any, book, capability string, clock Clock, interval time.Duration, cycleErr error, stopped bool, pending *pendingFailure) {
+	reportWorkerCycle(ctx, store, domain.WorkerHealth{Capability: capability, WorkerID: "incubation-" + book, Book: book}, clock, interval, cycleErr, stopped, pending)
+}
+
+func reportWorkerCycle(ctx context.Context, store any, id domain.WorkerHealth, clock Clock, interval time.Duration, cycleErr error, stopped bool, pending *pendingFailure) {
 	backend, ok := store.(storage.OperationalStore)
 	if !ok {
 		return
 	}
+	capability := id.Capability
 	now := clock.Now()
 	code := cycleCode(cycleErr)
 	if cycleErr != nil && pending.at.IsZero() {
 		pending.at, pending.code = now, code
 	}
-	report := domain.WorkerReport{WorkerHealth: domain.WorkerHealth{Capability: capability, WorkerID: worker, At: now, IntervalMillis: interval.Milliseconds(), ErrorCode: code, Stopped: stopped}, PriorFailureAt: pending.at, PriorErrorCode: pending.code}
+	report := domain.WorkerReport{WorkerHealth: domain.WorkerHealth{Capability: capability, WorkerID: id.WorkerID, Book: id.Book, At: now, IntervalMillis: interval.Milliseconds(), ErrorCode: code, Stopped: stopped}, PriorFailureAt: pending.at, PriorErrorCode: pending.code}
 	report.EvidenceRefs, report.FailureCount = failureRefs(cycleErr)
 	if len(report.EvidenceRefs) > 0 {
 		report.EvidenceRef = report.EvidenceRefs[0]
@@ -96,7 +107,7 @@ func recordWorkerCycle(ctx context.Context, store any, worker, capability string
 		if pending.at.IsZero() {
 			pending.at, pending.code = now, "storage_unavailable"
 		}
-		slog.Error("worker health persistence failed", "capability", capability, "error", err)
+		slog.Error("worker health persistence failed", "capability", capability, "book", id.Book, "error", err)
 		return
 	}
 	pending.at, pending.code = time.Time{}, ""

@@ -27,7 +27,7 @@ loopback service on the port in that file. When output is not a terminal,
 | Social | Followed Bluesky accounts, their posts (with the newest page of archived posts), the research they started, retention limits |
 | Trading | Trading windows, [forward trials](forward-trials.md#in-the-terminal-app-and-the-daily-brief) and their admission runs, collector runs, strategy tests and ideas, decisions |
 | Research | Investigations, the [theories](theories.md) they proposed and how they fared, daily briefs, research cases, news cases, questions, trials, methods |
-| System | Readiness, problems, background services and their logs, kept data, the activity log |
+| System | Readiness, each paper book's safety workers, problems, background services and their logs, kept data, the activity log |
 | Runs | Things to start, the output of what was started, every `mantik` command |
 | Records | Every list the service publishes; any record opens, whatever its shape |
 

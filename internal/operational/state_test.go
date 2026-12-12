@@ -2,6 +2,7 @@ package operational_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -239,5 +240,64 @@ func TestInvalidExecutableAuthorityIsNotReady(t *testing.T) {
 	}
 	if !found || operational.Readiness(s, now, true, "protective_monitoring").Ready {
 		t.Fatal("invalid executable contract considered protection")
+	}
+}
+
+func bookReport(book, cap string, at time.Time, code string) domain.WorkerReport {
+	r := report(cap, at, code)
+	r.WorkerID, r.Book = "incubation-"+book, book
+	return r
+}
+
+// The service and each book's supervisor report the same capabilities from
+// different processes. Interleaved times must not refuse or replace each other.
+func TestBookWorkersKeepTheirOwnRecords(t *testing.T) {
+	s := workflow.InitialState()
+	at := workflow.Fixtures()[0].ReceivedAt
+	for _, r := range []domain.WorkerReport{
+		report("action_delivery", at.Add(2*time.Second), ""),
+		bookReport("book-a", "action_delivery", at.Add(time.Second), "cycle_failed"),
+		bookReport("book-b", "action_delivery", at, ""),
+		report("action_delivery", at.Add(3*time.Second), ""),
+		bookReport("book-a", "protective_monitoring", at.Add(time.Second), "cycle_failed"),
+		report("protective_monitoring", at, ""),
+	} {
+		if _, err := operational.Report(&s, r); err != nil {
+			t.Fatal(r.Book, r.Capability, r.At, err)
+		}
+	}
+	if w := s.Operations.Workers["action_delivery"]; w.WorkerID != "worker-action_delivery" || !w.At.Equal(at.Add(3*time.Second)) || w.Book != "" {
+		t.Fatal("service record replaced", w)
+	}
+	if w := s.Operations.BookWorkers[operational.BookWorkerKey("book-a", "action_delivery")]; w.ErrorCode != "cycle_failed" || w.Book != "book-a" {
+		t.Fatal("book failure lost", w)
+	}
+	if len(s.Operations.BookWorkers) != 3 {
+		t.Fatal("book records", s.Operations.BookWorkers)
+	}
+	// A book's failing safety cycle is its own health, not a service fault.
+	ready := operational.Readiness(s, at.Add(3*time.Second), true, "fixture_operation")
+	if !ready.Ready || !ready.Capabilities["action_delivery"].Ready || !ready.Capabilities["protective_monitoring"].Ready {
+		t.Fatal("book failure changed service readiness", ready.Capabilities)
+	}
+	for _, e := range s.Routing.Timers.Exceptions {
+		t.Fatal("book failure opened a service fault", e)
+	}
+	snap := operational.Inspect(s, at.Add(3*time.Second))
+	if len(snap.BookWorkers) != 3 || snap.BookWorkers[0].Book != "book-a" || snap.BookWorkers[0].Capability != "action_delivery" || snap.BookWorkers[0].Readiness.Ready || snap.BookWorkers[0].Readiness.Code != "cycle_failed" || snap.BookWorkers[2].Book != "book-b" || !snap.BookWorkers[2].Readiness.Ready {
+		t.Fatal("book records not listed in order", snap.BookWorkers)
+	}
+	// One record still has one writer whose clock may not go back.
+	if _, err := operational.Report(&s, bookReport("book-a", "action_delivery", at, "")); !errors.Is(err, routing.ErrClockBackwards) {
+		t.Fatal("book clock rewind accepted", err)
+	}
+	for _, bad := range []domain.WorkerReport{
+		bookReport("book/a", "action_delivery", at.Add(time.Minute), ""),
+		bookReport("book-a", "paper_execution", at.Add(time.Minute), ""),
+		bookReport(strings.Repeat("b", 81), "action_delivery", at.Add(time.Minute), ""),
+	} {
+		if _, err := operational.Report(&s, bad); err == nil || errors.Is(err, routing.ErrClockBackwards) {
+			t.Fatal("invalid book report accepted", bad.Book, bad.Capability, err)
+		}
 	}
 }
