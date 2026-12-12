@@ -4,13 +4,10 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
@@ -19,6 +16,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/hostinfo"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -190,8 +188,9 @@ func loadHome(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		if len(h.cycles) > 0 && h.cycles[0].Status == "failed" {
 			alert(toneBad, "The last collector run failed: "+h.cycles[0].Reason, "Trading, Collector")
 		}
-		if free, total, ok := diskSpace(e.dir); ok && free/total < 0.03 {
-			alert(toneWarn, fmt.Sprintf("The disk is nearly full (%sB free, %.0f%%).", compact(free), free/total*100), "")
+		if d, ok := hostinfo.DiskSpace(e.dir); ok && float64(d.Free)/float64(d.Total) < 0.03 {
+			free := float64(d.Free)
+			alert(toneWarn, fmt.Sprintf("The disk is nearly full (%sB free, %.0f%%).", compact(free), free/float64(d.Total)*100), "")
 		}
 	})
 	group.Wait()
@@ -255,20 +254,6 @@ func uniqueSymbols(list []string) []string {
 		}
 	}
 	return out
-}
-
-// diskSpace is the free and total bytes where Mantik keeps its files.
-func diskSpace(dir string) (free, total float64, ok bool) {
-	for ; ; dir = filepath.Dir(dir) {
-		var s syscall.Statfs_t
-		err := syscall.Statfs(dir, &s)
-		if err == nil && s.Blocks > 0 {
-			return float64(s.Bavail) * float64(s.Bsize), float64(s.Blocks) * float64(s.Bsize), true
-		}
-		if !os.IsNotExist(err) || dir == filepath.Dir(dir) {
-			return 0, 0, false
-		}
-	}
 }
 
 func (h *homeData) headline(long bool) []string {
