@@ -996,6 +996,15 @@ func installToken(base, stateDir string) string {
 	return values["MANTIK_API_TOKEN"]
 }
 
+// serviceToken finds the service token the way the terminal app does:
+// MANTIK_API_TOKEN, else the token scripts/install.sh wrote for this machine.
+func serviceToken(base string) string {
+	if token := os.Getenv("MANTIK_API_TOKEN"); token != "" {
+		return token
+	}
+	return installToken(base, installDir())
+}
+
 func installDir() string {
 	if dir := os.Getenv("MANTIK_STATE_DIR"); dir != "" {
 		return dir

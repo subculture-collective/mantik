@@ -287,7 +287,7 @@ func adoptInstallToken(base string) error {
 	if os.Getenv("MANTIK_API_TOKEN") != "" {
 		return nil
 	}
-	if token := installToken(base, installDir()); token != "" {
+	if token := serviceToken(base); token != "" {
 		return os.Setenv("MANTIK_API_TOKEN", token)
 	}
 	return nil

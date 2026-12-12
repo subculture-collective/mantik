@@ -58,6 +58,7 @@ Commands:
   activity Inspect a bounded page of retained audit events
   supervise Interactive read-only activity, cases, news, portfolio, exceptions and library, line by line
   tui     Interactive terminal app: account, stocks, posts, trading records and runs (mantik without a command opens it)
+  web     Browser app on loopback behind a sign-in; mantik web link prints a one-time sign-in link
   cases    Inspect current fixture and routing cases with retained references
   observe  Submit fixture observation JSON from stdin
   replay   Run a sealed synthetic dataset at explicit cutoffs

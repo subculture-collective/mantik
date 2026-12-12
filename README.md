@@ -218,6 +218,10 @@ mantik tui --view portfolio
 mantik help           # full command list with flags
 ```
 
+`mantik web` serves the [browser app](docs/reference/web-app.md) on
+`http://127.0.0.1:40881` behind a sign-in; `mantik web link` prints a one-time
+sign-in link. It is a placeholder page until the React app lands.
+
 ### Checks
 
 | Command | What it runs |

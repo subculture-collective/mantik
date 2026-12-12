@@ -315,6 +315,9 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) > 0 && args[0] == "supervise" {
 		return runSupervise(ctx, args[1:], out, errOut)
 	}
+	if len(args) > 0 && args[0] == "web" {
+		return runWeb(ctx, args[1:], out, errOut)
+	}
 	if len(args) > 0 && args[0] == "tui" {
 		// `mantik tui`: interactive Bubble Tea UI (line-based fallback off-TTY).
 		return runTUI(ctx, args[1:], out, errOut)

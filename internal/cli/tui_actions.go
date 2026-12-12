@@ -762,7 +762,7 @@ var helpCommand = regexp.MustCompile(`(?m)^  ([a-z][a-z0-9-]*) +(.+)$`)
 func tuiCommands() [][2]string {
 	var out [][2]string
 	for _, match := range helpCommand.FindAllStringSubmatch(commandHelp, -1) {
-		if !slices.Contains([]string{"tui", "supervise", "serve", "supervision-mcp", "converse", "observe"}, match[1]) {
+		if !slices.Contains([]string{"tui", "web", "supervise", "serve", "supervision-mcp", "converse", "observe"}, match[1]) {
 			out = append(out, [2]string{match[1], match[2]})
 		}
 	}

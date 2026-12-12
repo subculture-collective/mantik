@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mantik: sign in</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}input,button{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:.25rem 0}.error{color:#b00020}</style>
+</head>
+<body>
+<h1>Mantik</h1>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Code}}<p>Sign in on this device with the link from <code>mantik web link</code>.</p>
+{{else}}<p>On the host, run <code>mantik web link</code> and open the link it prints, or paste it here.</p>
+{{end}}<form method="post" action="/sign-in">
+<label>Sign-in link<input name="code" value="{{.Code}}" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+<button>Sign in</button>
+</form>
+</body>
+</html>
