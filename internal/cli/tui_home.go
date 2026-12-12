@@ -1,248 +1,107 @@
 package cli
 
 import (
-	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
-	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/hostinfo"
+	"git.subcult.tv/subculture-collective/mantik/internal/overview"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
-	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/words"
 )
 
 // homeData is what the home page and the line at the top of every page show.
-// Each part fails on its own.
+// internal/overview gathers it, for this app and the web app alike; what
+// follows here only lays it out.
 type homeData struct {
-	at      time.Time
+	overview.Overview
 	account brokerAccount
-	book    string
-	view    *account.OwnerBookView
-	records storage.TradingRecords
-	ops     *domain.OperationsSnapshot
-	social  *socialwatch.Catalog
-	sent    int // research dispatches
-	quotes  []quoteLine
-	movers  []quoteLine // best first
 	units   []tuiUnit
-	safety  safetyResult
-	notes   []stockNote
-	cycles  []service.QualCycleRecord
-
-	attention []tuiAlert
-}
-
-type quoteLine struct {
-	symbol      string
-	price, move float64
-}
-
-// tuiAlert is something the reader should look at.
-type tuiAlert struct {
-	tone  tone
-	text  string
-	where string
 }
 
 func loadHome(ctx context.Context, e *tuiEnv) (tuiPane, error) {
-	h := &homeData{at: time.Now()}
-	var mu sync.Mutex
-	alert := func(t tone, text, where string) {
-		mu.Lock()
-		defer mu.Unlock()
-		h.attention = append(h.attention, tuiAlert{t, text, where})
+	e.mu.Lock()
+	lookups := slices.Clone(e.lookups)
+	e.mu.Unlock()
+	o := overview.Gather(ctx, homeSource{e}, overview.Options{Book: e.bookID(), Extra: lookups})
+	h := &homeData{Overview: o, account: brokerAccount(o.Account)}
+	for _, u := range o.Services {
+		h.units = append(h.units, tuiUnit(u))
 	}
-	// Several parts that fail for one reason are reported once.
-	failures := map[string][]string{}
-	failed := func(part string, err error) {
-		mu.Lock()
-		defer mu.Unlock()
-		failures[err.Error()] = append(failures[err.Error()], part)
-	}
-	var group sync.WaitGroup
-	run := func(f func()) { group.Go(f) }
-	run(func() {
-		a, err := e.account(ctx)
-		if err != nil {
-			a = brokerAccount{Configured: true, Failure: err.Error()}
-		}
-		h.account = a
-		switch {
-		case err != nil:
-			failed("the paper account", err)
-		case a.Failure != "":
-			alert(toneBad, "Cannot read the paper account. "+a.Failure, "")
-		case a.Status.Blocked:
-			alert(toneBad, "Alpaca has blocked trading in the paper account.", "")
-		}
-	})
-	run(func() {
-		if err := h.readQuotes(ctx, e); err != nil && !isStatus(err, 404) { // 404: no prices are configured
-			failed("the stock prices", err)
-		}
-	})
-	run(func() {
-		records, err := e.trading(ctx)
-		if err != nil {
-			failed("the paper books and trading windows", err)
-			return
-		}
-		h.records = records
-		if h.book = e.bookID(); h.book == "" {
-			return
-		}
-		view, err := tuiGet[account.OwnerBookView](ctx, e, "/v1/capped-books/"+h.book+"/owner-view", tuiFresh)
-		if err != nil {
-			failed("the paper book "+h.book, err)
-			return
-		}
-		h.view = &view
-		if state, t := bookState(view); t != toneGood {
-			alert(t, "The paper book "+h.book+" is "+state+".", "Portfolio, Paper book")
-		}
-	})
-	run(func() {
-		ops, err := e.operations(ctx)
-		if err != nil {
-			failed("Mantik's own checks", err)
-			return
-		}
-		h.ops = &ops
-		open := 0
-		for _, x := range ops.Exceptions {
-			if x.Status == "open" {
-				open++
-			}
-		}
-		if open > 0 {
-			alert(toneBad, plural(open, "problem")+" still open.", "System, Problems")
-		}
-		for _, name := range sortedKeys(ops.Readiness.Capabilities) {
-			c := ops.Readiness.Capabilities[name]
-			if !c.Ready && c.Status != "not_configured" {
-				alert(toneWarn, capabilityName(name)+" is not working ("+strings.ReplaceAll(c.Code, "_", " ")+").", "System, Health")
-			}
-		}
-	})
-	run(func() {
-		social, err := e.social(ctx)
-		if err != nil {
-			failed("the followed posts", err)
-			return
-		}
-		h.social = &social
-		for _, w := range social.Watches {
-			if w.Policy.Command.Policy.Enabled && w.ConnectorError != "" {
-				alert(toneWarn, "Posts by "+watchName(w)+" cannot be read ("+strings.ReplaceAll(w.ConnectorError, "_", " ")+").", "Social, Accounts")
-			}
-		}
-		sent, err := tuiGet[struct{ Records []struct{} }](ctx, e, "/v1/social-research-dispatches", tuiSlower)
-		if err != nil {
-			failed("the research started from posts", err)
-		}
-		h.sent = len(sent.Records)
-		if len(social.History)*5 >= socialwatch.MaxEntries*4 || h.sent*5 >= storage.MaxSocialResearchDispatches*4 {
-			alert(toneWarn, "The room for new posts is running out.", "Social, Limits")
-		}
-	})
-	run(func() {
-		// A service without market-wide SEC intake has nothing to warn about.
-		opened, err := tuiGet[storage.SECMarketResearchCatalog](ctx, e, "/v1/sec-market-research", tuiSlower)
-		if err == nil && opened.Capacity > 0 && len(opened.Records)*5 >= opened.Capacity*4 {
-			alert(toneWarn, "The room for research started by insider filings is running out.", "Social, Insider filings")
-		}
-	})
-	run(func() {
-		var err error
-		if h.units, err = e.units(ctx); err != nil {
-			failed("the background services", err)
-		}
-		for _, u := range h.units {
-			if u.Unit == supervisorUnit {
-				h.safety = e.safety(ctx, u)
-			}
-			if u.down() {
-				alert(toneBad, "The background service "+u.Unit+" is "+u.Active+".", "System, Services")
-			}
-		}
-	})
-	run(func() {
-		var err error
-		if h.notes, err = e.notes(); err != nil {
-			failed("the investigations", err)
-		}
-		if h.cycles, err = collectorCycles(collectorSettings()["QUAL_JOURNAL"]); err != nil {
-			failed("the collector's runs", err)
-		}
-		if len(h.cycles) > 0 && h.cycles[0].Status == "failed" {
-			alert(toneBad, "The last collector run failed: "+h.cycles[0].Reason, "Trading, Collector")
-		}
-		if d, ok := hostinfo.DiskSpace(e.dir); ok && float64(d.Free)/float64(d.Total) < 0.03 {
-			free := float64(d.Free)
-			alert(toneWarn, fmt.Sprintf("The disk is nearly full (%sB free, %.0f%%).", compact(free), free/float64(d.Total)*100), "")
-		}
-	})
-	group.Wait()
-	for reason, parts := range failures {
-		text := reason
-		if slices.Sort(parts); len(parts) < 4 { // more than that is the whole service
-			text = sentence("Cannot read " + strings.Join(parts, " or ") + ". " + reason)
-		}
-		alert(toneBad, text, "")
-	}
-	if h.safety.text != "" && !h.account.marketClosed() {
-		alert(toneBad, "The supervisor's safety check does not pass ("+h.safety.text+").", "System, Services")
-	}
-	slices.SortStableFunc(h.attention, func(a, b tuiAlert) int {
-		if (a.tone == toneBad) != (b.tone == toneBad) {
-			if a.tone == toneBad {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.text, b.text)
-	})
 	return tuiPane{home: h, page: h.page}, nil
 }
 
-// readQuotes fills in the market, the holdings and watchlist, and the largest
-// moves among every collected stock.
-func (h *homeData) readQuotes(ctx context.Context, e *tuiEnv) error {
-	u, err := e.stocks(ctx)
+// homeSource feeds the overview from this app's cached reads of the service.
+type homeSource struct{ e *tuiEnv }
+
+func (s homeSource) Get(ctx context.Context, path string, out any, maxAge time.Duration) error {
+	raw, err := s.e.raw(ctx, path, maxAge)
 	if err != nil {
 		return err
 	}
-	q, err := e.quotes(ctx, u.symbols)
-	if err != nil {
-		return err
+	if json.Unmarshal(raw, out) != nil {
+		return errors.New("the service's answer could not be read; is it an older version?")
 	}
-	line := func(s string) (quoteLine, bool) {
-		v, ok := q[s]
-		return quoteLine{s, v.Price, percentMove(v.PreviousClose, v.Price)}, ok
-	}
-	for _, s := range uniqueSymbols(append(append([]string{"SPY", "QQQ"}, sortedKeys(u.held)...), u.watched...)) {
-		if l, ok := line(s); ok {
-			h.quotes = append(h.quotes, l)
-		}
-	}
-	for _, s := range u.symbols {
-		if l, ok := line(s); ok && known(l.move) {
-			h.movers = append(h.movers, l)
-		}
-	}
-	slices.SortFunc(h.movers, func(a, b quoteLine) int { return cmp.Compare(b.move, a.move) })
 	return nil
+}
+
+func (s homeSource) Units(ctx context.Context) ([]hostinfo.Unit, error) {
+	units, err := s.e.units(ctx)
+	out := make([]hostinfo.Unit, len(units))
+	for i, u := range units {
+		out[i] = hostinfo.Unit(u)
+	}
+	return out, err
+}
+
+func (s homeSource) Safety(ctx context.Context, u hostinfo.Unit) overview.Safety {
+	r := s.e.safety(ctx, tuiUnit(u))
+	return overview.Safety{Current: r.current, Text: r.text}
+}
+
+func (s homeSource) Investigations() ([]hostinfo.Investigation, error) { return s.e.notes() }
+func (s homeSource) Watchlist() ([]string, error)                      { return s.e.watchlist() }
+func (s homeSource) Disk() (hostinfo.Disk, bool)                       { return hostinfo.DiskSpace(s.e.dir) }
+
+func (s homeSource) Cycles() ([]service.QualCycleRecord, error) {
+	return collectorCycles(collectorSettings()["QUAL_JOURNAL"])
+}
+
+// toneOf is the terminal colour of an overview tone.
+func toneOf(t overview.Tone) tone {
+	switch t {
+	case overview.Good:
+		return toneGood
+	case overview.Warn:
+		return toneWarn
+	case overview.Bad:
+		return toneBad
+	case overview.Dim:
+		return toneDim
+	}
+	return toneNone
+}
+
+// quoteText is one line of the markets and largest moves cards.
+func quoteText(q overview.Quote) string {
+	move := math.NaN()
+	if q.Move != nil {
+		move = *q.Move
+	}
+	return clip(q.Symbol, 8) + rightText(price(q.Price), 12) + paint(moveTone(move), rightText(percent(move), 10))
 }
 
 // uniqueSymbols drops repeated and unreadable names and keeps the order.
@@ -265,10 +124,10 @@ func (h *homeData) headline(long bool) []string {
 		}
 		out = append(out, text)
 		if long {
-			out = append(out, marketWord(a.phase(h.at)))
+			out = append(out, marketWord(a.phase(h.At)))
 		}
 	}
-	if n := len(h.attention); n > 0 {
+	if n := len(h.Attention); n > 0 {
 		out = append(out, "⚠ "+compact(float64(n)))
 	}
 	return out
@@ -290,17 +149,7 @@ func marketWord(p exchangecalendar.Phase) string {
 const localClock = "Mon 15:04"
 
 // until says how far away a time is.
-func until(d time.Duration) string {
-	switch {
-	case d <= 0:
-		return "now"
-	case d < time.Hour:
-		return "in " + plural(int(d.Minutes())+1, "minute")
-	case d < 48*time.Hour:
-		return "in " + plural(int(d.Hours()), "hour")
-	}
-	return "in " + plural(int(d.Hours()/24+0.5), "day")
-}
+func until(d time.Duration) string { return words.Until(d) }
 
 func (h *homeData) page(width int) []string {
 	columns := 1
@@ -341,21 +190,21 @@ func (h *homeData) page(width int) []string {
 }
 
 func (h *homeData) attentionLines(width int) []string {
-	if len(h.attention) == 0 {
+	if len(h.Attention) == 0 {
 		return []string{"", paint(toneGood, "✓ Nothing needs your attention."), ""}
 	}
 	out := []string{"", titleLine("Needs your attention")}
-	for _, a := range h.attention {
-		text := a.text
-		if a.where != "" {
-			text += " See " + a.where + "."
+	for _, a := range h.Attention {
+		text := a.Text
+		if where := a.Where.String(); where != "" {
+			text += " See " + where + "."
 		}
 		for i, line := range wrapText(text, width-2) {
 			mark := "  "
 			if i == 0 {
 				mark = "• "
 			}
-			out = append(out, paint(a.tone, mark+line))
+			out = append(out, paint(toneOf(a.Tone), mark+line))
 		}
 	}
 	return append(out, "")
@@ -405,30 +254,26 @@ func signedDollars(v float64) string {
 	return text
 }
 
-func (q quoteLine) String() string {
-	return clip(q.symbol, 8) + rightText(price(q.price), 12) + paint(moveTone(q.move), rightText(percent(q.move), 10))
-}
-
 func (h *homeData) marketCard(int) []string {
 	var lines []string
-	for i, q := range h.quotes {
+	for i, q := range h.Markets.Quotes {
 		if i == 10 {
-			lines = append(lines, paint(toneDim, fmt.Sprintf("and %d more in Stocks", len(h.quotes)-i)))
+			lines = append(lines, paint(toneDim, fmt.Sprintf("and %d more in Stocks", len(h.Markets.Quotes)-i)))
 			break
 		}
-		lines = append(lines, q.String())
+		lines = append(lines, quoteText(q))
 	}
 	return card("Markets", lines)
 }
 
 func (h *homeData) moverCard(int) []string {
-	n := len(h.movers)
+	n := len(h.Markets.Movers)
 	if n < 10 {
 		return nil
 	}
 	var lines []string
-	for _, q := range append(slices.Clone(h.movers[:4]), h.movers[n-4:]...) {
-		lines = append(lines, q.String())
+	for _, q := range append(slices.Clone(h.Markets.Movers[:4]), h.Markets.Movers[n-4:]...) {
+		lines = append(lines, quoteText(q))
 	}
 	return card("Largest moves", lines)
 }
@@ -439,25 +284,15 @@ func rightText(s string, width int) string {
 
 // bookState says whether a paper book can trade.
 func bookState(v account.OwnerBookView) (string, tone) {
-	switch {
-	case v.Halted:
-		return "halted", toneBad
-	case v.Risk.Kill:
-		return "stopped by its kill switch", toneBad
-	case v.Risk.Paused:
-		return "paused (" + strings.ReplaceAll(plainText(v.Risk.PauseReason), "_", " ") + ")", toneWarn
-	case v.Risk.ReduceOnly:
-		return "only allowed to reduce its holdings", toneWarn
-	}
-	return "ready", toneGood
+	state, t := overview.BookState(v)
+	return state, toneOf(t)
 }
 
 func (h *homeData) bookCard(width int) []string {
-	if h.view == nil {
+	if h.Book == nil {
 		return nil
 	}
-	v := *h.view
-	state, t := bookState(v)
+	v, state, t := h.Book.View, h.Book.State, toneOf(h.Book.Tone)
 	equity := usd(v.Equity)
 	if v.EquityUnavailable != "" {
 		equity = "unknown (" + strings.ReplaceAll(plainText(v.EquityUnavailable), "_", " ") + ")"
@@ -483,24 +318,10 @@ func trimDecimal(s string) string {
 	return plainText(s)
 }
 
-// windowState says where a forward window is in its life. A later window for
-// the same book, strategy and share of the book replaces it.
+// windowState says where a forward window is in its life.
 func windowState(w forward.Record, all []forward.Record, now time.Time) (string, tone) {
-	d := w.Declaration
-	switch {
-	case slices.ContainsFunc(all, func(o forward.Record) bool {
-		n := o.Declaration
-		return n.BookID == d.BookID && n.SleeveID == d.SleeveID && n.StrategyID == d.StrategyID && o.DeclaredAt.After(w.DeclaredAt)
-	}):
-		return "replaced", toneDim
-	case now.Before(d.WindowStart):
-		return "opens " + until(d.WindowStart.Sub(now)), toneWarn
-	case now.Before(windowEntryEnd(d)):
-		return "open", toneGood
-	case now.Before(d.OutcomeDeadline):
-		return "closing its holdings", toneWarn
-	}
-	return "finished", toneDim
+	state, t := overview.WindowState(w, all, now)
+	return state, toneOf(t)
 }
 
 // windowEntryEnd is when a window stops opening new positions.
@@ -516,91 +337,56 @@ func holdingText(d forward.Declaration) string {
 
 func (h *homeData) windowCard(width int) []string {
 	var lines []string
-	for _, w := range h.records.Windows {
-		d := w.Declaration
-		state, t := windowState(w, h.records.Windows, h.at)
-		if t == toneDim {
-			continue
-		}
+	for _, w := range h.Windows {
 		kind := "Window"
-		if d.Rehearsal {
+		if w.Rehearsal {
 			kind = "Rehearsal"
 		}
-		lines = append(lines, kind+" "+plainText(d.ID)+"  "+paint(t, state))
-		lines = append(lines, factLines([][2]string{{"Strategy", plainText(d.Spec.Name)}, {"Trades", d.WindowStart.Local().Format("2 Jan 2006") + " to " + windowEntryEnd(d).Local().Format("2 Jan 2006")}}, width)...)
+		lines = append(lines, kind+" "+w.ID+"  "+paint(toneOf(w.Tone), w.State))
+		lines = append(lines, factLines([][2]string{{"Strategy", w.Strategy}, {"Trades", w.Start.Local().Format("2 Jan 2006") + " to " + w.EntryEnd.Local().Format("2 Jan 2006")}}, width)...)
 	}
 	for _, u := range h.units {
 		if !u.Next.IsZero() && u.Unit == "mantik-qual-collect.timer" {
-			lines = append(lines, factLines([][2]string{{"Next run", u.Next.Local().Format("Mon 2 Jan 15:04") + ", " + until(u.Next.Sub(h.at))}}, width)...)
+			lines = append(lines, factLines([][2]string{{"Next run", u.Next.Local().Format("Mon 2 Jan 15:04") + ", " + until(u.Next.Sub(h.At))}}, width)...)
 		}
 	}
 	switch {
-	case h.safety.current:
+	case h.Safety.Current:
 		lines = append(lines, paint(toneDim, clip("Safety", 8))+"  "+paint(toneGood, "checks pass"))
-	case h.safety.text != "" && h.account.marketClosed(): // there are no prices to check with
+	case h.Safety.Text != "" && h.account.marketClosed(): // there are no prices to check with
 		lines = append(lines, paint(toneDim, clip("Safety", 8))+"  waits for regular hours")
-	case h.safety.text != "":
-		lines = append(lines, paint(toneDim, clip("Safety", 8))+"  "+paint(toneBad, h.safety.text))
+	case h.Safety.Text != "":
+		lines = append(lines, paint(toneDim, clip("Safety", 8))+"  "+paint(toneBad, h.Safety.Text))
 	}
-	if len(h.cycles) > 0 {
-		c := h.cycles[0]
-		state, _, _ := cycleState(c, h.records.Windows)
-		lines = append(lines, factLines([][2]string{{"Last run", state + " at " + shortTime(c.At)}}, width)...)
+	if c := h.LastRun; c != nil {
+		lines = append(lines, factLines([][2]string{{"Last run", c.State + " at " + shortTime(c.At)}}, width)...)
 	}
 	return card("Trading windows", lines)
 }
 
 func (h *homeData) socialCard(width int) []string {
-	if h.social == nil {
+	if h.Posts == nil {
 		return nil
 	}
-	following := 0
-	for _, w := range h.social.Watches {
-		if w.Policy.Command.Policy.Enabled {
-			following++
-		}
-	}
-	lines := []string{paint(toneDim, "Following "+plural(following, "account"))}
-	names := watchNames(*h.social)
-	shown := 0
-	for _, entry := range slices.Backward(h.social.History) {
-		if entry.Capture == nil || shown == 4 {
-			continue
-		}
-		shown++
-		o := entry.Capture.Source
-		lines = append(lines, truncateRunes(shortTime(o.OccurredAt)+"  "+names[o.Source.AccountID]+": "+postText(o), width))
+	lines := []string{paint(toneDim, "Following "+plural(h.Posts.Following, "account"))}
+	for _, p := range h.Posts.Latest {
+		lines = append(lines, truncateRunes(shortTime(p.At)+"  "+p.Account+": "+p.Text, width))
 	}
 	return card("Latest posts", lines)
 }
 
-var feedNames = [][2]string{{"daily_bars", "Daily stock prices"}, {"social_bluesky_intake", "Bluesky posts"}, {"sec_copy_intake", "SEC insider filings"}, {"sec_market_intake", "Market insider buys"}, {"market_scan", "Market scan"}, {"feed_coverage", "Live quote feed"}}
-
 func (h *homeData) feedCard(width int) []string {
-	if h.ops == nil {
+	if h.Data == nil {
 		return nil
 	}
 	var lines []string
-	for _, f := range feedNames {
-		c := h.ops.Readiness.Capabilities[f[0]]
-		state, t := "off", toneDim
-		switch {
-		case c.Ready:
-			state, t = "up to date", toneGood
-		case c.Status != "not_configured" && c.Status != "":
-			state, t = strings.ReplaceAll(c.Status, "_", " "), toneBad
-		}
-		lines = append(lines, clip(f[1], 22)+paint(t, state))
+	for _, f := range h.Data.Feeds {
+		lines = append(lines, clip(f.Label, 22)+paint(toneOf(f.Tone), f.State))
 	}
-	last := h.records.DailyBarLast
-	for _, b := range h.records.DailyBars {
-		last = max(last, b.Last)
+	if p := h.Data.Prices; p != nil {
+		lines = append(lines, paint(toneDim, plural(p.Stocks, "stock")+" with daily prices, to "+p.Last))
 	}
-	if last != "" {
-		stocks := max(int(h.records.DailyBarStocks), len(h.records.DailyBars))
-		lines = append(lines, paint(toneDim, plural(stocks, "stock")+" with daily prices, to "+last))
-	}
-	for _, r := range h.records.CashRates {
+	for _, r := range h.Data.CashRates {
 		lines = append(lines, paint(toneDim, "Cash rate "+trimDecimal(r.Percent)+"% on "+r.Last))
 	}
 	return card("Live data", lines)
@@ -617,15 +403,8 @@ func (h *homeData) unitCard(width int) []string {
 
 func (h *homeData) noteCard(width int) []string {
 	var lines []string
-	for i, n := range h.notes {
-		if i == 4 {
-			break
-		}
-		text := n.Question
-		if n.WriteUp != nil {
-			text = n.WriteUp.Summary
-		}
-		lines = append(lines, truncateRunes(shortTime(n.At)+"  "+n.Symbol+"  "+text, width))
+	for _, n := range h.Notes {
+		lines = append(lines, truncateRunes(shortTime(n.At)+"  "+n.Symbol+"  "+n.Text, width))
 	}
 	if len(lines) == 0 {
 		lines = paragraph(toneDim, "None yet. Press i to investigate a stock.", width)
@@ -634,23 +413,10 @@ func (h *homeData) noteCard(width int) []string {
 }
 
 // capabilityName turns a capability into words.
-func capabilityName(name string) string {
-	for _, f := range feedNames {
-		if f[0] == name {
-			return f[1]
-		}
-	}
-	text := strings.ReplaceAll(plainText(name), "_", " ")
-	return strings.ToUpper(text[:min(1, len(text))]) + text[min(1, len(text)):]
-}
+func capabilityName(name string) string { return overview.CapabilityName(name) }
 
 // watchName is how a followed account is called.
-func watchName(w socialwatch.WatchView) string {
-	if w.ConnectorHandle != "" {
-		return plainText(w.ConnectorHandle)
-	}
-	return plainText(strings.TrimPrefix(w.Policy.Command.Policy.ID, "watch-"))
-}
+func watchName(w socialwatch.WatchView) string { return overview.WatchName(w) }
 
 func watchNames(c socialwatch.Catalog) map[string]string {
 	out := map[string]string{}

@@ -922,6 +922,9 @@ type httpFailure struct {
 
 func (e *httpFailure) Error() string { return fmt.Sprintf("Mantik HTTP %d: %s", e.Status, e.Message) }
 
+// HTTPStatus is the status the service answered with.
+func (e *httpFailure) HTTPStatus() int { return e.Status }
+
 func requestWithQuery(ctx context.Context, base, path string, input, output any, query url.Values, limit int64) error {
 	return requestBounded(ctx, base, path, input, output, query, limit, false)
 }

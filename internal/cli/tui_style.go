@@ -7,6 +7,8 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/words"
 )
 
 // The terminal app draws plain cells and lines, each with one tone. Colours
@@ -97,27 +99,9 @@ func shortTime(t time.Time) string {
 }
 
 // ago says how long ago something happened.
-func ago(d time.Duration) string {
-	switch {
-	case d < 2*time.Second:
-		return "just now"
-	case d < time.Minute:
-		return d.Truncate(time.Second).String() + " ago"
-	case d < time.Hour:
-		return strings.TrimSuffix(d.Truncate(time.Minute).String(), "0s") + " ago"
-	case d < 48*time.Hour:
-		return strings.TrimSuffix(d.Truncate(time.Hour).String(), "0m0s") + " ago"
-	}
-	return plural(int(d.Hours()/24), "day") + " ago"
-}
+func ago(d time.Duration) string { return words.Ago(d) }
 
-func plural(n int, name string) string {
-	text := compact(float64(n)) + " " + name
-	if n != 1 {
-		text += "s"
-	}
-	return text
-}
+func plural(n int, name string) string { return words.Plural(n, name) }
 
 // tuiColumn describes one table column. A zero width shares what is left;
 // optional columns are dropped first when the table is too narrow.

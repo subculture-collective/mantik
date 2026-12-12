@@ -7,6 +7,8 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/words"
 )
 
 // box frames an overlay's lines.
@@ -168,17 +170,7 @@ func (o *formOverlay) key(m *tuiModel, msg tea.KeyMsg) tea.Cmd {
 }
 
 // sentence writes an error the way the app writes to its reader.
-func sentence(text string) string {
-	text = plainText(text)
-	if text == "" {
-		return text
-	}
-	text = strings.ToUpper(text[:1]) + text[1:]
-	if !strings.ContainsAny(text[len(text)-1:], ".!?") {
-		text += "."
-	}
-	return text
-}
+func sentence(text string) string { return words.Sentence(text) }
 
 func (o *formOverlay) view(_ *tuiModel, width, _ int) string {
 	out := []string{titleLine(o.title)}

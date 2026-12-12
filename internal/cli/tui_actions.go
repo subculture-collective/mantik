@@ -434,11 +434,11 @@ func (m *tuiModel) bookAction(book, title, warning string, terms account.OwnerBo
 
 // book is the paper book as last read.
 func (m *tuiModel) book() *account.OwnerBookView {
-	if m.home == nil || m.home.view == nil || m.home.view.Config.ID != m.env.bookID() {
+	if m.home == nil || m.home.Book == nil || m.home.Book.View.Config.ID != m.env.bookID() {
 		m.say(toneWarn, "The paper book has not been read yet.")
 		return nil
 	}
-	return m.home.view
+	return &m.home.Book.View
 }
 
 func ownerActionID(action string, now time.Time) string {
@@ -483,13 +483,13 @@ func bookActions() []tuiAction {
 			return nil
 		}},
 		{"n", "next book", func(m *tuiModel, _ *tuiRow) tea.Cmd {
-			if m.home == nil || len(m.home.records.Books) < 2 {
+			if m.home == nil || len(m.home.Books) < 2 {
 				m.say(toneNone, "There is only one paper book.")
 				return nil
 			}
-			books := m.home.records.Books
-			i := slices.IndexFunc(books, func(b account.CappedConfig) bool { return b.ID == m.env.bookID() })
-			m.env.setBook(books[(i+1)%len(books)].ID)
+			books := m.home.Books
+			i := slices.Index(books, m.env.bookID())
+			m.env.setBook(books[(i+1)%len(books)])
 			return tea.Batch(m.refresh(true), m.loadHome())
 		}},
 		{"d", "record a deposit", func(m *tuiModel, _ *tuiRow) tea.Cmd {

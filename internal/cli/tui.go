@@ -379,7 +379,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.pane.home != nil {
 			m.home = msg.pane.home
 			if m.env.bookID() == "" {
-				m.env.setBook(msg.pane.home.book)
+				m.env.setBook(msg.pane.home.BookID)
 			}
 		}
 		return m, m.settle()
@@ -881,8 +881,8 @@ func (m *tuiModel) statusLine() string {
 		return " " + paint(m.noticeTone, m.notice)
 	case st.err != nil && (len(st.rows) > 0 || st.pane.page != nil):
 		return " " + paint(toneBad, "Showing older data: "+plainText(st.err.Error()))
-	case m.home != nil && len(m.home.attention) > 0 && m.tabs[m.tab].id != "home":
-		return " " + paint(toneWarn, m.home.attention[0].text)
+	case m.home != nil && len(m.home.Attention) > 0 && m.tabs[m.tab].id != "home":
+		return " " + paint(toneWarn, m.home.Attention[0].Text)
 	}
 	return ""
 }

@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/overview"
 )
 
 // CookieName is the session cookie's name.
@@ -35,9 +37,11 @@ var signInPage = template.Must(template.New("sign-in").Parse(signInSource))
 // Config is what the server needs. Token is the service's bearer token; it is
 // sent only to Service and never to the browser.
 type Config struct {
-	Service   *url.URL
-	Token     string
-	Secret    []byte
+	Service *url.URL
+	Token   string
+	Secret  []byte
+	// Host reads this machine for the routes under /api/.
+	Host      overview.HostReader
 	Log       *slog.Logger
 	Now       func() time.Time
 	Transport http.RoundTripper
@@ -63,6 +67,9 @@ func New(cfg Config) (*Server, error) {
 	if len(cfg.Secret) != secretBytes {
 		return nil, errors.New("invalid sign-in key")
 	}
+	if cfg.Host == nil {
+		return nil, errors.New("the web app needs a reader for this machine")
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
@@ -80,6 +87,11 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /sign-in", s.signIn)
 	mux.HandleFunc("POST /sign-out", s.signOut)
 	mux.Handle("/v1/", s.signedIn(s.forward()))
+	// Local routes are JSON under /api/.
+	mux.Handle("/api/home", s.signedIn(s.home()))
+	mux.Handle("/api/", s.signedIn(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusNotFound, "there is no such route", "not_found")
+	})))
 	app := cfg.App
 	if app == nil {
 		app = builtApp()
@@ -142,7 +154,7 @@ func (s *Server) signedIn(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/v1/") || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		if strings.HasPrefix(r.URL.Path, "/v1/") || strings.HasPrefix(r.URL.Path, "/api/") || !strings.Contains(r.Header.Get("Accept"), "text/html") {
 			writeJSON(w, http.StatusUnauthorized, "sign in first", "sign_in_required")
 			return
 		}

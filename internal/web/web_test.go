@@ -76,7 +76,7 @@ func newHarnessWithApp(t *testing.T, app fs.FS) *harness {
 	}
 	h.secret = secret
 	u, _ := url.Parse(h.service.URL)
-	h.server, err = New(Config{Service: u, Token: testToken, Secret: secret, Log: slog.New(slog.NewTextHandler(&h.log, nil)), Now: func() time.Time { return h.now }, App: app})
+	h.server, err = New(Config{Service: u, Token: testToken, Secret: secret, Host: fakeHost{}, Log: slog.New(slog.NewTextHandler(&h.log, nil)), Now: func() time.Time { return h.now }, App: app})
 	if err != nil {
 		t.Fatal(err)
 	}
