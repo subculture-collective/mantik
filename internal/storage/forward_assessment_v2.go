@@ -276,6 +276,9 @@ func evaluateDailyAlpha(p forward.AssessmentPlanRecord, w forward.Record, b acco
 	bought, peakInvested := new(big.Rat), new(big.Rat)
 	var opened time.Time
 	episodes := 0
+	// entries are the New York days on which the sleeve bought a stock it did
+	// not hold: a forward trial's decisions.
+	entries := map[string]bool{}
 	dayMarks := map[string]*v2DayMark{}
 	markValue := func(plan account.IncubationPlan) (*big.Rat, *big.Rat, *big.Rat, bool) {
 		value := new(big.Rat).Set(cash)
@@ -339,6 +342,9 @@ func evaluateDailyAlpha(p forward.AssessmentPlanRecord, w forward.Record, b acco
 			if !(v.protective && reducing) {
 				return finish("maximum_holding_exceeded")
 			}
+		}
+		if pos := positions[f.Symbol]; !v.protective && (pos == nil || pos.Sign() == 0) {
+			entries[f.At.In(newYork).Format(time.DateOnly)] = true
 		}
 		qty, qe := new(big.Rat).SetString(f.Quantity)
 		price, pe := new(big.Rat).SetString(f.Price)
@@ -450,6 +456,13 @@ func evaluateDailyAlpha(p forward.AssessmentPlanRecord, w forward.Record, b acco
 	}
 	a.Sessions = len(series)
 	a.IndependentDecisions = episodes
+	if mode.forwardOnly {
+		// A trial counts the days its rule bought a stock it did not hold. A
+		// trial holds to its window's end, so a rule that swaps stocks while
+		// it keeps one may never be flat: counted flat to flat, its swaps
+		// would be one decision. A stock bought once and held is one.
+		a.IndependentDecisions = len(entries)
+	}
 	for _, x := range series {
 		if x > 0 {
 			a.PositiveDays++

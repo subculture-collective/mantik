@@ -341,6 +341,15 @@ mark. The benchmark is SPY held at the sleeve's own exposure, so a day in cash
 earns the benchmark nothing and counts as no excess. Every return is divided
 by the largest amount the sleeve had invested at any mark.
 
+A trial's decisions are the New York days on which its rule bought a stock
+the sleeve did not hold. A rule that buys one stock and holds it to the end of
+the window made one decision and fails with `too_few_forward_trades`: a single
+held position is one bet, however long. A rule that swaps one stock for
+another while it keeps a third never goes to cash, and each new stock still
+counts. Protective sales and the exit at the window's end are not decisions.
+Other forward windows, such as the rehearsal's, count whole-sleeve
+flat-to-flat episodes instead.
+
 The test is the forward t alone: the plain t-statistic of the daily excess
 returns. There is no gate t, because a trial earns no historical credit. The t
 must reach the one-sided critical value at level `AlphaBasisPoints / 10000 /
@@ -362,9 +371,9 @@ recorded list and confirms each trial in it still exists.
 
 | Status | Reason | When |
 | --- | --- | --- |
-| `passed` | `forward_only_alpha_passed` | 126 marked sessions, at least 2 independent trades, net excess above zero, forward t at or above the critical value, drawdown within 30%, and replay within tolerance |
+| `passed` | `forward_only_alpha_passed` | 126 marked sessions, at least 2 decisions, net excess above zero, forward t at or above the critical value, drawdown within 30%, and replay within tolerance |
 | `failed` | `no_forward_trades` | The sleeve took part in 126 sessions and never traded |
-| `failed` | `too_few_forward_trades` | Fewer than 2 flat-to-flat trades |
+| `failed` | `too_few_forward_trades` | Fewer than 2 decisions (below) |
 | `failed` | `net_forward_alpha_not_above_zero`, `forward_alpha_below_critical`, `declared_drawdown_exceeded`, `paper_replay_divergence` | The evidence is complete and one bar is missed |
 | `aborted_operational` | `too_few_forward_sessions`, `operational_collection_incomplete` | Fewer than 126 sessions were marked: cycles were missed. This is an outage, not a result about the theory |
 | `unavailable` | For example `outcome_window_not_closed`, `pending_window_orders`, `owner_or_hard_risk_control`, `forward_trial_record_unavailable` | Nothing is recorded; the next run assesses again |

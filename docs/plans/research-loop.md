@@ -71,6 +71,11 @@ missing.
   position as long as its rule says, with no limit per position, and sells
   everything 5 days before its window ends. Its outcome deadline is 14 days
   after the window's end, not 90.
+- **A trial needs at least two decisions,** counted as the days its rule
+  bought a stock it did not hold. A rule that buys once and holds to the end
+  is one bet and fails; a rule that keeps swapping stocks without going to
+  cash counts each new stock. (Recommended and applied 2026-12-12, before any
+  trial was admitted; the owner can lift the minimum.)
 - **Data does not block a later try.** A history-check drop for the theory's
   data (a stock not listed and tradable, too little history, or a corporate
   action the check cannot adjust for) gives no verdict, so a later theory with

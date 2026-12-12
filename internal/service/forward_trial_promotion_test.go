@@ -522,3 +522,127 @@ func TestDueTrialAssessmentsSkipsConcludedTrials(t *testing.T) {
 		t.Fatal(due)
 	}
 }
+
+// trade records one day's cycle that targets weights over the trial's stocks,
+// all at one price, and when rebalance is set, fills every order it sizes.
+func (w *trialWindow) trade(day int, price string, weights map[string]string, rebalance bool) {
+	w.t.Helper()
+	when := w.d.WindowStart.AddDate(0, 0, day)
+	at := when.Add(time.Second)
+	mid, _ := new(big.Rat).SetString(price)
+	off := func(n int64) string { return new(big.Rat).Add(mid, big.NewRat(n, 100)).FloatString(2) }
+	target := allocation.TargetDecision{}
+	limits, fees, marks, quotes := map[string]string{}, map[string]string{}, map[string]string{}, map[string]account.IncubationQuote{}
+	for _, symbol := range w.trial.Symbols {
+		limits[symbol], fees[symbol], marks[symbol] = off(-100), "1", price
+		if weight := weights[symbol]; weight != "" {
+			target.Targets = append(target.Targets, allocation.WeightTarget{Asset: symbol, Weight: weight})
+			limits[symbol] = off(100)
+		}
+		quotes[symbol] = account.IncubationQuote{Symbol: symbol, Bid: off(-1), Ask: off(1), BidQuantity: "100", AskQuantity: "100", SourceSHA256: workerplan.Hash(fmt.Sprint(day, symbol)), EvidenceClass: "prospective_market_unqualified", OccurredAt: at, ReceivedAt: at}
+	}
+	bench, err := admit.Benchmark()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	obs, err := NewBenchmarkObservation(bench.StrategyID, "1.2", "contract fixture", at, at)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	reading, err := allocation.NewAccountBalance("paper-fixture", "100000", strings.Repeat("f", 64), when.Add(-time.Second), when.Add(-time.Second))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	cost, err := executioncost.FromDeclaration(w.g.Declaration.BaseCost, true)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	plan := account.IncubationPlan{
+		Benchmark: &obs, ForwardDeclarations: map[string]string{w.d.SleeveID: w.d.ID}, InputSHA256: strings.Repeat("c", 64), DecidedAt: when,
+		Costs:     map[string]executioncost.Model{w.d.SleeveID: cost},
+		Decisions: []account.IncubationDecision{{SleeveID: w.d.SleeveID, StrategyID: w.d.StrategyID}},
+		Rebalance: allocation.RebalanceRequest{ID: fmt.Sprintf("trial-%d-allocation", day), At: at, Balance: &reading,
+			Sleeves: []allocation.Sleeve{{ID: w.d.SleeveID, StrategyID: w.d.StrategyID, GateID: w.d.GateID, Stage: "forward_only", ModelDriven: true, Risk: "1", Minimum: w.g.Decision.Minimum}},
+			Targets: []allocation.SleeveTarget{{SleeveID: w.d.SleeveID, Decision: target}}, Limits: limits, Fees: fees},
+		Quotes: quotes,
+	}
+	id := fmt.Sprintf("trial-%d", day)
+	w.apply(account.BookCommand{ID: id, Kind: "incubation_plan", At: at, Incubation: &plan})
+	if !rebalance {
+		return
+	}
+	w.apply(account.BookCommand{ID: plan.Rebalance.ID, Kind: "rebalance", At: at, Rebalance: &plan.Rebalance, Marks: marks})
+	snap, err := account.SnapshotCapped(w.b, marks, at)
+	if err != nil || len(snap.Distribution.Orders) == 0 {
+		w.t.Fatal(day, snap.Distribution, err)
+	}
+	for i, o := range snap.Distribution.Orders {
+		oid := fmt.Sprintf("%s-%d", id, i)
+		order := account.BookOrder{ID: o.ID, Symbol: o.Symbol, Quantity: o.Quantity, Limit: o.Limit, Side: o.Side, Fee: o.Fee, At: o.At, AllocationID: o.AllocationID, SleeveID: o.SleeveID, StrategyID: o.StrategyID, ReduceOnly: o.ReduceOnly}
+		w.apply(account.BookCommand{ID: oid + "-reserve", Kind: "portfolio_reserve", At: o.At, Order: &order, Marks: marks})
+		w.apply(account.BookCommand{ID: oid + "-bind", Kind: "bind", At: o.At, OrderID: o.ID, VenueOrderID: oid + "-venue"})
+		f := account.BookFill{ID: oid + "-fill", OrderID: o.ID, VenueOrderID: oid + "-venue", Symbol: o.Symbol, Quantity: o.Quantity, Price: price, Fee: "0.001", Side: o.Side, At: o.At.Add(time.Second)}
+		sum := sha256.Sum256(venueFill(w.t, f))
+		f.SourceSHA256 = hex.EncodeToString(sum[:])
+		model, err := account.ModelIncubationFill(w.b, f)
+		if err != nil {
+			w.t.Fatal(day, err)
+		}
+		w.apply(account.BookCommand{ID: f.ID, Kind: "fill", At: f.At, Fill: &f, ModelFill: model, Marks: marks})
+	}
+}
+
+// A trial's decisions are the days its rule bought a stock it did not hold.
+// A rule that buys once and holds to the end made one decision, and fails.
+func TestForwardTrialBoughtOnceAndHeldMakesOneDecision(t *testing.T) {
+	w := newTrialWindow(t)
+	for day := range 130 {
+		price := new(big.Rat).Add(big.NewRat(100, 1), big.NewRat(int64(day), 10)).FloatString(2)
+		w.cycle(day, price, "1.2", day < 120)
+	}
+	a := w.assess(w.d.OutcomeDeadline)
+	if a.Status != "failed" || a.Reason != "too_few_forward_trades" || a.IndependentDecisions != 1 {
+		t.Fatal(a.Status, a.Reason, a.IndependentDecisions)
+	}
+}
+
+// A rule that swaps one stock for another while it still holds the first
+// never goes to cash, and still made two decisions.
+func TestForwardTrialSwapWithoutGoingToCashMakesTwoDecisions(t *testing.T) {
+	w := newTrialWindow(t)
+	for _, trial := range w.trials {
+		if len(trial.Symbols) == 2 {
+			w.trial = trial
+		}
+	}
+	rec, err := w.m.ForwardDeclaration(context.Background(), w.trial.DeclarationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.d = rec.Declaration
+	if w.g, err = w.m.StrategyGate(context.Background(), w.trial.GateID); err != nil {
+		t.Fatal(err)
+	}
+	first, second := w.trial.Symbols[0], w.trial.Symbols[1]
+	weights := map[string]string{}
+	for day := range 130 {
+		change := true
+		switch day {
+		case 0:
+			weights = map[string]string{first: "0.5"}
+		case 5:
+			weights = map[string]string{first: "0.5", second: "0.5"}
+		case 10:
+			weights = map[string]string{second: "0.5"}
+		case 20:
+			weights = map[string]string{}
+		default:
+			change = false
+		}
+		w.trade(day, "100", weights, change)
+	}
+	a := w.assess(w.d.OutcomeDeadline)
+	if a.IndependentDecisions != 2 || a.Reason == "too_few_forward_trades" {
+		t.Fatal(a.Status, a.Reason, a.IndependentDecisions)
+	}
+}
