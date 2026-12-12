@@ -103,7 +103,20 @@ func TestTheoryRecordsAndRepeats(t *testing.T) {
 	if got := read("/v1/theory-records/stocks/NWSA"); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
-	for path, want := range map[string]int{"/v1/theory-records/stocks/lee": 400, "/v1/theory-records/strategies/strategy-1": 400, "/v1/theory-records?limit=1": 400, "/v1/theory-records/stocks/LEE?x=1": 400} {
+	// The counts: two repeats, one kept theory dropped by its check and
+	// one waiting, both expressions reading returns, daily.
+	w := call("GET", "/v1/theory-outcomes", "")
+	var counts theory.Outcomes
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &counts) != nil || counts.Validate() != nil {
+		t.Fatal(w.Code, w.Body)
+	}
+	pair := theory.OutcomeCounts{Tried: 2, Waiting: 1, CheckDropped: 1}
+	if counts.Investigations != 4 || counts.Limited || counts.Proposed != 4 || counts.Repeats != 2 || counts.NotKept != 0 || counts.Kept != pair || !counts.AsOf.Equal(clock.now) ||
+		len(counts.Kinds) != 1 || counts.Kinds[0] != (theory.OutcomeRow{Value: "expression", OutcomeCounts: pair}) ||
+		len(counts.Signals) != 1 || counts.Signals[0].Value != "return" || len(counts.Cadences) != 1 || counts.Cadences[0].Value != "daily" {
+		t.Fatalf("%+v", counts)
+	}
+	for path, want := range map[string]int{"/v1/theory-outcomes?x=1": 400, "/v1/theory-records/stocks/lee": 400, "/v1/theory-records/strategies/strategy-1": 400, "/v1/theory-records?limit=1": 400, "/v1/theory-records/stocks/LEE?x=1": 400} {
 		if w := call("GET", path, ""); w.Code != want {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}

@@ -134,6 +134,7 @@ func tuiService(t *testing.T, replace map[string]any) string {
 		"/v1/theory-checks":                              map[string]any{"checks": []theory.Check{testTheoryCheck()}},
 		"/v1/theory-checks/" + testTheorySet().ID + "/1": testTheoryCheck(),
 		"/v1/theory-records":                             service.TheoryRecords{Records: theoryrecord.Build([]theory.Set{testTheorySet()}, []theory.Check{testTheoryCheck()}, nil, nil)},
+		"/v1/theory-outcomes":                            theoryrecord.Count(theoryrecord.Build([]theory.Set{testTheorySet()}, []theory.Check{testTheoryCheck()}, nil, nil), 1, false, now),
 		"/v1/market/history":                             service.MarketHistory{Closes: closes},
 		"/v1/market/stocks/TEST":                         testStock("TEST"),
 		"/v1/market/stocks/SPY":                          testStock("SPY"),
@@ -475,6 +476,21 @@ func TestTUITheories(t *testing.T) {
 	if !slices.ContainsFunc(recordLists, func(l [2]string) bool { return l[1] == "/v1/theory-records" }) {
 		t.Error("the records list misses theory records")
 	}
+}
+
+func TestTUITheoryOutcomes(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	m.width, m.height = 160, 60
+	for i, tab := range m.tabs {
+		for j, sec := range tab.sections {
+			if sec.id == "theory-outcomes" {
+				m.tab, m.current[i] = i, j
+			}
+		}
+	}
+	m.do(m.refresh(true))
+	wantOnScreen(t, m, "From the latest 1 investigation: 2 theories proposed, 1 kept, 1 not kept", "forward evidence on paper", "all", "kept", "kind", "expression", "signal", "level", "cadence", "weekly",
+		"Check dropped", "Trial passed", "No verdict: all three check")
 }
 
 func TestTUIMarketScan(t *testing.T) {

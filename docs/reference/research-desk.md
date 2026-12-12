@@ -54,6 +54,7 @@ The declaration freezes these fields:
 | `timeout_seconds` | 1–120 seconds per model call |
 | `goal` | At most 2,048 bytes of untrusted research context |
 | `gate_ids` | At most 16 separately authored gate reports the model may inspect |
+| `theory_outcomes` | Optional. Counts of how kept theories fared, by kind, signal and cadence, as `mantik theory-outcomes` prints them; see below |
 
 `identity.metadata` has `provider`, `model`, `cutoff`, `source`, `reviewed_by`
 and `reviewed_at`. The operator must inspect trustworthy configuration or
@@ -72,6 +73,23 @@ A schedule requires `scheduled_for` equal to its occurrence clock and
 schedule clock. An owner request has no schedule clock. Timers and overseer
 services invoke this same bounded path with their authenticated receipts;
 this change does not install a host timer or a model-facing write endpoint.
+
+`theory_outcomes` lets the desk read which kinds of theory passed or failed
+(research loop step 6). It is a copy of
+[`GET /v1/theory-outcomes`](theories.md#outcome-counts), made with
+`mantik theory-outcomes > outcomes.json` and pasted into the declaration
+before it is frozen. The desk runs on its own database, so it cannot read the
+service's records itself. The counts must add up, each list holds at most 32
+rows of lower-case values, and their `as_of` may not be later than the
+declaration's. They hold numbers and fixed labels only, built in code, and no
+text a model wrote. The prompt gives them to the model as untrusted context,
+not evidence: they cannot admit, qualify or rank an idea. A declaration
+without the field hashes and prompts exactly as before.
+
+The counts come from history checks that read years of prices before the
+model's cutoff, and from forward trials. They are aggregates, not prices, but
+they do carry some knowledge of earlier markets into a desk that otherwise
+sees only data after the cutoff. Leave the field out when that matters.
 
 ## Tools and evidence
 

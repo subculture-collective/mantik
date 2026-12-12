@@ -26,7 +26,7 @@ loopback service on the port in that file. When output is not a terminal,
 | Portfolio | Account holdings and orders, the paper book's strategies, fills and deposits |
 | Social | Followed Bluesky accounts, their posts (with the newest page of archived posts), the research they started, retention limits |
 | Trading | Trading windows, [forward trials](forward-trials.md#in-the-terminal-app-and-the-daily-brief) and their admission runs, collector runs, strategy tests and ideas, decisions |
-| Research | Investigations, the [theories](theories.md) they proposed, daily briefs, research cases, news cases, questions, trials, methods |
+| Research | Investigations, the [theories](theories.md) they proposed and how they fared, daily briefs, research cases, news cases, questions, trials, methods |
 | System | Readiness, problems, background services and their logs, kept data, the activity log |
 | Runs | Things to start, the output of what was started, every `mantik` command |
 | Records | Every list the service publishes; any record opens, whatever its shape |
@@ -99,7 +99,15 @@ on history and nothing more, and a passed trial is forward evidence on paper,
 not proof that a rule makes money.
 
 `t` on a stock opens every theory tried on it, from
-[`/v1/theory-records/stocks/{symbol}`](theories.md#theory-records).
+[`/v1/theory-records/stocks/{symbol}`](theories.md#theory-records). The next
+investigation of a stock reads those theories too, and its note lists them
+under "Theories already tried".
+
+**Research → Theory outcomes** counts how kept theories fared: one row for all
+of them, then one per kind, per signal (what a score reads) and per cadence,
+with columns for each stage from waiting to a forward trial's outcome. These
+are the [counts](theories.md#outcome-counts) a research desk declaration may
+carry.
 
 ### On a schedule
 

@@ -20,6 +20,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
+	"git.subcult.tv/subculture-collective/mantik/internal/theory"
 )
 
 var ErrInvalid = errors.New("invalid research desk declaration")
@@ -98,6 +99,11 @@ type Declaration struct {
 	Goal           string    `json:"goal"`
 	// GateIDs scopes reads to separately authored reports; never creates them.
 	GateIDs []string `json:"gate_ids"`
+	// TheoryOutcomes, when given, counts how Mantik's kept theories fared, by
+	// kind, signal and cadence, as `mantik theory-outcomes` prints them
+	// (research loop step 6). The desk reads them as untrusted context, not
+	// evidence. Left out, the declaration hashes as before.
+	TheoryOutcomes *theory.Outcomes `json:"theory_outcomes,omitempty"`
 }
 
 func digest(raw []byte) string { h := sha256.Sum256(raw); return hex.EncodeToString(h[:]) }
@@ -186,6 +192,9 @@ func (d Declaration) Validate(now time.Time) error {
 		return ErrInvalid
 	}
 	if d.MaxCalls < 1 || d.MaxCalls > 12 || d.DailyBudget < 1 || d.DailyBudget > 100 || d.TimeoutSeconds < 1 || d.TimeoutSeconds > 120 || len(d.Goal) == 0 || len(d.Goal) > 2048 || len(d.GateIDs) > 16 || len(d.Data.Bars) == 0 || len(d.Data.Bars) > 2000 || len(d.Data.Source) > 2048 || d.Data.Source == "" || !validDigest(d.Data.SourceSHA256) || (d.Data.EvidenceClass != "synthetic_fixture" && d.Data.EvidenceClass != "historical_market_unqualified") {
+		return ErrInvalid
+	}
+	if o := d.TheoryOutcomes; o != nil && (o.Validate() != nil || o.AsOf.After(d.AsOf)) {
 		return ErrInvalid
 	}
 	seen := map[string]bool{}

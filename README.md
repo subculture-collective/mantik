@@ -27,7 +27,11 @@ quotes and zero fees or slippage.
   things: investigate a stock, follow an account, run the collector, control a
   paper book, or run any `mantik` command
   ([reference](docs/reference/terminal-app.md)). `mantik research`
-  [investigates on a schedule](docs/reference/terminal-app.md#on-a-schedule).
+  [investigates on a schedule](docs/reference/terminal-app.md#on-a-schedule),
+  and each investigation reads the
+  [theories already tried](docs/reference/theories.md#in-the-next-investigation)
+  on its stock. `mantik theory-outcomes` prints how kept theories fared by
+  kind, for a research desk declaration.
 - **Conversational supervision**: `converse` routes operator messages through
   model-selected supervision tools, and `supervision-mcp` serves the same typed
   tools over MCP stdio.
@@ -360,7 +364,7 @@ manifest-verified 2016-to-date history.
 
 Canonical strategy forward windows use the separate [forward declaration contract](docs/reference/forward-declarations.md). It binds prospective clocks, its own benchmark, minimums and actual trial-family search bound to the capped-book runner, with multiweek holds and no qualification credit. Legacy threshold replay retains its original rules.
 
-[Forward trials](docs/reference/forward-trials.md) are step 4 of the [research loop](docs/plans/research-loop.md). Each weekday, `mantik forward-trials --action admit` takes history-check leads, best score first, onto a trial book on a second paper account: at most 8 at once and 64 symbols per book. It declares each trial's 126-session window and plan before the trial trades. `mantik trial-collect` then stages one cycle with a sleeve per running trial for that book's own supervisor. The book is funded from the account's recorded equity, and each trial gets at most 1% of it. The units in `scripts/systemd/mantik-trial-*` ship disabled; the reference lists the owner's setup steps. Step 5: once a trial's outcome deadline passes, `trial-collect` assesses it on its forward t alone, at a level divided by the number of trials in the programme. A pass promotes the trial's sleeve to a qualified sleeve on the same book, sized from the qualified share (65% by inverse volatility, at most 20% each), and the daily overseer reviews it like any qualified sleeve. Outcomes are kept for step 6 in `mantik_forward_trial_outcomes` (schema 140). No model admits, sizes, trades, assesses or promotes a trial, and a pass is forward evidence on paper, not proof of profit.
+[Forward trials](docs/reference/forward-trials.md) are step 4 of the [research loop](docs/plans/research-loop.md). Each weekday, `mantik forward-trials --action admit` takes history-check leads, best score first, onto a trial book on a second paper account: at most 8 at once and 64 symbols per book. It declares each trial's 126-session window and plan before the trial trades. `mantik trial-collect` then stages one cycle with a sleeve per running trial for that book's own supervisor. The book is funded from the account's recorded equity, and each trial gets at most 1% of it. The units in `scripts/systemd/mantik-trial-*` ship disabled; the reference lists the owner's setup steps. Step 5: once a trial's outcome deadline passes, `trial-collect` assesses it on its forward t alone, at a level divided by the number of trials in the programme. A pass promotes the trial's sleeve to a qualified sleeve on the same book, sized from the qualified share (65% by inverse volatility, at most 20% each), and the daily overseer reviews it like any qualified sleeve. Outcomes are kept for step 6 in `mantik_forward_trial_outcomes` (schema 140). No model admits, sizes, trades, assesses or promotes a trial, and a pass is forward evidence on paper, not proof of profit. Step 6: each theory's [whole record](docs/reference/theories.md#theory-records), from proposal to its trial's outcome, is read back by the next investigation of its stocks and, as counts by kind, by the research desk; a theory that repeats one already tried on the same stocks is dropped.
 
 Prospective strategy qualification uses [predeclared assessments](docs/reference/forward-assessments.md), distinct execution evidence, and automatic paper sleeve admission. Incubation and synthetic fixtures earn no qualification credit.
 

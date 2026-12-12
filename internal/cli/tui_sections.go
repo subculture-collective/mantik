@@ -57,6 +57,7 @@ func tuiTabs() []tuiTab {
 		{"research", "Research", []*tuiSection{
 			{id: "notes", title: "Investigations", every: 10 * time.Second, load: loadNotes, actions: noteActions()},
 			{id: "theories", title: "Theories", every: slow, load: loadTheories},
+			{id: "theory-outcomes", title: "Theory outcomes", every: slow, load: loadTheoryOutcomes},
 			{id: "briefs", title: "Daily briefs", every: slow, load: loadBriefs},
 			{id: "cases", title: "Cases", every: slow, load: recordsOf("/v1/cases", "routing", true, "No research case is open.", []recordColumn{
 				{tuiColumn{title: "Case"}, "id"}, {tuiColumn{title: "Started by", width: 22, optional: true}, "owner"}, {tuiColumn{title: "Status", width: 10}, "status"}, {tuiColumn{title: "Matches", width: 8, right: true, optional: true}, "match_count"}, {tuiColumn{title: "Updated", width: 13}, "updated_at"}})},
@@ -923,7 +924,7 @@ var recordLists = [][2]string{
 	{"Allocation rules", "/v1/allocation-policies"}, {"Allocation comparisons", "/v1/allocation-comparisons"}, {"Feed collectors", "/v1/feed-collectors"}, {"Feed archives", "/v1/feed-archives"}, {"Feed rules", "/v1/feed-readiness-policy"},
 	{"Corporate action sources", "/v1/corporate-action-sources"}, {"Corporate reference sources", "/v1/corporate-reference-sources"}, {"Health", "/v1/operations"}, {"Service status", "/v1/status"}, {"Supervision tools", "/v1/supervision/tools"}, {"Broker account", "/v1/broker-account"},
 	{"Market scans", "/v1/market/scans"},
-	{"Forward trials and their admission runs", "/v1/forward-trials"}, {"Theories with their checks, trials and outcomes", "/v1/theory-records"},
+	{"Forward trials and their admission runs", "/v1/forward-trials"}, {"Theories with their checks, trials and outcomes", "/v1/theory-records"}, {"Theory outcomes by kind", "/v1/theory-outcomes"},
 }
 
 func loadRecordLists(_ context.Context, e *tuiEnv) (tuiPane, error) {

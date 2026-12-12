@@ -205,7 +205,7 @@ record and the outcome. The next investigation of a stock reads the theories
 already tried on it. The research desk reads which kinds of theory passed or
 failed. A theory that failed is not proposed again.
 
-Being built, not yet released. Built so far:
+Built, not yet released:
 
 - **Theory records.** `GET /v1/theory-records`, by stock and by strategy ID,
   join each theory's set, history checks, forward trial and outcome into one
@@ -216,6 +216,14 @@ Being built, not yet released. Built so far:
 - **Repeats.** A theory that repeats an earlier one is dropped when its set is
   stored, by the history check before it reads anything, and by admission
   ([reference](../reference/theories.md#repeats)).
+- **The next investigation.** `investigate` and `research` give the model the
+  theories already tried on the stock, with their stage and reason, in a
+  bounded `<tried_theories>` block it may not cite
+  ([reference](../reference/theories.md#in-the-next-investigation)).
+- **The desk.** `GET /v1/theory-outcomes` and `mantik theory-outcomes` count
+  kept theories by stage, per kind, signal and cadence; Research → Theory
+  outcomes shows them. A research desk declaration may carry them as
+  `theory_outcomes` ([reference](../reference/research-desk.md)).
 
 Decisions made while building it:
 
@@ -237,6 +245,15 @@ Decisions made while building it:
 - **No migration.** A repeat is a dropped theory or a dropped check with a new
   optional `repeats` field, so the schema stays at 140 and an older release
   reads the rows.
+- **Prompt limits.** At most 10 tried theories in 6 KiB, failures first, a
+  spec only when it is at most 600 bytes and a reason cut to 240 characters.
+  The evidence keeps its own 30 KiB.
+- **Desk input.** The desk runs on its own database, so the counts reach it
+  through its frozen declaration, an optional field that leaves older
+  declarations' hashes and prompts unchanged. Counts only: kinds, signals
+  read from a score's operators, and cadences, with no model text. The counts
+  come partly from history before the model's cutoff, so they are context, not
+  evidence, and the field can be left out.
 
 ## What this costs
 
@@ -280,8 +297,8 @@ before the next starts.
    targets join the trial book's daily cycle, daily reviews of promoted
    sleeves, and outcomes in the app and brief
    ([reference](../reference/forward-trials.md#assessment)).
-6. **Feedback** (being built, not yet released). Theory records read back
-   by research and the desk, and repeats dropped
+6. **Feedback** (built, not yet released). Theory records read back by
+   research and the desk, and repeats dropped
    ([reference](../reference/theories.md#theory-records)).
 
 The open-ended Bluesky and market-wide SEC intake, now being built, feed step

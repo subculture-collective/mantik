@@ -16,6 +16,10 @@ import (
 // the latest note first.
 const TheoryRecordListing = 100
 
+// TheoryOutcomeSets is how many theory sets GET /v1/theory-outcomes counts,
+// the latest note first.
+const TheoryOutcomeSets = storage.MaxTheoryRecordSets
+
 // TheoryRecords is the reply of the theory-record routes: each theory from
 // proposal to outcome, the latest note first.
 type TheoryRecords struct {
@@ -25,7 +29,7 @@ type TheoryRecords struct {
 // theoryRecordRoutes reads each theory's whole record (research loop step
 // 6): the investigation, the history checks, and the forward trial and its
 // outcome. They only read.
-func theoryRecordRoutes(mux *http.ServeMux, store storage.Store) {
+func theoryRecordRoutes(mux *http.ServeMux, store storage.Store, clock Clock) {
 	s, ok := store.(theoryrecord.Store)
 	if !ok {
 		return
@@ -59,5 +63,30 @@ func theoryRecordRoutes(mux *http.ServeMux, store storage.Store) {
 	})
 	mux.HandleFunc("GET /v1/theory-records/strategies/{strategy}", func(w http.ResponseWriter, r *http.Request) {
 		read(w, r, storage.TheoryRecordQuery{StrategyID: r.PathValue("strategy")})
+	})
+	// The counts the research desk may read: how kept theories fared, by
+	// kind, signal and cadence. Counts only, built in code.
+	mux.HandleFunc("GET /v1/theory-outcomes", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" || r.URL.ForceQuery {
+			write(w, 400, map[string]string{"error": "query parameters are not supported"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), raceDeadlineScale*20*time.Second)
+		defer cancel()
+		records, err := theoryrecord.Load(ctx, s, storage.TheoryRecordQuery{}, TheoryOutcomeSets)
+		if err != nil {
+			failed(w, err)
+			return
+		}
+		sets := map[string]bool{}
+		for _, rec := range records {
+			sets[rec.SetID] = true
+		}
+		o := theoryrecord.Count(records, len(sets), len(sets) == TheoryOutcomeSets, clock.Now())
+		if err := o.Validate(); err != nil {
+			failed(w, err)
+			return
+		}
+		write(w, 200, o)
 	})
 }

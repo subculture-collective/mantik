@@ -51,6 +51,14 @@ func TestInvestigationPromptIsBounded(t *testing.T) {
 	if n := len(investigationModelPrompt(v)); n > 31<<10 {
 		t.Fatal(n)
 	}
+	// Tried theories add at most their own bound, however many lines a note
+	// holds.
+	for range 40 {
+		v.TriedTheories = append(v.TriedTheories, strings.Repeat("tried ", 200))
+	}
+	if n := len(investigationModelPrompt(v)); n > 31<<10+triedTheoryBytes+2*triedTheoryLimit+64 {
+		t.Fatal(n)
+	}
 }
 
 func TestInvestigationKeepsOnlyCitedStatements(t *testing.T) {
