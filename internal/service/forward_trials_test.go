@@ -20,7 +20,10 @@ import (
 )
 
 // recordLead stores a kept rule on symbols, distinct by window, and its lead.
-func recordLead(t *testing.T, m *storage.Memory, symbol string, symbols []string, window int, score float64, noteAt time.Time) theory.Check {
+func recordLead(t *testing.T, m interface {
+	storage.TheoryStore
+	storage.TheoryCheckStore
+}, symbol string, symbols []string, window int, score float64, noteAt time.Time) theory.Check {
 	t.Helper()
 	ctx := context.Background()
 	def := spec.Definition{Name: "w", Gross: 1, LongOnly: true, Cadence: "weekly", Score: &spec.Expr{Op: "mean", Window: window, Args: []*spec.Expr{{Op: "field", Field: "close"}}}}

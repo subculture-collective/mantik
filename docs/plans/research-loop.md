@@ -188,10 +188,15 @@ same forward programme. That is the same family-wise rule as the backtest gate,
 charged where the evidence is.
 
 - **Pass:** the strategy is qualified. The capital distributor gives it a
-  sleeve, and its targets join the daily plan.
-- **Fail:** the window ends with no credit, and the theory is marked failed.
+  sleeve in the qualified share on the trial book, and its targets join the
+  daily plan.
+- **Fail:** the window ends with no credit, and the trial's outcome records
+  which theory, check and trial failed, and why.
 - The overseer keeps watching a qualified strategy and demotes it on drawdown
   or decay, as it does today.
+
+The programme is every forward trial recorded when a trial is assessed. Its
+size only grows, so the bar cannot be lowered after a result is seen.
 
 ### 6. Learn
 
@@ -219,6 +224,7 @@ far, and forward data cannot be fitted after the fact.
 | Trials running at once | 8 |
 | Trial budget | 5% of the trial paper account's equity (no margin), shared equally, at most 1% per trial. The trial book is alone on its account, so no other book's capital is subtracted |
 | Forward window | 126 sessions |
+| Promoted trial budget | The qualified share: 65% of the trial paper account's equity, split by inverse volatility, at most 20% per strategy |
 
 ## Build order
 
@@ -232,12 +238,15 @@ before the next starts.
 3. **History check** (built, released as v0.1.19). The automatic engine
    run, discounting and the before-and-after-cutoff split
    ([reference](../reference/theory-check.md)).
-4. **Forward trials** (built, not yet released). Admission, declarations, the
-   trial pool's daily cycle, and trials in the app and brief
+4. **Forward trials** (built, released as v0.1.20). Admission, declarations,
+   the trial pool's daily cycle, and trials in the app and brief
    ([reference](../reference/forward-trials.md)). Trials start once the owner
    sets up the second paper account.
-5. **Forward test and plan.** The forward-only assessment policy, promotion
-   to a sleeve, and the daily plan.
+5. **Forward test and plan** (built, not yet released). The forward-only
+   assessment policy, promotion to a qualified sleeve on the trial book whose
+   targets join the trial book's daily cycle, daily reviews of promoted
+   sleeves, and outcomes in the app and brief
+   ([reference](../reference/forward-trials.md#assessment)).
 6. **Feedback.** Theory records read back by research and the desk.
 
 The open-ended Bluesky and market-wide SEC intake, now being built, feed step

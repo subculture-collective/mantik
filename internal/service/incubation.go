@@ -75,6 +75,10 @@ type IncubationRequest struct {
 	// book (allocation.AccountBalance). The plan's rebalance records it, and
 	// the book sizes from it. Other books refuse one.
 	Balance *allocation.AccountBalance
+	// Benchmark is the hold-SPY total-return index a forward trial's
+	// assessment compares the sleeve with. A qualification cycle carries its
+	// own in Qualification and refuses this one.
+	Benchmark *forward.BenchmarkObservation
 }
 
 // IncubationResult is an inspectable plan, its exact sizing, and paper orders.
@@ -150,7 +154,7 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 	var cycleErrors []error
 	for _, event := range state.Events {
 		if event.ID == req.ID {
-			if event.Kind != kind || event.Incubation == nil || event.Incubation.InputSHA256 != req.InputSHA256 || !event.Incubation.DecidedAt.Equal(req.DecidedAt) || !event.At.Equal(req.ExecuteAt) || !reflect.DeepEqual(event.Incubation.Quotes, req.Quotes) || !reflect.DeepEqual(event.Incubation.Rebalance.Limits, req.Limits) || !maps.Equal(event.Incubation.Rebalance.SellLimits, req.SellLimits) || !reflect.DeepEqual(event.Incubation.Rebalance.Fees, req.Fees) || !reflect.DeepEqual(event.Incubation.Rebalance.Balance, req.Balance) {
+			if event.Kind != kind || event.Incubation == nil || event.Incubation.InputSHA256 != req.InputSHA256 || !event.Incubation.DecidedAt.Equal(req.DecidedAt) || !event.At.Equal(req.ExecuteAt) || !reflect.DeepEqual(event.Incubation.Quotes, req.Quotes) || !reflect.DeepEqual(event.Incubation.Rebalance.Limits, req.Limits) || !maps.Equal(event.Incubation.Rebalance.SellLimits, req.SellLimits) || !reflect.DeepEqual(event.Incubation.Rebalance.Fees, req.Fees) || !reflect.DeepEqual(event.Incubation.Rebalance.Balance, req.Balance) || !reflect.DeepEqual(event.Incubation.Benchmark, req.Benchmark) {
 				return out, account.ErrBookConflict
 			}
 			if req.Qualification != nil && (event.Incubation.Qualification == nil || !bytes.Equal(event.Incubation.Qualification.Input, req.QualificationInput) || event.Incubation.Qualification.PlanID != req.Qualification.PlanID || !reflect.DeepEqual(event.Incubation.Qualification.Benchmark, req.Qualification.Benchmark)) {
@@ -209,7 +213,7 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 					bindings[s.SleeveID] = id
 				}
 			}
-			p := account.IncubationPlan{Qualification: req.Qualification, ForwardDeclarations: bindings, Costs: map[string]executioncost.Model{}, InputSHA256: req.InputSHA256, DecidedAt: req.DecidedAt, Quotes: req.Quotes, Rebalance: allocation.RebalanceRequest{ID: "inc-" + req.ID, At: req.ExecuteAt, Limits: req.Limits, SellLimits: req.SellLimits, Fees: req.Fees, Balance: req.Balance}}
+			p := account.IncubationPlan{Qualification: req.Qualification, Benchmark: req.Benchmark, ForwardDeclarations: bindings, Costs: map[string]executioncost.Model{}, InputSHA256: req.InputSHA256, DecidedAt: req.DecidedAt, Quotes: req.Quotes, Rebalance: allocation.RebalanceRequest{ID: "inc-" + req.ID, At: req.ExecuteAt, Limits: req.Limits, SellLimits: req.SellLimits, Fees: req.Fees, Balance: req.Balance}}
 			roster, err := account.PortfolioRoster(state)
 			if err != nil {
 				return out, err
@@ -307,8 +311,12 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 				if g.Decision.Status == "forward_only" || g.Decision.Status == "probe" {
 					stage = g.Decision.Status
 				}
+				// A qualified owner keeps its retained model flag: a forward-only
+				// pass clears it (account.ForwardOnlyGrant), any other grant keeps
+				// the gate's.
+				modelDriven := forwardOnly
 				if owner, ok := roster[s.SleeveID]; ok && owner.Stage == "qualified" {
-					stage = "qualified"
+					stage, modelDriven = "qualified", owner.ModelDriven
 				}
 				book, err := incubationStrategyBook(state, s.SleeveID, g.Decision.StrategyID, req.DecidedAt)
 				if err != nil {
@@ -388,7 +396,7 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 				if stale[i] && !flat {
 					return out, errors.New("gate_search_history_changed")
 				}
-				sleeve := allocation.Sleeve{ID: s.SleeveID, StrategyID: g.Decision.StrategyID, Stage: stage, ModelDriven: forwardOnly, GateID: s.GateID, Risk: s.Risk, Minimum: g.Decision.Minimum}
+				sleeve := allocation.Sleeve{ID: s.SleeveID, StrategyID: g.Decision.StrategyID, Stage: stage, ModelDriven: modelDriven, GateID: s.GateID, Risk: s.Risk, Minimum: g.Decision.Minimum}
 				if owner, retained := roster[s.SleeveID]; retained && flat && owner.StrategyID == sleeve.StrategyID && owner.GateID == sleeve.GateID {
 					sleeve = owner
 				}

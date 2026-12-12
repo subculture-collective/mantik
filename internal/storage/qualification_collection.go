@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 	"github.com/jackc/pgx/v5"
@@ -153,7 +155,7 @@ func bindCollectionSearchTotal(s account.CappedState, c account.BookCommand, n i
 
 // A retained grant is not authority by shape or hash alone. Recheck its original
 // collection and statistical result before qualified allocation or submission.
-func validateQualifiedAdmissions(ctx context.Context, s account.CappedState, c account.BookCommand, eval QualificationEvaluator, read func(string) (forward.AssessmentPlanRecord, forward.Record, strategygate.Record, []strategytrial.Start, error)) error {
+func validateQualifiedAdmissions(ctx context.Context, s account.CappedState, c account.BookCommand, eval QualificationEvaluator, read func(string) (forward.AssessmentPlanRecord, forward.Record, strategygate.Record, []strategytrial.Start, error), readTrials func() ([]forwardtrial.Trial, error)) error {
 	needed, e := neededAdmissions(s, c)
 	if e != nil {
 		return e
@@ -180,13 +182,48 @@ func validateQualifiedAdmissions(ctx context.Context, s account.CappedState, c a
 		if e = validateAssessmentCollections(ctx, prefix, q.PlanID, eval, w, g, q.SearchTotal); e != nil {
 			return e
 		}
-		actual := evaluateAssessmentForGate(p, w, prefix, starts, false, q.At, g)
+		var in forwardOnlyInputs
+		if q.Policy == forward.AssessmentPolicyForwardOnly {
+			if in, e = recordedProgramme(*q, readTrials); e != nil {
+				return e
+			}
+		}
+		actual := evaluateAssessmentForGate(p, w, prefix, starts, false, q.At, g, in)
 		if !sameGate(actual, *q) {
 			return forward.ErrInvalid
 		}
 	}
 	return nil
 }
+
+// recordedProgramme rebuilds a forward-only grant's inputs from the programme
+// it recorded. Trials are never deleted, so every listed trial must still
+// exist; a later trial does not change a concluded assessment.
+func recordedProgramme(q forward.Assessment, readTrials func() ([]forwardtrial.Trial, error)) (forwardOnlyInputs, error) {
+	if readTrials == nil || len(q.Programme) == 0 {
+		return forwardOnlyInputs{}, forward.ErrInvalid
+	}
+	trials, e := readTrials()
+	if e != nil {
+		return forwardOnlyInputs{}, e
+	}
+	byID := map[string]*forwardtrial.Trial{}
+	for i := range trials {
+		byID[trials[i].ID] = &trials[i]
+	}
+	in := forwardOnlyInputs{programme: slices.Clone(q.Programme)}
+	for _, id := range q.Programme {
+		t, ok := byID[id]
+		if !ok {
+			return forwardOnlyInputs{}, forward.ErrInvalid
+		}
+		if t.PlanID == q.PlanID {
+			in.trial = t
+		}
+	}
+	return in, nil
+}
+
 func loadQualificationStarts(ctx context.Context, q cappedQuery, family string) ([]strategytrial.Start, error) {
 	rows, e := q.Query(ctx, "SELECT payload FROM mantik_strategy_trials WHERE family=$1 ORDER BY id", family)
 	if e != nil {

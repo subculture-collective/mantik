@@ -3,9 +3,9 @@
 Issue #92 adds policy `prospective-purged-day-sign-v1`, an immutable assessment
 plan, a distinct qualification execution mode, and automatic paper admission.
 Issue #167 adds policy [`prospective-daily-alpha-v2`](#policy-prospective-daily-alpha-v2).
-[Forward trials](forward-trials.md) reserve policy `prospective-forward-only-v1`:
-its plans follow the v2 timing rules, and assessing one answers `unavailable`
-with reason `forward_only_policy_not_built` until research loop step 5 builds it.
+Research loop step 5 adds policy
+[`prospective-forward-only-v1`](#policy-prospective-forward-only-v1) for
+[forward trials](forward-trials.md).
 Sections that name no policy apply to both; the statistics under
 [Assess and apply](#assess-and-apply) are v1's.
 It does not complete the natural portfolio window (#108), establish real market
@@ -21,7 +21,7 @@ Declare a separate `forward.AssessmentPlan` before `WindowStart`:
 | Field | Meaning |
 | --- | --- |
 | `ID`, `DeclarationID` | Immutable assessment identity and existing forward declaration. One assessment plan per declaration. |
-| `Policy` | `prospective-purged-day-sign-v1`, `prospective-daily-alpha-v2` or the reserved `prospective-forward-only-v1`. |
+| `Policy` | `prospective-purged-day-sign-v1`, `prospective-daily-alpha-v2` or `prospective-forward-only-v1`. |
 | `TrainEnd` | End of the in-window calibration segment, no earlier than the window start. |
 | `PurgeSeconds`, `EmbargoSeconds` | Each at least the declaration's maximum holding duration. |
 | `HoldoutStart` | At least `TrainEnd + purge + embargo`, strictly before the entry-window end. |
@@ -168,6 +168,22 @@ benchmark observation excludes its whole flat-to-flat episode and adds one to
 `ExcludedDays`; a position opened by a late fill must close before the window can
 conclude.
 
+## Policy prospective-forward-only-v1
+
+Only forward-trial admission declares this policy, for a trial's own window.
+Its plans follow the v2 timing rules. The assessment reads the trial book's
+ordinary `incubation_plan` cycles bound to the declaration; each carries its
+own hold-SPY benchmark observation, so no `qualification_plan` is needed. The
+daily returns, exposure matching and drawdown are v2's.
+
+The test is the forward t alone, against the one-sided critical value at level
+`AlphaBasisPoints / 10000 / K`, where `K` counts every recorded forward trial
+at assessment (rule `forward-trials-recorded-at-assessment-v1`). The
+assessment records the rule, the trial IDs, `K`, the level, the daily returns
+and their volatility. A plan that is not a recorded trial's plan stays
+`unavailable`. Outcomes, their reasons and promotion are in
+[Forward trials](forward-trials.md#assessment).
+
 ## Protective exits
 
 When the safety worker closes the window's position, the exit ends its episode
@@ -184,8 +200,11 @@ targets without evaluating the strategy. A later grow review or retry of the old
 assessment cannot restore the grant. Owner pause, retirement, kill, reduce-only,
 and persistent hard halt remain independent overrides. Current position, pool,
 sleeve and account caps still apply, including the existing 1% cap for a
-model-driven version even after prospective admission. A new model identity gets
-no historical gate credit and needs its own forward declaration and evidence.
+model-driven version even after prospective admission. The one exception is a
+forward trial's pass under `prospective-forward-only-v1`: the trial runs a
+fixed rule, so its promoted sleeve is no longer counted as model-driven and
+may take up to 20%. A new model identity gets no historical gate credit and
+needs its own forward declaration and evidence.
 
 A window uses a fresh sleeve, except after an `aborted_operational` conclusion,
 which releases the sleeve: the next declaration may bind it, and only events

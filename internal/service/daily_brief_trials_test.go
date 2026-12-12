@@ -92,3 +92,29 @@ func TestBriefTrialsDropFinishedTrialsAfterAWeek(t *testing.T) {
 		t.Fatal(states, why)
 	}
 }
+
+// A concluded trial says how it was assessed and what came of it; a promoted
+// trial stays in the brief as a qualified sleeve.
+func TestBriefTrialsShowAssessmentAndPromotion(t *testing.T) {
+	at := time.Date(2027, 9, 1, 20, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	trial := func(id string) forwardtrial.Trial {
+		return forwardtrial.Trial{ID: id, BookID: "trial-book", SleeveID: "s-" + id, WindowStart: at.Add(-300 * day), WindowEnd: at.Add(-111 * day), OutcomeDeadline: at.Add(-21 * day)}
+	}
+	f := &BriefForwardTrials{ObservedAt: at, Trials: []forwardtrial.Trial{trial("passed"), trial("failed")},
+		Books: map[string]ForwardTrialBook{"trial-book": {Sleeves: map[string]account.SleeveRecord{}, Standings: map[string]TrialStanding{
+			"s-passed": {Status: "passed", Reason: "forward_only_alpha_passed", Promotion: "promoted", Review: "hold: no_policy_threshold_crossed"},
+			"s-failed": {Status: "failed", Reason: "no_forward_trades"},
+		}}}}
+	got, why := briefTrials(f, at)
+	if why != "" || len(got) != 1 || got[0].TrialID != "passed" || got[0].State != "qualified" || got[0].Promotion != "promoted" || got[0].Outcome != "passed (forward_only_alpha_passed)" {
+		t.Fatal(got, why)
+	}
+	var text bytes.Buffer
+	if err := RenderDailyBrief(&text, DailyBrief{Trials: got}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "assessed passed (forward_only_alpha_passed); promoted; last review hold: no_policy_threshold_crossed") {
+		t.Fatal(text.String())
+	}
+}

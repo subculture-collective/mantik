@@ -141,7 +141,9 @@ book-specific safety proof.
 When the service has [forward trials](forward-trials.md), the brief source
 also carries a separately clocked read of every trial and its trial book's
 sleeve records (`ForwardTrials`). The brief then lists each trial with its
-state, stocks, window, cycles, orders, holdings and budget. A trial that
+state, stocks, window, cycles, orders, holdings and budget. An assessed trial
+gets a second line with its result, its promotion (`promoted`, `demoted`,
+`retired` or `not promoted`) and its last daily review. A trial that
 finished more than a week before the brief's clock is left out. A read made
 before the brief's clock, or one that failed, makes the section unavailable
 rather than stale. The section is empty without trials, so earlier receipts

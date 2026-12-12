@@ -474,3 +474,8 @@ var SECMarketArchive string
 //
 //go:embed 0139_forward_trials.sql
 var ForwardTrials string
+
+// ForwardTrialOutcomes records each forward trial's concluded assessment.
+//
+//go:embed 0140_forward_trial_outcomes.sql
+var ForwardTrialOutcomes string

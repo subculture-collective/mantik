@@ -9,6 +9,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
 	"git.subcult.tv/subculture-collective/mantik/internal/executioncost"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 	"github.com/jackc/pgx/v5"
@@ -119,6 +120,11 @@ func checkPortfolioAdmissions(s account.CappedState, c account.BookCommand, read
 				return errors.New("forward_qualification_required_or_family_changed")
 			}
 			expected = "qualified"
+			// A forward-only pass is the evidence a model-driven trial lacked,
+			// so its sleeve leaves the model-driven cap.
+			if account.ForwardOnlyGrant(q) {
+				model = false
+			}
 		}
 		if v.Stage != expected || v.ModelDriven != model {
 			return errors.New("gate_stage_changed")
@@ -163,7 +169,7 @@ func (m *Memory) checkPortfolioAdmissionsLocked(s account.CappedState, c account
 		w := m.forwardDeclarations[p.Plan.DeclarationID]
 		g := m.strategyGates[w.Declaration.GateID]
 		return p, w, g, sortedStarts(m.strategyTrials, w.Declaration.Family), nil
-	})
+	}, func() ([]forwardtrial.Trial, error) { return m.forwardTrialList(), nil })
 }
 
 func lockStrategyFamily(ctx context.Context, tx pgx.Tx, family string) error {
@@ -214,7 +220,7 @@ func (p *Postgres) checkPortfolioAdmissionsTx(ctx context.Context, tx pgx.Tx, s 
 		}
 		starts, e := loadQualificationStarts(ctx, tx, w.Declaration.Family)
 		return plan, w, g, starts, e
-	})
+	}, func() ([]forwardtrial.Trial, error) { return loadForwardTrials(ctx, tx) })
 }
 
 func checkQualificationCollection(s account.CappedState, c account.BookCommand, read func(string) (forward.Record, error), readPlan func(string) (forward.AssessmentPlanRecord, error)) error {

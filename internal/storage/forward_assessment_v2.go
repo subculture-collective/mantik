@@ -9,6 +9,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
@@ -50,8 +51,35 @@ type v2DayMark struct {
 // aborted_operational so a new window may be declared. Once the evidence is
 // complete, a window that misses a declared bar concludes failed.
 func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b account.CappedState, starts []strategytrial.Start, pending bool, at time.Time, gateT *float64, gateK int) forward.Assessment {
+	return evaluateDailyAlpha(p, w, b, starts, pending, at, dailyAlphaMode{gateT: gateT, gateK: gateK})
+}
+
+// dailyAlphaMode selects what a daily-alpha assessment reads and tests. The
+// zero value with a gate t is policy v2. forwardOnly is the forward-trial
+// policy: it reads the trial book's ordinary cycles, which carry their own
+// benchmark observation, and tests the forward t alone at the plan's level
+// divided by the programme's trial count.
+type dailyAlphaMode struct {
+	gateT       *float64
+	gateK       int
+	forwardOnly bool
+	trialID     string
+	programme   []string
+	// unavailable reports the assessment unavailable for this reason before
+	// reading the book.
+	unavailable string
+}
+
+func evaluateDailyAlpha(p forward.AssessmentPlanRecord, w forward.Record, b account.CappedState, starts []strategytrial.Start, pending bool, at time.Time, mode dailyAlphaMode) forward.Assessment {
 	d := w.Declaration
-	a := forward.Assessment{PlanID: p.Plan.ID, DeclarationID: d.ID, StrategyID: d.StrategyID, SleeveID: d.SleeveID, Policy: forward.AssessmentPolicyV2, At: at.UTC(), Status: "unavailable", PlanSHA256: p.SHA256, WindowSHA256: w.SHA256, SourceSHA256: w.SourceSHA256, JournalVersion: b.Version, JournalSHA256: workerplan.Hash(b), SearchStarts: starts, SearchTotal: int64(len(starts)), FamilySHA256: workerplan.Hash(starts), FillSHA256: []string{}}
+	policy := forward.AssessmentPolicyV2
+	if mode.forwardOnly {
+		policy = forward.AssessmentPolicyForwardOnly
+	}
+	a := forward.Assessment{PlanID: p.Plan.ID, DeclarationID: d.ID, StrategyID: d.StrategyID, SleeveID: d.SleeveID, Policy: policy, At: at.UTC(), Status: "unavailable", PlanSHA256: p.SHA256, WindowSHA256: w.SHA256, SourceSHA256: w.SourceSHA256, JournalVersion: b.Version, JournalSHA256: workerplan.Hash(b), SearchStarts: starts, SearchTotal: int64(len(starts)), FamilySHA256: workerplan.Hash(starts), FillSHA256: []string{}}
+	if mode.forwardOnly {
+		a.TrialID, a.ProgrammeRule, a.Programme, a.ProgrammeTotal = mode.trialID, forward.ProgrammeRule, slices.Clone(mode.programme), len(mode.programme)
+	}
 	finish := func(reason string) forward.Assessment {
 		a.Reason = reason
 		if w.Declaration.Rehearsal && a.Status == "passed" {
@@ -61,11 +89,16 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 		a.SHA256 = workerplan.Hash(a)
 		return a
 	}
+	if mode.unavailable != "" {
+		return finish(mode.unavailable)
+	}
 	if pending {
 		return finish("family_accounting_pending")
 	}
-	// A lifecycle probe registers no trials, so only a rehearsal may have none.
-	if a.SearchTotal < 1 && !d.Rehearsal || a.SearchTotal < w.SearchTotal || a.SearchTotal > d.MaxSearchTrials {
+	// A lifecycle probe registers no trials, so only a rehearsal may have
+	// none. A forward trial's own family is empty by design: its multiple
+	// testing is charged to the programme instead.
+	if a.SearchTotal < 1 && !d.Rehearsal && !mode.forwardOnly || a.SearchTotal < w.SearchTotal || a.SearchTotal > d.MaxSearchTrials {
 		return finish("actual_search_total_outside_declaration")
 	}
 	if at.Before(d.OutcomeDeadline) {
@@ -89,10 +122,24 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 	// The benchmark index at the window's latest qualification observation.
 	index := ""
 	for _, e := range eventsAfterAbort(b, d.SleeveID) {
-		if e.Kind == "qualification_plan" && e.Incubation != nil && e.Incubation.Qualification != nil && e.Incubation.Qualification.PlanID == p.Plan.ID {
+		if !mode.forwardOnly && e.Kind == "qualification_plan" && e.Incubation != nil && e.Incubation.Qualification != nil && e.Incubation.Qualification.PlanID == p.Plan.ID {
 			plans[e.Incubation.Rebalance.ID] = *e.Incubation
 			observations = append(observations, *e.Incubation)
 			index = e.Incubation.Qualification.Benchmark.Index
+		}
+		// A forward trial's window is the trial book's ordinary cycles that
+		// bind the sleeve to this declaration, up to the outcome deadline.
+		// Each carries the cycle's benchmark observation; it is read as the
+		// collection a qualification plan would carry.
+		if mode.forwardOnly && e.Kind == "incubation_plan" && e.Incubation != nil && !e.Incubation.Protective() && e.Incubation.ForwardDeclarations[d.SleeveID] == d.ID && !e.Incubation.DecidedAt.Before(d.WindowStart) && e.At.Before(d.OutcomeDeadline) && ownsSleeve(*e.Incubation, d.SleeveID) {
+			if e.Incubation.Benchmark == nil || e.Incubation.Benchmark.StrategyID != d.Benchmark.StrategyID {
+				return finish("benchmark_custody_unavailable")
+			}
+			plan := *e.Incubation
+			plan.Qualification = &forward.Collection{PlanID: p.Plan.ID, Benchmark: *e.Incubation.Benchmark}
+			plans[plan.Rebalance.ID] = plan
+			observations = append(observations, plan)
+			index = plan.Qualification.Benchmark.Index
 		}
 		if e.Kind == "incubation_plan" && e.Incubation != nil && e.Incubation.Protective() && e.Incubation.ForwardDeclarations[d.SleeveID] == d.ID {
 			for _, owner := range e.Incubation.Rebalance.Sleeves {
@@ -149,6 +196,14 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 			return finish("journal_replay_unavailable")
 		} else if pending {
 			return finish("pending_window_orders")
+		}
+		// A trial that took part in the whole window and never traded gave
+		// its rule every chance: that is a result, not an outage.
+		if mode.forwardOnly {
+			if a.Sessions = observedDays(observations); a.Sessions >= d.MinSessions {
+				a.Status = "failed"
+				return finish("no_forward_trades")
+			}
 		}
 		a.Status = "aborted_operational"
 		return finish("operational_collection_incomplete")
@@ -356,7 +411,7 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 		days = append(days, day)
 	}
 	slices.Sort(days)
-	var series []float64
+	var series, netSeries []float64
 	sumRate, net, matched := new(big.Rat), new(big.Rat), new(big.Rat)
 	peak, dd := new(big.Rat), new(big.Rat)
 	// Seed with a zero mark at the first benchmark index so the first
@@ -375,7 +430,13 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 		f, _ := rate.Float64()
 		series = append(series, f)
 		sumRate.Add(sumRate, rate)
-		net.Add(net, new(big.Rat).Quo(retUSD, peakInvested))
+		netRate := new(big.Rat).Quo(retUSD, peakInvested)
+		net.Add(net, netRate)
+		if mode.forwardOnly {
+			n, _ := netRate.Float64()
+			netSeries = append(netSeries, n)
+			a.Daily = append(a.Daily, forward.DailyReturn{Date: day, Net: netRate.FloatString(12), Excess: rate.FloatString(12)})
+		}
 		matched.Add(matched, new(big.Rat).Quo(matchedUSD, peakInvested))
 		// The declared ceiling bounds what the sleeve itself lost, as in v1,
 		// not what it lost against the benchmark.
@@ -401,7 +462,21 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 	a.ModelFees = modelFees.FloatString(12)
 	a.NetReturn = net.FloatString(18)
 	a.BenchmarkReturn = matched.FloatString(18)
+	if mode.forwardOnly {
+		a.Volatility = strconv.FormatFloat(sampleDeviation(netSeries), 'f', 12, 64)
+	}
 	if a.Sessions < d.MinSessions || a.IndependentDecisions < d.MinIndependentDecisions {
+		// The outcome deadline has passed and the sleeve is flat, so a
+		// trial's evidence is complete. Too few marked days means cycles
+		// were missed; too few trades is the rule's own result.
+		if mode.forwardOnly && a.Sessions < d.MinSessions {
+			a.Status = "aborted_operational"
+			return finish("too_few_forward_sessions")
+		}
+		if mode.forwardOnly {
+			a.Status = "failed"
+			return finish("too_few_forward_trades")
+		}
 		return finish("insufficient_independent_holdout_samples")
 	}
 	// Replay tolerance (declared on the v2 plan).
@@ -436,6 +511,10 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 		fwdT = mean / (math.Sqrt(variance) / math.Sqrt(float64(len(series))))
 	}
 	a.AlphaT = strconv.FormatFloat(fwdT, 'f', 6, 64)
+	if mode.forwardOnly {
+		return forwardOnlyTest(p, w, b, &a, sumRate, dd, fwdT, finish)
+	}
+	gateT, gateK := mode.gateT, mode.gateK
 	if gateT == nil || gateK < 1 {
 		// A lifecycle probe's gate measures no alpha, so its rehearsal ends
 		// here: the whole collection path ran, and there is nothing to test.
@@ -469,29 +548,120 @@ func evaluateForwardV2(p forward.AssessmentPlanRecord, w forward.Record, b accou
 	return finish("forward_v2_consistency_passed")
 }
 
+// forwardOnlyTest is the forward-only policy's test, once the window's
+// evidence is complete: the forward t alone against the one-sided critical
+// value at the plan's level divided by the programme's trial count, the
+// gate's family-wise rule charged where the evidence is.
+func forwardOnlyTest(p forward.AssessmentPlanRecord, w forward.Record, b account.CappedState, a *forward.Assessment, excess, drawdown *big.Rat, forwardT float64, finish func(string) forward.Assessment) forward.Assessment {
+	d := w.Declaration
+	k := int64(a.ProgrammeTotal)
+	critical := forward.CriticalTAt(float64(p.Plan.AlphaBasisPoints)/10000, int(k))
+	a.Level = big.NewRat(p.Plan.AlphaBasisPoints, 10000*k).FloatString(18)
+	a.CriticalT = strconv.FormatFloat(critical, 'f', 6, 64)
+	a.Status = "failed"
+	minExcess, _ := new(big.Rat).SetString(d.MinimumNetExcess)
+	if excess.Sign() <= 0 || excess.Cmp(minExcess) <= 0 {
+		return finish("net_forward_alpha_not_above_zero")
+	}
+	if !(forwardT >= critical) {
+		return finish("forward_alpha_below_critical")
+	}
+	maxDD, _ := new(big.Rat).SetString(d.MaximumDrawdown)
+	if drawdown.Cmp(maxDD) > 0 {
+		return finish("declared_drawdown_exceeded")
+	}
+	// An owner control is a decision about the book now, not evidence about
+	// the theory: the trial waits, and a later assessment can pass it.
+	if err := account.CheckQualificationControls(b, d.StrategyID); err != nil {
+		a.Status = "unavailable"
+		return finish("owner_or_hard_risk_control")
+	}
+	a.Status = "passed"
+	return finish("forward_only_alpha_passed")
+}
+
+func ownsSleeve(p account.IncubationPlan, sleeve string) bool {
+	for _, s := range p.Rebalance.Sleeves {
+		if s.ID == sleeve {
+			return true
+		}
+	}
+	return false
+}
+
+// observedDays counts the New York days with at least one observation.
+func observedDays(plans []account.IncubationPlan) int {
+	days := map[string]bool{}
+	for _, p := range plans {
+		days[p.Rebalance.At.In(newYork).Format(time.DateOnly)] = true
+	}
+	return len(days)
+}
+
+func sampleDeviation(xs []float64) float64 {
+	if len(xs) < 2 {
+		return 0
+	}
+	mean := 0.0
+	for _, x := range xs {
+		mean += x
+	}
+	mean /= float64(len(xs))
+	v := 0.0
+	for _, x := range xs {
+		v += (x - mean) * (x - mean)
+	}
+	return math.Sqrt(v / float64(len(xs)-1))
+}
+
+// forwardOnlyInputs is what a forward-only assessment reads besides the book:
+// the recorded trial whose plan it assesses, and the programme's trial IDs,
+// sorted. Neither is part of the journal, so the assessment records both.
+type forwardOnlyInputs struct {
+	trial     *forwardtrial.Trial
+	programme []string
+}
+
+// newForwardOnlyInputs takes the programme from every recorded trial and finds
+// the one that owns plan.
+func newForwardOnlyInputs(trials []forwardtrial.Trial, plan string) forwardOnlyInputs {
+	var in forwardOnlyInputs
+	for i := range trials {
+		in.programme = append(in.programme, trials[i].ID)
+		if trials[i].PlanID == plan {
+			in.trial = &trials[i]
+		}
+	}
+	slices.Sort(in.programme)
+	return in
+}
+
+// evaluateForwardOnly assesses a forward trial's plan. Only a plan admission
+// recorded for a trial, under a forward-trial gate, can conclude; any other
+// forward-only plan stays unavailable and can never promote its sleeve.
+func evaluateForwardOnly(p forward.AssessmentPlanRecord, w forward.Record, b account.CappedState, starts []strategytrial.Start, pending bool, at time.Time, g strategygate.Record, in forwardOnlyInputs) forward.Assessment {
+	d := w.Declaration
+	mode := dailyAlphaMode{forwardOnly: true, programme: in.programme}
+	t := in.trial
+	if t != nil {
+		mode.trialID = t.ID
+	}
+	if t == nil || t.PlanID != p.Plan.ID || t.DeclarationID != d.ID || t.SleeveID != d.SleeveID || t.BookID != d.BookID || t.StrategyID != d.StrategyID || t.GateID != d.GateID || g.Declaration.Policy != strategygate.PolicyForwardTrial || g.Declaration.ID != d.GateID || !slices.Contains(in.programme, t.ID) {
+		mode.unavailable = "forward_trial_record_unavailable"
+	}
+	return evaluateDailyAlpha(p, w, b, starts, pending, at, mode)
+}
+
 // evaluateAssessmentForGate dispatches on the plan policy: v1 assessments
-// replay through evaluateForward unchanged; v2 uses the daily-alpha path.
-func evaluateAssessmentForGate(p forward.AssessmentPlanRecord, w forward.Record, b account.CappedState, starts []strategytrial.Start, pending bool, at time.Time, g strategygate.Record) forward.Assessment {
+// replay through evaluateForward unchanged; v2 and forward-only use the
+// daily-alpha path.
+func evaluateAssessmentForGate(p forward.AssessmentPlanRecord, w forward.Record, b account.CappedState, starts []strategytrial.Start, pending bool, at time.Time, g strategygate.Record, in forwardOnlyInputs) forward.Assessment {
 	if p.Plan.Policy == forward.AssessmentPolicyV2 {
 		gateT, gateK := gateAlpha(g)
 		return evaluateForwardV2(p, w, b, starts, pending, at, gateT, gateK)
 	}
 	if p.Plan.Policy == forward.AssessmentPolicyForwardOnly {
-		return forwardOnlyUnavailable(p, w, b, starts, at)
+		return evaluateForwardOnly(p, w, b, starts, pending, at, g, in)
 	}
 	return evaluateForward(p, w, b, starts, pending, at)
-}
-
-// forwardOnlyUnavailable answers an assessment under the forward-only policy,
-// whose scoring is research loop step 5. It reports unavailable, which a later
-// assessment can replace, and never passes or fails a trial.
-func forwardOnlyUnavailable(p forward.AssessmentPlanRecord, w forward.Record, b account.CappedState, starts []strategytrial.Start, at time.Time) forward.Assessment {
-	d := w.Declaration
-	a := forward.Assessment{PlanID: p.Plan.ID, DeclarationID: d.ID, StrategyID: d.StrategyID, SleeveID: d.SleeveID, Policy: forward.AssessmentPolicyForwardOnly, At: at.UTC(), Status: "unavailable", Reason: "forward_only_policy_not_built", PlanSHA256: p.SHA256, WindowSHA256: w.SHA256, SourceSHA256: w.SourceSHA256, JournalVersion: b.Version, JournalSHA256: workerplan.Hash(b), SearchStarts: starts, SearchTotal: int64(len(starts)), FamilySHA256: workerplan.Hash(starts), FillSHA256: []string{}}
-	a.SHA256 = workerplan.Hash(a)
-	return a
-}
-
-func (m *Memory) evaluateAssessment(p forward.AssessmentPlanRecord, w forward.Record, b account.CappedState, starts []strategytrial.Start, pending bool, at time.Time) forward.Assessment {
-	return evaluateAssessmentForGate(p, w, b, starts, pending, at, m.strategyGates[w.Declaration.GateID])
 }

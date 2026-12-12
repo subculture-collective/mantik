@@ -9,6 +9,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
@@ -142,9 +143,16 @@ func (m *Memory) AssessForward(ctx context.Context, id string, now func() time.T
 		at = now()
 	}
 	pending := m.strategyFamilyReadyLocked(w.Declaration.Family) != nil
-	a := m.evaluateAssessment(p, w, b, sortedStarts(m.strategyTrials, w.Declaration.Family), pending, at)
+	in := newForwardOnlyInputs(m.forwardTrialList(), p.Plan.ID)
+	a := evaluateAssessmentForGate(p, w, b, sortedStarts(m.strategyTrials, w.Declaration.Family), pending, at, m.strategyGates[w.Declaration.GateID], in)
 	if a.Status == "unavailable" {
 		return a, nil
+	}
+	if _, e := trialOutcome(in, a); e != nil {
+		return a, e
+	}
+	if _, ok := m.forwardTrialOutcomes[a.TrialID]; ok && a.TrialID != "" {
+		return a, ErrForwardTrialConflict
 	}
 	c := account.BookCommand{ID: "qualification-" + id, Kind: "qualification", At: a.At, Qualification: &a}
 	next, e := account.ApplyCappedCommand(b, c)
@@ -154,7 +162,26 @@ func (m *Memory) AssessForward(ctx context.Context, id string, now func() time.T
 	if e = m.retainCappedLocked(b, next, c); e != nil {
 		return a, e
 	}
+	if e = m.recordForwardTrialOutcomeLocked(in.trial, a); e != nil {
+		return a, e
+	}
 	return clone(a), nil
+}
+
+// trialOutcome builds the outcome record a concluded forward-only assessment
+// writes beside its qualification event; other policies write none.
+func trialOutcome(in forwardOnlyInputs, a forward.Assessment) (*forwardtrial.Outcome, error) {
+	if a.Policy != forward.AssessmentPolicyForwardOnly {
+		return nil, nil
+	}
+	if in.trial == nil {
+		return nil, forwardtrial.ErrInvalid
+	}
+	o, err := forwardtrial.NewOutcome(*in.trial, a)
+	if err != nil {
+		return nil, err
+	}
+	return &o, nil
 }
 func (p *Postgres) loadAssessmentPlan(ctx context.Context, q cappedQuery, id string) (forward.AssessmentPlanRecord, error) {
 	var raw []byte
@@ -283,6 +310,10 @@ func (p *Postgres) AssessForward(ctx context.Context, id string, now func() time
 	if e != nil {
 		return forward.Assessment{}, e
 	}
+	trials, e := loadForwardTrials(ctx, tx)
+	if e != nil {
+		return forward.Assessment{}, e
+	}
 	familyErr := strategyFamilyReady(ctx, tx, w.Declaration.Family)
 	if familyErr != nil && !errors.Is(familyErr, strategytrial.ErrFamilyPending) {
 		return forward.Assessment{}, familyErr
@@ -304,9 +335,13 @@ func (p *Postgres) AssessForward(ctx context.Context, id string, now func() time
 	} else if e = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&at); e != nil {
 		return forward.Assessment{}, e
 	}
-	a := evaluateAssessmentForGate(plan, w, b, starts, pending, at, g)
+	in := newForwardOnlyInputs(trials, plan.Plan.ID)
+	a := evaluateAssessmentForGate(plan, w, b, starts, pending, at, g, in)
 	if a.Status == "unavailable" {
 		return a, tx.Commit(ctx)
+	}
+	if _, e = trialOutcome(in, a); e != nil {
+		return a, e
 	}
 	c := account.BookCommand{ID: "qualification-" + id, Kind: "qualification", At: a.At, Qualification: &a}
 	next, e := account.ApplyCappedCommand(b, c)
@@ -314,6 +349,9 @@ func (p *Postgres) AssessForward(ctx context.Context, id string, now func() time
 		return a, e
 	}
 	if e = retainCappedTx(ctx, tx, b, next, c); e != nil {
+		return a, e
+	}
+	if e = insertForwardTrialOutcome(ctx, tx, in.trial, a); e != nil {
 		return a, e
 	}
 	return a, tx.Commit(ctx)

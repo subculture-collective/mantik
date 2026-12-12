@@ -7,8 +7,9 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"sync"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
 	"git.subcult.tv/subculture-collective/mantik/internal/candidateattempt"
@@ -69,6 +70,7 @@ type Memory struct {
 	theoryChecks               map[string][]theory.Check
 	forwardTrialRuns           map[string]forwardtrial.Run
 	forwardTrials              map[string]forwardtrial.Trial
+	forwardTrialOutcomes       map[string]forwardtrial.Outcome
 	cashRates                  map[string]map[string][]CashRate
 	cashRateResponses          map[string]CashRateResponse
 	tiingoDaily                map[string]map[string][]TiingoDaily

@@ -9,17 +9,37 @@ import (
 	"testing"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/theory"
 )
 
-func TestMemoryForwardTrials(t *testing.T) { forwardTrialContracts(t, NewMemory()) }
+func TestMemoryForwardTrials(t *testing.T) {
+	m := NewMemory()
+	forwardTrialContracts(t, m)
+	forwardTrialOutcomeContracts(t, m, func(tr forwardtrial.Trial, a forward.Assessment) error {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.recordForwardTrialOutcomeLocked(&tr, a)
+	})
+}
 
 func TestPostgresContractsForwardTrials(t *testing.T) {
 	p := timerPostgres(t, "forwardtrials")
 	forwardTrialContracts(t, p)
 	ctx := context.Background()
-	for _, table := range []string{"mantik_forward_trials", "mantik_forward_trial_runs"} {
+	forwardTrialOutcomeContracts(t, p, func(tr forwardtrial.Trial, a forward.Assessment) error {
+		tx, err := p.pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if err = insertForwardTrialOutcome(ctx, tx, &tr, a); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	})
+	for _, table := range []string{"mantik_forward_trials", "mantik_forward_trial_runs", "mantik_forward_trial_outcomes"} {
 		if _, err := p.pool.Exec(ctx, "UPDATE "+table+" SET book_id='other'"); err == nil {
 			t.Fatal("a stored row was rewritten", table)
 		}
@@ -154,5 +174,44 @@ func forwardTrialContracts(t *testing.T, s interface {
 	trials, err := s.ForwardTrials(ctx)
 	if err != nil || len(trials) != 1 || trials[0].ID != trial.ID || !trials[0].WindowStart.Equal(trial.WindowStart) {
 		t.Fatal(trials, err)
+	}
+}
+
+// forwardTrialOutcomeContracts records a trial's concluded assessment once.
+// AssessForward writes it with the book's qualification event; record stands
+// in for that write here.
+func forwardTrialOutcomeContracts(t *testing.T, s ForwardTrialStore, record func(forwardtrial.Trial, forward.Assessment) error) {
+	t.Helper()
+	ctx := context.Background()
+	if outcomes, err := s.ForwardTrialOutcomes(ctx); err != nil || outcomes == nil || len(outcomes) != 0 {
+		t.Fatal(outcomes, err)
+	}
+	trials, err := s.ForwardTrials(ctx)
+	if err != nil || len(trials) == 0 {
+		t.Fatal(trials, err)
+	}
+	tr := trials[0]
+	a := forward.Assessment{PlanID: tr.PlanID, StrategyID: tr.StrategyID, SleeveID: tr.SleeveID, Policy: forward.AssessmentPolicyForwardOnly, TrialID: tr.ID,
+		Status: "failed", Reason: "no_forward_trades", At: tr.OutcomeDeadline, ProgrammeRule: forward.ProgrammeRule, Programme: []string{tr.ID}, ProgrammeTotal: 1}
+	passed := a
+	passed.Status = "passed"
+	if err = record(tr, passed); !errors.Is(err, forwardtrial.ErrInvalid) {
+		t.Fatal("a pass without credit was recorded", err)
+	}
+	if err = record(tr, a); err != nil {
+		t.Fatal(err)
+	}
+	later := a
+	later.At = a.At.Add(time.Hour)
+	if err = record(tr, later); !errors.Is(err, ErrForwardTrialConflict) {
+		t.Fatal("a trial concluded twice", err)
+	}
+	outcomes, err := s.ForwardTrialOutcomes(ctx)
+	if err != nil || len(outcomes) != 1 {
+		t.Fatal(outcomes, err)
+	}
+	o := outcomes[0]
+	if o.TrialID != tr.ID || o.SetID != tr.SetID || o.Number != tr.Number || o.Attempt != tr.Attempt || o.Status != "failed" || o.Reason != "no_forward_trades" || !o.At.Equal(a.At) || o.Assessment.ProgrammeTotal != 1 {
+		t.Fatal(o)
 	}
 }

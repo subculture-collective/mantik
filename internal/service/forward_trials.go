@@ -67,6 +67,16 @@ func AdmitForwardTrials(ctx context.Context, store ForwardTrialAdmissionStore, b
 	if err != nil {
 		return forwardtrial.Run{}, false, err
 	}
+	// A promoted trial sizes from the qualified share, not the trials' pool,
+	// so it no longer takes one of the running trials' places. Its stocks
+	// stay counted: the book's safety worker watches them.
+	promoted, err := PromotedSleeves(state)
+	if err != nil {
+		return forwardtrial.Run{}, false, err
+	}
+	for sleeve := range promoted {
+		delete(active, sleeve)
+	}
 	leads, err := store.TheoryLeads(ctx)
 	if err != nil {
 		return forwardtrial.Run{}, false, err
@@ -178,9 +188,11 @@ type ForwardTrialListing struct {
 // ForwardTrialBook is a trial book's sleeve records, read when asked. A book
 // that cannot be read says why instead.
 type ForwardTrialBook struct {
-	Sleeves     map[string]account.SleeveRecord `json:"sleeves"`
-	ObservedAt  time.Time                       `json:"observed_at"`
-	Unavailable string                          `json:"unavailable,omitempty"`
+	Sleeves map[string]account.SleeveRecord `json:"sleeves"`
+	// Standings is each trial sleeve's concluded assessment and promotion.
+	Standings   map[string]TrialStanding `json:"standings,omitempty"`
+	ObservedAt  time.Time                `json:"observed_at"`
+	Unavailable string                   `json:"unavailable,omitempty"`
 }
 
 // ForwardTrialBooks reads the sleeve records of every book that has a trial.
@@ -202,6 +214,11 @@ func ForwardTrialBooks(ctx context.Context, store any, trials []forwardtrial.Tri
 		state, err := books.CappedBook(ctx, t.BookID)
 		if err == nil {
 			b.Sleeves, err = account.SleeveRecords(state)
+		}
+		if err == nil {
+			if b.Standings = TrialStandings(state); len(b.Standings) == 0 {
+				b.Standings = nil
+			}
 		}
 		if err != nil {
 			b.Sleeves, b.Unavailable = map[string]account.SleeveRecord{}, "book_unavailable"
