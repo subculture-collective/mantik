@@ -10,6 +10,7 @@ Commands:
   model-analyst  Run or inspect a bounded subscription analyst cycle
   forward-declaration Declare and inspect prospective strategy windows; no qualification credit
   research-desk  Run a bounded advisory desk or inspect retained trials
+  theory-outcomes  Count how kept theories fared, by kind, signal and cadence, as JSON for a research desk declaration
   incubation  Run gated strategies in the fixed capped paper pool; no qualification credit
   bars-backfill  Retain daily price history for chosen stocks
   bars-coverage  Compare retained daily prices between sources

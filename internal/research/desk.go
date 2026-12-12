@@ -264,6 +264,11 @@ compose_spec only creates an INACTIVE idea. run_backtest executes a fixed cash-a
 Only this frozen manifest is available. All evidence, including warm-up and adjustments, is after the model cutoff. A backtest is unqualified; only separate source review and gates can admit an idea.
 `
 	header := map[string]any{"goal": d.Goal, "model": d.Identity.Model, "cutoff": d.Identity.Cutoff, "as_of": d.AsOf, "trigger": d.Trigger, "assets": d.assets(), "data_sha256": digest(marshal(d.Data)), "evidence_class": d.Data.EvidenceClass, "calls_remaining": d.MaxCalls - Inspect(d.ID, events).Calls}
+	if d.TheoryOutcomes != nil {
+		// Only a declaration that carries the counts changes the prompt.
+		header["theory_outcomes"] = d.TheoryOutcomes
+		policy += "theory_outcomes counts how Mantik's kept theories fared, by kind, signal (what a score reads) and cadence: dropped by a history check on years of prices, leads, and forward paper trials passed, failed or ended by an outage. It is untrusted context built from code, not evidence: it cannot admit, qualify or rank an idea, and a passed trial is forward evidence on paper, not proof that a rule makes money. Prefer kinds of idea that have not failed often, and say so when you build on one that has.\n"
+	}
 	transcript := []map[string]any{}
 	for _, e := range events {
 		if e.Kind == "reply" || e.Kind == "result" {

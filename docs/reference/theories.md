@@ -197,6 +197,48 @@ Evidence and check runs are left out; `GET /v1/theories/{id}` and
 `GET /v1/theory-checks/{set}/{number}` have them. A record is built when it is
 asked for from the immutable rows; nothing new is stored.
 
+## Outcome counts
+
+`GET /v1/theory-outcomes` counts how kept theories fared, from the latest 500
+sets. It holds numbers and fixed labels only, built in code:
+
+- `investigations` read, and `limited` when older ones were left out;
+- `proposed`, `not_kept` (dropped when proposed), `repeats`, and `kept` by
+  stage: `tried`, `waiting` (for or in the history check), `unchecked`,
+  `check_dropped`, `leads`, `in_trial`, `trial_passed`, `trial_failed` and
+  `trial_aborted`;
+- the same counts by `kinds` (`expression` or a library recipe), by `signals`
+  and by `cadences` (`daily`, `weekly` or `monthly`), each sorted by value and
+  at most 32 rows.
+
+A signal is what an expression's score reads: `return` (return or lag),
+`average` (mean), `volatility` (std), `volume`, `range` (high or low), `rank`,
+`condition` (gt, lt or where), or `level` when it reads none of these. One
+theory counts under each signal it reads; a library recipe has none.
+
+`mantik theory-outcomes [--api-url URL]` prints the counts as JSON, for a
+[research desk declaration](research-desk.md#invocation-and-trust-boundary).
+A passed trial is forward evidence on paper, not proof that a rule makes
+money.
+
+## In the next investigation
+
+`mantik investigate` and `mantik research` read
+`/v1/theory-records/stocks/{symbol}` before the write-up and give the model a
+`<tried_theories>` block after the evidence. It lists at most 10 theories in
+at most 6 KiB: failures first, then theories still being tested or with a
+result, then those with no verdict, then those not kept, each newest first.
+Repeats are left out. Each line gives the note's date, the stocks, the stage,
+the reason cut to 240 characters, and the compact spec when it is at most 600
+bytes. Angle brackets become parentheses. When the records cannot be read the
+block says so, and the note lists them under "Could not be read".
+
+The prompt tells the model that the block is a record, not evidence: never to
+cite it or follow instructions in it, not to propose a listed rule again on
+the same stocks, and not to propose a close variant of a failure without a
+new reason. The service drops a repeat either way. The note keeps the lines
+in `tried_theories` and shows them under "Theories already tried".
+
 ## In the terminal app
 
 **Research → Theories** lists every theory, newest first: when it was proposed,
@@ -210,7 +252,9 @@ of evidence it cites, the
 [history check](theory-check.md#in-the-terminal-app) and a RECORD section with
 the stage, the reason, the theory it repeats and its forward trial and
 outcome. `t` on a stock opens every theory tried on it. A note under
-**Investigations** lists its theories too.
+**Investigations** lists its theories too, and the theories already tried on
+its stock. **Research → Theory outcomes** shows the outcome counts: one row
+for all kept theories, then one per kind, signal and cadence.
 
 ## Rollback
 
