@@ -331,27 +331,40 @@ func (m *tuiModel) askInvestigate(symbol string) tea.Cmd {
 	})
 }
 
+// stocksArgs asks bluesky-watch for the listed stocks, or for any stock when
+// the list is empty.
+func stocksArgs(text string) ([]string, error) {
+	list, err := parseSymbols(text)
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return []string{"--any-stock"}, nil
+	}
+	return []string{"--symbols", strings.Join(list, ",")}, nil
+}
+
+const stocksHint = "Leave empty for any stock, or list up to 16, for example AAPL, SPY, NVDA."
+
 func (m *tuiModel) askBluesky(account string, symbols []string) tea.Cmd {
 	return m.ask(&formOverlay{
 		title: "Follow a Bluesky account",
-		intro: "Mantik keeps its posts that mention one of these stocks as $SYMBOL, and starts research from them. A post never places an order.",
+		intro: "Mantik keeps its posts that name a listed US stock as $SYMBOL, and starts research from them. A post never places an order.",
 		fields: []*formField{
 			textField("Account", "A handle such as name.bsky.social, or the address of a profile.", account),
-			textField("Stocks", "Up to 16 symbols, for example AAPL, SPY, NVDA.", strings.Join(symbols, ", ")),
+			textField("Stocks", stocksHint, strings.Join(symbols, ", ")),
 		},
 		submit: func(m *tuiModel, v []string) (tea.Cmd, error) {
 			actor := blueskyActor(v[0])
 			if actor == "" {
 				return nil, errors.New("type the account's handle")
 			}
-			list, err := parseSymbols(v[1])
+			stocks, err := stocksArgs(v[1])
 			if err != nil {
 				return nil, err
 			}
-			if len(list) == 0 {
-				return nil, errors.New("name at least one stock to look for")
-			}
-			return m.startMantik("Following "+actor, nil, "bluesky-watch", "--api-url", m.env.base, "--account", actor, "--symbols", strings.Join(list, ","), "--resume"), nil
+			args := append([]string{"bluesky-watch", "--api-url", m.env.base, "--account", actor}, stocks...)
+			return m.startMantik("Following "+actor, nil, append(args, "--resume")...), nil
 		},
 	})
 }
@@ -385,13 +398,27 @@ func watchActions() []tuiAction {
 				return nil
 			}
 			p := w.Policy.Command.Policy
-			return m.ask(&formOverlay{title: "Stocks to look for in posts by " + watchName(w), fields: []*formField{textField("Stocks", "Up to 16 symbols.", strings.Join(p.Symbols, ", "))}, submit: func(m *tuiModel, v []string) (tea.Cmd, error) {
-				list, err := parseSymbols(v[0])
-				if err != nil || len(list) == 0 {
-					return nil, errors.Join(err, errors.New("name at least one stock"))
+			return m.ask(&formOverlay{title: "Stocks to look for in posts by " + watchName(w), fields: []*formField{textField("Stocks", stocksHint, strings.Join(p.Symbols, ", "))}, submit: func(m *tuiModel, v []string) (tea.Cmd, error) {
+				stocks, err := stocksArgs(v[0])
+				if err != nil {
+					return nil, err
 				}
-				return m.startMantik("Changing "+watchName(w), nil, "bluesky-watch", "--api-url", m.env.base, "--account", p.AccountID, "--symbols", strings.Join(list, ",")), nil
+				return m.startMantik("Changing "+watchName(w), nil, append([]string{"bluesky-watch", "--api-url", m.env.base, "--account", p.AccountID}, stocks...)...), nil
 			}})
+		}},
+		{"a", "look for any stock", func(m *tuiModel, row *tuiRow) tea.Cmd {
+			w, ok := watch(row)
+			if !ok {
+				return nil
+			}
+			if w.Policy.Command.Policy.AnyStock {
+				m.say(toneNone, watchName(w)+" already looks for any stock.")
+				return nil
+			}
+			m.overlay = &confirmOverlay{title: "Look for any stock in posts by " + watchName(w) + "?", lines: []string{"Mantik will keep its posts that name any listed US stock as $SYMBOL, not only " + watchStocks(w.Policy.Command.Policy) + "."}, yes: func(m *tuiModel) tea.Cmd {
+				return m.startMantik("Changing "+watchName(w), nil, "bluesky-watch", "--api-url", m.env.base, "--account", w.Policy.Command.Policy.AccountID, "--any-stock")
+			}}
+			return nil
 		}},
 		{"p", "pause or resume", func(m *tuiModel, row *tuiRow) tea.Cmd {
 			w, ok := watch(row)
@@ -677,7 +704,7 @@ func tuiRuns() []tuiRun {
 		{"Research what is due", "Investigates up to two stocks that your followed accounts posted about, or that you hold, watch or follow.", func(m *tuiModel) tea.Cmd {
 			return m.startMantik("Researching what is due", nil, "research", "--api-url", m.env.base, "--dir", m.env.dir)
 		}},
-		{"Follow a Bluesky account", "Keeps its posts about the stocks you choose, and starts research from them.", func(m *tuiModel) tea.Cmd { return m.askBluesky("", nil) }},
+		{"Follow a Bluesky account", "Keeps its posts that name a stock, and starts research from them.", func(m *tuiModel) tea.Cmd { return m.askBluesky("", nil) }},
 		{"Run the collector now", "Takes one set of prices for the open trading window, as the timer does every weekday.", runCollector},
 		{"Write today's brief", "Writes the paper book's daily report and keeps it in Mantik's private files.", func(m *tuiModel) tea.Cmd {
 			book := m.env.bookID()

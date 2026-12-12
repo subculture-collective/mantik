@@ -59,9 +59,19 @@ func TestSaveBlueskyWatch(t *testing.T) {
 		},
 		"no change":            {edit: blueskyEdit{Account: "some.one.example", Symbols: []string{"AAPL", "SPY"}, Enabled: &yes}, message: "No change"},
 		"a new account paused": {edit: blueskyEdit{Account: newDID, Enabled: &no}, err: "is not followed"},
-		"no stocks":            {edit: blueskyEdit{Account: newDID}, err: "at least one stock"},
-		"an unknown account":   {edit: blueskyEdit{Account: "nobody.example", Symbols: []string{"SPY"}}, err: "cannot find nobody.example"},
-		"not an account":       {edit: blueskyEdit{Account: "two words", Symbols: []string{"SPY"}}, err: "Bluesky handle"},
+		"a new account looks for any stock": {
+			edit:    blueskyEdit{Account: newDID},
+			want:    socialwatch.PolicyCommand{ReceiverID: "receiver-1", Policy: socialwatch.Policy{ID: "watch-some-one-2", Provider: "bluesky", AccountID: newDID, Symbols: []string{}, AnyStock: true, Behavior: "research", MaxObservationDelaySeconds: blueskyWatchDelay, Enabled: true}},
+			message: "Following Some-One.bsky.social for posts about any stock.",
+		},
+		"any stock": {
+			edit:    blueskyEdit{Account: followedDID, AnyStock: true},
+			want:    socialwatch.PolicyCommand{ReceiverID: "receiver-1", PreviousSHA256: "previous", Policy: socialwatch.Policy{ID: "watch-some-one", Provider: "bluesky", AccountID: followedDID, Symbols: []string{}, AnyStock: true, Behavior: "research", MaxObservationDelaySeconds: 3600, Enabled: true}},
+			message: "Updated some.one.example for posts about any stock.",
+		},
+		"both":               {edit: blueskyEdit{Account: followedDID, Symbols: []string{"SPY"}, AnyStock: true}, err: "not both"},
+		"an unknown account": {edit: blueskyEdit{Account: "nobody.example", Symbols: []string{"SPY"}}, err: "cannot find nobody.example"},
+		"not an account":     {edit: blueskyEdit{Account: "two words", Symbols: []string{"SPY"}}, err: "Bluesky handle"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var sent []socialwatch.PolicyCommand

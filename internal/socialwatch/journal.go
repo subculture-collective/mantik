@@ -33,12 +33,16 @@ var sourceID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$`)
 var pin = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var symbolPattern = regexp.MustCompile(`^[A-Z][A-Z0-9.-]{0,15}$`)
 
+// Policy is one watch version. AnyStock matches any listed US stock a post
+// names, with empty Symbols. Older policies omit it, so their bytes and
+// digests are unchanged.
 type Policy struct {
 	Follow                     *FollowBounds `json:"follow,omitempty"`
 	ID                         string        `json:"id"`
 	Provider                   string        `json:"provider"`
 	AccountID                  string        `json:"account_id"`
 	Symbols                    []string      `json:"symbols"`
+	AnyStock                   bool          `json:"any_stock,omitempty"`
 	Behavior                   string        `json:"behavior"`
 	RuleID                     string        `json:"rule_id"`
 	MaxObservationDelaySeconds int64         `json:"max_observation_delay_seconds"`
@@ -57,7 +61,12 @@ func validSymbols(a []string, required bool) bool {
 	return true
 }
 func (p Policy) Validate() error {
-	if !paperaccount.ID.MatchString(p.ID) || !providerPattern.MatchString(p.Provider) || !sourceID.MatchString(p.AccountID) || !validSymbols(p.Symbols, true) || p.MaxObservationDelaySeconds < 1 || p.MaxObservationDelaySeconds > 86400 {
+	if !paperaccount.ID.MatchString(p.ID) || !providerPattern.MatchString(p.Provider) || !sourceID.MatchString(p.AccountID) || !validSymbols(p.Symbols, !p.AnyStock) || p.MaxObservationDelaySeconds < 1 || p.MaxObservationDelaySeconds > 86400 {
+		return ErrInvalid
+	}
+	// Only Bluesky intake can name stocks it was not given, and only research
+	// may act on them: copy-follow needs a fixed list of quoted symbols.
+	if p.AnyStock && (len(p.Symbols) != 0 || p.Provider != "bluesky" || p.Behavior != "research") {
 		return ErrInvalid
 	}
 	if p.Provider == "bluesky" && !bluesky.ValidDID(p.AccountID) {
@@ -483,7 +492,7 @@ func (p *projection) capture(c CaptureCommand, at time.Time) (CaptureRecord, err
 		r.PolicyStatus = "observation_delay_exceeded"
 	case o.Kind == "delete":
 		r.PolicyStatus = "source_deleted"
-	case !intersects(w.Symbols, o.Symbols):
+	case w.AnyStock && len(o.Symbols) == 0, !w.AnyStock && !intersects(w.Symbols, o.Symbols):
 		r.PolicyStatus = "instrument_not_watched_or_unresolved"
 	case w.Behavior == "bounded_paper_follow" && o.Activity == nil:
 		r.PolicyStatus = "copy_activity_required"

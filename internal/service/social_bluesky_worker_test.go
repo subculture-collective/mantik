@@ -111,7 +111,7 @@ func TestSocialBlueskyWorkerIntakeDeduplicationDeletionAndDispatch(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker, err := NewSocialBlueskyWorker(client, j, true)
+	worker, err := NewSocialBlueskyWorker(client, j, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestSocialBlueskyWorkerIntakeDeduplicationDeletionAndDispatch(t *testing.T)
 		t.Fatal(err)
 	}
 	defer func() { _ = j2.Close() }()
-	worker2, err := NewSocialBlueskyWorker(client, j2, true)
+	worker2, err := NewSocialBlueskyWorker(client, j2, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestSocialBlueskyWorkerScopedFailuresOutageAndReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = j.Close() }()
-	worker, err := NewSocialBlueskyWorker(client, j, false)
+	worker, err := NewSocialBlueskyWorker(client, j, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

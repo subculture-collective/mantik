@@ -16,6 +16,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/routing"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
+	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 )
 
 // researchService has an open case about POST, a holding in TEST, and a
@@ -175,6 +176,28 @@ func TestWindowState(t *testing.T) {
 	} {
 		if got, _ := windowState(c.window, c.all, now); got != c.want {
 			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+// An any-stock watch names no stocks of its own: research follows the cases
+// its posts open.
+func TestResearchFollowsAnyStockPosts(t *testing.T) {
+	at := time.Now().UTC().Add(-time.Hour)
+	c := domain.RoutingCase{ID: "case-1", Owner: routing.OwnedSocialResearchSource, Behavior: "research", Status: "open", UpdatedAt: at}
+	policy := socialwatch.Policy{ID: "watch-someone", Provider: "bluesky", AccountID: "did:plc:someone", Symbols: []string{}, AnyStock: true, Behavior: "research", MaxObservationDelaySeconds: 86400, Enabled: true}
+	env := &tuiEnv{ctx: t.Context(), dir: t.TempDir(), base: tuiService(t, map[string]any{
+		"/v1/cases":          domain.CaseCatalog{Routing: []domain.RoutingCase{c}},
+		"/v1/cases/case-1":   domain.CaseInspection{Routing: &c, LastDefinition: &domain.TriggerDefinition{Requirements: domain.SourceRequirements{Symbol: "CSCO"}}},
+		"/v1/social-history": socialwatch.Catalog{ReceiverID: "receiver-1", Watches: []socialwatch.WatchView{{Policy: socialwatch.PolicyRecord{Command: socialwatch.PolicyCommand{Policy: policy}}}}, History: []socialwatch.Entry{}},
+	})}
+	due, err := researchDue(t.Context(), env, time.Now(), 20*time.Hour)
+	if err != nil || len(due) == 0 || due[0].Symbol != "CSCO" || !strings.Contains(due[0].Question, "posted about") {
+		t.Fatal(due, err)
+	}
+	for _, task := range due {
+		if !stockSymbol.MatchString(task.Symbol) {
+			t.Fatal(due)
 		}
 	}
 }

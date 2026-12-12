@@ -582,7 +582,11 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	if err != nil {
 		return err
 	}
-	blueskyWorker, blueskyJournal, err := openSocialBluesky(socialBluesky, automaticSocialResearch)
+	var stocks service.StockChecker
+	if market != nil { // a nil pointer in the interface would not be nil
+		stocks = market
+	}
+	blueskyWorker, blueskyJournal, err := openSocialBluesky(socialBluesky, automaticSocialResearch, stocks)
 	if err != nil {
 		return err
 	}

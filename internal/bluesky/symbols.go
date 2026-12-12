@@ -53,3 +53,29 @@ func ExtractSymbols(text string, facets []Facet, watched []string) []string {
 	slices.Sort(out)
 	return out
 }
+
+// ExtractCashtags finds the sorted unique symbols a post names explicitly:
+// $TICKER cashtags in its text and tag facets written with a $. Hashtags and
+// bare uppercase words are not candidates, because ordinary words such as
+// #AI or NOW are also listed tickers.
+func ExtractCashtags(text string, facets []Facet) []string {
+	found := map[string]bool{}
+	for _, f := range facets {
+		for _, feat := range f.Features {
+			if tag := strings.TrimSpace(feat.Tag); feat.Type == "app.bsky.richtext.facet#tag" && strings.HasPrefix(tag, "$") {
+				if m := cashtagPattern.FindStringSubmatch(tag); m != nil && len(m[0]) == len(tag) {
+					found[strings.ToUpper(m[2])] = true
+				}
+			}
+		}
+	}
+	for _, m := range cashtagPattern.FindAllStringSubmatch(text, -1) {
+		found[strings.ToUpper(m[2])] = true
+	}
+	out := make([]string, 0, len(found))
+	for sym := range found {
+		out = append(out, sym)
+	}
+	slices.Sort(out)
+	return out
+}

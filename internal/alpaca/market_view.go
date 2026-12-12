@@ -72,6 +72,7 @@ type StockEvent struct {
 type StockDescription struct {
 	Symbol       string `json:"symbol"`
 	Name         string `json:"name"`
+	Class        string `json:"class"`
 	Exchange     string `json:"exchange"`
 	Status       string `json:"status"`
 	Tradable     bool   `json:"tradable"`
@@ -323,7 +324,7 @@ func (v *MarketView) Describe(ctx context.Context, symbol string) (StockDescript
 	if a.Symbol != symbol {
 		return StockDescription{}, errors.New("market view returned another stock")
 	}
-	a.Name, a.Exchange, a.Status = displayText(a.Name, 120), displayText(a.Exchange, 20), displayText(a.Status, 20)
+	a.Name, a.Class, a.Exchange, a.Status = displayText(a.Name, 120), displayText(a.Class, 20), displayText(a.Exchange, 20), displayText(a.Status, 20)
 	return a, nil
 }
 

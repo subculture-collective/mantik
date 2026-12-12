@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/bluesky"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
@@ -32,6 +33,33 @@ type BlueskySource interface {
 	GetPosts(context.Context, []string) (bluesky.PostsResult, error)
 }
 
+// StockChecker describes one symbol at the broker. The service's market
+// view is one; any-stock watches need it.
+type StockChecker interface {
+	Describe(context.Context, string) (alpaca.StockDescription, error)
+}
+
+const (
+	// stockCheckAge is how long a symbol's check is trusted.
+	stockCheckAge = 24 * time.Hour
+	// stockChecksPerCycle leaves most of the market view's share of broker
+	// requests to the app. A post waiting for a check is read next cycle.
+	stockChecksPerCycle = 10
+	maxStockChecks      = 4096
+	maxPostSymbols      = 16
+)
+
+type stockCheck struct {
+	listed bool
+	at     time.Time
+}
+
+// listedStock is an active, tradable US stock on a listed exchange, the same
+// rule the stock universe uses.
+func listedStock(a alpaca.StockDescription) bool {
+	return a.Class == "us_equity" && a.Status == "active" && a.Tradable && a.Exchange != "" && a.Exchange != "OTC"
+}
+
 type BlueskyWatchStatus struct {
 	Status                 string
 	Handle                 string
@@ -45,6 +73,7 @@ type BlueskyWatchStatus struct {
 // submits symbol-matched posts, reposts, and deletions into SocialWatchStore.
 type SocialBlueskyWorker struct {
 	source            BlueskySource
+	stocks            StockChecker
 	journal           *bluesky.Journal
 	automaticDispatch bool
 	mu                sync.RWMutex
@@ -56,18 +85,56 @@ type SocialBlueskyWorker struct {
 	failedWatches     []string
 	// missing holds the items absent from the previous poll; only Cycle uses it.
 	missing map[string]bool
+	// checked holds recent stock checks; only Cycle uses it.
+	checked map[string]stockCheck
 }
 
-func NewSocialBlueskyWorker(source BlueskySource, journal *bluesky.Journal, automaticDispatch bool) (*SocialBlueskyWorker, error) {
+// NewSocialBlueskyWorker reads Bluesky watches. stocks may be nil; any-stock
+// watches then keep no posts and report stock_check_not_configured.
+func NewSocialBlueskyWorker(source BlueskySource, journal *bluesky.Journal, automaticDispatch bool, stocks StockChecker) (*SocialBlueskyWorker, error) {
 	if source == nil || journal == nil {
 		return nil, errors.New("bluesky intake requires a source and private journal")
 	}
 	return &SocialBlueskyWorker{
 		source:            source,
+		stocks:            stocks,
 		journal:           journal,
 		automaticDispatch: automaticDispatch,
 		watchStatuses:     map[string]BlueskyWatchStatus{},
+		checked:           map[string]stockCheck{},
 	}, nil
+}
+
+// namedStocks keeps the candidates that name a listed US stock, at most 16
+// in symbol order. ok is false when a check could not be made this cycle.
+func (w *SocialBlueskyWorker) namedStocks(ctx context.Context, candidates []string, now time.Time, budget *int) (stocks []string, ok bool, err error) {
+	stocks = []string{}
+	for _, s := range candidates {
+		if len(stocks) == maxPostSymbols {
+			break
+		}
+		c, seen := w.checked[s]
+		if !seen || now.Before(c.at) || now.Sub(c.at) >= stockCheckAge {
+			if w.stocks == nil || *budget <= 0 {
+				return nil, false, nil
+			}
+			*budget--
+			a, err := w.stocks.Describe(ctx, s)
+			if err != nil && !errors.Is(err, alpaca.ErrUnknownStock) {
+				*budget = 0 // the rest wait for the next cycle
+				return nil, false, err
+			}
+			c = stockCheck{listed: err == nil && a.Symbol == s && listedStock(a), at: now}
+			if len(w.checked) >= maxStockChecks {
+				clear(w.checked)
+			}
+			w.checked[s] = c
+		}
+		if c.listed {
+			stocks = append(stocks, s)
+		}
+	}
+	return stocks, true, nil
 }
 
 type blueskyCandidate struct {
@@ -184,6 +251,7 @@ func (w *SocialBlueskyWorker) Cycle(ctx context.Context, store storage.SocialWat
 	activeSources := activeSocialSources(history.History)
 
 	var candidates []blueskyCandidate
+	checks := stockChecksPerCycle
 	type deletionCandidate struct {
 		watchID      string
 		policySHA256 string
@@ -248,6 +316,15 @@ func (w *SocialBlueskyWorker) Cycle(ctx context.Context, store storage.SocialWat
 			Handle:                 prof.Profile.Handle,
 			CheckedAt:              now,
 			ProviderAccessVerified: true,
+		}
+		stockFailed := func(code string, err error) {
+			watchStatus.Status, watchStatus.ErrorCode, watchStatus.ProviderAccessVerified = code, code, false
+			lastCode = code
+			failedRefs = append(failedRefs, "watch:"+p.ID)
+			failures = append(failures, fmt.Errorf("watch %s: %w", p.ID, err))
+		}
+		if p.AnyStock && w.stocks == nil {
+			stockFailed("stock_check_not_configured", errors.New("any-stock intake needs the market view"))
 		}
 
 		// Detect deletions of previously retained original posts via getPosts,
@@ -346,7 +423,19 @@ func (w *SocialBlueskyWorker) Cycle(ctx context.Context, store storage.SocialWat
 			if retained {
 				continue
 			}
-			symbols := bluesky.ExtractSymbols(item.Text, item.Facets, p.Symbols)
+			var symbols []string
+			if p.AnyStock {
+				found, ok, checkErr := w.namedStocks(ctx, bluesky.ExtractCashtags(item.Text, item.Facets), now, &checks)
+				if checkErr != nil {
+					stockFailed("stock_check_unavailable", checkErr)
+				}
+				if !ok {
+					continue // read again next cycle
+				}
+				symbols = found
+			} else {
+				symbols = bluesky.ExtractSymbols(item.Text, item.Facets, p.Symbols)
+			}
 			if len(symbols) == 0 {
 				continue
 			}

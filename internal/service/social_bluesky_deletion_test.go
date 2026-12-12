@@ -57,7 +57,7 @@ func blueskyDeletionFixture(t *testing.T, at time.Time) (*SocialBlueskyWorker, *
 	}
 	t.Cleanup(func() { _ = j.Close() })
 	source := &fakeBluesky{}
-	w, err := NewSocialBlueskyWorker(source, j, false)
+	w, err := NewSocialBlueskyWorker(source, j, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
