@@ -26,7 +26,7 @@ loopback service on the port in that file. When output is not a terminal,
 | Portfolio | Account holdings and orders, the paper book's strategies, fills and deposits |
 | Social | Followed Bluesky accounts, their posts (with the newest page of archived posts), the research they started, retention limits |
 | Trading | Trading windows, collector runs, strategy tests and ideas, decisions |
-| Research | Investigations, daily briefs, research cases, news cases, questions, trials, methods |
+| Research | Investigations, the [theories](theories.md) they proposed, daily briefs, research cases, news cases, questions, trials, methods |
 | System | Readiness, problems, background services and their logs, kept data, the activity log |
 | Runs | Things to start, the output of what was started, every `mantik` command |
 | Records | Every list the service publishes; any record opens, whatever its shape |
@@ -76,6 +76,20 @@ day, counted with any others that use `~/.local/state/mantik/model-journal`.
 Notes are saved with mode 0600 under `~/.local/state/mantik/investigations`.
 A note is advisory research. Nothing in Mantik reads it back as evidence, and
 it cannot open a case, finalize a decision or place an order.
+
+A write-up may also propose up to three [theories](theories.md): typed trading
+rules over prices and volume that later steps of the research loop test. The
+service checks and stores them, and the note lists which it kept and why it
+dropped the others. A theory cannot place an order either.
+
+**Research → Theories** lists every theory. Its Check column shows the
+[history check](theory-check.md): `waiting` for a kept theory not checked yet,
+`lead` with its score, `dropped:` with the reason, `failed (n of 3)` when the
+latest attempt failed, and `—` for a theory dropped when it was proposed.
+Opening a row shows the theory, then a HISTORY CHECK section with the
+outcome, the window, the cutoff note, each run, the base run by year, the
+before- and after-cutoff periods and the deflated Sharpe. A lead passed a
+filter on history and nothing more.
 
 ### On a schedule
 
@@ -146,4 +160,5 @@ for people: the service does not retain them, and they are not evidence for a
 decision, a fill or qualification.
 
 The market scan's routes, which read recorded scans, are listed in its
-[reference](market-scan.md#service-routes).
+[reference](market-scan.md#service-routes), and the history check's in
+[its reference](theory-check.md#service-routes).

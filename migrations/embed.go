@@ -454,8 +454,18 @@ var SocialArchive string
 //go:embed 0135_market_scans.sql
 var MarketScans string
 
+// TheorySets records the theories each investigation proposed.
+//
+//go:embed 0136_theory_sets.sql
+var TheorySets string
+
+// TheoryChecks records the quick history check of each kept theory.
+//
+//go:embed 0137_theory_checks.sql
+var TheoryChecks string
+
 // SECMarketArchive lets the social archive table also hold finished SEC
 // insider-filing cases.
 //
-//go:embed 0136_sec_market_archive.sql
+//go:embed 0138_sec_market_archive.sql
 var SECMarketArchive string

@@ -31,6 +31,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
+	"git.subcult.tv/subculture-collective/mantik/internal/theory"
 	"git.subcult.tv/subculture-collective/mantik/internal/trial"
 	"git.subcult.tv/subculture-collective/mantik/internal/workertrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/workflow"
@@ -63,6 +64,8 @@ type Memory struct {
 	kalshi                     kalshiStore
 	dailyBars                  map[string]map[string][]DailyBar
 	marketScans                map[string]marketscan.Scan
+	theorySets                 map[string]theory.Set
+	theoryChecks               map[string][]theory.Check
 	cashRates                  map[string]map[string][]CashRate
 	cashRateResponses          map[string]CashRateResponse
 	tiingoDaily                map[string]map[string][]TiingoDaily

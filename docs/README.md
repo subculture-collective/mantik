@@ -24,6 +24,11 @@
   exchange-close embargo, gap recovery and scoped readiness.
 - [Market scan](reference/market-scan.md): opt-in worker that ranks the listed
   market after each close and feeds the top picks to research.
+- [Theories](reference/theories.md): typed trading rules that investigations
+  propose, checked and stored by the service.
+- [Theory history check](reference/theory-check.md): opt-in worker that runs
+  each kept theory on five years of daily bars and keeps it as a lead or
+  drops it; a filter, not evidence.
 - [Independent SPY comparison](reference/spy-comparison.md): reproducible
   calendar, adjusted-close and pay-date-return checks; current source-price blocker.
 - [Daily strategy trials](reference/strategy-trials.md): append-only attempts,

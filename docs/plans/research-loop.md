@@ -100,6 +100,11 @@ not compile is dropped and the reason is kept. Theories are stored with their
 note, their proposer (model and version) and the evidence the model read.
 They cannot place orders, set sizes or activate anything.
 
+Built: a kept theory reads only daily bars and its own stocks as a fixed
+universe, the data step 3 has. Theories that need macro series, cash rates
+or option chains are dropped with that reason. See
+[theories](../reference/theories.md).
+
 ### 3. Quick history check (when a theory is stored)
 
 Code runs each new theory through the engine on the stored bars: walk-forward,
@@ -114,6 +119,54 @@ evidence:
   loses after costs is dropped. The best of the rest become leads.
 
 Nothing from this step counts toward qualification.
+
+Built, not yet released: [theory history check](../reference/theory-check.md),
+behind `serve --theory-check`. Each kept theory gets a base run at the
+engine's default cost, a stress run at 20 basis points of slippage and two
+neighbours, on about five years of daily bars and a $1,000 cash account. It is
+dropped when it never trades or holds a position, asks for a short position,
+loses at either cost, or loses over at least 60 sessions after the proposing
+model's training cutoff.
+The rest are leads, scored by a deflated Sharpe ratio. The record shows the
+base run by calendar year; with nothing fitted, that is a view of the run, not
+a walk-forward test.
+
+Decisions made while building it:
+
+- **Action dates.** Splits and dividends read at check time are dated with
+  the backtest gate's rules (`backtest.GateActions`): known at 09:30 New York
+  on the ex-date, and a missing pay date set by the stock's median pay lag.
+  Without that, actions read today would be invisible to every past decision.
+- **Bar clocks.** The check gives each bar its 20:15 New York clock in memory
+  itself. `marketdata.ApplyPublicationRule` refuses every revision after the
+  first, because a correction's publication time is unknown, and the check
+  reads the latest stored revision. Its record says so.
+- **Neighbours.** Two runs, every window halved and every window doubled,
+  rather than one run per window. Each starts after its own warm-up.
+- **Drops, not failures.** A stock Alpaca does not list as tradable, a
+  spin-off or other in-kind action in the window, and fewer than 126
+  sessions after warm-up drop the theory, because trying again cannot help.
+- **Provider errors.** An Alpaca or store error is recorded as a failed
+  attempt only after at least 3 cycles in a row over at least 2 hours on the
+  same theory, so a short outage does not use up attempts. A check that runs
+  past 30 minutes is recorded as failed. A failed attempt is retried after an
+  hour, at most 3 attempts in all.
+- **Unlevered cash account.** The plan said to run with `Unlevered: false` so
+  that a short target becomes a refusal. On a cash account that also refuses
+  every fully invested buy, because the order cannot pay its own slippage, so
+  a gross-1 theory never trades. The runs are unlevered instead, as the
+  research desk runs them: each buy is limited to settled cash after costs.
+  The engine stops an unlevered run at a short target, so a theory that asks
+  for a short position is dropped.
+- **Deflation inputs.** n and the spread of Sharpe ratios come from the
+  stored checks, not the trial registry, so they count theories rather than
+  runs.
+- **Requests.** The check's own Alpaca client waits 2 seconds between
+  requests, and the asset list is read at most every 12 hours.
+- **Credentials.** The check uses `--market-scan-credentials-file`, which may
+  now be given without `--market-scan`.
+- **Skipped runs.** When the base run never trades or never holds a
+  position, the stress and neighbour runs are skipped.
 
 ### 4. Forward trial (from the next session)
 
@@ -174,9 +227,11 @@ before the next starts.
 
 1. **Scan** (built). Worker, bar store, ranking, scan record, research queue,
    terminal view, readiness.
-2. **Theories.** Typed theories from investigations, stored and shown.
-3. **History check.** The automatic engine run, discounting and the
-   before-and-after-cutoff split.
+2. **Theories** (built). Typed theories from investigations, stored and
+   shown ([reference](../reference/theories.md)).
+3. **History check** (built, not yet released). The automatic engine run,
+   discounting and the before-and-after-cutoff split
+   ([reference](../reference/theory-check.md)).
 4. **Forward trials.** Admission, declarations, the trial pool's daily cycle,
    and trials in the app and brief.
 5. **Forward test and plan.** The forward-only assessment policy, promotion

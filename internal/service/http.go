@@ -53,6 +53,10 @@ type ServiceOptions struct {
 	// readiness is reported under market_scan; when nil the capability is
 	// not_configured. Recorded scans stay readable either way.
 	MarketScan *MarketScanWorker
+	// TheoryCheck runs the history check of each kept theory. Its readiness
+	// is reported under theory_check; when nil the capability is
+	// not_configured. Recorded checks stay readable either way.
+	TheoryCheck *TheoryCheckWorker
 }
 
 func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy) http.Handler {
@@ -63,7 +67,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	policy, acquisitions, references, bars, bluesky, secCopy := opts.Policy, opts.Acquisitions, opts.References, opts.Daily, opts.Bluesky, opts.SecCopy
 	paperBroker := opts.PaperBroker
 	followExit := opts.FollowExit
-	workers := readinessWorkers{bars: bars, bluesky: bluesky, secCopy: secCopy, secMarket: opts.SecMarket, followExit: followExit, marketScan: opts.MarketScan}
+	workers := readinessWorkers{bars: bars, bluesky: bluesky, secCopy: secCopy, secMarket: opts.SecMarket, followExit: followExit, marketScan: opts.MarketScan, theoryCheck: opts.TheoryCheck}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/feed-readiness-policy", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, struct {
@@ -78,6 +82,8 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	brokerAccountRoutes(mux, opts.PaperAccount, clock)
 	marketRoutes(mux, opts.Market, clock)
 	marketScanRoutes(mux, store)
+	theoryRoutes(mux, store, clock)
+	theoryCheckRoutes(mux, store)
 	tradingRecordRoutes(mux, store)
 	paperAccountRoutes(mux, store, clock)
 	allocationPolicyRoutes(mux, store, clock)

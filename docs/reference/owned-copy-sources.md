@@ -389,8 +389,8 @@ A retry of an archived signal returns its archived receipt with
 content is a conflict. The filing is not read again either, because its filing
 marker stays in the SEC journal.
 
-**Rollback.** PostgreSQL schema 136 widens the `kind` check of
-`mantik_social_archive`. Older binaries refuse schema 136 when they start, so
+**Rollback.** PostgreSQL schema 138 widens the `kind` check of
+`mantik_social_archive`. Older binaries refuse schema 138 when they start, so
 they cannot read the new state. To go back, stop the service, restore the
 database backup made before the upgrade and start the older binary. Cases
 archived after the upgrade are not in that backup; their rows stay in the

@@ -6,5 +6,5 @@
 -- deletes.
 ALTER TABLE mantik_social_archive DROP CONSTRAINT IF EXISTS mantik_social_archive_kind_check;
 ALTER TABLE mantik_social_archive ADD CONSTRAINT mantik_social_archive_kind_check CHECK (kind IN ('entry','dispatch','sec_case'));
--- Older binaries refuse schema 136 when they start; this comment records why.
-COMMENT ON TABLE mantik_social_archive IS 'schema136: social entries and dispatches, and finished SEC insider-filing cases (kind sec_case)';
+-- Older binaries refuse schema 138 when they start; this comment records why.
+COMMENT ON TABLE mantik_social_archive IS 'schema138: social entries and dispatches, and finished SEC insider-filing cases (kind sec_case)';

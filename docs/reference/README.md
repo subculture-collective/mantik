@@ -147,6 +147,11 @@ Keep exploratory notes in `docs/research/` until they become stable references.
 - [Market scan](market-scan.md): the whole listed market's daily bars after
   each close, ranked movers for research, the split and distribution rules,
   routes and readiness.
+- [Theories](theories.md): the rules investigations propose, why the service
+  drops one, what a theory set stores, routes and the terminal view.
+- [Theory history check](theory-check.md): the engine runs of each kept
+  theory, the data and cutoff rules, the drop rules, the deflated score,
+  retries, routes and readiness.
 - [Independent SPY comparison](spy-comparison.md): retained-input reproduction,
   declared tolerances, source discrepancies and qualification limits.
 - [Portfolio gates and risk](portfolio-gates-and-risk.md): immutable gate

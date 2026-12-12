@@ -366,7 +366,7 @@ func (w *MarketScanWorker) fetch(ctx context.Context, store MarketScanStore, lis
 // marketScanWrite stores one response's bars, timed at its last page. When a
 // stock's stored bar is newer than this read, as when the daily-bar worker
 // wrote it first, that stock is written alone and its stale read dropped.
-func marketScanWrite(ctx context.Context, store MarketScanStore, result alpaca.DailyBars, assets map[string]string, session string) (storage.DailyBarReceipt, error) {
+func marketScanWrite(ctx context.Context, store marketdata.BarWriter, result alpaca.DailyBars, assets map[string]string, session string) (storage.DailyBarReceipt, error) {
 	at := time.Time{}
 	for _, p := range result.Pages {
 		if p.ReceivedAt.After(at) {
