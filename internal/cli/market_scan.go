@@ -33,6 +33,10 @@ func (s marketScanSource) ShareActions(ctx context.Context, start, end string) (
 	return s.journal.ShareActions(ctx, s.client, start, end)
 }
 
+func (s marketScanSource) Distributions(ctx context.Context, start, end string) ([]alpaca.Distribution, int, error) {
+	return s.journal.Distributions(ctx, s.client, start, end)
+}
+
 func (s marketScanSource) Bars(ctx context.Context, symbols []string, start, end time.Time) (alpaca.DailyBars, error) {
 	return s.journal.CollectDailyBars(ctx, s.client, symbols, start, end)
 }

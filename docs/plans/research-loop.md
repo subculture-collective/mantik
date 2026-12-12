@@ -56,7 +56,8 @@ system design requires.
 ### 1. Scan (after each close)
 
 Built: [market scan](../reference/market-scan.md). It leaves out figures across
-a split rather than adjusting prices.
+a split rather than adjusting prices, adds back cash distributions, and screens
+liquidity on the sessions before the scanned one.
 
 A service worker, after the close on every trading day:
 

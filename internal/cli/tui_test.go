@@ -156,9 +156,9 @@ func tuiService(t *testing.T, replace map[string]any) string {
 func testScan(now time.Time) marketscan.Scan {
 	ratio, average := 5.0, 100000.0
 	r := marketscan.Row{AssetID: "id-test", Symbol: "TEST", Open: "100", Close: "114", PreviousClose: "100", MovePercent: 14, Volume: 500000, AverageVolume: &average, VolumeRatio: &ratio,
-		Reason: "It rose 14.0% on 5.0 times its usual volume."}
+		Distributions: []marketscan.Distribution{{ExDate: "2026-12-10", Amount: "0.25", Symbol: "TEST"}}, Reason: "It rose 14.0% on 5.0 times its usual volume."}
 	return marketscan.Scan{Version: marketscan.Version, SessionDate: "2026-12-10", ObservedAt: now, ReferenceObservedAt: now, Config: marketscan.DefaultConfig(),
-		Counts: marketscan.Counts{Listed: 11000, Priced: 10500, Liquid: 5200, Ranked: 5100, ShareActions: 12}, Picks: []marketscan.Row{r}, Movers: []marketscan.Row{r}, Volume: []marketscan.Row{r}}
+		Counts: marketscan.Counts{Listed: 11000, Priced: 10500, Liquid: 5200, Ranked: 5100, ShareActions: 12, Distributions: 30}, Picks: []marketscan.Row{r}, Movers: []marketscan.Row{r}, Volume: []marketscan.Row{r}}
 }
 
 func testTUI(t *testing.T, base string) *tuiModel {
@@ -380,7 +380,7 @@ func TestTUIMarketScan(t *testing.T) {
 	m.height = 90
 	m.tab, m.current[1] = 1, 1
 	m.do(m.refresh(true))
-	wantOnScreen(t, m, "Market scan", "Session 2026-12-10", "5200 passed the liquidity screen", "pick", "mover", "volume", "+14.00%", "5.0×", "It rose 14.0%", "TEST in the market scan", "Usual volume")
+	wantOnScreen(t, m, "Market scan", "Session 2026-12-10", "5200 passed the liquidity screen", "30 stocks had a distribution", "pick", "mover", "volume", "+14.00%", "5.0×", "It rose 14.0%", "TEST in the market scan", "Usual volume", "2026-12-10 $0.25")
 	// Investigating a row asks the scan's question.
 	m.press("i")
 	wantOnScreen(t, m, "Investigate a stock", "What explains that?")

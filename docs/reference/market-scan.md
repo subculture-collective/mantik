@@ -50,7 +50,20 @@ tried again.
    whole market, read in 31-day ranges (13 requests for a year). The ranges
    run through the day of the scan, so an action processed after its ex-date
    is still found.
-3. **Daily bars.** Raw SIP bars, 100 symbols a request. A stock starts from its
+3. **Cash distributions.** Every cash dividend (ordinary, special, interest
+   or return of capital) and fund capital-gain distribution, for the whole
+   market, read in 31-day ranges (Alpaca types `cash_dividend` and
+   `capital_gains_distribution`). A capital-gain distribution's long- and
+   short-term amounts are added. Alpaca's `start` and `end` filter on
+   `process_date`, and a distribution's process date is its pay date, often
+   weeks after its ex-date: FTGC's $6.7148 distribution went ex on 2026-12-11
+   and is processed on 2026-12-22, and SPY's June 2026 dividend went ex on
+   2026-06-18 and was paid on 2026-07-31. The ranges therefore run from the
+   start of the scan window to 93 days after the session; a distribution paid
+   more than 93 days after its ex-date is missed. A record without an ID, a
+   ticker, an ex-date or a positive amount is kept in the journal and not
+   read.
+4. **Daily bars.** Raw SIP bars, 100 symbols a request. A stock starts from its
    last stored session, so a correction to that session is read again. A stock
    with no stored bars, or none in the last 380 days, gets 380 days. In the
    first scan after a start, a stock whose stored history begins inside the
@@ -71,40 +84,97 @@ because the same Alpaca key serves the quote workers and the market view, and
 the free plan allows 200 a minute in all. The asset list and action requests
 are 1 s apart.
 
-These are estimates from the request sizes; the first live run will give the
-real numbers, which the scan records in `counts.requests`. The active list had
-14,406 assets on 2026-11-15, OTC included, so the scan lists at most about
+The scan records its real request count in `counts.requests`. The active list
+had 14,406 assets on 2026-11-15, OTC included, so the scan lists at most about
 14,000 stocks, 140 bar requests of 100 symbols.
+
+The distribution count is an estimate, not a measurement: about 50,000 US cash
+distributions a year, 1,000 a page, over the 16 ranges from 380 days before
+the session to 93 days after it gives about 80 pages. Each page holds up to
+about 0.4 MB.
 
 | Run | Requests | Time |
 | --- | --- | --- |
-| First scan | 1 asset list, 13 action pages, about 140 × 7 bar pages (4,000 bars a page): about 1,000 | about 10 minutes |
-| Each day after | 1 asset list, 13 action pages, about 140 bar pages | about 2 minutes |
+| First scan | 1 asset list, 13 action pages, about 80 distribution pages, about 140 × 7 bar pages (4,000 bars a page): about 1,100 | about 12 minutes |
+| Each day after | 1 asset list, 13 action pages, about 80 distribution pages, about 140 bar pages | about 4 minutes |
 
 The first scan adds about 3 million rows to the bar store and about 0.5 GB to
-the journal; each day after adds one row per stock and a few megabytes, mostly
-the asset list.
+the journal. Each day after adds one row per stock and, by the estimate above,
+about 20–30 MB to the journal, mostly the distribution pages, which the scan
+reads again in full each day.
 
 ## The screen and the figures
 
 The scan applies the [stock-universe](stock-universe.md) screen to the listed
-stocks: a close of at least $5 and at least $1 million traded a day over 20
-sessions, with a session no more than 7 days old. It screens at the UTC
-midnight after the session, or at the scan's own time if that is later, so it
-sees the session's bar and nothing after it.
+stocks on the sessions **before** the scanned one: a previous close of at
+least $5 and at least $1 million traded a day over the 20 sessions before the
+scanned session, the latest no more than 7 days old. The scanned session's own
+volume cannot make a stock liquid.
+
+The first live scan (2026-12-11) screened the 20 sessions ending with the
+scanned one. MARW usually traded 2,783 shares a day at about $36, about
+$100,000. It traded 762,023 shares that day, which raised its 20-session mean
+to about $1.47 million, so it passed. It became a top pick on a flat price.
+ICPI and QBER did the same. Screened on the sessions before, all three fail.
+A stock that rises above $5 on the session is not ranked until the next
+session; one that falls below $5 is.
+
+`marketdata.StockUniverse` itself is unchanged. The scan hands it only the
+bars before the session. Its other callers already screen strictly before the
+session they act on.
 
 For each liquid stock with a bar for the session and a previous close:
 
 | Figure | Meaning |
 | --- | --- |
-| Move | Close against the previous close, in percent |
-| Gap | Open against the previous close, in percent |
+| Move | (Close + D) against the previous close, in percent, where D is the cash a share that went ex on the session |
+| Gap | (Open + D) against the previous close, in percent |
 | Volume ratio | The session's volume against the mean of the 20 sessions before it. Needs 21 sessions |
-| 52-week high and low | Whether the session's high (low) beat the highs (lows) of the 251 sessions before it. Needs 252 sessions |
+| 52-week high and low | Whether the session's high (low) beat the highs (lows) of the 251 sessions before it, adjusted for distributions. Needs 252 sessions |
 
 Each row has a short reason, such as "It rose 14.0% on 5.0 times its usual
 volume. It opened 10.0% above the previous close. It reached a new 52-week
 high."
+
+### Distributions
+
+A cash distribution of D a share lowers the price by about D on its ex-date.
+The raw bars would show that drop as a fall. The first live scan reported FTGC
+as "fell 25.0%, opened 24.7% below the previous close, new 52-week low". The
+stock had gone ex a $6.7148 distribution that day: previous close 27.885, open
+21, close 20.9242.
+
+- **Move and gap** add back what went ex after the previous bar and on or
+  before the session: (close + D) / previous close − 1 and (open + D) /
+  previous close − 1. FTGC's move becomes −0.88% and its gap −0.61%.
+- **52-week figures** are on the session's price basis. Each earlier bar's
+  high and low are multiplied by 1 − D / (the close before the ex-date) for
+  every distribution after that bar. FTGC's earlier prices are multiplied by
+  0.7592, which puts its previous close at 21.17, so the session is a new
+  52-week low only if it went below every adjusted low of the year.
+  `year_high` and `year_low` are then the
+  adjusted figures, rounded to 4 decimals, or the raw bar's text when no
+  distribution came after it. If a distribution is at least the close before
+  it, it cannot be scaled, and the 52-week figures are left out.
+
+The scan adjusts earlier prices instead of leaving out a figure across a large
+distribution. Distributions add up: a fund paying 2% a month falls about 22% in
+raw price over a year while its holders lose nothing. Every small dip would
+then read as a new 52-week low, and no size threshold would catch it.
+Adjusting also keeps a regular dividend payer's real new highs and lows. The
+tests cover FTGC's numbers, a 2%-a-month fund and a quarterly payer.
+
+A distribution applies to a stock only when its ticker is the stock's on the
+bar before or on its ex-date. A distribution in a currency other than USD has
+no known size in dollars. The scan treats it like a share-basis action and
+leaves out the figures across it. Alpaca leaves the currency empty for USD and
+when it does not know it; the scan reads an empty currency as USD.
+
+The row lists the distributions it accounted for in `distributions` (ex-date,
+amount, ticker): the ones that went ex on the session, and, when the 52-week
+figures were computed, the ones inside their window. The reason says when the
+move adds one back, for example "It fell 0.9%. A cash distribution of $6.7148
+a share went ex on the session; the move and gap add it back."
 
 ### Splits
 
@@ -119,7 +189,7 @@ not adjust prices. It leaves figures out instead:
 An action is matched to a stock by every ticker the action names and every
 ticker the stock's bars used in the window. A ticker another company used
 earlier in the year can therefore leave a figure out that was sound. Cash
-dividends do not change the share basis and are not checked.
+distributions do not change the share basis; see Distributions above.
 
 ## The ranked lists
 
@@ -132,9 +202,16 @@ Each list holds up to 25 rows:
 | `gaps` | Largest gap, up or down |
 | `new_highs` | New 52-week highs, largest rise first |
 | `new_lows` | New 52-week lows, largest fall first |
-| `picks` | The first row of each list in turn, then the second, skipping repeats |
+| `picks` | Each list's next row not already picked, in turn |
 
 Ties go to the symbol, then the asset ID.
+
+A large move usually leads the movers, gaps and new highs or lows lists at
+once. In `market-scan-v1` a repeat used up its list's turn, so the volume list,
+whose top rows are often distinct stocks with flat prices, filled about half
+the picks. Now each list gives its next row not yet picked. A flat price on
+many times the usual volume of a liquid stock can still be a pick, but the
+volume list gets one pick a round, like each other list.
 
 ## The record
 
@@ -145,12 +222,22 @@ updates and deletes.
 PostgreSQL schema 135 adds the table. Older binaries refuse schema 135.
 Rollback uses a private pre-upgrade backup with its matching binary.
 
-A record holds the session date, when it was made, when the asset list was
-read, the screen, the counts (`listed`, `priced`, `liquid`, `ranked`,
-`share_actions`, `new_highs`, `new_lows`, `requests` and the bars inserted,
-corrected and unchanged) and the six lists. Each row has the asset ID, symbol,
-open, close, previous close, move, gap, volume, usual volume, volume ratio,
-52-week high and low and the reason.
+A record holds its `version`, the session date, when it was made, when the
+asset list was read, the screen, the counts (`listed`, `priced`, `liquid`,
+`ranked`, `share_actions`, `distributions`, `new_highs`, `new_lows`,
+`requests` and the bars inserted, corrected and unchanged) and the six lists.
+Each row has the asset ID, symbol, open, close, previous close, move, gap,
+volume, usual volume, volume ratio, 52-week high and low, share actions,
+distributions and the reason. `counts.distributions` is the ranked stocks
+whose move adds back a distribution that went ex on the session.
+
+`version` tells the rules apart. Recorded scans are never rewritten, so
+records of both versions stay in the table:
+
+| Version | Screen | Move, gap, 52-week figures | Picks |
+| --- | --- | --- | --- |
+| `market-scan-v1` | The 20 sessions ending with the scanned one | Raw prices; distributions ignored | A repeat used up its list's turn |
+| `market-scan-v2` | The 20 sessions before the scanned one | Distributions added back or adjusted for | Each list gives its next row not yet picked |
 
 ## Service routes
 
@@ -186,7 +273,8 @@ sets how many picks it considers (default 10, 0 to 25). A pick with a note
 from the last 20 hours is skipped, as other stocks are.
 
 The terminal app shows the latest scan under Stocks › Market scan: the counts,
-then every row of every list. A row opens to its figures and then the stock.
+then every row of every list. A row opens to its figures, including the
+distributions it accounted for, and then the stock.
 `i` investigates the stock with the scan's question filled in, and `w` adds it
 to the watchlist. Records › All records lists the past scans. Once the scan has
 filled the bar store, the Stocks list no longer adds every stock with stored
@@ -199,5 +287,12 @@ bars; it adds them only while there are 100 or fewer.
 - Bars are Alpaca's SIP bars as first read. The scan rereads a stock's last
   stored session each day, which catches most corrections; older corrections
   are not looked for.
+- The screen uses the mean dollar volume of the 20 sessions before the
+  scanned one, so a spike still counts in the 19 sessions after it. MARW
+  passes the screen until its 2026-12-11 spike leaves the window. A large move
+  on its usual thin volume could then reach the movers.
+- If Alpaca reports one payment both as a cash dividend and as a capital-gain
+  distribution, the scan adds it back twice. Nothing seen so far shows Alpaca
+  doing that.
 - The scan is a list of things to look at. It is not a backtest, it earns no
   qualification credit and nothing reads it as evidence for a decision.

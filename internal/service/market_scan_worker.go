@@ -32,6 +32,11 @@ const (
 	marketScanGrace      = time.Hour
 	marketScanTimeout    = 45 * time.Minute
 	marketScanActionDays = 31
+	// marketScanPayDays is how far past the session the distribution ranges
+	// run. Alpaca dates a distribution by its process date, which is its pay
+	// date: SPY's went ex on 2026-06-18 and was paid on 2026-07-31, 43 days
+	// later. A distribution paid later than this after its ex-date is missed.
+	marketScanPayDays = 93
 )
 
 // marketScanSymbol is the bar store's symbol rule. The provider accepts every
@@ -54,6 +59,10 @@ type MarketScanSource interface {
 	// ShareActions is the whole market's share-basis actions processed from
 	// start through end (at most 31 dates), and the responses read.
 	ShareActions(context.Context, string, string) ([]alpaca.ShareAction, int, error)
+	// Distributions is the whole market's cash dividends and capital-gain
+	// distributions processed from start through end (at most 31 dates), and
+	// the responses read.
+	Distributions(context.Context, string, string) ([]alpaca.Distribution, int, error)
 	// Bars is 1–100 symbols' raw daily bars from start through end.
 	Bars(context.Context, []string, time.Time, time.Time) (alpaca.DailyBars, error)
 }
@@ -139,6 +148,11 @@ func (w *MarketScanWorker) Scan(ctx context.Context, store MarketScanStore, sess
 	if err != nil {
 		return marketscan.Scan{}, err
 	}
+	distributions, pages, err := w.distributions(ctx, window, day, actions)
+	counts.Requests += pages
+	if err != nil {
+		return marketscan.Scan{}, err
+	}
 	pages, receipt, err := w.fetch(ctx, store, listed, window.Format(time.DateOnly), session)
 	counts.Requests += pages
 	counts.BarsInserted, counts.BarsCorrected, counts.BarsUnchanged = receipt.Inserted, receipt.Corrected, receipt.Unchanged
@@ -147,12 +161,14 @@ func (w *MarketScanWorker) Scan(ctx context.Context, store MarketScanStore, sess
 	}
 	w.filled = true
 
-	reader := &marketScanBars{reader: store, session: session, actions: actions, symbols: map[string]string{}, rows: map[string]marketScanResult{}}
+	reader := &marketScanBars{reader: store, session: session, actions: actions, distributions: distributions, symbols: map[string]string{}, rows: map[string]marketScanResult{}}
 	for _, a := range listed {
 		reader.symbols[a.ID] = a.Symbol
 	}
-	// A screen at the next UTC midnight sees the session's bar and nothing
-	// later; a late scan screens at its own time.
+	// The screen sees only the bars before the session (see marketScanBars),
+	// so the session's own volume cannot make a stock liquid. It runs at the
+	// next UTC midnight, or at a late scan's own time, so that bars the scan
+	// has just stored count as available.
 	asOf := day.AddDate(0, 0, 1)
 	if now := clock.Now(); now.After(asOf) {
 		asOf = now
@@ -175,6 +191,9 @@ func (w *MarketScanWorker) Scan(ctx context.Context, store MarketScanStore, sess
 			continue
 		}
 		rows = append(rows, r.row)
+		if r.paid {
+			counts.Distributions++
+		}
 		if r.row.NewHigh {
 			counts.NewHighs++
 		}
@@ -208,6 +227,19 @@ func marketScanListed(assets []alpaca.StockAsset) []alpaca.StockAsset {
 	return keep
 }
 
+// marketScanRanges splits from through end into ranges of at most 31 dates.
+func marketScanRanges(from, end time.Time) [][2]string {
+	out := [][2]string{}
+	for start := from; !start.After(end); start = start.AddDate(0, 0, marketScanActionDays) {
+		to := start.AddDate(0, 0, marketScanActionDays-1)
+		if to.After(end) {
+			to = end
+		}
+		out = append(out, [2]string{start.Format(time.DateOnly), to.Format(time.DateOnly)})
+	}
+	return out
+}
+
 // shareActions reads the window's share-basis actions in 31-date ranges and
 // returns each symbol's ex-dates. Ranges run through today, so an action
 // processed after its ex-date is still found.
@@ -219,12 +251,8 @@ func (w *MarketScanWorker) shareActions(ctx context.Context, from, session, now 
 	}
 	out := map[string][]string{}
 	pages := 0
-	for start := from; !start.After(end); start = start.AddDate(0, 0, marketScanActionDays) {
-		to := start.AddDate(0, 0, marketScanActionDays-1)
-		if to.After(end) {
-			to = end
-		}
-		actions, n, err := w.source.ShareActions(ctx, start.Format(time.DateOnly), to.Format(time.DateOnly))
+	for _, r := range marketScanRanges(from, end) {
+		actions, n, err := w.source.ShareActions(ctx, r[0], r[1])
 		pages += n
 		if err != nil {
 			return nil, pages, fmt.Errorf("market scan share actions: %w", err)
@@ -234,6 +262,37 @@ func (w *MarketScanWorker) shareActions(ctx context.Context, from, session, now 
 				if !slices.Contains(out[s], a.ExDate) {
 					out[s] = append(out[s], a.ExDate)
 				}
+			}
+		}
+	}
+	return out, pages, nil
+}
+
+// distributions reads the window's cash distributions in 31-date ranges and
+// returns each ticker's that went ex from the window's start through the
+// session. The ranges run marketScanPayDays past the session, because Alpaca
+// dates a distribution by its pay date. A distribution in another currency
+// has no known size in dollars, so its ex-date joins the share-basis ex-dates
+// in basis and figures across it are left out.
+func (w *MarketScanWorker) distributions(ctx context.Context, from, session time.Time, basis map[string][]string) (map[string][]marketscan.Distribution, int, error) {
+	first, last := from.Format(time.DateOnly), session.Format(time.DateOnly)
+	out := map[string][]marketscan.Distribution{}
+	pages := 0
+	for _, r := range marketScanRanges(from, session.AddDate(0, 0, marketScanPayDays)) {
+		read, n, err := w.source.Distributions(ctx, r[0], r[1])
+		pages += n
+		if err != nil {
+			return nil, pages, fmt.Errorf("market scan distributions: %w", err)
+		}
+		for _, d := range read {
+			switch {
+			case d.ExDate < first || d.ExDate > last:
+			case d.Currency != "" && d.Currency != "USD":
+				if !slices.Contains(basis[d.Symbol], d.ExDate) {
+					basis[d.Symbol] = append(basis[d.Symbol], d.ExDate)
+				}
+			default:
+				out[d.Symbol] = append(out[d.Symbol], marketscan.Distribution{ExDate: d.ExDate, Amount: d.Amount, Symbol: d.Symbol})
 			}
 		}
 	}
@@ -383,17 +442,23 @@ func marketScanWrite(ctx context.Context, store MarketScanStore, result alpaca.D
 type marketScanResult struct {
 	row     marketscan.Row
 	outcome marketscan.Outcome
+	// paid: a distribution went ex after the previous bar and on or before
+	// the session, so the move and gap add it back.
+	paid bool
 }
 
-// marketScanBars passes each stock's bars to the liquidity screen and computes
-// its scan figures from the same read, so each stock is read once.
+// marketScanBars computes each stock's scan figures from the bars the
+// liquidity screen reads, so each stock is read once. The screen gets only
+// the bars before the session: a stock is liquid on the sessions before the
+// scanned one, and a one-day volume spike cannot qualify it.
 type marketScanBars struct {
-	reader  marketdata.UniverseBarReader
-	session string
-	actions map[string][]string
-	symbols map[string]string
-	rows    map[string]marketScanResult
-	priced  int
+	reader        marketdata.UniverseBarReader
+	session       string
+	actions       map[string][]string
+	distributions map[string][]marketscan.Distribution
+	symbols       map[string]string
+	rows          map[string]marketScanResult
+	priced        int
 }
 
 func (r *marketScanBars) DailyBarsAsOf(ctx context.Context, id string, asOf time.Time) ([]storage.DailyBar, error) {
@@ -408,8 +473,9 @@ func (r *marketScanBars) DailyBarsAsOf(ctx context.Context, id string, asOf time
 		}
 	}
 	in = in[max(0, len(in)-marketscan.YearSessions):]
-	// An action is matched by every ticker the stock used in the window.
-	exDates := []string{}
+	// An action is matched by every ticker the stock used in the window; a
+	// distribution also by the ticker on its ex-date (see Analyze).
+	exDates, distributions := []string{}, []marketscan.Distribution{}
 	symbols := []string{r.symbols[id]}
 	for _, b := range in {
 		if !slices.Contains(symbols, b.Symbol) {
@@ -418,16 +484,28 @@ func (r *marketScanBars) DailyBarsAsOf(ctx context.Context, id string, asOf time
 	}
 	for _, s := range symbols {
 		exDates = append(exDates, r.actions[s]...)
+		distributions = append(distributions, r.distributions[s]...)
 	}
-	row, outcome, err := marketscan.Analyze(id, in, exDates, r.session)
+	row, outcome, err := marketscan.Analyze(id, in, exDates, distributions, r.session)
 	if err != nil {
 		return nil, err
 	}
 	if outcome != marketscan.NoSessionBar {
 		r.priced++
 	}
-	r.rows[id] = marketScanResult{row: row, outcome: outcome}
-	return bars, nil
+	result := marketScanResult{row: row, outcome: outcome}
+	if outcome == marketscan.Ranked {
+		previous := in[len(in)-2].Date
+		result.paid = slices.ContainsFunc(row.Distributions, func(d marketscan.Distribution) bool { return d.ExDate > previous })
+	}
+	r.rows[id] = result
+	screened := []storage.DailyBar{}
+	for _, b := range bars {
+		if b.Date < r.session {
+			screened = append(screened, b)
+		}
+	}
+	return screened, nil
 }
 
 // Readiness is ready when the latest session whose scan time passed more

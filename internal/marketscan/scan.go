@@ -19,8 +19,10 @@ import (
 )
 
 const (
-	// Version names the ranking rules and the record's shape.
-	Version = "market-scan-v1"
+	// Version names the ranking rules and the record's shape. v2 adds back
+	// cash distributions, adjusts 52-week figures for them and screens
+	// liquidity on the sessions before the scanned one.
+	Version = "market-scan-v2"
 	// DefaultListLength is the rows kept in each ranked list.
 	DefaultListLength = 25
 	// MaxListLength bounds each ranked list.
@@ -78,27 +80,40 @@ type Bar struct {
 	Volume int64
 }
 
-// Row is one ranked stock and the figures that ranked it. Prices are the raw
-// bars' exact text. A figure whose window holds a share-basis action (a
-// split, reverse split, unit split, stock dividend or spin-off) is left out,
-// and ShareActions lists those ex-dates.
+// Distribution is one cash payment a share, in dollars: a cash dividend or a
+// fund's capital-gain distribution. Amount is exact decimal text. Symbol is
+// the ticker the provider's record names.
+type Distribution struct {
+	ExDate string `json:"ex_date"`
+	Amount string `json:"amount"`
+	Symbol string `json:"symbol"`
+}
+
+// Row is one ranked stock and the figures that ranked it. Open, Close and
+// PreviousClose are the raw bars' exact text. A figure whose window holds a
+// share-basis action (a split, reverse split, unit split, stock dividend or
+// spin-off) is left out, and ShareActions lists those ex-dates. Cash
+// distributions are accounted for instead: the move and gap add back what went
+// ex on the session, the 52-week figures are on the session's price basis,
+// and Distributions lists what was accounted for.
 type Row struct {
-	AssetID       string   `json:"asset_id"`
-	Symbol        string   `json:"symbol"`
-	Open          string   `json:"open"`
-	Close         string   `json:"close"`
-	PreviousClose string   `json:"previous_close"`
-	MovePercent   float64  `json:"move_percent"`
-	GapPercent    float64  `json:"gap_percent"`
-	Volume        int64    `json:"volume"`
-	AverageVolume *float64 `json:"average_volume,omitempty"`
-	VolumeRatio   *float64 `json:"volume_ratio,omitempty"`
-	YearHigh      string   `json:"year_high,omitempty"`
-	YearLow       string   `json:"year_low,omitempty"`
-	NewHigh       bool     `json:"new_high"`
-	NewLow        bool     `json:"new_low"`
-	ShareActions  []string `json:"share_actions,omitempty"`
-	Reason        string   `json:"reason"`
+	AssetID       string         `json:"asset_id"`
+	Symbol        string         `json:"symbol"`
+	Open          string         `json:"open"`
+	Close         string         `json:"close"`
+	PreviousClose string         `json:"previous_close"`
+	MovePercent   float64        `json:"move_percent"`
+	GapPercent    float64        `json:"gap_percent"`
+	Volume        int64          `json:"volume"`
+	AverageVolume *float64       `json:"average_volume,omitempty"`
+	VolumeRatio   *float64       `json:"volume_ratio,omitempty"`
+	YearHigh      string         `json:"year_high,omitempty"`
+	YearLow       string         `json:"year_low,omitempty"`
+	NewHigh       bool           `json:"new_high"`
+	NewLow        bool           `json:"new_low"`
+	ShareActions  []string       `json:"share_actions,omitempty"`
+	Distributions []Distribution `json:"distributions,omitempty"`
+	Reason        string         `json:"reason"`
 }
 
 // Question is what research asks about the row.
@@ -112,7 +127,7 @@ type Counts struct {
 	Listed int `json:"listed"`
 	// Priced have a bar for the session.
 	Priced int `json:"priced"`
-	// Liquid passed the screen.
+	// Liquid passed the screen on the sessions before the scanned one.
 	Liquid int `json:"liquid"`
 	// Ranked are the liquid stocks with a bar for the session, a previous
 	// close and no share-basis action between the two.
@@ -120,10 +135,13 @@ type Counts struct {
 	// ShareActions are the liquid stocks with a share-basis action in the
 	// window of at least one figure.
 	ShareActions int `json:"share_actions"`
-	NewHighs     int `json:"new_highs"`
-	NewLows      int `json:"new_lows"`
+	// Distributions are the ranked stocks whose move and gap add back a cash
+	// distribution that went ex on the session.
+	Distributions int `json:"distributions"`
+	NewHighs      int `json:"new_highs"`
+	NewLows       int `json:"new_lows"`
 	// Requests are the provider responses the scan used: asset lists,
-	// share-basis action pages and bar pages.
+	// share-basis action pages, distribution pages and bar pages.
 	Requests      int `json:"requests"`
 	BarsInserted  int `json:"bars_inserted"`
 	BarsCorrected int `json:"bars_corrected"`
@@ -203,11 +221,22 @@ const (
 )
 
 // Analyze computes one stock's figures for a session from its raw bars in
-// date order and the ex-dates of its share-basis actions. Bars after the
-// session are ignored. A figure is left out when an ex-date falls after the
-// first bar of its window and on or before the session: the window then
-// mixes share bases, and a split would look like a move.
-func Analyze(assetID string, bars []Bar, exDates []string, session string) (Row, Outcome, error) {
+// date order, the ex-dates of its share-basis actions and its cash
+// distributions. Bars after the session are ignored.
+//
+// A share-basis figure is left out when an ex-date falls after the first bar
+// of its window and on or before the session: the window then mixes share
+// bases, and a split would look like a move.
+//
+// A distribution of D a share lowers the price by about D on its ex-date. The
+// move and gap add back what went ex after the previous bar and on or before
+// the session: (close + D) / previous close − 1 and (open + D) / previous
+// close − 1. For the 52-week figures each earlier bar's high and low are
+// multiplied by 1 − D / the close before the ex-date, for every distribution
+// after that bar, so the window is on the session's price basis. A factor
+// that is not positive leaves the 52-week figures out. A distribution applies
+// only when its ticker is the stock's on the bar before or on its ex-date.
+func Analyze(assetID string, bars []Bar, exDates []string, distributions []Distribution, session string) (Row, Outcome, error) {
 	n := 0
 	for n < len(bars) && bars[n].Date <= session {
 		if n > 0 && bars[n].Date <= bars[n-1].Date {
@@ -242,9 +271,32 @@ func Analyze(assetID string, bars []Bar, exDates []string, session string) (Row,
 			return Row{}, 0, fmt.Errorf("%w: %s bar %s has an invalid volume", ErrInvalid, assetID, b.Date)
 		}
 	}
-	last, before := values[n-1], values[n-2]
+	// paid[i] is the cash a share that went ex after bar i-1 and on or before
+	// bar i, so bar i is the first on the lower price basis.
+	paid := make([]float64, n)
+	type applied struct {
+		at int
+		d  Distribution
+	}
+	used := []applied{}
+	for _, d := range distributions {
+		if d.ExDate <= bars[0].Date || d.ExDate > session {
+			continue
+		}
+		i, _ := slices.BinarySearchFunc(bars, d.ExDate, func(b Bar, date string) int { return cmp.Compare(b.Date, date) })
+		if d.Symbol != "" && d.Symbol != bars[i-1].Symbol && d.Symbol != bars[i].Symbol {
+			continue
+		}
+		amount, err := strconv.ParseFloat(d.Amount, 64)
+		if err != nil || !(amount > 0) || !finite(amount) {
+			return Row{}, 0, fmt.Errorf("%w: %s distribution on %s has an invalid amount", ErrInvalid, assetID, d.ExDate)
+		}
+		paid[i] += amount
+		used = append(used, applied{i, d})
+	}
+	last, before, cash := values[n-1], values[n-2], paid[n-1]
 	r := Row{AssetID: assetID, Symbol: cur.Symbol, Open: cur.Open, Close: cur.Close, PreviousClose: prev.Close, Volume: cur.Volume,
-		MovePercent: round(100*(last[3]/before[3]-1), 4), GapPercent: round(100*(last[0]/before[3]-1), 4)}
+		MovePercent: round(100*((last[3]+cash)/before[3]-1), 4), GapPercent: round(100*((last[0]+cash)/before[3]-1), 4)}
 	note := func(from string) {
 		for _, d := range exDates {
 			if d > from && d <= session && !slices.Contains(r.ShareActions, d) {
@@ -252,6 +304,7 @@ func Analyze(assetID string, bars []Bar, exDates []string, session string) (Row,
 			}
 		}
 	}
+	listed := n - 1 // distributions from this bar on are listed
 	if n > VolumeSessions {
 		window := bars[n-1-VolumeSessions : n-1]
 		if splits(window[0].Date) {
@@ -272,21 +325,48 @@ func Analyze(assetID string, bars []Bar, exDates []string, session string) (Row,
 		if splits(bars[first].Date) {
 			note(bars[first].Date)
 		} else {
-			hi, lo := first, first
-			for i := first; i < n-1; i++ {
-				if values[i][1] > values[hi][1] {
-					hi = i
+			listed = first + 1
+			// factor[i] brings bar i to the session's price basis.
+			factor, ok := make([]float64, n), true
+			factor[n-1] = 1
+			for i := n - 2; i >= first; i-- {
+				factor[i] = factor[i+1]
+				if paid[i+1] > 0 {
+					factor[i] *= 1 - paid[i+1]/values[i][3]
 				}
-				if values[i][2] < values[lo][2] {
-					lo = i
-				}
+				ok = ok && factor[i] > 0
 			}
-			r.YearHigh, r.YearLow = bars[hi].High, bars[lo].Low
-			r.NewHigh, r.NewLow = last[1] > values[hi][1], last[2] < values[lo][2]
+			if ok {
+				hi, lo := first, first
+				for i := first; i < n-1; i++ {
+					if values[i][1]*factor[i] > values[hi][1]*factor[hi] {
+						hi = i
+					}
+					if values[i][2]*factor[i] < values[lo][2]*factor[lo] {
+						lo = i
+					}
+				}
+				level := func(i, j int) string {
+					if factor[i] == 1 {
+						return []string{bars[i].High, bars[i].Low}[j-1]
+					}
+					return strconv.FormatFloat(round(values[i][j]*factor[i], 4), 'f', -1, 64)
+				}
+				r.YearHigh, r.YearLow = level(hi, 1), level(lo, 2)
+				r.NewHigh, r.NewLow = last[1] > values[hi][1]*factor[hi], last[2] < values[lo][2]*factor[lo]
+			}
 		}
 	}
+	for _, u := range used {
+		if u.at >= listed {
+			r.Distributions = append(r.Distributions, u.d)
+		}
+	}
+	slices.SortFunc(r.Distributions, func(a, b Distribution) int {
+		return cmp.Or(cmp.Compare(a.ExDate, b.ExDate), cmp.Compare(a.Symbol, b.Symbol), cmp.Compare(a.Amount, b.Amount))
+	})
 	slices.Sort(r.ShareActions)
-	r.Reason = reason(r)
+	r.Reason = reason(r, cash)
 	return r, Ranked, nil
 }
 
@@ -295,8 +375,9 @@ func round(v float64, places int) float64 {
 	return math.Round(v*scale) / scale
 }
 
-// reason says in plain words why the row is worth a look.
-func reason(r Row) string {
+// reason says in plain words why the row is worth a look. cash is what went
+// ex on the session.
+func reason(r Row, cash float64) string {
 	var b strings.Builder
 	switch move := r.MovePercent; {
 	case math.Abs(move) < 0.05:
@@ -323,6 +404,9 @@ func reason(r Row) string {
 	if r.NewLow {
 		b.WriteString(" It fell to a new 52-week low.")
 	}
+	if cash > 0 {
+		fmt.Fprintf(&b, " A cash distribution of $%s a share went ex on the session; the move and gap add it back.", strconv.FormatFloat(round(cash, 6), 'f', -1, 64))
+	}
 	return b.String()
 }
 
@@ -334,8 +418,12 @@ func reason(r Row) string {
 //   - NewHighs: new 52-week highs, the largest rise first.
 //   - NewLows: new 52-week lows, the largest fall first.
 //
-// Ties go to the symbol, then the asset ID. Picks then takes the first row of
-// each list in turn, then the second, skipping repeats, up to length rows.
+// Ties go to the symbol, then the asset ID. Picks then takes, in turn, each
+// list's next row not already picked, up to length rows. A stock that leads
+// several lists, as a large move usually leads the movers, gaps and new highs
+// or lows, takes one pick, and those lists still give their next rows: a list
+// of distinct volume spikes on flat prices gets one pick a round, not half of
+// them.
 func Rank(rows []Row, length int) (movers, volume, gaps, highs, lows, picks []Row) {
 	order := func(key func(Row) float64) func(a, b Row) int {
 		return func(a, b Row) int {
@@ -361,20 +449,19 @@ func Rank(rows []Row, length int) (movers, volume, gaps, highs, lows, picks []Ro
 	picks = []Row{}
 	seen := map[string]bool{}
 	lists := [][]Row{movers, volume, gaps, highs, lows}
-	for i := 0; len(picks) < length; i++ {
-		more := false
-		for _, l := range lists {
-			if i >= len(l) {
+	next := make([]int, len(lists))
+	for more := true; more && len(picks) < length; {
+		more = false
+		for l, list := range lists {
+			for next[l] < len(list) && seen[list[next[l]].AssetID] {
+				next[l]++
+			}
+			if next[l] == len(list) || len(picks) == length {
 				continue
 			}
 			more = true
-			if r := l[i]; !seen[r.AssetID] && len(picks) < length {
-				seen[r.AssetID] = true
-				picks = append(picks, r)
-			}
-		}
-		if !more {
-			break
+			seen[list[next[l]].AssetID] = true
+			picks = append(picks, list[next[l]])
 		}
 	}
 	return movers, volume, gaps, highs, lows, picks

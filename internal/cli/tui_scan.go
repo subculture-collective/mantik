@@ -26,8 +26,8 @@ func loadMarketScan(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		return pane, nil
 	}
 	c := scan.Counts
-	summary := fmt.Sprintf("Session %s, scanned %s: %d listed stocks, %d traded, %d passed the liquidity screen, %d ranked. %s left out of a figure for a split or similar.",
-		scan.SessionDate, shortTime(scan.ObservedAt), c.Listed, c.Priced, c.Liquid, c.Ranked, plural(c.ShareActions, "stock"))
+	summary := fmt.Sprintf("Session %s, scanned %s: %d listed stocks, %d traded, %d passed the liquidity screen, %d ranked. %s left out of a figure for a split or similar; %s had a distribution added back to the move.",
+		scan.SessionDate, shortTime(scan.ObservedAt), c.Listed, c.Priced, c.Liquid, c.Ranked, plural(c.ShareActions, "stock"), plural(c.Distributions, "stock"))
 	pane.head = func(width int) []string { return paragraph(toneDim, summary, width) }
 	lists := []struct {
 		name string
@@ -72,6 +72,17 @@ func scanRowLines(session string, r marketscan.Row, width int) []string {
 	}
 	if len(r.ShareActions) > 0 {
 		facts = append(facts, [2]string{"Split or similar", strings.Join(r.ShareActions, ", ") + "; figures across it are left out"})
+	}
+	if n := len(r.Distributions); n > 0 {
+		paid := []string{}
+		for _, d := range r.Distributions[max(0, n-4):] {
+			paid = append(paid, d.ExDate+" $"+d.Amount)
+		}
+		text := strings.Join(paid, ", ")
+		if n > 4 {
+			text = fmt.Sprintf("%d in the year, the last %s", n, text)
+		}
+		facts = append(facts, [2]string{"Distributions", text + "; added back to the move and gap of the session they went ex on, and taken off earlier prices for the 52-week figures"})
 	}
 	out := append([]string{titleLine(r.Symbol + " in the market scan")}, paragraph(toneNone, r.Reason, width)...)
 	return append(out, factLines(facts, width)...)

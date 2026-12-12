@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -36,24 +37,31 @@ type ShareAction struct {
 // dates apart, following every page. It returns the actions and the number of
 // responses read. Every response is kept in the journal before it is read.
 func (j *Journal) ShareActions(ctx context.Context, c *Client, start, end string) ([]ShareAction, int, error) {
-	q := Query{Capability: "share_actions", Start: start, End: end}
-	out := []ShareAction{}
+	return readMarketActions(ctx, j, c, Query{Capability: "share_actions", Start: start, End: end}, shareActions, func(a ShareAction) string { return a.SourceID })
+}
+
+// readMarketActions retains and reads every page of one whole-market
+// corporate-action query, at most MaxShareActionPages, and keeps each source
+// ID once.
+func readMarketActions[T any](ctx context.Context, j *Journal, c *Client, q Query, read func(string) ([]T, string, error), id func(T) string) ([]T, int, error) {
+	name := strings.ReplaceAll(q.Capability, "_", " ")
+	out := []T{}
 	seen, tokens := map[string]bool{}, map[string]bool{}
 	for pages := 1; ; pages++ {
 		if pages > MaxShareActionPages {
-			return nil, pages, errors.New("share actions: page bound reached")
+			return nil, pages, errors.New(name + ": page bound reached")
 		}
 		res, err := j.CollectDailyRead(ctx, c, q)
 		if err != nil {
 			return nil, pages - 1, err
 		}
-		actions, next, err := shareActions(res.Original)
+		actions, next, err := read(res.Original)
 		if err != nil {
-			return nil, pages, fmt.Errorf("share actions %s to %s page %d: %w", start, end, pages, err)
+			return nil, pages, fmt.Errorf("%s %s to %s page %d: %w", name, q.Start, q.End, pages, err)
 		}
 		for _, a := range actions {
-			if !seen[a.SourceID] {
-				seen[a.SourceID] = true
+			if !seen[id(a)] {
+				seen[id(a)] = true
 				out = append(out, a)
 			}
 		}
@@ -61,7 +69,7 @@ func (j *Journal) ShareActions(ctx context.Context, c *Client, start, end string
 			return out, pages, nil
 		}
 		if tokens[next] || !validCorporateActionPageToken(next) {
-			return nil, pages, errors.New("share actions returned a repeated or invalid page token")
+			return nil, pages, errors.New(name + " returned a repeated or invalid page token")
 		}
 		tokens[next] = true
 		q.PageToken = next
@@ -71,32 +79,16 @@ func (j *Journal) ShareActions(ctx context.Context, c *Client, start, end string
 // shareActions reads one page. Groups other than the share-basis ones are not
 // read: they were not asked for.
 func shareActions(raw string) ([]ShareAction, string, error) {
-	var envelope map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &envelope); err != nil || envelope == nil {
-		return nil, "", errors.New("response is not one corporate-action object")
-	}
-	groups, token := envelope["corporate_actions"], envelope["next_page_token"]
-	if !strings.HasPrefix(string(groups), "{") || token == nil {
-		return nil, "", errors.New("response lacks the corporate-action envelope")
-	}
-	var page struct {
-		Actions map[string][]map[string]json.RawMessage `json:"corporate_actions"`
-		Next    *string                                 `json:"next_page_token"`
-	}
-	if err := json.Unmarshal([]byte(raw), &page); err != nil {
-		return nil, "", errors.New("corporate-action groups are not arrays of objects")
+	groups, next, err := corporateActionPage(raw)
+	if err != nil {
+		return nil, "", err
 	}
 	out := []ShareAction{}
-	kinds := make([]string, 0, len(page.Actions))
-	for kind := range page.Actions {
-		kinds = append(kinds, kind)
-	}
-	slices.Sort(kinds)
-	for _, kind := range kinds {
+	for _, kind := range slices.Sorted(maps.Keys(groups)) {
 		if !slices.Contains(ShareActionTypes, strings.TrimSuffix(kind, "s")) {
 			continue
 		}
-		for _, fields := range page.Actions[kind] {
+		for _, fields := range groups[kind] {
 			a := ShareAction{Kind: kind, SourceID: textField(fields, "id"), Symbols: []string{}}
 			for _, key := range []string{"ex_date", "effective_date", "process_date"} {
 				if a.ExDate = textField(fields, key); a.ExDate != "" {
@@ -127,13 +119,34 @@ func shareActions(raw string) ([]ShareAction, string, error) {
 			out = append(out, a)
 		}
 	}
+	return out, next, nil
+}
+
+// corporateActionPage reads one page's groups of records and its next page
+// token, "" on the last page.
+func corporateActionPage(raw string) (map[string][]map[string]json.RawMessage, string, error) {
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil || envelope == nil {
+		return nil, "", errors.New("response is not one corporate-action object")
+	}
+	groups, token := envelope["corporate_actions"], envelope["next_page_token"]
+	if !strings.HasPrefix(string(groups), "{") || token == nil {
+		return nil, "", errors.New("response lacks the corporate-action envelope")
+	}
+	var page struct {
+		Actions map[string][]map[string]json.RawMessage `json:"corporate_actions"`
+		Next    *string                                 `json:"next_page_token"`
+	}
+	if err := json.Unmarshal([]byte(raw), &page); err != nil {
+		return nil, "", errors.New("corporate-action groups are not arrays of objects")
+	}
 	if page.Next == nil {
-		return out, "", nil
+		return page.Actions, "", nil
 	}
 	if *page.Next == "" {
 		return nil, "", errors.New("empty next page token")
 	}
-	return out, *page.Next, nil
+	return page.Actions, *page.Next, nil
 }
 
 func textField(fields map[string]json.RawMessage, key string) string {
