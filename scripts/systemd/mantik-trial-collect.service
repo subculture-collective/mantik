@@ -1,0 +1,19 @@
+[Unit]
+Description=Mantik forward-trial cycle collector (one cycle for every running trial)
+After=network-online.target
+Wants=network-online.target
+# A missed attempt is tried again, at most five in one session.
+StartLimitIntervalSec=3h
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+Environment=TRIAL_FEED=iex TRIAL_ORDER_FEE=1 MANTIK_REPLAY_DIR=%h/.local/state/mantik/trial/replay
+EnvironmentFile=%h/.config/mantik/trial.env
+UMask=0077
+ExecStart=%h/.local/bin/mantik trial-collect --database-env DATABASE_URL --book ${TRIAL_BOOK} --credentials-file ${TRIAL_CREDENTIALS} --journal %h/.local/state/mantik/trial/journal/collect --stage %h/.local/state/mantik/trial/stage.json --feed ${TRIAL_FEED} --order-fee ${TRIAL_ORDER_FEE}
+Restart=on-failure
+RestartSec=10min
+
+[Install]
+WantedBy=default.target

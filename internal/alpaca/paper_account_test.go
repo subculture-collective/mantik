@@ -83,3 +83,25 @@ func TestPaperAccountReaderRefusals(t *testing.T) {
 		t.Fatal("missing account ID accepted")
 	}
 }
+
+func TestPaperAccountEquity(t *testing.T) {
+	equity, raw, err := paperAccountFixture(t, paperAccountReplies()).AccountEquity(context.Background())
+	if err != nil || equity != "100.50" || string(raw) != paperAccountReplies()["/v2/account"] {
+		t.Fatal(equity, string(raw), err)
+	}
+	for name, body := range map[string]string{
+		"other account": `{"id":"account-2","status":"ACTIVE","equity":"1"}`,
+		"inactive":      `{"id":"account-1","status":"ACCOUNT_CLOSED","equity":"1"}`,
+		"blocked":       `{"id":"account-1","status":"ACTIVE","trading_blocked":true,"equity":"1"}`,
+		"no equity":     `{"id":"account-1","status":"ACTIVE","buying_power":"400"}`,
+		"bad equity":    `{"id":"account-1","status":"ACTIVE","equity":"1e9"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := paperAccountReplies()
+			m["/v2/account"] = body
+			if _, raw, err := paperAccountFixture(t, m).AccountEquity(context.Background()); err == nil || raw != nil {
+				t.Fatal("refused account read accepted")
+			}
+		})
+	}
+}

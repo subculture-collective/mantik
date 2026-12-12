@@ -1,0 +1,21 @@
+[Unit]
+Description=Mantik forward-trial supervisor: safety worker and staged trial cycles
+After=network-online.target mantik-trial-safety-quotes.service
+Wants=network-online.target mantik-trial-safety-quotes.service
+# Admission writes the safety policy when it admits the book's first trial.
+ConditionPathExists=%h/.local/state/mantik/trial/safety.json
+
+[Service]
+# Leave it running. A restart rechecks the book's history before it resumes
+# protective work; the replay folder keeps that to seconds.
+Environment=MANTIK_REPLAY_DIR=%h/.local/state/mantik/trial/replay
+EnvironmentFile=%h/.config/mantik/trial.env
+UMask=0077
+# The supervisor needs a file to read. An unfinished cycle must stay in it.
+ExecStartPre=/bin/sh -c 'mkdir -p %h/.local/state/mantik/trial/journal && { test -s %h/.local/state/mantik/trial/stage.json || echo {} > %h/.local/state/mantik/trial/stage.json; }'
+ExecStart=%h/.local/bin/mantik incubation --action supervise --database-env DATABASE_URL --id ${TRIAL_BOOK} --input %h/.local/state/mantik/trial/stage.json --journal %h/.local/state/mantik/trial/journal/paper --credentials-file ${TRIAL_CREDENTIALS} --account-id ${TRIAL_ACCOUNT_ID} --safety-config %h/.local/state/mantik/trial/safety.json
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

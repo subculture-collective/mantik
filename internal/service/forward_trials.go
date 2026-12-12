@@ -162,6 +162,51 @@ func forwardTrialRoutes(mux *http.ServeMux, store storage.Store) {
 			failed(w, err)
 			return
 		}
-		write(w, 200, map[string]any{"trials": trials, "runs": runs, "decisions": decisions})
+		write(w, 200, ForwardTrialListing{Trials: trials, Runs: runs, Decisions: decisions, Books: ForwardTrialBooks(ctx, store, trials)})
 	})
+}
+
+// ForwardTrialListing is GET /v1/forward-trials: every trial, the latest
+// admission runs, each lead's last decision and each trial book's sleeves.
+type ForwardTrialListing struct {
+	Trials    []forwardtrial.Trial        `json:"trials"`
+	Runs      []forwardtrial.Run          `json:"runs"`
+	Decisions []forwardtrial.Decision     `json:"decisions"`
+	Books     map[string]ForwardTrialBook `json:"books"`
+}
+
+// ForwardTrialBook is a trial book's sleeve records, read when asked. A book
+// that cannot be read says why instead.
+type ForwardTrialBook struct {
+	Sleeves     map[string]account.SleeveRecord `json:"sleeves"`
+	ObservedAt  time.Time                       `json:"observed_at"`
+	Unavailable string                          `json:"unavailable,omitempty"`
+}
+
+// ForwardTrialBooks reads the sleeve records of every book that has a trial.
+func ForwardTrialBooks(ctx context.Context, store any, trials []forwardtrial.Trial) map[string]ForwardTrialBook {
+	out := map[string]ForwardTrialBook{}
+	books, ok := store.(interface {
+		CappedBook(context.Context, string) (account.CappedState, error)
+	})
+	for _, t := range trials {
+		if _, done := out[t.BookID]; done {
+			continue
+		}
+		b := ForwardTrialBook{Sleeves: map[string]account.SleeveRecord{}, ObservedAt: time.Now().UTC()}
+		if !ok {
+			b.Unavailable = "book_storage_unavailable"
+			out[t.BookID] = b
+			continue
+		}
+		state, err := books.CappedBook(ctx, t.BookID)
+		if err == nil {
+			b.Sleeves, err = account.SleeveRecords(state)
+		}
+		if err != nil {
+			b.Sleeves, b.Unavailable = map[string]account.SleeveRecord{}, "book_unavailable"
+		}
+		out[t.BookID] = b
+	}
+	return out
 }

@@ -1,0 +1,16 @@
+[Unit]
+Description=Mantik safety quotes for the forward-trial supervisor
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=%h/.local/state/mantik/trial/safety.json
+
+[Service]
+Environment=TRIAL_FEED=iex
+EnvironmentFile=%h/.config/mantik/trial.env
+UMask=0077
+ExecStart=%h/.local/bin/mantik safety-quotes --safety-config %h/.local/state/mantik/trial/safety.json --credentials-file ${TRIAL_CREDENTIALS} --journal %h/.local/state/mantik/trial/journal/quotes --feed ${TRIAL_FEED}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

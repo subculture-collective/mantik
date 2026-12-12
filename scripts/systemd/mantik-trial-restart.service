@@ -1,0 +1,8 @@
+[Unit]
+Description=Restart the forward-trial supervisor and its safety quotes on a new safety policy
+
+[Service]
+Type=oneshot
+# Both read the policy's symbols once at start. Only the trial services
+# restart; the rehearsal's supervisor is never touched.
+ExecStart=/usr/bin/systemctl --user restart mantik-trial-safety-quotes.service mantik-trial-supervisor.service

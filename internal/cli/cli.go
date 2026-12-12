@@ -53,6 +53,9 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) > 0 && args[0] == "forward-trials" {
 		return runForwardTrials(ctx, args[1:], out, errOut)
 	}
+	if len(args) > 0 && args[0] == "trial-collect" {
+		return runTrialCollect(ctx, args[1:], out, errOut)
+	}
 	if len(args) > 0 && args[0] == "qual-collect" {
 		return runQualCollect(ctx, args[1:], out, errOut)
 	}

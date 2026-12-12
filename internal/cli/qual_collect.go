@@ -451,12 +451,17 @@ type qualCycleStore interface {
 // waitQualCycle returns once the book retains the cycle as qualification
 // evidence, which only its supervisor can do.
 func waitQualCycle(ctx context.Context, store qualCycleStore, book, cycleID string, every time.Duration) error {
+	return waitBookCycle(ctx, store, book, cycleID, "qualification_plan", every)
+}
+
+// waitBookCycle returns once the book retains the cycle as an event of kind.
+func waitBookCycle(ctx context.Context, store qualCycleStore, book, cycleID, kind string, every time.Duration) error {
 	for {
 		event, found, err := store.CappedBookCommand(ctx, book, cycleID)
 		if err != nil && ctx.Err() == nil {
 			return err
 		}
-		if err == nil && found && event.Kind == "qualification_plan" {
+		if err == nil && found && event.Kind == kind {
 			return nil
 		}
 		select {

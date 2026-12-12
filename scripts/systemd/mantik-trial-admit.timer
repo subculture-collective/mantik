@@ -1,0 +1,12 @@
+[Unit]
+Description=Admit forward trials once per weekday, before the trial collector
+
+[Timer]
+# An hour before the open: admitted windows start at the next open, and a
+# changed safety policy restarts the supervisor long before the cycle.
+OnCalendar=Mon..Fri *-*-* 08:30:00 America/New_York
+Persistent=false
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

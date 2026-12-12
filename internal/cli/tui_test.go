@@ -24,6 +24,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketscan"
 	"git.subcult.tv/subculture-collective/mantik/internal/secfilings"
@@ -139,6 +140,8 @@ func tuiService(t *testing.T, replace map[string]any) string {
 		"/v1/activity":                                   map[string]any{"through": 1, "items": []any{map[string]any{"sequence": 1, "event": map[string]any{"kind": "case.opened", "at": now, "case_id": "case-1"}}}},
 		"/v1/library":                                    map[string]any{"methods": []any{map[string]any{"id": "method-1"}}},
 		"/v1/paper-decisions":                            map[string]any{"records": []any{map[string]any{"id": "decision-1", "action": "enter", "at": now}}},
+		"/v1/forward-trials":                             testForwardTrials(now),
+		"/v1/forward-declarations/ftd-0123456789abcdef-20261214/eligibility": forward.Eligibility{EntryEligible: true, OutcomeOpen: true},
 	}
 	for path, v := range replace {
 		answers[path] = v
@@ -804,4 +807,20 @@ func TestTUIShowsArchivedInsiderCases(t *testing.T) {
 		}
 	}
 	_ = section
+}
+
+// testForwardTrials is one running trial with a holding, and its admission run.
+func testForwardTrials(now time.Time) service.ForwardTrialListing {
+	score := 0.91
+	trial := forwardtrial.Trial{Schema: forwardtrial.TrialSchema, ID: "ft-0123456789abcdef", RunID: "ftr-2026-12-11-abcdef", BookID: "trial-book", SetID: testTheorySet().ID, Number: 1, Attempt: 1,
+		Symbol: "TEST", StrategyID: "strategy-" + strings.Repeat("a", 64), Name: "weekly_trend_with_a_long_name", Symbols: []string{"TEST", "SPY"}, Score: &score,
+		Family: "forward-trial-0123456789abcdef", SleeveID: "trial-0123456789abcdef", GateID: "ftg-0123456789abcdef", DeclarationID: "ftd-0123456789abcdef-20261214", PlanID: "ftp-0123456789abcdef-20261214",
+		WindowStart: now.Add(-48 * time.Hour), WindowEnd: now.Add(180 * 24 * time.Hour), OutcomeDeadline: now.Add(270 * 24 * time.Hour), AdmittedAt: now.Add(-49 * time.Hour)}
+	decision := forwardtrial.Decision{SetID: trial.SetID, Number: 1, Attempt: 1, StrategyID: trial.StrategyID, Symbols: trial.Symbols, Score: &score, Status: forwardtrial.Admitted, Reason: forwardtrial.ReasonAdmitted, TrialID: trial.ID}
+	skip := forwardtrial.Decision{SetID: trial.SetID, Number: 2, Attempt: 1, StrategyID: "strategy-" + strings.Repeat("b", 64), Symbols: []string{"QQQ"}, Status: forwardtrial.Skipped, Reason: forwardtrial.ReasonSymbols}
+	run := forwardtrial.Run{Schema: forwardtrial.RunSchema, ID: trial.RunID, BookID: "trial-book", At: trial.AdmittedAt, WindowStart: trial.WindowStart, CalendarSHA256: strings.Repeat("c", 64), Leads: 2, Running: 1, Symbols: []string{"SPY", "TEST"}, Decisions: []forwardtrial.Decision{decision, skip}}
+	record := account.SleeveRecord{Cycles: 2, FirstCycle: now.Add(-47 * time.Hour), LastCycle: now.Add(-23 * time.Hour), Orders: 2, Fills: 2, Holdings: map[string]string{"TEST": "4.000000000", "SPY": "1.500000000"},
+		Target: &allocation.TargetDecision{Targets: []allocation.WeightTarget{{Asset: "TEST", Weight: "0.5"}, {Asset: "SPY", Weight: "0.5"}}}, Allocation: &allocation.SleeveAllocation{SleeveID: trial.SleeveID, Budget: "1000", Status: "funded"}}
+	return service.ForwardTrialListing{Trials: []forwardtrial.Trial{trial}, Runs: []forwardtrial.Run{run}, Decisions: []forwardtrial.Decision{decision, skip},
+		Books: map[string]service.ForwardTrialBook{"trial-book": {Sleeves: map[string]account.SleeveRecord{trial.SleeveID: record}, ObservedAt: now}}}
 }

@@ -172,7 +172,7 @@ Decisions made while building it:
 
 Code admits leads to the trial pool, up to a fixed number at a time. Each lead
 gets a forward declaration made before its first trade: a 126-session window,
-its benchmark and a small fixed budget. The trial pool's daily cycle collects
+its benchmark and at most 1% of the trial account's equity. The trial pool's daily cycle collects
 bars and quotes and stages every running trial for the supervisor, so trials
 run on the existing incubation, safety and ledger code, with protective exits.
 
@@ -217,7 +217,7 @@ far, and forward data cannot be fitted after the fact.
 | Research runs | Up to 2 an hour, 07:10–19:10 New York time (today's timer) |
 | Theories per investigation | Up to 3 |
 | Trials running at once | 8 |
-| Trial budget | 5% of the paper account's balance (equity, no margin, less other books' capital), shared equally, at most 1% per trial |
+| Trial budget | 5% of the trial paper account's equity (no margin), shared equally, at most 1% per trial. The trial book is alone on its account, so no other book's capital is subtracted |
 | Forward window | 126 sessions |
 
 ## Build order
@@ -229,11 +229,13 @@ before the next starts.
    terminal view, readiness.
 2. **Theories** (built). Typed theories from investigations, stored and
    shown ([reference](../reference/theories.md)).
-3. **History check** (built, not yet released). The automatic engine run,
-   discounting and the before-and-after-cutoff split
+3. **History check** (built, released as v0.1.19). The automatic engine
+   run, discounting and the before-and-after-cutoff split
    ([reference](../reference/theory-check.md)).
-4. **Forward trials.** Admission, declarations, the trial pool's daily cycle,
-   and trials in the app and brief.
+4. **Forward trials** (built, not yet released). Admission, declarations, the
+   trial pool's daily cycle, and trials in the app and brief
+   ([reference](../reference/forward-trials.md)). Trials start once the owner
+   sets up the second paper account.
 5. **Forward test and plan.** The forward-only assessment policy, promotion
    to a sleeve, and the daily plan.
 6. **Feedback.** Theory records read back by research and the desk.
