@@ -100,6 +100,11 @@ not compile is dropped and the reason is kept. Theories are stored with their
 note, their proposer (model and version) and the evidence the model read.
 They cannot place orders, set sizes or activate anything.
 
+Built: a kept theory reads only daily bars and its own stocks as a fixed
+universe, the data step 3 has. Theories that need macro series, cash rates
+or option chains are dropped with that reason. See
+[theories](../reference/theories.md).
+
 ### 3. Quick history check (when a theory is stored)
 
 Code runs each new theory through the engine on the stored bars: walk-forward,
@@ -174,7 +179,8 @@ before the next starts.
 
 1. **Scan** (built). Worker, bar store, ranking, scan record, research queue,
    terminal view, readiness.
-2. **Theories.** Typed theories from investigations, stored and shown.
+2. **Theories** (built). Typed theories from investigations, stored and
+   shown ([reference](../reference/theories.md)).
 3. **History check.** The automatic engine run, discounting and the
    before-and-after-cutoff split.
 4. **Forward trials.** Admission, declarations, the trial pool's daily cycle,

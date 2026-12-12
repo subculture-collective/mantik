@@ -169,3 +169,25 @@ func TestWrapText(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestInvestigationReadsTheories(t *testing.T) {
+	v := stockNote{Evidence: []noteEvidence{{ID: "P1"}, {ID: "N1"}}}
+	reply := `{"summary":"Fine.","findings":[{"text":"Cited.","evidence":["P1"]}],"risks":[],"questions":[],"theories":[` +
+		`{"spec":{"name":"fall","score":{"op":"field","field":"close"},"gross":0.5,"long_only":true,"universe":false},"symbols":["$lee"," gci "],"reason":"  Falls\nreverse. ","evidence":["P1"]},` +
+		`"not an object",{"symbols":["X"],"reason":"No spec."}]}`
+	w, err := readInvestigationReply(reply, v)
+	if err != nil || len(w.Theories) != 1 || w.UnreadTheories != 2 {
+		t.Fatalf("%+v %v", w, err)
+	}
+	if p := w.Theories[0]; strings.Join(p.Symbols, ",") != "LEE,GCI" || p.Reason != "Falls reverse." || !strings.Contains(string(p.Spec), `"name":"fall"`) {
+		t.Fatalf("%+v", p)
+	}
+	// Theories in the wrong form cost only the theories.
+	w, err = readInvestigationReply(`{"summary":"Fine.","findings":[{"text":"Cited.","evidence":["P1"]}],"theories":"none"}`, v)
+	if err != nil || w.Summary != "Fine." || len(w.Theories) != 0 || w.UnreadTheories != 1 {
+		t.Fatalf("%+v %v", w, err)
+	}
+	if !strings.Contains(investigationModelPrompt(v), `"op":"return","window":5`) {
+		t.Fatal("the prompt does not teach the spec vocabulary")
+	}
+}

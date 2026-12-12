@@ -54,6 +54,7 @@ func tuiTabs() []tuiTab {
 		}},
 		{"research", "Research", []*tuiSection{
 			{id: "notes", title: "Investigations", every: 10 * time.Second, load: loadNotes, actions: noteActions()},
+			{id: "theories", title: "Theories", every: slow, load: loadTheories},
 			{id: "briefs", title: "Daily briefs", every: slow, load: loadBriefs},
 			{id: "cases", title: "Cases", every: slow, load: recordsOf("/v1/cases", "routing", true, "No research case is open.", []recordColumn{
 				{tuiColumn{title: "Case"}, "id"}, {tuiColumn{title: "Started by", width: 22, optional: true}, "owner"}, {tuiColumn{title: "Status", width: 10}, "status"}, {tuiColumn{title: "Matches", width: 8, right: true, optional: true}, "match_count"}, {tuiColumn{title: "Updated", width: 13}, "updated_at"}})},

@@ -20,6 +20,8 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/theory"
+	"git.subcult.tv/subculture-collective/mantik/internal/theorycheck"
 )
 
 // researchService has an open case about POST, a holding in TEST, and a
@@ -272,5 +274,73 @@ func TestResearchFollowsAnyStockPosts(t *testing.T) {
 		if !stockSymbol.MatchString(task.Symbol) {
 			t.Fatal(due)
 		}
+	}
+}
+
+// theoryWriteUp proposes one theory that compiles and one that does not.
+func theoryWriteUp(_ context.Context, v stockNote) (noteWriteUp, error) {
+	return noteWriteUp{Provider: "claude", Model: "claude-sonnet-5-5", PromptSHA256: strings.Repeat("d", 64), Summary: "Fine.",
+		Findings: []noteFinding{{Text: "Cited.", Evidence: []string{"P1"}}},
+		Theories: []theory.Proposal{
+			{Spec: json.RawMessage(`{"name":"fall","score":{"op":"sub","args":[{"op":"const","value":0},{"op":"return","window":5,"args":[{"op":"field","field":"close"}]}]},"gross":0.5,"long_only":true,"universe":false}`),
+				Symbols: []string{v.Symbol}, Reason: "A fall may reverse.", Evidence: []string{"P1"}},
+			{Spec: json.RawMessage(`{"name":"magic","score":{"op":"forecast"}}`), Symbols: []string{v.Symbol}, Reason: "Magic.", Evidence: []string{"P1"}},
+		}}, nil
+}
+
+func TestResearchRecordsTheories(t *testing.T) {
+	var closed []string
+	var got []theory.Submission
+	recorder := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var sub theory.Submission
+		if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&sub) != nil {
+			w.WriteHeader(400)
+			return
+		}
+		got = append(got, sub)
+		set, err := theorycheck.Build(sub, time.Now())
+		if err != nil {
+			w.WriteHeader(400)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		w.WriteHeader(201)
+		_ = json.NewEncoder(w).Encode(set)
+	})
+	env := &tuiEnv{ctx: t.Context(), base: researchService(t, &closed, map[string]any{"/v1/theories": recorder}), dir: t.TempDir()}
+	r := autoResearch{env: env, again: 20 * time.Hour, max: 1, now: time.Now, out: &bytes.Buffer{}, write: theoryWriteUp}
+	if err := r.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Symbol != "POST" || len(got[0].Evidence) == 0 || got[0].Proposer.Model != "claude-sonnet-5-5" {
+		t.Fatalf("%+v", got)
+	}
+	notes, err := env.notes()
+	if err != nil || len(notes) != 1 || notes[0].Theories == nil || notes[0].TheoriesFailure != "" {
+		t.Fatal(notes, err)
+	}
+	ts := notes[0].Theories.Theories
+	if len(ts) != 2 || ts[0].Status != theory.Kept || ts[1].Status != theory.Dropped {
+		t.Fatalf("%+v", ts)
+	}
+	text := strings.Join(stockNoteLines(notes[0], 120), "\n")
+	if !strings.Contains(text, "THEORIES") || !strings.Contains(text, "1. fall, daily rule on POST: A fall may reverse. [P1]") || !strings.Contains(text, "2. Dropped, because its spec does not compile") {
+		t.Fatal(text)
+	}
+}
+
+func TestResearchKeepsTheNoteWhenTheoriesCannotBeRecorded(t *testing.T) {
+	var closed []string
+	env := &tuiEnv{ctx: t.Context(), base: researchService(t, &closed, map[string]any{"/v1/theories": 503}), dir: t.TempDir()}
+	r := autoResearch{env: env, again: 20 * time.Hour, max: 1, now: time.Now, out: &bytes.Buffer{}, write: theoryWriteUp}
+	if err := r.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	notes, err := env.notes()
+	if err != nil || len(notes) != 1 || notes[0].Theories != nil || notes[0].TheoriesFailure == "" || len(notes[0].WriteUp.Theories) != 2 || len(closed) != 1 {
+		t.Fatal(notes, err, closed)
+	}
+	if text := strings.Join(stockNoteLines(notes[0], 120), "\n"); !strings.Contains(text, "2 theories proposed but not recorded") {
+		t.Fatal(text)
 	}
 }
