@@ -41,7 +41,7 @@ func (m *Memory) RouteInput(ctx context.Context, i domain.RoutingInput) (domain.
 	return m.routeInput(ctx, "", i)
 }
 func (m *Memory) routeInput(ctx context.Context, receiver string, i domain.RoutingInput) (domain.RoutingReceipt, error) {
-	if i.Source == routing.OwnedSocialResearchSource {
+	if i.Source == routing.OwnedSocialResearchSource || i.Source == routing.OwnedSECMarketSource {
 		return domain.RoutingReceipt{}, routing.ErrInvalid
 	}
 	if err := ctx.Err(); err != nil {
@@ -188,7 +188,7 @@ func (p *Postgres) RouteInput(ctx context.Context, i domain.RoutingInput) (domai
 	return p.routeInput(ctx, "", i)
 }
 func (p *Postgres) routeInput(ctx context.Context, receiver string, i domain.RoutingInput) (domain.RoutingReceipt, error) {
-	if i.Source == routing.OwnedSocialResearchSource {
+	if i.Source == routing.OwnedSocialResearchSource || i.Source == routing.OwnedSECMarketSource {
 		return domain.RoutingReceipt{}, routing.ErrInvalid
 	}
 	value, err := p.routingMutationWithInput(ctx, receiver, &i, func(s *domain.RoutingState) (*domain.RoutingState, any, error) {

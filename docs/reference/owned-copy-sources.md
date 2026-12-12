@@ -276,6 +276,117 @@ with `mantik readiness --scope sec_copy_intake` and the `operations` view;
 an `sec-edgar` watch view carries the same latest status and name, with
 dispatch always false for this connector.
 
+### Insider buying across all stocks (#15)
+
+The watches above follow named filers. Market-wide intake reads every Form 4
+filed with EDGAR and turns large open-market purchases by insiders into
+research cases. It is research input only: it creates no copy watch, capture,
+follow proposal, follow intent, order or decision.
+
+It is off by default. Turn it on with the SEC journal and User-Agent flags:
+
+```
+mantik serve --sec-copy-journal /absolute/private/sec-journal \
+  --sec-edgar-user-agent "Mantik Research mantik@example.com" \
+  --sec-market-filings
+```
+
+**Source.** Every 10 minutes the worker reads EDGAR's current-filings feed,
+`/cgi-bin/browse-edgar?action=getcurrent&type=4&owner=only&count=100&output=atom`,
+on `www.sec.gov`. `owner=only` is needed because EDGAR matches the form type
+as a prefix: `type=4` with other owner settings also returns 424B
+prospectuses. It reads up to 5 pages of 100 and stops after the page that
+reaches a filing it has already processed. The daily index was not used because EDGAR publishes it
+overnight, up to a day after the filing; the feed shows a filing within
+minutes. EDGAR does not document the feed's entry format, so the parser
+rejects a whole page if any entry lacks an accession number, form, filer CIK
+or acceptance time, and readiness reports the failure. Forms 144, 13D and 13G
+are not read market-wide.
+
+For each new Form 4 or 4/A the worker reads the filing index and then the
+filing's XML document, oldest filing first, at most 120 filings a cycle. It
+spaces its own EDGAR requests at least 500 ms apart (two a second, a fifth of
+EDGAR's fair-access limit), and the shared client keeps every SEC request at
+least 120 ms apart. A 403 or 429 (EDGAR's rate-limit answers), a 5xx or a
+network error stops the cycle and is retried at the next one. EDGAR's
+`company_tickers.json` is read once a day to map issuer CIKs to tickers.
+
+**Retention.** Every raw response goes into the SEC journal, named by its
+SHA-256. Each processed filing gets a filing marker under the scope `@market`
+and a `market-*.json` summary of the decision. A filing with a marker is never
+fetched again, including after a restart. A filing that cannot be read is
+marked `unreadable` and not fetched again.
+
+**What opens a case.** All of these must hold:
+
+- the form is an original Form 4 (an amendment, 4/A, is recorded only);
+- the issuer CIK maps to exactly one ticker in EDGAR's tickers file, and that
+  ticker matches the filing's trading symbol;
+- at least one reporting owner is an officer, director or 10% owner;
+- the non-derivative open-market purchases (code `P`, acquired) total
+  **$100,000 or more** in the filing, counting only exact share counts and
+  exact prices;
+- EDGAR accepted the filing less than 23 hours ago.
+
+At most **3 cases** open per New York calendar day. A qualifying purchase
+after the third is recorded as `daily_limit` and never opens a case later.
+Each filing is judged on its own: two insiders who file separately for the
+same stock are not added together, but a joint filing reports them together
+("Two directors bought …").
+
+The case question names the buyers, the amount and the stock, for example
+"Two directors bought $1.2M of XYZ on the open market. What in the other
+evidence explains the purchase?". `mantik research` takes open research cases
+first and asks this question.
+
+Every processed filing is recorded with one outcome:
+
+| Outcome | Meaning |
+| --- | --- |
+| `case_opened` | a research case was opened |
+| `daily_limit` | qualified, but 3 cases already opened today |
+| `case_capacity` | qualified, but the 256 cases this intake may hold are used |
+| `below_threshold` | insider purchase under $100,000 |
+| `not_insider` | purchase by an owner who is not an officer, director or 10% owner |
+| `sale_recorded` | sales and no purchase; sales never open a case |
+| `no_open_market_purchase` | grants, gifts, option exercises and other codes only |
+| `amendment_recorded` | a 4/A; amendments open no case |
+| `unmapped_issuer` | the issuer CIK has no ticker |
+| `multi_ticker_issuer` | the issuer CIK has more than one ticker |
+| `symbol_mismatch` | the filing's symbol differs from EDGAR's ticker |
+| `stale_disclosure` | accepted 23 hours or more ago |
+| `unreadable` | no Form 4 XML could be read; not fetched again |
+
+**Limits on cases.** The intake may hold 256 cases in total, kept in Mantik's
+routing state. They do not count against the operator's 32 routing
+definitions or 128 cases. When all 256 are used, qualifying filings are
+recorded as `case_capacity` and readiness reports `sec_market_case_capacity`;
+the terminal app warns at 80%. Closing a case does not free room. Only the
+service can open these cases: operator definitions cannot use the
+`owned-sec-market-research` owner or source.
+
+**Readiness.** The `sec_market_intake` scope is `not_configured` without the
+flag, `pending` (`sec_market_not_polled`) until the first cycle ends, and
+`ready` (`sec_market_current`) after a clean cycle in the last 25 minutes.
+It is `degraded` with `sec_market_stale` when no cycle has finished for 25
+minutes, with the failure code (for example `connector_unavailable`) when the
+last cycle failed, and with `sec_market_case_capacity` when the case room is
+used up. It is separate from `sec_copy_intake`.
+
+**Where to see it.** `GET /v1/sec-market-filings` lists the latest 100
+processed filings with their outcomes, the threshold and the daily bound.
+`GET /v1/sec-market-research` lists the cases the intake opened. In the
+terminal app, the Social tab's "Insider filings" section shows both.
+
+Known limits:
+
+- If more than 500 Form 4 filings arrive between two polls, the oldest fall
+  out of the feed window and are missed. There is no daily-index catch-up yet.
+- Purchases by different insiders in separate filings are not combined.
+- The 256-case room does not rotate.
+- The feed, filing and tickers responses are kept in the journal for good;
+  content addressing keeps one copy of each distinct response.
+
 ## Bounded follow proposals
 
 A retained copy capture under a `bounded_paper_follow` watch can be selected

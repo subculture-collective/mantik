@@ -19,6 +19,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/routing"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
 // researchService has an open case about POST, a holding in TEST, and a
@@ -119,6 +120,38 @@ func TestResearchQueuesScanPicksLast(t *testing.T) {
 	env.forget()
 	if due, err = researchDue(t.Context(), env, time.Now(), 20*time.Hour, 3); err != nil || symbols(due) != "POST,TEST,GAPS" {
 		t.Fatal(symbols(due), err)
+	}
+}
+
+// A case an insider filing opened is investigated first, with the filing's
+// own question, and closed by the note that answers it.
+func TestResearchAsksWhatAnInsiderFilingSaid(t *testing.T) {
+	var closed []string
+	at := time.Now().UTC().Add(-time.Hour)
+	c := domain.RoutingCase{ID: "case-sec", Owner: routing.OwnedSECMarketSource, Behavior: "research", Status: "open", UpdatedAt: at}
+	question := "A director bought $250K of FILE on the open market. What in the other evidence explains the purchase?"
+	base := tuiService(t, map[string]any{
+		"/v1/cases":          domain.CaseCatalog{Routing: []domain.RoutingCase{c}},
+		"/v1/cases/case-sec": domain.CaseInspection{Routing: &c, LastDefinition: &domain.TriggerDefinition{Requirements: domain.SourceRequirements{Symbol: "FILE"}}},
+		"/v1/sec-market-research": storage.SECMarketResearchCatalog{Capacity: 256, Records: []domain.SECMarketResearchDispatch{
+			{CaseID: "case-sec", Command: domain.SECMarketResearchCommand{Symbol: "FILE", Question: question}}}},
+		"/v1/market/stocks/FILE": testStock("FILE"),
+		"/v1/routing-cases/case-sec/close": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			closed = append(closed, "case-sec")
+			_, _ = w.Write([]byte(`{"status":"closed"}`))
+		}),
+	})
+	asked := map[string]string{}
+	env := &tuiEnv{ctx: t.Context(), base: base, dir: t.TempDir()}
+	r := autoResearch{env: env, again: 20 * time.Hour, max: 1, now: time.Now, out: &bytes.Buffer{}, write: func(_ context.Context, v stockNote) (noteWriteUp, error) {
+		asked[v.Symbol] = v.Question
+		return noteWriteUp{Summary: "Fine."}, nil
+	}}
+	if err := r.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if asked["FILE"] != question || len(closed) != 1 {
+		t.Fatal(asked, closed)
 	}
 }
 

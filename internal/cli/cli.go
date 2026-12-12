@@ -405,6 +405,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		fs.StringVar(&secCopy.journal, "sec-copy-journal", "", "dedicated absolute private SEC acquisition journal; enables live EDGAR copy intake")
 		fs.StringVar(&secCopy.userAgent, "sec-edgar-user-agent", "", "EDGAR declared User-Agent in the form \"Name contact@example.com\" (required with sec-copy-journal)")
 		fs.StringVar(&secCopy.origin, "sec-edgar-origin", "", "optional EDGAR HTTP origin override for both data.sec.gov and www.sec.gov (defaults to production)")
+		fs.BoolVar(&secCopy.market, "sec-market-filings", false, "read Form 4 insider filings for every US issuer and open research-only cases for large open-market insider purchases; requires sec-copy-journal and sec-edgar-user-agent")
 		fs.StringVar(&paperAccount.credentials, "paper-account-credentials-file", "", "mode-0600 Alpaca paper credentials JSON for the read-only account view")
 		fs.StringVar(&paperAccount.account, "paper-account-id", "", "expected paper account ID for the read-only account view")
 		fs.StringVar(&followPaper.journal, "follow-paper-journal", "", "dedicated absolute private paper journal for placing retained follow intents")
@@ -605,7 +606,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	if blueskyJournal != nil {
 		defer func() { _ = blueskyJournal.Close() }()
 	}
-	secWorker, secJournal, err := openSecCopy(secCopyFlags)
+	secWorker, secMarket, secJournal, err := openSecCopy(secCopyFlags)
 	if err != nil {
 		return err
 	}
@@ -722,6 +723,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 		Daily:        bars,
 		Bluesky:      blueskyWorker,
 		SecCopy:      secWorker,
+		SecMarket:    secMarket,
 		PaperBroker:  followBroker,
 		FollowExit:   followExitWorker,
 		MarketScan:   scanWorker,
@@ -818,6 +820,12 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	} else {
 		close(secDone)
 	}
+	secMarketDone := make(chan struct{})
+	if secMarket != nil {
+		go func() { defer close(secMarketDone); secMarket.Run(workerCtx, store, service.WallClock{}) }()
+	} else {
+		close(secMarketDone)
+	}
 	followExitDone := make(chan struct{})
 	if followExitWorker != nil {
 		go func() { defer close(followExitDone); followExitWorker.Run(workerCtx, store, service.WallClock{}) }()
@@ -836,6 +844,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	defer func() {
 		stopWorker()
 		<-followExitDone
+		<-secMarketDone
 		<-secDone
 		<-blueskyDone
 		<-dailyDone

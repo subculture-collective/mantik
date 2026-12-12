@@ -159,6 +159,13 @@ func loadHome(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		}
 	})
 	run(func() {
+		// A service without market-wide SEC intake has nothing to warn about.
+		opened, err := tuiGet[storage.SECMarketResearchCatalog](ctx, e, "/v1/sec-market-research", tuiSlower)
+		if err == nil && opened.Capacity > 0 && len(opened.Records)*5 >= opened.Capacity*4 {
+			alert(toneWarn, "The room for research started by insider filings is running out.", "Social, Insider filings")
+		}
+	})
+	run(func() {
 		var err error
 		if h.units, err = e.units(ctx); err != nil {
 			failed("the background services", err)
@@ -580,7 +587,7 @@ func (h *homeData) socialCard(width int) []string {
 	return card("Latest posts", lines)
 }
 
-var feedNames = [][2]string{{"daily_bars", "Daily stock prices"}, {"social_bluesky_intake", "Bluesky posts"}, {"sec_copy_intake", "SEC insider filings"}, {"market_scan", "Market scan"}, {"feed_coverage", "Live quote feed"}}
+var feedNames = [][2]string{{"daily_bars", "Daily stock prices"}, {"social_bluesky_intake", "Bluesky posts"}, {"sec_copy_intake", "SEC insider filings"}, {"sec_market_intake", "Market insider buys"}, {"market_scan", "Market scan"}, {"feed_coverage", "Live quote feed"}}
 
 func (h *homeData) feedCard(width int) []string {
 	if h.ops == nil {

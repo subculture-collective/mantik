@@ -18,6 +18,7 @@ type readinessWorkers struct {
 	bars       *DailyBarWorker
 	bluesky    *SocialBlueskyWorker
 	secCopy    *SecCopyWorker
+	secMarket  *SecMarketWorker
 	followExit *FollowExitWorker
 	marketScan *MarketScanWorker
 }
@@ -26,6 +27,7 @@ func (k readinessWorkers) apply(at time.Time, storageOK bool, report *domain.Rea
 	applyDailyBarReadiness(k.bars, at, storageOK, report)
 	applyBlueskyReadiness(k.bluesky, at, storageOK, report)
 	applySecCopyReadiness(k.secCopy, at, storageOK, report)
+	applyCapability(SecMarketWorkerCapability, k.secMarket.Readiness(at), storageOK, report)
 	applyFollowExitReadiness(k.followExit, at, storageOK, report)
 	applyCapability("market_scan", k.marketScan.Readiness(at), storageOK, report)
 }

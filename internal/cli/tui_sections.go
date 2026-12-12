@@ -42,6 +42,7 @@ func tuiTabs() []tuiTab {
 			{id: "posts", title: "Posts", every: quick, load: loadPosts, actions: postActions()},
 			{id: "research", title: "Research started", every: slow, load: recordsOf("/v1/social-research-dispatches", "records", true, "No post has started research yet.", []recordColumn{
 				{tuiColumn{title: "Stock", width: 8}, "links.0.symbol"}, {tuiColumn{title: "When", width: 13}, "at"}, {tuiColumn{title: "Case", optional: true}, "links.0.case_id"}})},
+			{id: "insider", title: "Insider filings", every: slow, load: loadInsiderFilings},
 			{id: "limits", title: "Limits", every: slow, load: loadSocialLimits},
 		}},
 		{"trading", "Trading", []*tuiSection{
@@ -910,6 +911,7 @@ func loadActivity(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 var recordLists = [][2]string{
 	{"Books, gates, windows and price history", "/v1/trading-records"}, {"Research cases", "/v1/cases"}, {"Recorded problems", "/v1/exceptions?limit=100"}, {"Activity", "/v1/activity?limit=100"},
 	{"Followed accounts and posts", "/v1/social-history"}, {"Research started from posts", "/v1/social-research-dispatches"}, {"How quickly posts arrive", "/v1/social-delay-profile"},
+	{"Insider filings, all stocks", "/v1/sec-market-filings"}, {"Research started from insider filings", "/v1/sec-market-research"},
 	{"Methods", "/v1/library"}, {"News cases", "/v1/news-cases"}, {"News extractions", "/v1/news-extractions"}, {"Local news captures", "/v1/news-local-captures"}, {"Switchyard news captures", "/v1/news-switchyard-captures"},
 	{"Research questions", "/v1/hypotheses"}, {"Research candidates", "/v1/candidates"}, {"Generated candidates", "/v1/generated-candidates"}, {"Candidate runs planned", "/v1/candidate-generation-intents"}, {"Candidate runs finished", "/v1/candidate-generation-outcomes"},
 	{"Candidate worker runs planned", "/v1/candidate-worker-intents"}, {"Candidate worker runs finished", "/v1/candidate-worker-outcomes"}, {"Admission reviews", "/v1/admission-reviews"},

@@ -140,13 +140,13 @@ func Register(s *domain.RoutingState, d domain.TriggerDefinition) (*domain.Routi
 	return register(s, d, false)
 }
 
-func register(s *domain.RoutingState, d domain.TriggerDefinition, ownedSocial bool) (*domain.RoutingState, error) {
+func register(s *domain.RoutingState, d domain.TriggerDefinition, owned bool) (*domain.RoutingState, error) {
 	d.ValidFrom, d.ValidUntil = d.ValidFrom.UTC(), d.ValidUntil.UTC()
 	if !d.Condition.DueAt.IsZero() {
 		d.Condition.DueAt = d.Condition.DueAt.UTC()
 	}
 	validate := ValidateOperatorDefinition
-	if ownedSocial {
+	if owned {
 		validate = ValidateDefinition
 	}
 	if err := validate(d); err != nil {
@@ -169,13 +169,14 @@ func register(s *domain.RoutingState, d domain.TriggerDefinition, ownedSocial bo
 	}
 	count := 0
 	for _, old := range next.Definitions {
-		// The dispatch limit bounds social research, so retained posts do not
-		// use up the operator's triggers. The same holds for cases below.
-		if old.Owner != "operations" && old.Owner != OwnedSocialResearchSource {
+		// Owned research sources bound their own dispatches, so retained posts
+		// and filings do not use up the operator's triggers. The same holds
+		// for cases below.
+		if old.Owner != "operations" && !ownedResearch(old.Owner) {
 			count++
 		}
 	}
-	if !ownedSocial && count >= 32 {
+	if !owned && count >= 32 {
 		return s, fmt.Errorf("%w: operator trigger limit reached", ErrInvalid)
 	}
 	next.Definitions = append(next.Definitions, d)
@@ -188,7 +189,7 @@ func ValidateOperatorDefinition(d domain.TriggerDefinition) error {
 	if err := ValidateDefinition(d); err != nil {
 		return err
 	}
-	if d.Behavior == "act" || d.Owner == "operations" || d.Owner == OwnedSocialResearchSource || d.Requirements.Source == OwnedSocialResearchSource || d.SourceDecisionID != "" || d.SubjectCaseID != "" || strings.HasPrefix(d.ID, "future-") || strings.HasPrefix(d.ID, "social-owned-") {
+	if d.Behavior == "act" || d.Owner == "operations" || ownedResearch(d.Owner) || ownedResearch(d.Requirements.Source) || d.SourceDecisionID != "" || d.SubjectCaseID != "" || strings.HasPrefix(d.ID, "future-") || strings.HasPrefix(d.ID, "social-owned-") || strings.HasPrefix(d.ID, "sec-market-owned-") {
 		return errors.New("operator triggers cannot create action authority or use its reserved identities")
 	}
 	return nil
@@ -376,7 +377,7 @@ func routeCase(s *domain.RoutingState, d domain.TriggerDefinition, at time.Time,
 	latest := -1
 	count := 0
 	for index, c := range s.Cases {
-		if c.Behavior == d.Behavior && c.Owner != OwnedSocialResearchSource {
+		if c.Behavior == d.Behavior && !ownedResearch(c.Owner) {
 			count++
 		}
 		if c.Owner == d.Owner && c.CaseKey == d.CaseKey {
@@ -404,7 +405,7 @@ func routeCase(s *domain.RoutingState, d domain.TriggerDefinition, at time.Time,
 	if d.Behavior == "act" {
 		limit = 4
 	}
-	if count >= limit && d.Owner != OwnedSocialResearchSource {
+	if count >= limit && !ownedResearch(d.Owner) {
 		return domain.RoutingMatch{}, false
 	}
 	hash := sha256.Sum256([]byte(d.Owner + "/" + d.CaseKey))

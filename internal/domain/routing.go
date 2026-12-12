@@ -118,13 +118,14 @@ type RetainedRoutingInput struct {
 }
 
 type RoutingState struct {
-	SocialDispatches []SocialResearchDispatch        `json:"social_dispatches,omitempty"`
-	InputContract    string                          `json:"input_contract"`
-	Definitions      []TriggerDefinition             `json:"definitions"`
-	Runtime          map[string]TriggerRuntime       `json:"runtime"`
-	Cases            []RoutingCase                   `json:"cases"`
-	Inputs           map[string]RetainedRoutingInput `json:"inputs"`
-	Timers           *TimerState                     `json:"timers"`
+	SocialDispatches    []SocialResearchDispatch        `json:"social_dispatches,omitempty"`
+	SECMarketDispatches []SECMarketResearchDispatch     `json:"sec_market_dispatches,omitempty"`
+	InputContract       string                          `json:"input_contract"`
+	Definitions         []TriggerDefinition             `json:"definitions"`
+	Runtime             map[string]TriggerRuntime       `json:"runtime"`
+	Cases               []RoutingCase                   `json:"cases"`
+	Inputs              map[string]RetainedRoutingInput `json:"inputs"`
+	Timers              *TimerState                     `json:"timers"`
 }
 
 // Social dispatch selects an owner-retained assertion, never supplied content,
@@ -153,6 +154,37 @@ type SocialResearchDispatch struct {
 	ExecutionAvailable        bool                          `json:"execution_available"`
 	QualificationCredit       bool                          `json:"qualification_credit"`
 	SHA256                    string                        `json:"sha256"`
+}
+
+// SECMarketResearchCommand opens research on one retained SEC insider
+// filing that the market-wide intake found worth a look. It carries no
+// provider attestation, decision or financial instruction.
+type SECMarketResearchCommand struct {
+	SignalID       string    `json:"signal_id"`
+	Accession      string    `json:"accession"`
+	IssuerCIK      string    `json:"issuer_cik"`
+	Symbol         string    `json:"symbol"`
+	Question       string    `json:"question"`
+	PurchaseCents  int64     `json:"purchase_cents"`
+	AcceptedAt     time.Time `json:"accepted_at"`
+	RetainedAt     time.Time `json:"retained_at"`
+	DocumentSHA256 string    `json:"document_sha256"`
+}
+
+// SECMarketResearchDispatch is the retained receipt of one case the
+// market-wide SEC intake opened.
+type SECMarketResearchDispatch struct {
+	Schema              string                   `json:"schema"`
+	Command             SECMarketResearchCommand `json:"command"`
+	At                  time.Time                `json:"at"`
+	DefinitionID        string                   `json:"definition_id"`
+	InputID             string                   `json:"input_id"`
+	CaseID              string                   `json:"case_id"`
+	Authority           string                   `json:"authority"`
+	AdmissionAvailable  bool                     `json:"admission_available"`
+	ExecutionAvailable  bool                     `json:"execution_available"`
+	QualificationCredit bool                     `json:"qualification_credit"`
+	SHA256              string                   `json:"sha256"`
 }
 
 // ResearchSnapshot binds retained research inputs to a logical storage receiver.
