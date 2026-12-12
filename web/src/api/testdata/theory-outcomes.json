@@ -1,0 +1,36 @@
+{
+  "schema": "theory-outcomes-v1",
+  "as_of": "2026-12-12T20:44:00.123456789Z",
+  "investigations": 2,
+  "limited": false,
+  "proposed": 5,
+  "not_kept": 1,
+  "repeats": 1,
+  "kept": {
+    "tried": 3,
+    "waiting": 0,
+    "unchecked": 0,
+    "check_dropped": 0,
+    "leads": 1,
+    "in_trial": 0,
+    "trial_passed": 0,
+    "trial_failed": 0,
+    "trial_aborted": 0
+  },
+  "kinds": [
+    {
+      "value": "expression",
+      "tried": 3,
+      "waiting": 0,
+      "unchecked": 0,
+      "check_dropped": 0,
+      "leads": 1,
+      "in_trial": 0,
+      "trial_passed": 0,
+      "trial_failed": 0,
+      "trial_aborted": 0
+    }
+  ],
+  "signals": null,
+  "cadences": null
+}

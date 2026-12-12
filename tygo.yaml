@@ -1,0 +1,77 @@
+# tygo configuration for web/src/api/types.gen.ts. `make web-types` runs tygo
+# with it, then scripts/webtypes keeps the types the terminal app decodes from
+# /v1 (the tuiGet[...] type arguments in internal/cli and what they reach) and
+# joins the per-package files into one. docs/reference/web-app.md explains it.
+#
+# Every Go type outside the generated set that a reached type uses, and every
+# reached type with its own MarshalJSON or MarshalText, needs a hand mapping
+# here with the reason. scripts/webtypes fails when one is missing.
+type_mappings:
+  # encoding/json writes a time.Time as an RFC 3339 string with nanoseconds,
+  # such as "2026-12-12T20:44:00.123456789Z". A zero time is
+  # "0001-01-01T00:00:00Z" unless the field has omitzero.
+  time.Time: "string"
+  # A json.RawMessage is stored JSON of any shape, written as is. Its shape
+  # belongs to the record that holds it, so it stays unknown.
+  json.RawMessage: "unknown"
+
+# Packages that hold a reached type. A package the walk reaches that is not
+# listed here makes scripts/webtypes fail. tygo writes each to build/web-types.
+packages:
+  - path: git.subcult.tv/subculture-collective/mantik/internal/account
+    output_path: build/web-types/account.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/allocation
+    output_path: build/web-types/allocation.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/alpaca
+    output_path: build/web-types/alpaca.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/domain
+    output_path: build/web-types/domain.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/executioncost
+    output_path: build/web-types/executioncost.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/forward
+    output_path: build/web-types/forward.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/forwardtrial
+    output_path: build/web-types/forwardtrial.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/marketscan
+    output_path: build/web-types/marketscan.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/risk
+    output_path: build/web-types/risk.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/secfilings
+    output_path: build/web-types/secfilings.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/service
+    output_path: build/web-types/service.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/socialwatch
+    output_path: build/web-types/socialwatch.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/storage
+    output_path: build/web-types/storage.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/strategygate
+    output_path: build/web-types/strategygate.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/strategyidentity
+    output_path: build/web-types/strategyidentity.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/strategytrial
+    output_path: build/web-types/strategytrial.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/theory
+    output_path: build/web-types/theory.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/theoryrecord
+    output_path: build/web-types/theoryrecord.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/workhealth
+    output_path: build/web-types/workhealth.ts
+    preserve_comments: types

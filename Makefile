@@ -7,10 +7,10 @@ SHELL := /usr/bin/env bash
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*##"; printf "Commands:\n"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-verify: fmt-check lint test web build compose-config open-pilot-check pilot-check backtesting-contract-check recovery-contract-check release-preflight-check rehearsal-check model-outage-check spy-check-contract-check install-check ## Run all checks
+verify: fmt-check lint test web-types-check web build compose-config open-pilot-check pilot-check backtesting-contract-check recovery-contract-check release-preflight-check rehearsal-check model-outage-check spy-check-contract-check install-check ## Run all checks
 
 fmt: ## Format Go files
-	@find cmd internal migrations research/options scripts/testshard scripts/spycheck scripts/gatecheck scripts/capitalcheck scripts/kalshicheck -name '*.go' -print0 | xargs -0 -r gofmt -w
+	@find cmd internal migrations research/options scripts/testshard scripts/spycheck scripts/gatecheck scripts/capitalcheck scripts/kalshicheck scripts/webtypes -name '*.go' -print0 | xargs -0 -r gofmt -w
 
 lint: ## Run Go vet
 	go vet ./...
@@ -33,7 +33,7 @@ open-pilot-check: ## Check all issue forms and label definitions
 
 .PHONY: fmt-check
 fmt-check: ## Check formatting without changing sources
-	@set -e; unformatted=$$(find cmd internal migrations research/options scripts/testshard scripts/spycheck scripts/gatecheck scripts/capitalcheck scripts/kalshicheck -name '*.go' -print0 | xargs -0 -r gofmt -l); \
+	@set -e; unformatted=$$(find cmd internal migrations research/options scripts/testshard scripts/spycheck scripts/gatecheck scripts/capitalcheck scripts/kalshicheck scripts/webtypes -name '*.go' -print0 | xargs -0 -r gofmt -l); \
 	if [ -n "$$unformatted" ]; then printf '%s\n' "$$unformatted"; exit 1; fi
 
 .PHONY: compose-build
@@ -43,6 +43,18 @@ compose-build: ## Build local container images without starting services
 .PHONY: web build install install-service demo test-race test-race-cli test-race-other test-race-service test-integration
 web: ## Check and build the web app into internal/web/dist (needs Node and pnpm from mise.toml)
 	cd web && pnpm install --frozen-lockfile && pnpm typecheck && pnpm lint && pnpm test && pnpm build
+
+WEB_TYPES_OUT ?= web/src/api/types.gen.ts
+
+.PHONY: web-types web-types-check
+web-types: ## Regenerate web/src/api/types.gen.ts from the Go types the terminal app reads (tygo, pinned in go.mod)
+	go tool tygo generate --config tygo.yaml
+	go run ./scripts/webtypes -config tygo.yaml -out $(WEB_TYPES_OUT)
+
+web-types-check: ## Fail when web/src/api/types.gen.ts differs from what the Go types generate (writes nothing in the tree)
+	@set -e; tmp=$$(mktemp); \
+	$(MAKE) --no-print-directory web-types WEB_TYPES_OUT="$$tmp" >/dev/null || { status=$$?; rm -f "$$tmp"; exit $$status; }; \
+	if diff -u web/src/api/types.gen.ts "$$tmp"; then rm -f "$$tmp"; else rm -f "$$tmp"; echo 'web/src/api/types.gen.ts is out of date: run make web-types and commit the result'; exit 1; fi
 
 build: web ## Build the web app, then the Mantik CLI/service with it embedded
 	go build -trimpath -o bin/mantik ./cmd/mantik

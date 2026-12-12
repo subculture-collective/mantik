@@ -1,0 +1,15 @@
+{
+  "id": "gate-1",
+  "family": "momentum",
+  "strategy_id": "s-1",
+  "policy": "p",
+  "benchmark": "SPY",
+  "account": "a-1",
+  "assets": null,
+  "spec": {
+    "window": 20,
+    "long_only": true
+  },
+  "declared_at": "2026-12-12T20:44:00.123456789Z",
+  "decision": null
+}

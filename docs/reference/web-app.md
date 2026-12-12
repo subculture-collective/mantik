@@ -122,6 +122,84 @@ What the server does with a signed-in request that is not `/v1/...`:
 The sign-in page and the security headers are unchanged. The Vite build has no
 inline script, so the content security policy needs no script exception.
 
+## Generated types
+
+`web/src/api/types.gen.ts` holds the TypeScript types for the JSON the terminal
+app decodes from `/v1`. Go is the source: the file is generated and checked in,
+and `make verify` fails when it differs from what the Go types produce.
+
+```bash
+make web-types        # regenerate web/src/api/types.gen.ts
+make web-types-check  # what make verify runs: regenerate to a temporary file and diff
+```
+
+What the file holds, and how it is made:
+
+- **Which types.** The type arguments of every `tuiGet[...]` call in
+  `internal/cli`, and every Go type they reach through a field that
+  `encoding/json` writes. `brokerAccountStatus` is an alias, so the file has
+  `alpaca.PaperAccountStatus`. A new `tuiGet[T]` adds `T` the next time you run
+  `make web-types`.
+- **Which tool.** [tygo](https://github.com/gzuidhof/tygo) v0.2.21, run as
+  `go tool tygo` from the `tool` line in `go.mod`, so `go.sum` pins its source
+  and nothing is downloaded outside the module cache. `go run ...@version`
+  would fetch it again on every CI run and keep the pin out of `go.sum`.
+  `tygo.yaml` at the repository root configures it.
+- **What tygo cannot do alone, and `scripts/webtypes` adds.** tygo reads one Go
+  package at a time, does not follow a type into another package and does not
+  know when a field is null. `scripts/webtypes` takes tygo's per-package files
+  (written to `build/web-types`, which Git ignores), keeps only the reached
+  types, and writes one file in which each Go package is a namespace:
+  `import type { domain } from "./types.gen"` gives `domain.OperationsSnapshot`,
+  as in Go. It fails, rather than guessing, when tygo leaves a reference it
+  could not resolve, when a reached package is missing from `tygo.yaml`, or when
+  a reached type has its own `MarshalJSON` or `MarshalText` and no hand mapping.
+- **Nullability follows `encoding/json`.** A nil slice, map or `[]byte` without
+  `omitempty` is `null` (`list: string[] | null`). A nil pointer without
+  `omitempty` is `null` (`decision: Decision | null`); with `omitempty` the
+  field is absent (`decision?: Decision`). `omitempty` on a struct, including a
+  `time.Time`, does nothing, so that field is always present; `omitzero` makes
+  it optional. An embedded struct is flattened into its parent
+  (`interface OutcomeRow extends OutcomeCounts`). A field tagged `json:"-"` is
+  left out. Go field names are used as they are when the struct has no JSON tag.
+- **Numbers and strings.** Every Go integer and float is `number`. An `int64`
+  above 2^53 would lose precision in a browser; none is that large today. Money
+  and quantities in these types are decimal strings (`"1250.50"`) or float64
+  prices; no reached type has a decimal or money type of its own with custom
+  encoding.
+
+Hand mappings, each in `tygo.yaml` with its reason:
+
+| Go type | TypeScript | Why |
+|---|---|---|
+| `time.Time` | `string` | `encoding/json` writes an RFC 3339 string with nanoseconds, such as `2026-12-12T20:44:00.123456789Z`. |
+| `json.RawMessage` | `unknown` | It holds stored JSON of any shape and is written as is. |
+
+Typed `unknown` because the shape belongs to the record, not the type: the
+`json.RawMessage` fields `forward.Collection.Input` and `DecisionSources`,
+`forwardtrial.Trial.definition`, `storage.GateListing.spec`,
+`strategytrial.Start.spec` and `config`, and `theory.Theory.spec`. Read them
+with the section that owns them, or add a type for that record's JSON when a
+tab needs it.
+
+Not generated:
+
+- Constants. A Go string type with named values (`account.Type`, for example, with its `cash` and `margin`) is
+  `string`, not a union of its values; the Go constants are not copied.
+- The terminal app's ad hoc shapes, `struct{ Records []struct{} }` and similar
+  anonymous types in `tuiGet[...]`. The Records tab reads generic records
+  (`recordsOf`) and stays generic. The types they hold are generated when a
+  named type reaches them.
+- Anything the terminal app does not decode from `/v1`, including the local
+  routes that `mantik web` adds.
+
+`web/src/api/types.test.ts` checks two real Go values, marshalled by
+`encoding/json` into `web/src/api/testdata`, against their generated types: a
+nil slice, a nil pointer, a raw message and a time (`storage.GateListing`), and
+an embedded struct (`theory.Outcomes`). `go test ./scripts/webtypes` fails when
+a fixture no longer matches Go's encoding; rewrite them with
+`UPDATE_WEB_TYPE_FIXTURES=1 go test ./scripts/webtypes`.
+
 ## Not yet
 
 - Running `mantik web` as a user service and publishing it with
