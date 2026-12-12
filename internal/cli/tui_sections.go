@@ -923,7 +923,7 @@ var recordLists = [][2]string{
 	{"Allocation rules", "/v1/allocation-policies"}, {"Allocation comparisons", "/v1/allocation-comparisons"}, {"Feed collectors", "/v1/feed-collectors"}, {"Feed archives", "/v1/feed-archives"}, {"Feed rules", "/v1/feed-readiness-policy"},
 	{"Corporate action sources", "/v1/corporate-action-sources"}, {"Corporate reference sources", "/v1/corporate-reference-sources"}, {"Health", "/v1/operations"}, {"Service status", "/v1/status"}, {"Supervision tools", "/v1/supervision/tools"}, {"Broker account", "/v1/broker-account"},
 	{"Market scans", "/v1/market/scans"},
-	{"Forward trials and their admission runs", "/v1/forward-trials"},
+	{"Forward trials and their admission runs", "/v1/forward-trials"}, {"Theories with their checks, trials and outcomes", "/v1/theory-records"},
 }
 
 func loadRecordLists(_ context.Context, e *tuiEnv) (tuiPane, error) {

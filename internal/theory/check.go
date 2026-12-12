@@ -47,7 +47,11 @@ type Check struct {
 	// Score is a lead's deflated Sharpe ratio, the probability that its
 	// base Sharpe beats the best expected from as many tries with no skill.
 	// Step 4 ranks leads by it.
-	Score     *float64      `json:"score,omitempty"`
+	Score *float64 `json:"score,omitempty"`
+	// Repeats, on a dropped check, names the earlier theory with the same
+	// rule on the same stocks that made this one a repeat. Such a check reads
+	// and runs nothing.
+	Repeats   *Ref          `json:"repeats,omitempty"`
 	Inputs    CheckInputs   `json:"inputs"`
 	Results   *CheckResults `json:"results,omitempty"`
 	StartedAt time.Time     `json:"started_at"`
@@ -184,6 +188,8 @@ func (c Check) Validate() error {
 		return fail("score")
 	case c.Score != nil && (math.IsNaN(*c.Score) || *c.Score < 0 || *c.Score > 1):
 		return fail("score")
+	case !c.Repeats.valid(), c.Repeats != nil && (c.Status != Dropped || c.Results != nil || len(c.Inputs.Trials) > 0 || c.Repeats.SetID == c.SetID && c.Repeats.Number == c.Number):
+		return fail("repeat")
 	}
 	if raw, err := json.Marshal(c); err != nil || len(raw) > MaxCheckBytes {
 		return fmt.Errorf("%w: a theory check is at most %d bytes", ErrInvalid, MaxCheckBytes)

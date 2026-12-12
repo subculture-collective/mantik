@@ -32,6 +32,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/theory"
+	"git.subcult.tv/subculture-collective/mantik/internal/theoryrecord"
 	"git.subcult.tv/subculture-collective/mantik/internal/workhealth"
 )
 
@@ -132,6 +133,7 @@ func tuiService(t *testing.T, replace map[string]any) string {
 		"/v1/theories/" + testTheorySet().ID:             testTheorySet(),
 		"/v1/theory-checks":                              map[string]any{"checks": []theory.Check{testTheoryCheck()}},
 		"/v1/theory-checks/" + testTheorySet().ID + "/1": testTheoryCheck(),
+		"/v1/theory-records":                             service.TheoryRecords{Records: theoryrecord.Build([]theory.Set{testTheorySet()}, []theory.Check{testTheoryCheck()}, nil, nil)},
 		"/v1/market/history":                             service.MarketHistory{Closes: closes},
 		"/v1/market/stocks/TEST":                         testStock("TEST"),
 		"/v1/market/stocks/SPY":                          testStock("SPY"),
@@ -415,6 +417,10 @@ func TestTUIStocks(t *testing.T) {
 	if list, _ := m.env.watchlist(); len(list) != 0 {
 		t.Fatal("the stock is still watched", list)
 	}
+	m.press("t")                                       // the theories tried on the stock
+	if m.env.path != "/v1/theory-records/stocks/SPY" { // the row the filter left selected
+		t.Errorf("t opened %q", m.env.path)
+	}
 	m.press("g", "nope", "enter") // a stock nobody has heard of
 	wantOnScreen(t, m, "no stock has the symbol NOPE")
 	m.press("g", "not a symbol!", "enter")
@@ -448,6 +454,27 @@ func TestTUITheories(t *testing.T) {
 	}
 	m.do(m.refresh(true))
 	wantOnScreen(t, m, "waiting", "Waiting. The service checks one kept theory at a time")
+	// A lead admitted to a forward trial whose outcome failed shows the whole
+	// record.
+	now := time.Now().UTC()
+	trial := testForwardTrials(now).Trials[0]
+	outcome := forwardtrial.Outcome{Schema: forwardtrial.OutcomeSchema, TrialID: trial.ID, BookID: trial.BookID, SetID: trial.SetID, Number: 1, Attempt: 1, StrategyID: trial.StrategyID, Status: "failed", Reason: "forward_only_alpha_failed", At: now}
+	records := theoryrecord.Build([]theory.Set{testTheorySet()}, []theory.Check{testTheoryCheck()}, []forwardtrial.Trial{trial}, []forwardtrial.Outcome{outcome})
+	m = testTUI(t, tuiService(t, map[string]any{"/v1/theory-records": service.TheoryRecords{Records: records}}))
+	m.width, m.height = 160, 120
+	for i, tab := range m.tabs {
+		for j, sec := range tab.sections {
+			if sec.id == "theories" {
+				m.tab, m.current[i] = i, j
+			}
+		}
+	}
+	m.do(m.refresh(true))
+	wantOnScreen(t, m, "trial failed", "RECORD", "Forward trial", "ft-0123456789abcdef on trial-book", "Outcome", "failed on "+now.Format("2006-01-02"), "Checks", "1 of 3 attempts", "dropped as a repeat")
+	// The records list and a stock's action reach the records route.
+	if !slices.ContainsFunc(recordLists, func(l [2]string) bool { return l[1] == "/v1/theory-records" }) {
+		t.Error("the records list misses theory records")
+	}
 }
 
 func TestTUIMarketScan(t *testing.T) {

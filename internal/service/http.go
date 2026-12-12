@@ -84,6 +84,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	marketScanRoutes(mux, store)
 	theoryRoutes(mux, store, clock)
 	theoryCheckRoutes(mux, store)
+	theoryRecordRoutes(mux, store)
 	forwardTrialRoutes(mux, store)
 	tradingRecordRoutes(mux, store)
 	paperAccountRoutes(mux, store, clock)

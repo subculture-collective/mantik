@@ -149,10 +149,23 @@ The check reads its scores from the base run's daily returns after costs.
   come from the stored checks, not the trial registry. A lead's `score` is
   this value, between 0 and 1.
 
+## Repeats
+
+Before it reads anything, the check looks for an earlier theory with the same
+rule on the same stocks, as in [the theories reference](theories.md#repeats).
+If one blocks it, the check is recorded at once as `dropped`, with `repeats`
+naming the earlier theory and a reason such as "it repeats theory
+20261212T041445Z-LEE/1, the same rule on the same stocks, which is a lead".
+Nothing is read from Alpaca, no engine run starts, and the check does not
+count toward the deflated Sharpe's number of theories. This covers theories
+stored before repeats were dropped at proposal time, and two copies proposed
+before either was checked; the earlier copy is checked and the later one is
+dropped.
+
 ## Outcomes
 
-Checks are made in this order. The first that applies drops the theory, and
-its reason is recorded.
+After the repeat check, checks are made in this order. The first that applies
+drops the theory, and its reason is recorded.
 
 | Dropped because | |
 | --- | --- |
@@ -199,6 +212,8 @@ A record holds:
 - `set_id`, `number`, `attempt`, the investigated `symbol`, the theory's
   `strategy_id` and `name`.
 - `status` (`lead`, `dropped` or `failed`), `reason`, and a lead's `score`.
+- `repeats`, on a check dropped as a repeat: the earlier theory's
+  `set_id` and `number`. Such a record has no runs and no trial IDs.
 - `inputs`: each stock's asset ID, first and last bar and bar count; the
   window (`history_from`, `from`, `to`, `sessions`, `warmup`); `cash`,
   `account` and `unlevered`; the base and stress cost models; the bar and action rules and
@@ -268,13 +283,20 @@ The evidence reference names the last theory checked, as
 | `waiting` | Kept and not checked yet |
 | `lead 0.62` | A lead, with its score |
 | `dropped: …` | Dropped by the check, with the reason |
+| `repeat of SET/N` | Dropped as a repeat of an earlier theory, when it was proposed or by the check |
 | `failed (1 of 3)` | The latest attempt failed |
+| `no verdict: every check failed` | All three attempts failed |
 | `—` | Dropped when it was proposed, so never checked |
+
+The column is called Stage: after admission it shows the
+[forward trial's](forward-trials.md#in-the-terminal-app-and-the-daily-brief)
+stage instead.
 
 Opening a row adds a HISTORY CHECK section after the theory: the outcome and
 reason, the attempt, the window, the budget, the cutoff note, the bar and
 action rules, the data hash and trial IDs, each run, the base run by year, the
-three periods and the deflated Sharpe.
+three periods and the deflated Sharpe. A RECORD section follows with the
+theory's [whole record](theories.md#theory-records).
 
 ## Limits
 

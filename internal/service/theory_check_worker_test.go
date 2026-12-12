@@ -282,3 +282,39 @@ func TestTheoryCheckRoutes(t *testing.T) {
 		t.Fatalf("%+v %v", report, err)
 	}
 }
+
+func TestTheoryCheckWorkerDropsARepeatWithoutReading(t *testing.T) {
+	f := newCheckFixture(t)
+	ctx := context.Background()
+	// A renamed copy of RISE's rule, stored without the repeat filter, as a
+	// set stored before research loop step 6 would be.
+	copySet := checkTheorySet(t, "RISE", f.sets[1].NoteAt.Add(time.Hour))
+	var def spec.Definition
+	if err := json.Unmarshal(copySet.Theories[0].Spec, &def); err != nil {
+		t.Fatal(err)
+	}
+	def.Name = "hold_again"
+	c, err := spec.CompileFor(def, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copySet.Theories[0].Spec, _ = json.Marshal(def)
+	copySet.Theories[0].StrategyID, _ = c.Spec().ID()
+	copySet.Theories[0].Name = "hold_again"
+	if _, _, err := f.store.RecordTheorySet(ctx, copySet); err != nil {
+		t.Fatal(err)
+	}
+	f.worker.Run(ctx, f.store, &scanClock{at: f.start, stop: 6})
+	repeat, err := f.store.TheoryCheck(ctx, copySet.ID, 1)
+	if err != nil || repeat.Status != theory.Dropped || repeat.Repeats == nil || *repeat.Repeats != (theory.Ref{SetID: f.sets[0].ID, Number: 1}) ||
+		!strings.Contains(repeat.Reason, "it repeats theory "+f.sets[0].ID+"/1") || !strings.Contains(repeat.Reason, "which is a lead") || repeat.BaseStarted() || repeat.Results != nil {
+		t.Fatalf("%+v %v", repeat, err)
+	}
+	// Only RISE's own check read bars and actions.
+	if len(f.source.bars) != 1 || len(f.source.actions) != 1 || f.source.assetN != 1 {
+		t.Fatal(f.source.bars, f.source.actions, f.source.assetN)
+	}
+	if due, err := f.store.DueTheoryChecks(ctx, f.start.Add(24*time.Hour), 10); err != nil || len(due) != 0 {
+		t.Fatal(due, err)
+	}
+}

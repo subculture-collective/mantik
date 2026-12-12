@@ -95,13 +95,18 @@ type Input struct {
 	// Unreadable, when set, says why the check's data could not be read;
 	// the check is then recorded as failed without a run.
 	Unreadable string
+	// Repeats, when set, names an earlier theory with the same rule on the
+	// same stocks, and Repeat says why this one repeats it. The check is
+	// then recorded as dropped without a read or a run.
+	Repeats *theory.Ref
+	Repeat  string
 }
 
 // Check runs the history check of one kept theory and returns its record:
 // a lead, a dropped theory, or a check that failed and says why. It returns
 // an error only when ctx ends, so a stopped service records nothing.
 func Check(ctx context.Context, store strategytrial.Store, in Input, now func() time.Time) (theory.Check, error) {
-	c := theory.Check{Schema: theory.CheckSchema, SetID: in.Set.ID, Number: in.Number, Attempt: in.Attempt, Symbol: in.Set.Symbol, StartedAt: in.StartedAt,
+	c := theory.Check{Schema: theory.CheckSchema, SetID: in.Set.ID, Number: in.Number, Attempt: in.Attempt, Symbol: in.Set.Symbol, StartedAt: in.StartedAt, Repeats: in.Repeats,
 		Inputs: theory.CheckInputs{Assets: []theory.CheckAsset{}, Cash: in.Cash, Account: string(account.Cash), Unlevered: true, BaseCost: engine.DefaultCost, StressCost: StressCost,
 			BarRule: BarRule, ActionRule: ActionRule, EngineVersion: engine.Version, Family: Family, Trials: []string{},
 			Requests: in.Requests, BarsInserted: in.BarsInserted, BarsCorrected: in.BarsCorrected}}
@@ -131,6 +136,9 @@ func Check(ctx context.Context, store strategytrial.Store, in Input, now func() 
 		status, reason = theory.Failed, "the check could not run: "+err.Error()
 	}
 	c.Status, c.Reason = status, clip(reason, 600)
+	if c.Status != theory.Dropped {
+		c.Repeats = nil
+	}
 	if c.Status == theory.Lead {
 		c.Score = c.Results.Deflated.Value
 	}
@@ -146,6 +154,12 @@ func Check(ctx context.Context, store strategytrial.Store, in Input, now func() 
 func run(ctx context.Context, store strategytrial.Store, in Input, c *theory.Check) (string, string, error) {
 	if store == nil || in.Number < 1 || in.Number > len(in.Set.Theories) || in.Set.Theories[in.Number-1].Status != theory.Kept {
 		return "", "", errors.New("the theory is not a kept theory")
+	}
+	if in.Repeats != nil {
+		if in.Repeat == "" {
+			return "", "", errors.New("a repeat needs its reason")
+		}
+		return theory.Dropped, in.Repeat, nil
 	}
 	if in.Unreadable != "" {
 		return "", "", errors.New("its data could not be read: " + in.Unreadable)

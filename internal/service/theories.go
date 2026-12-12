@@ -12,6 +12,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/theory"
 	"git.subcult.tv/subculture-collective/mantik/internal/theorycheck"
+	"git.subcult.tv/subculture-collective/mantik/internal/theoryrecord"
 )
 
 // TheoryListing is how many theory sets GET /v1/theories returns, the latest
@@ -66,6 +67,16 @@ func theoryRoutes(mux *http.ServeMux, store storage.Store, clock Clock) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), raceDeadlineScale*5*time.Second)
 		defer cancel()
+		// A theory that repeats one already tried is dropped (research
+		// loop step 6). A note sent again keeps its stored set.
+		if records, ok := store.(theoryrecord.Store); ok {
+			if _, err := s.TheorySet(ctx, set.ID); errors.Is(err, storage.ErrTheorySetNotFound) {
+				if set, err = theoryrecord.DropRepeats(ctx, records, set); err != nil {
+					answer(w, 0, nil, err)
+					return
+				}
+			}
+		}
 		stored, created, err := s.RecordTheorySet(ctx, set)
 		status := 200
 		if created {

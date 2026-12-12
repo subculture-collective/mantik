@@ -91,6 +91,9 @@ trial collection cycle. It:
      own stocks;
    - a theory whose spec no longer compiles to the strategy the check
      recorded;
+   - a lead that [repeats](theories.md#repeats) an earlier theory: the same
+     rule on the same stocks, under any name. The reason names the earlier
+     theory and why it blocks;
    - a strategy another trial already trades;
    - any lead once 8 trials are running;
    - a lead whose stocks would take the book past 64 symbols.
@@ -369,9 +372,11 @@ Each concluded trial has one row in `mantik_forward_trial_outcomes`: the
 trial, its plan, book, theory set, number and attempt, its strategy, the
 status, when it concluded, and a payload with the reason, the assessment's
 SHA-256, its forward t and critical value, the programme count and whether it
-earned credit. Step 6 can read which theory, which history check and which
-trial failed, and why. It should not count `aborted_operational` against the
-theory.
+earned credit. Step 6 reads which theory, which history check and which
+trial failed, and why, through the
+[theory records](theories.md#theory-records). It does not count
+`aborted_operational` as a failure, but a rule whose trial an outage ended is
+not trialled again under another name: a rule gets one forward trial.
 
 ## Promotion
 

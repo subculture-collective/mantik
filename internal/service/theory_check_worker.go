@@ -17,6 +17,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/theory"
 	"git.subcult.tv/subculture-collective/mantik/internal/theoryhistory"
+	"git.subcult.tv/subculture-collective/mantik/internal/theoryrecord"
 )
 
 const (
@@ -68,6 +69,7 @@ type TheoryCheckStore interface {
 	DailyBarSpans(context.Context, []string) (map[string]storage.DailyBarSpan, error)
 	storage.TheoryStore
 	storage.TheoryCheckStore
+	theoryrecord.Store
 	strategytrial.Store
 }
 
@@ -127,6 +129,26 @@ func (w *TheoryCheckWorker) Check(ctx context.Context, store TheoryCheckStore, d
 		return theory.Check{}, fmt.Errorf("theory %s/%d is not kept", due.SetID, due.Number)
 	}
 	kept := set.Theories[due.Number-1]
+	// A theory that repeats an earlier one with the same rule on the same
+	// stocks is dropped without a read (research loop step 6). New sets
+	// drop repeats when they are stored; this catches sets stored before
+	// that, or before the earlier theory's own record.
+	self := theoryrecord.Record{SetID: set.ID, Number: due.Number, NoteAt: set.NoteAt, Theory: kept}
+	ref, why, repeated, err := theoryrecord.Repeats(ctx, store, self)
+	if err != nil {
+		return theory.Check{}, errProvider{fmt.Errorf("earlier theories: %w", err)}
+	}
+	if repeated {
+		check, err := theoryhistory.Check(ctx, store, theoryhistory.Input{Set: set.Summarize(), Number: due.Number, Attempt: due.Attempts + 1, Cash: w.cash, StartedAt: started, Repeats: &ref, Repeat: why}, clock.Now)
+		if err != nil {
+			return theory.Check{}, err
+		}
+		recorded, _, err := store.RecordTheoryCheck(ctx, check)
+		if err != nil {
+			return theory.Check{}, errProvider{fmt.Errorf("record check: %w", err)}
+		}
+		return recorded, nil
+	}
 	in := theoryhistory.Input{Set: set.Summarize(), Number: due.Number, Attempt: due.Attempts + 1, Cash: w.cash, Bars: map[string][]storage.DailyBar{}, StartedAt: started}
 	session, ok := MarketScanSession(started, MarketScanEarliest)
 	if !ok {

@@ -54,8 +54,10 @@ type Selection struct {
 // Select decides which leads a run on book admits. trials are every trial
 // ever admitted, on any book; active lists the book's sleeves that still hold
 // shares or open orders; last is each lead's last recorded decision, keyed by
-// set and number. A lead already admitted gets no decision.
-func Select(leads []forwardtrial.Lead, trials []forwardtrial.Trial, book string, active map[string]bool, last map[string]forwardtrial.Decision, at time.Time) Selection {
+// set and number. repeats, keyed the same way, says why a lead repeats an
+// earlier theory with the same rule on the same stocks; such a lead is
+// skipped. A lead already admitted gets no decision.
+func Select(leads []forwardtrial.Lead, trials []forwardtrial.Trial, book string, active map[string]bool, last map[string]forwardtrial.Decision, repeats map[string]string, at time.Time) Selection {
 	leads = slices.Clone(leads)
 	forwardtrial.Rank(leads)
 	admitted, owned, onBook := map[string]bool{}, map[string]bool{}, []forwardtrial.Trial{}
@@ -93,6 +95,8 @@ func Select(leads []forwardtrial.Lead, trials []forwardtrial.Trial, book string,
 			d.Reason = forwardtrial.ReasonCompile
 		case slices.Contains(meta.Data, strategy.KindStockUniverse):
 			d.Reason = forwardtrial.ReasonUniverse
+		case repeats[k] != "":
+			d.Reason = repeats[k]
 		case owned[l.Theory.StrategyID]:
 			d.Reason = forwardtrial.ReasonOwned
 		case running >= forwardtrial.MaxRunning:

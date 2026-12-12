@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -114,6 +115,23 @@ type Theory struct {
 	// Warmup is the number of sessions the spec reads before its first
 	// decision.
 	Warmup int `json:"warmup,omitempty"`
+	// Repeats, on a dropped theory, names the earlier theory with the same
+	// rule on the same stocks that made this one a repeat. Theories stored
+	// before research loop step 6 have none.
+	Repeats *Ref `json:"repeats,omitempty"`
+}
+
+// Ref names one theory: its set and its number in the set.
+type Ref struct {
+	SetID  string `json:"set_id"`
+	Number int    `json:"number"`
+}
+
+// String writes the reference as set/number.
+func (r Ref) String() string { return r.SetID + "/" + strconv.Itoa(r.Number) }
+
+func (r *Ref) valid() bool {
+	return r == nil || idPattern.MatchString(r.SetID) && r.Number >= 1 && r.Number <= MaxProposals
 }
 
 // Set is the stored record of one investigation's theories. Its ID is the
@@ -195,7 +213,7 @@ func (s Set) Validate() error {
 	}
 	kept := 0
 	for i, t := range s.Theories {
-		if t.Number != i+1 || t.Symbols == nil || t.Evidence == nil {
+		if t.Number != i+1 || t.Symbols == nil || t.Evidence == nil || !t.Repeats.valid() || t.Repeats != nil && (t.Status != Dropped || t.Repeats.SetID == s.ID) {
 			return fmt.Errorf("%w: theory %d", ErrInvalid, i+1)
 		}
 		switch t.Status {

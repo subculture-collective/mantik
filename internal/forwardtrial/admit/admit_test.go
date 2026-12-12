@@ -61,7 +61,7 @@ func TestSelectRanksByScoreThenOldestCheck(t *testing.T) {
 		testLead(t, "high-late", 23, []string{"CCC"}, new(0.9), day.Add(-2*time.Hour)),
 		testLead(t, "high-early", 24, []string{"DDD"}, new(0.9), day.Add(-5*time.Hour)),
 	}
-	s := Select(leads, nil, "trial-book", nil, nil, day)
+	s := Select(leads, nil, "trial-book", nil, nil, nil, day)
 	if got := admittedSets(s); !slices.Equal(got, []string{"high-early", "high-late", "low", "none"}) {
 		t.Fatal(got)
 	}
@@ -94,14 +94,14 @@ func TestSelectStopsAtEightRunningTrials(t *testing.T) {
 		testLead(t, "first", 21, []string{"AAA"}, new(0.9), day.Add(-time.Hour)),
 		testLead(t, "second", 22, []string{"BBB"}, new(0.8), day.Add(-time.Hour)),
 	}
-	s := Select(leads, trials, "trial-book", nil, nil, day)
+	s := Select(leads, trials, "trial-book", nil, nil, nil, day)
 	if got := admittedSets(s); !slices.Equal(got, []string{"first"}) || s.Running != forwardtrial.MaxRunning {
 		t.Fatal(got, s.Running)
 	}
 	if d := s.Decisions[1]; d.SetID != "second" || d.Status != forwardtrial.Skipped || d.Reason != forwardtrial.ReasonFull || d.TrialID != "" {
 		t.Fatal(d)
 	}
-	s = Select(leads, trials, "trial-book", map[string]bool{ended.SleeveID: true}, nil, day)
+	s = Select(leads, trials, "trial-book", map[string]bool{ended.SleeveID: true}, nil, nil, day)
 	if got := admittedSets(s); len(got) != 0 || s.Decisions[0].Reason != forwardtrial.ReasonFull {
 		t.Fatal(got, s.Decisions)
 	}
@@ -121,7 +121,7 @@ func TestSelectKeepsTheBookWithinSixtyFourSymbols(t *testing.T) {
 		testLead(t, "fits", 22, append(syms("A", 3), syms("F", 4)...), new(0.8), day.Add(-time.Hour)),
 		testLead(t, "late", 23, []string{"ZZZ"}, new(0.7), day.Add(-time.Hour)),
 	}
-	s := Select(leads, trials, "trial-book", nil, nil, day)
+	s := Select(leads, trials, "trial-book", nil, nil, nil, day)
 	if got := admittedSets(s); !slices.Equal(got, []string{"fits"}) || len(s.Symbols) != forwardtrial.MaxSymbols {
 		t.Fatal(got, len(s.Symbols))
 	}
@@ -138,19 +138,19 @@ func TestSelectAdmitsALeadOnceAndRecordsOnlyChangedSkips(t *testing.T) {
 	full := testLead(t, "full", 22, []string{"BBB"}, new(0.7), day.Add(-time.Hour))
 	trials := []forwardtrial.Trial{trialOn("trial-book", "done", []string{"AAA"}, day.AddDate(0, 3, 0))}
 	trials[0].StrategyID = done.Theory.StrategyID
-	s := Select([]forwardtrial.Lead{done, twin, full}, trials, "trial-book", nil, nil, day)
+	s := Select([]forwardtrial.Lead{done, twin, full}, trials, "trial-book", nil, nil, nil, day)
 	// The admitted lead gets no decision; the same strategy from another
 	// investigation is refused.
 	if len(s.Decisions) != 2 || s.Decisions[0].SetID != "twin" || s.Decisions[0].Reason != forwardtrial.ReasonOwned || admittedSets(s)[0] != "full" {
 		t.Fatal(s.Decisions)
 	}
 	last := map[string]forwardtrial.Decision{forwardtrial.Key("twin", 1): s.Decisions[0]}
-	s = Select([]forwardtrial.Lead{done, twin, full}, trials, "trial-book", nil, last, day)
+	s = Select([]forwardtrial.Lead{done, twin, full}, trials, "trial-book", nil, last, nil, day)
 	if len(s.Decisions) != 1 || s.Decisions[0].SetID != "full" {
 		t.Fatal(s.Decisions)
 	}
 	last[forwardtrial.Key("twin", 1)] = forwardtrial.Decision{SetID: "twin", Number: 1, Attempt: 1, Status: forwardtrial.Skipped, Reason: forwardtrial.ReasonFull}
-	if s = Select([]forwardtrial.Lead{twin}, trials, "trial-book", nil, last, day); len(s.Decisions) != 1 || s.Decisions[0].Reason != forwardtrial.ReasonOwned {
+	if s = Select([]forwardtrial.Lead{twin}, trials, "trial-book", nil, last, nil, day); len(s.Decisions) != 1 || s.Decisions[0].Reason != forwardtrial.ReasonOwned {
 		t.Fatal(s.Decisions)
 	}
 }
@@ -168,7 +168,7 @@ func TestSelectSkipsUniverseAndChangedTheories(t *testing.T) {
 	}
 	changed := testLead(t, "changed", 22, []string{"BBB"}, new(0.8), day.Add(-time.Hour))
 	changed.Theory.StrategyID = "strategy-" + strings.Repeat("0", 64)
-	s := Select([]forwardtrial.Lead{universe, changed}, nil, "trial-book", nil, nil, day)
+	s := Select([]forwardtrial.Lead{universe, changed}, nil, "trial-book", nil, nil, nil, day)
 	if len(s.Admit) != 0 || s.Decisions[0].Reason != forwardtrial.ReasonUniverse || s.Decisions[1].Reason != forwardtrial.ReasonCompile {
 		t.Fatal(s.Decisions)
 	}
