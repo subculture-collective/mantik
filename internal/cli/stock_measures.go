@@ -10,6 +10,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
+	"git.subcult.tv/subculture-collective/mantik/internal/words"
 )
 
 // stockMeasures describes one stock's recent trading for a reader. An
@@ -188,20 +189,7 @@ func percent(v float64) string {
 	return fmt.Sprintf("%+.2f%%", v)
 }
 
-func compact(v float64) string {
-	if !known(v) {
-		return "—"
-	}
-	for _, unit := range []struct {
-		size float64
-		name string
-	}{{1e12, "T"}, {1e9, "B"}, {1e6, "M"}, {1e3, "K"}} {
-		if math.Abs(v) >= unit.size {
-			return strconv.FormatFloat(v/unit.size, 'f', 1, 64) + unit.name
-		}
-	}
-	return strconv.FormatFloat(v, 'f', 0, 64)
-}
+func compact(v float64) string { return words.Compact(v) }
 
 // stockFacts writes the measures as labelled lines.
 func stockFacts(m stockMeasures, q *alpaca.StockQuote) [][2]string {

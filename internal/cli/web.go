@@ -12,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/overview"
 	"git.subcult.tv/subculture-collective/mantik/internal/web"
 )
 
@@ -57,7 +58,7 @@ func runWeb(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if token == "" {
 		log.Warn("no service token found; forwarding without one", "api_url", *base)
 	}
-	server, err := web.New(web.Config{Service: service, Token: token, Secret: secret, Log: log})
+	server, err := web.New(web.Config{Service: service, Token: token, Secret: secret, Log: log, Host: overview.Host{Services: hostServices(), StateDir: dir, CollectorSettings: collectorEnvFile()}})
 	if err != nil {
 		return err
 	}

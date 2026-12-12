@@ -10,6 +10,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
+	"git.subcult.tv/subculture-collective/mantik/internal/overview"
 )
 
 type paperAccountFlags struct{ credentials, account string }
@@ -46,9 +47,7 @@ type brokerAccount struct {
 }
 
 // marketClosed is false when the account could not be read.
-func (a brokerAccount) marketClosed() bool {
-	return a.Configured && a.Failure == "" && !a.Status.MarketOpen
-}
+func (a brokerAccount) marketClosed() bool { return overview.Account(a).MarketClosed() }
 
 // phase is the part of the trading day. Alpaca's clock decides regular hours,
 // because it knows the days that close early.

@@ -70,7 +70,8 @@ Rules:
   forms are the only POST routes so far.
 
 Without a valid session, a browser page request gets the sign-in page with
-status 401, and any other request gets `401 {"code":"sign_in_required"}`.
+status 401, and any other request, including every `/v1/` and `/api/` request,
+gets `401 {"code":"sign_in_required"}`.
 
 ## Reading the service
 
@@ -90,9 +91,44 @@ Every response carries `Content-Security-Policy` (same-origin scripts and
 styles, no framing), `Referrer-Policy: no-referrer`, `X-Content-Type-Options:
 nosniff` and `X-Frame-Options: DENY`.
 
+## Local routes
+
+`mantik web` answers some questions itself, because the service does not
+publish them or because the page would otherwise make a dozen reads. Local
+routes are JSON and live under `/api/`. Like the forward, they need a session
+and answer only GET and HEAD (any other method gets
+`405 {"code":"method_not_allowed"}`); an unknown `/api/` path gets
+`404 {"code":"not_found"}`. The server reads the service with its own token and
+this machine with the same readers as the terminal app, so the token never
+reaches the browser.
+
+### `GET /api/home`
+
+What the terminal app's Home page shows, as data. Both apps get it from
+`overview.Gather` in `internal/overview`, so they raise the same alerts.
+
+| Field | Meaning |
+|---|---|
+| `at` | When it was gathered. |
+| `attention` | What needs a look, bad first and then by text: `{"tone", "text", "where"}`. `tone` is `good`, `warn`, `bad` or `dim`. `where` is `{"tab", "section"}` of the terminal app's page that says more, and is left out when there is none. |
+| `failed` | Parts that could not be read: `{"parts", "reason"}`. Parts that fail for one reason are one entry; each entry also raises a `bad` item in `attention`. |
+| `account` | The Alpaca paper account: `configured`, `failure` (why it could not be read) and `status`, which has the shape of `GET /v1/broker-account`. |
+| `book_id`, `books`, `book` | The paper book shown (the first one), every book's ID, and the shown book's `state`, `tone` and `view`. `view` is `GET /v1/capped-books/{id}/owner-view` as the service sends it. |
+| `windows` | Trading windows that are open, open later or are closing their holdings; finished and replaced ones are left out. Each has `id`, `rehearsal`, `strategy`, `state`, `tone`, `start` and `entry_end`. |
+| `safety`, `last_run` | The supervisor's safety check (`current`, and `text` when it is not) and the collector's newest run. |
+| `markets` | `quotes` (the indexes, stocks held and watched) and `movers` (every collected stock with a known move, best first). A quote's `move` is a percent and is left out when unknown. |
+| `posts` | `following` (accounts) and the `latest` kept posts, newest first. |
+| `data` | The live data feeds (`feeds`), the stocks with daily prices (`prices`) and `cash_rates`. |
+| `investigations` | The newest saved investigations: `at`, `symbol`, `text`. |
+| `services` | Mantik's background services on this machine. |
+
+A part that could not be read is empty (or left out) and named in `failed`; the
+answer is still `200`. A list with nothing in it is `[]`, not `null`. The route
+shows the first paper book; picking another is not yet possible.
+
 ## Not yet
 
 - The React app and its build.
 - Running `mantik web` as a user service and publishing it with
   `tailscale serve`.
-- Local routes for services, logs, private files and jobs.
+- Local routes for logs, private files and jobs.

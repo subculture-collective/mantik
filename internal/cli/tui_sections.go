@@ -17,6 +17,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/hostinfo"
+	"git.subcult.tv/subculture-collective/mantik/internal/overview"
 	"git.subcult.tv/subculture-collective/mantik/internal/programme"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
@@ -403,13 +404,7 @@ func loadPosts(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 }
 
 // postText is what a post says, or what happened to it.
-func postText(o socialwatch.Original) string {
-	text := plainText(o.Text)
-	if o.Kind != "post" {
-		text = strings.TrimSpace("(" + plainText(o.Kind) + ") " + text)
-	}
-	return text
-}
+func postText(o socialwatch.Original) string { return overview.PostText(o) }
 
 // postLink is where a post can be read.
 func postLink(s socialwatch.SourceRef) string {
@@ -506,23 +501,10 @@ func loadWindows(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	return pane, nil
 }
 
-// cycleState says what came of one collector run and why. A run before its
-// window opened missed nothing, though older collectors recorded a miss.
+// cycleState says what came of one collector run and why.
 func cycleState(c service.QualCycleRecord, windows []forward.Record) (state, why string, t tone) {
-	if c.Status == "missed" && slices.ContainsFunc(windows, func(w forward.Record) bool {
-		return w.Declaration.ID == c.DeclarationID && c.At.Before(w.Declaration.WindowStart)
-	}) {
-		c.Status = "early"
-	}
-	switch c.Status {
-	case "early":
-		return "too early", "The window was not open yet, so there was nothing to collect.", toneDim
-	case "collected":
-		return c.Status, c.CycleID, toneGood
-	case "missed":
-		return c.Status, c.Reason, toneWarn
-	}
-	return c.Status, c.Reason, toneBad
+	state, why, ot := overview.CycleState(c, windows)
+	return state, why, toneOf(ot)
 }
 
 func loadCollector(ctx context.Context, e *tuiEnv) (tuiPane, error) {

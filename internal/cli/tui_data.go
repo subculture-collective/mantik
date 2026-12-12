@@ -16,6 +16,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/hostinfo"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketscan"
+	"git.subcult.tv/subculture-collective/mantik/internal/overview"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -24,8 +25,8 @@ import (
 // How long the app reuses an answer, so sections that share a source do not
 // ask the service for it again.
 const (
-	tuiFresh  = 8 * time.Second
-	tuiSlower = 45 * time.Second
+	tuiFresh  = overview.Fresh
+	tuiSlower = overview.Slower
 )
 
 type tuiCached struct {
@@ -284,21 +285,8 @@ func readSafety(log string, now time.Time) safetyResult {
 
 // safetyWords says in words why a safety result is not current.
 func safetyWords(s hostinfo.Safety) safetyResult {
-	switch s.Problem {
-	case "":
-		return safetyResult{current: s.Current}
-	case hostinfo.NotRunning:
-		return safetyResult{text: "the supervisor is not running"}
-	case hostinfo.StateUnreadable:
-		return safetyResult{text: "the supervisor's state cannot be read"}
-	case hostinfo.LogUnreadable:
-		return safetyResult{text: "the supervisor's log cannot be read"}
-	case hostinfo.NotReported:
-		return safetyResult{text: "it has not reported yet"}
-	case hostinfo.Failing:
-		return safetyResult{text: strings.ReplaceAll(plainText(s.Code), "_", " ")}
-	}
-	return safetyResult{text: "its last report was " + ago(s.Age)}
+	r := overview.SafetyWords(s)
+	return safetyResult{current: r.Current, text: r.Text}
 }
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
