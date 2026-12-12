@@ -114,14 +114,18 @@ func (c *Client) target(q Query, now time.Time) (string, error) {
 			v.Set("page_token", q.PageToken)
 		}
 		return c.dataOrigin + "/v1/corporate-actions?" + v.Encode(), nil
-	case "share_actions":
+	case "share_actions", "distributions":
 		if len(q.Symbols) != 0 || q.Status != "" || !validCorporateActionPageToken(q.PageToken) {
-			return "", errors.New("invalid share-action query")
+			return "", errors.New("invalid whole-market corporate-action query")
 		}
 		if _, _, err := calendarRange(q.Start, q.End); err != nil {
 			return "", err
 		}
-		v := url.Values{"types": {strings.Join(ShareActionTypes, ",")}, "start": {q.Start}, "end": {q.End}, "region": {"us"}, "data_quality": {"all"}, "sort": {"asc"}, "limit": {"1000"}}
+		types := ShareActionTypes
+		if q.Capability == "distributions" {
+			types = DistributionTypes
+		}
+		v := url.Values{"types": {strings.Join(types, ",")}, "start": {q.Start}, "end": {q.End}, "region": {"us"}, "data_quality": {"all"}, "sort": {"asc"}, "limit": {"1000"}}
 		if q.PageToken != "" {
 			v.Set("page_token", q.PageToken)
 		}

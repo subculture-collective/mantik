@@ -145,7 +145,8 @@ Keep exploratory notes in `docs/research/` until they become stable references.
 - [Automatic daily bars](daily-bars-worker.md): reviewed universe collection,
   session catch-up, correction refresh and readiness.
 - [Market scan](market-scan.md): the whole listed market's daily bars after
-  each close, ranked movers for research, the split rule, routes and readiness.
+  each close, ranked movers for research, the split and distribution rules,
+  routes and readiness.
 - [Independent SPY comparison](spy-comparison.md): retained-input reproduction,
   declared tolerances, source discrepancies and qualification limits.
 - [Portfolio gates and risk](portfolio-gates-and-risk.md): immutable gate
