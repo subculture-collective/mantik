@@ -23,6 +23,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
@@ -553,9 +554,29 @@ func TestTUIHealthListsBookWorkers(t *testing.T) {
 	m.width, m.height = 160, 60
 	m.tab, m.current[6] = 6, 0
 	m.do(m.refresh(true))
-	wantOnScreen(t, m, "Protective monitoring, b", "degraded", "cycle failed")
+	wantOnScreen(t, m, "Protective monitoring, b", "cycle failed")
 	m.press("/", "book-1", "esc", "enter")
 	wantOnScreen(t, m, "Protective monitoring, book-1", "incubation-book-1")
+	// A failed cycle is expected while the market is closed, so it is greyed
+	// then. A stopped or stale worker stays red at any hour.
+	for _, c := range []struct {
+		status string
+		phase  exchangecalendar.Phase
+		state  string
+		tone   tone
+	}{
+		{"degraded", exchangecalendar.Regular, "degraded", toneBad},
+		{"degraded", exchangecalendar.Closed, "market closed", toneDim},
+		{"degraded", exchangecalendar.AfterHours, "market closed", toneDim},
+		{"stopped", exchangecalendar.Closed, "stopped", toneBad},
+		{"stale", exchangecalendar.Overnight, "stale", toneBad},
+		{"ready", exchangecalendar.Closed, "working", toneGood},
+	} {
+		state, tn := bookWorkerState(domain.CapabilityReadiness{Ready: c.status == "ready", Status: c.status}, c.phase)
+		if state != c.state || tn != c.tone {
+			t.Fatal(c.status, c.phase, state, tn)
+		}
+	}
 }
 
 func TestTUIStocksWithoutPrices(t *testing.T) {

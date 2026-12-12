@@ -15,6 +15,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/programme"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
@@ -744,6 +745,19 @@ func loadBriefs(_ context.Context, e *tuiEnv) (tuiPane, error) {
 	return pane, nil
 }
 
+// bookWorkerState is how a paper book's safety worker row reads. Its cycle
+// fails whenever there is no fresh quote, so outside regular hours a failed
+// cycle is greyed. A stopped or stale worker stays red at any hour.
+func bookWorkerState(c domain.CapabilityReadiness, phase exchangecalendar.Phase) (string, tone) {
+	switch {
+	case c.Ready:
+		return "working", toneGood
+	case c.Status == "degraded" && phase != exchangecalendar.Regular:
+		return "market closed", toneDim
+	}
+	return strings.ReplaceAll(c.Status, "_", " "), toneBad
+}
+
 // colourNote paints the headings of a plain-text note.
 func colourNote(lines []string) []string {
 	for i, line := range lines {
@@ -784,14 +798,12 @@ func loadHealth(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 			return out
 		}})
 	}
-	// Each paper book's safety worker keeps its own records. They fail while the
-	// market is closed, and they do not change the service's readiness above.
+	// Each paper book's safety worker keeps its own records. They do not change
+	// the service's readiness above, so they never raise an alert.
+	phase := exchangecalendar.PhaseAt(time.Now())
 	for _, b := range ops.BookWorkers {
 		c := b.Readiness
-		state, t := strings.ReplaceAll(c.Status, "_", " "), toneBad
-		if c.Ready {
-			state, t = "working", toneGood
-		}
+		state, t := bookWorkerState(c, phase)
 		name := capabilityName(b.Capability) + ", " + b.Book
 		pane.rows = append(pane.rows, tuiRow{key: "book:" + b.Book + "/" + b.Capability, cells: []tuiCell{textCell(name), toneCell(state, t), textCell(strings.ReplaceAll(c.Code, "_", " ")), timeCell(b.Worker.LastSuccessAt)}, detail: func(width int) []string {
 			out := append([]string{titleLine(name)}, structLines(c, width)...)

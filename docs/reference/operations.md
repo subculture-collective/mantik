@@ -58,7 +58,10 @@ night and weekend. They show in that book's admission health, whose
 `worker_liveness` check reads only the book's own records and the running
 safety worker, and in `GET /v1/operations` as `book_workers`, each with the
 book, capability, current readiness and the record. The terminal app lists
-them under System, Health.
+them under System, Health, and never counts them as alerts. Outside regular
+trading hours a failed cycle shows grey as `market closed`; a stopped or stale
+safety worker stays red at any hour. The app does not know half days, so a
+failed cycle shows red from a 13:00 early close until 16:00.
 
 ## Exception records
 
