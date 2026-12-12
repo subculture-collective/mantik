@@ -34,7 +34,7 @@ Mantik has most of the parts. Nothing joins them.
 | Plan | The capital distributor, risk limits and the daily brief | The brief shows what happened, not what the book will do next. |
 | Learn | Outcomes and evaluations | Nothing feeds them back into the next theory. |
 
-The programme has run eleven ideas on history and none passed. The test is
+The programme has run twelve ideas on history and none passed. The test is
 working; the supply of ideas and the path to paper trading are what is
 missing.
 
