@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -57,9 +58,13 @@ type harness struct {
 	secret  []byte
 	now     time.Time
 	log     bytes.Buffer
+	cookie  string // a signed-in session, set by tests that need one
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T) *harness { return newHarnessWithApp(t, nil) }
+
+// newHarnessWithApp serves app instead of the build embedded in the binary.
+func newHarnessWithApp(t *testing.T, app fs.FS) *harness {
 	t.Helper()
 	h := &harness{t: t, service: newFakeService(t), now: time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)}
 	secret, err := LoadSecret(t.TempDir())
@@ -68,7 +73,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	h.secret = secret
 	u, _ := url.Parse(h.service.URL)
-	h.server, err = New(Config{Service: u, Token: testToken, Secret: secret, Log: slog.New(slog.NewTextHandler(&h.log, nil)), Now: func() time.Time { return h.now }})
+	h.server, err = New(Config{Service: u, Token: testToken, Secret: secret, Log: slog.New(slog.NewTextHandler(&h.log, nil)), Now: func() time.Time { return h.now }, App: app})
 	if err != nil {
 		t.Fatal(err)
 	}

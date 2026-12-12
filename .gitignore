@@ -45,6 +45,14 @@ coverage/
 vite.config.*.timestamp-*
 vite.config.*.mjs
 
+# The built web app. Vite writes it into internal/web/dist, which Go embeds;
+# only the .gitkeep that keeps the directory is tracked.
+/web/dist/
+/web/node_modules/
+!/internal/web/dist/
+/internal/web/dist/*
+!/internal/web/dist/.gitkeep
+
 # Python
 __pycache__/
 *.py[cod]

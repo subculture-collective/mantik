@@ -129,8 +129,12 @@ flags.
 
 ## Quick start
 
-Requirements: Go 1.26.9 (pinned in `mise.toml`), Python 3 for some checks, and
-Docker with Compose for the service and integration tests.
+Requirements: Go 1.26.9, Node 26.15.0 and pnpm 12.29.0 (all pinned in
+`mise.toml`; Node and pnpm build the web app that `make build` embeds), Python 3
+for some checks, and Docker with Compose for the service and integration tests.
+Work that touches only Go can skip Node: `go build`, `go vet` and `go test` work
+on a checkout that never built the web app, and `mantik web` then shows a
+placeholder page.
 
 ```bash
 git clone https://github.com/subculture-collective/mantik.git
@@ -220,13 +224,15 @@ mantik help           # full command list with flags
 
 `mantik web` serves the [browser app](docs/reference/web-app.md) on
 `http://127.0.0.1:40881` behind a sign-in; `mantik web link` prints a one-time
-sign-in link. It is a placeholder page until the React app lands.
+sign-in link. `make build` builds the React app in `web/` into the binary; it
+is only a placeholder page in a binary built without it.
 
 ### Checks
 
 | Command | What it runs |
 | --- | --- |
-| `make verify` | gofmt check, `go vet`, Go tests, build, Compose validation and the Python script checks |
+| `make verify` | gofmt check, `go vet`, Go tests, the web app's install, type-check, lint, tests and build, the Go build, Compose validation and the Python script checks |
+| `make web` | Install the web app's packages from the lockfile, type-check, lint, test and build it into `internal/web/dist` |
 | `make test-race` | Go tests with the race detector |
 | `make test-integration` | Persistence tests against a new disposable PostgreSQL container |
 
