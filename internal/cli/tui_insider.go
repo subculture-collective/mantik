@@ -49,6 +49,9 @@ func loadInsiderFilings(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	pane.head = func(width int) []string {
 		rule := "An open-market buy of " + service.ShortDollars(f.ThresholdCents) + " or more by an officer or director starts research, at most " +
 			plural(f.MaxCasesPerDay, "case") + " a day. " + strconv.Itoa(len(opened.Records)) + " of " + strconv.Itoa(opened.Capacity) + " cases used."
+		if opened.Archived > 0 {
+			rule += " " + strconv.FormatInt(opened.Archived, 10) + " finished and archived."
+		}
 		return paragraph(toneDim, rule, width)
 	}
 	for i := len(f.Filings) - 1; i >= 0; i-- {
@@ -70,7 +73,44 @@ func loadInsiderFilings(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		pane.rows = append(pane.rows, tuiRow{key: m.Accession, value: m, detail: func(width int) []string { return insiderLines(m, width) },
 			cells: []tuiCell{timeCell(m.AcceptedAt), textCell(cmp.Or(m.Symbol, "—")), numCell(bought, float64(m.PurchaseCents)/100), toneCell(outcome, t), textCell(ownerNames(m.Owners))}})
 	}
+	if opened.Archived > 0 {
+		// Finished cases are in the archive. The newest page of it is enough
+		// here; the service reads further pages with before=.
+		page, err := tuiGet[storage.SECMarketArchivePage](ctx, e, "/v1/sec-market-research/archive", tuiSlower)
+		if err == nil {
+			shown := map[string]bool{}
+			for _, m := range f.Filings {
+				shown[m.Accession] = true
+			}
+			for _, c := range page.Cases {
+				if !shown[c.Dispatch.Command.Accession] {
+					pane.rows = append(pane.rows, archivedInsiderRow(c))
+				}
+			}
+		}
+	}
 	return pane, nil
+}
+
+// archivedInsiderRow shows a finished case the recent filings no longer list.
+func archivedInsiderRow(c storage.ArchivedSECMarketCase) tuiRow {
+	cmd := c.Dispatch.Command
+	return tuiRow{key: cmd.Accession, value: c, detail: func(width int) []string { return archivedInsiderLines(c, width) },
+		cells: []tuiCell{timeCell(cmd.AcceptedAt), textCell(cmp.Or(cmd.Symbol, "—")), numCell(service.ShortDollars(cmd.PurchaseCents), float64(cmd.PurchaseCents)/100), toneCell("research finished", toneDim), textCell("")}}
+}
+
+func archivedInsiderLines(c storage.ArchivedSECMarketCase, width int) []string {
+	cmd := c.Dispatch.Command
+	out := []string{titleLine("Insider purchase of " + cmd.Symbol), ""}
+	out = append(out, wrapText(cmd.Question, width)...)
+	out = append(out, "")
+	facts := [][2]string{{"Stock", cmd.Symbol}, {"Filed", cmd.AcceptedAt.Local().Format("2 Jan 2006 15:04:05")}, {"Case opened", c.Dispatch.At.Local().Format("2 Jan 2006 15:04:05")},
+		{"Case closed", c.Case.UpdatedAt.Local().Format("2 Jan 2006 15:04:05")}, {"Archived", c.ArchivedAt.Local().Format("2 Jan 2006 15:04:05")},
+		{"Bought", service.ShortDollars(cmd.PurchaseCents)}, {"Accession", cmd.Accession}, {"Document SHA-256", cmd.DocumentSHA256}, {"Case", c.Dispatch.CaseID}}
+	if link := filingLink(secfilings.MarketFiling{IssuerCIK: cmd.IssuerCIK, Accession: cmd.Accession}); link != "" {
+		facts = append(facts, [2]string{"Link", link})
+	}
+	return append(out, factLines(facts, width)...)
 }
 
 func ownerNames(owners []secfilings.MarketOwner) string {

@@ -254,7 +254,7 @@ The background workers are off by default. Each is a `mantik serve` flag:
 | `--follow-paper-journal` + `--follow-paper-credentials-file` + `--follow-paper-account-id` | Enables placement of retained follow execution intents against the paper broker (#15); off unless all three are given ([reference](docs/reference/owned-copy-sources.md#bounded-follow-proposals)) |
 | `--market-scan` + `--market-scan-credentials-file` + `--market-scan-journal` | Scans the listed US market after each session's close, stores a year of daily bars for every listed stock and ranks the liquid ones for research; no trading authority ([reference](docs/reference/market-scan.md)) |
 | `--paper-account-credentials-file` + `--paper-account-id` | Shows the Alpaca paper account and stock prices in the terminal app, read-only ([reference](docs/reference/alpaca-paper.md#account-view)) |
-| `--automatic-paper-retention` | Archives and retires sealed decisions and outcomes, rotates feed sources and moves old social posts and finished social research to an archive, at half of each working limit ([reference](docs/reference/paper-record-archives.md#automatic-retention)) |
+| `--automatic-paper-retention` | Archives and retires sealed decisions and outcomes, rotates feed sources and moves old social posts, finished social research and finished insider-filing cases to an archive, at half of each working limit ([reference](docs/reference/paper-record-archives.md#automatic-retention)) |
 
 Retention does not cover assessments or decision reviews; they keep their
 working limits. The retention worker grants no admission, execution or

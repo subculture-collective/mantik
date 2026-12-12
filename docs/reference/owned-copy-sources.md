@@ -360,13 +360,42 @@ Every processed filing is recorded with one outcome:
 | `stale_disclosure` | accepted 23 hours or more ago |
 | `unreadable` | no Form 4 XML could be read; not fetched again |
 
-**Limits on cases.** The intake may hold 256 cases in total, kept in Mantik's
-routing state. They do not count against the operator's 32 routing
+**Limits on cases.** The intake may keep 256 cases working at once, in
+Mantik's routing state. They do not count against the operator's 32 routing
 definitions or 128 cases. When all 256 are used, qualifying filings are
 recorded as `case_capacity` and readiness reports `sec_market_case_capacity`;
-the terminal app warns at 80%. Closing a case does not free room. Only the
-service can open these cases: operator definitions cannot use the
+the terminal app warns at 80%. Only cases still working count: a finished case
+moves to the archive (next section) and frees its place. Only the service can
+open these cases: operator definitions cannot use the
 `owned-sec-market-research` owner or source.
+
+**Archive.** A case is finished when its research is written and the case is
+closed (`mantik research` closes it). With `mantik serve
+--automatic-paper-retention`, the retention worker checks every 10 minutes and
+moves each finished case to the archive once it is more than 26 hours old. The
+wait keeps the daily limit exact: it counts the cases a New York day opened,
+and no day is longer than 25 hours. Nothing is deleted. The case's receipt
+(question, accession number, issuer, purchase, document SHA-256), routing
+input, trigger, runtime and closed case move to `mantik_social_archive` under
+the kind `sec_case`, in one transaction with the routing state. The rows form
+a hash chain numbered from 1: each names the one before it, and the routing
+state's `sec_market_archive` mark (`count`, `head_sha256`) pins the head. Rows
+cannot be updated or deleted, every row is checked against its own hash when it
+is read, and a page is checked against the chain. Without the flag nothing
+rotates and the room fills as before.
+
+A retry of an archived signal returns its archived receipt with
+`duplicate: true`, even when the room is full; the same signal with changed
+content is a conflict. The filing is not read again either, because its filing
+marker stays in the SEC journal.
+
+**Rollback.** PostgreSQL schema 136 widens the `kind` check of
+`mantik_social_archive`. Older binaries refuse schema 136 when they start, so
+they cannot read the new state. To go back, stop the service, restore the
+database backup made before the upgrade and start the older binary. Cases
+archived after the upgrade are not in that backup; their rows stay in the
+archive table of the newer database, which the older binary does not read, so
+keep that database until the cases are no longer needed.
 
 **Readiness.** The `sec_market_intake` scope is `not_configured` without the
 flag, `pending` (`sec_market_not_polled`) until the first cycle ends, and
@@ -378,15 +407,20 @@ used up. It is separate from `sec_copy_intake`.
 
 **Where to see it.** `GET /v1/sec-market-filings` lists the latest 100
 processed filings with their outcomes, the threshold and the daily bound.
-`GET /v1/sec-market-research` lists the cases the intake opened. In the
-terminal app, the Social tab's "Insider filings" section shows both.
+`GET /v1/sec-market-research` lists the cases still working, with the capacity,
+the number of archived cases (`archived`) and the archive head
+(`archive_head_sha256`). `GET /v1/sec-market-research/archive?before=N&limit=N`
+reads one page of finished cases, newest first, at most 100; `next_before`
+reads the page below. In the terminal app, the Social tab's "Insider filings"
+section shows the filings, the working count of cases and the newest page of
+archived cases.
 
 Known limits:
 
 - If more than 500 Form 4 filings arrive between two polls, the oldest fall
   out of the feed window and are missed. There is no daily-index catch-up yet.
 - Purchases by different insiders in separate filings are not combined.
-- The 256-case room does not rotate.
+- Rotation needs `--automatic-paper-retention`; a case that is never closed stays working and counts against the 256.
 - The feed, filing and tickers responses are kept in the journal for good;
   content addressing keeps one copy of each distinct response.
 

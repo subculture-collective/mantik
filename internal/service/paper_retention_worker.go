@@ -26,6 +26,8 @@ type PaperRetentionWorkerStore interface {
 	storage.SocialWatchStore
 	storage.SocialResearchDispatchStore
 	storage.SocialArchiveStore
+	storage.SECMarketResearchStore
+	storage.SECMarketArchiveStore
 	storage.CappedBookStore
 }
 
@@ -59,6 +61,7 @@ type PaperRetentionState struct {
 	feedCount     int
 	socialKept    time.Time
 	socialChecked time.Time
+	secChecked    time.Time
 }
 
 // PaperRetentionReport lists what one cycle wrote. Nil means the step did not
@@ -68,6 +71,7 @@ type PaperRetentionReport struct {
 	Retirement *storage.PaperRetirementReceipt    `json:"retirement,omitempty"`
 	Rotation   *storage.FeedArchiveReceipt        `json:"rotation,omitempty"`
 	Social     *storage.SocialRotationReceipt     `json:"social,omitempty"`
+	SECMarket  *storage.SECMarketRotationReceipt  `json:"sec_market,omitempty"`
 }
 
 // RunPaperRetentionCycle retires sealed paper records, rotates feed sources and
@@ -86,6 +90,8 @@ func RunPaperRetentionCycle(ctx context.Context, store PaperRetentionWorkerStore
 	// The social journal has its own limits, so a paper or feed failure does
 	// not hold it back, and its failure does not hide theirs.
 	err = errors.Join(err, rotateSocial(cycleCtx, store, clock, state, &report))
+	// The insider-filing cases have their own limit and are checked on their own.
+	err = errors.Join(err, rotateSECMarket(cycleCtx, store, clock, state, &report))
 	return report, err
 }
 
@@ -176,6 +182,30 @@ func rotateSocial(ctx context.Context, store PaperRetentionWorkerStore, clock Cl
 	state.socialKept = time.Time{}
 	if receipt.Unchanged {
 		state.socialKept = now
+	}
+	return nil
+}
+
+// rotateSECMarket moves finished insider-filing cases to the archive, so the
+// room for new ones counts only cases still working. A case is finished when
+// its research is written and the case is closed; storage keeps it in the
+// working list until the day it opened has passed. Nothing is deleted.
+func rotateSECMarket(ctx context.Context, store PaperRetentionWorkerStore, clock Clock, state *PaperRetentionState, report *PaperRetentionReport) error {
+	now := clock.Now()
+	if !state.secChecked.IsZero() && now.Sub(state.secChecked) < socialCheck {
+		return nil
+	}
+	state.secChecked = now
+	cases, err := store.SECMarketResearch(ctx)
+	if err != nil || len(cases.Records) == 0 {
+		return err
+	}
+	receipt, err := store.RotateSECMarket(ctx, clock.Now)
+	if err != nil {
+		return err
+	}
+	if !receipt.Unchanged {
+		report.SECMarket = &receipt
 	}
 	return nil
 }
@@ -306,6 +336,9 @@ func RunPaperRetentionWorker(ctx context.Context, store PaperRetentionWorkerStor
 		}
 		if r := report.Social; r != nil && r.Archived != nil && !r.Unchanged {
 			slog.Info("social journal rotated", "archived_through", r.Archived.Through, "entries", r.Entries, "working", r.Working, "dispatches", r.Dispatches)
+		}
+		if r := report.SECMarket; r != nil {
+			slog.Info("insider-filing cases archived", "archived", r.Archived, "working", r.Working, "total", r.Total)
 		}
 		if err := clock.Wait(ctx, PaperRetentionWorkerInterval); err != nil {
 			return

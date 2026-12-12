@@ -293,6 +293,11 @@ A cycle runs on startup and then every minute:
    shares are held, even when another open sell in the sleeve covers them. This
    step runs even when an earlier step failed. It measures the journal every 10
    minutes, and after a rotation that moved nothing it waits an hour.
+4. When the market-wide SEC intake has cases, it moves the finished ones (closed
+   and more than 26 hours old) to the archive, so only working cases count
+   against the 256-case room
+   ([archive](owned-copy-sources.md#insider-buying-across-all-stocks-15)). It
+   checks every 10 minutes.
 
 Each new paper archive holds the whole active set, so the worker does not write
 one per cycle. After an archive that retired nothing, it waits until the active

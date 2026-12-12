@@ -453,3 +453,9 @@ var SocialArchive string
 //
 //go:embed 0135_market_scans.sql
 var MarketScans string
+
+// SECMarketArchive lets the social archive table also hold finished SEC
+// insider-filing cases.
+//
+//go:embed 0136_sec_market_archive.sql
+var SECMarketArchive string
