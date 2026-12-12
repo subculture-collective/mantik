@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketscan"
 	"git.subcult.tv/subculture-collective/mantik/internal/model"
 	"git.subcult.tv/subculture-collective/mantik/internal/routing"
 )
@@ -32,9 +33,9 @@ type researchTask struct {
 
 // researchDue lists the stocks to investigate, most wanted first: the ones a
 // followed post opened a case about, then the ones held, watched or followed,
-// largest move first. A stock with a note from the last `again` is not due,
-// unless a post came after it.
-func researchDue(ctx context.Context, e *tuiEnv, now time.Time, again time.Duration) ([]researchTask, error) {
+// largest move first, then the top picks of the latest market scan. A stock
+// with a note from the last `again` is not due, unless a post came after it.
+func researchDue(ctx context.Context, e *tuiEnv, now time.Time, again time.Duration, picks int) ([]researchTask, error) {
 	notes, err := e.notes()
 	if err != nil {
 		return nil, err
@@ -116,6 +117,18 @@ func researchDue(ctx context.Context, e *tuiEnv, now time.Time, again time.Durat
 		}
 		due = append(due, task)
 	}
+	if picks == 0 {
+		return due, nil
+	}
+	scan, ok, err := e.marketScan(ctx)
+	if err != nil || !ok {
+		return due, err
+	}
+	for _, r := range scan.Picks[:min(picks, len(scan.Picks))] {
+		if stockSymbol.MatchString(r.Symbol) && now.Sub(last[r.Symbol]) >= again && !slices.ContainsFunc(due, func(t researchTask) bool { return t.Symbol == r.Symbol }) {
+			due = append(due, researchTask{Symbol: r.Symbol, Question: r.Question()})
+		}
+	}
 	return due, nil
 }
 
@@ -138,6 +151,7 @@ type autoResearch struct {
 	write func(context.Context, stockNote) (noteWriteUp, error) // nil writes nothing up
 	again time.Duration
 	max   int
+	picks int // market-scan picks to consider
 	now   func() time.Time
 	out   io.Writer
 }
@@ -145,7 +159,7 @@ type autoResearch struct {
 // run investigates the stocks that are due, at most max of them. It saves no
 // note when the model cannot be called, so the next run tries again.
 func (r autoResearch) run(ctx context.Context) error {
-	due, err := researchDue(ctx, r.env, r.now(), r.again)
+	due, err := researchDue(ctx, r.env, r.now(), r.again, r.picks)
 	if err != nil {
 		return err
 	}
@@ -200,6 +214,7 @@ func runResearch(ctx context.Context, args []string, out, errOut io.Writer) erro
 	modelName := fs.String("model", "", "model the writer uses; its own default when empty")
 	limit := fs.Int("max", 2, "stocks to investigate, 1..10")
 	again := fs.Duration("again", 20*time.Hour, "how long a stock's note lasts")
+	picks := fs.Int("scan-picks", 10, "top picks of the latest market scan to add after held, watched and followed stocks, 0..25")
 	show := fs.Bool("show", false, "only list what is due")
 	dir := fs.String("dir", "", "private state directory (default ~/.local/state/mantik)")
 	if err := fs.Parse(args); err != nil {
@@ -208,8 +223,8 @@ func runResearch(ctx context.Context, args []string, out, errOut io.Writer) erro
 		}
 		return err
 	}
-	if fs.NArg() != 0 || !slices.Contains([]string{"claude", "codex", "none"}, *writer) || *modelName != "" && !model.ValidModel(*modelName) || *limit < 1 || *limit > 10 || *again < time.Hour {
-		return errors.New("usage: mantik research [--max 1..10] [--writer claude|codex|none] [--show]")
+	if fs.NArg() != 0 || !slices.Contains([]string{"claude", "codex", "none"}, *writer) || *modelName != "" && !model.ValidModel(*modelName) || *limit < 1 || *limit > 10 || *again < time.Hour || *picks < 0 || *picks > marketscan.DefaultListLength {
+		return errors.New("usage: mantik research [--max 1..10] [--scan-picks 0..25] [--writer claude|codex|none] [--show]")
 	}
 	if *dir == "" {
 		state, err := mantikStateDir()
@@ -222,7 +237,7 @@ func runResearch(ctx context.Context, args []string, out, errOut io.Writer) erro
 		return err
 	}
 	env := &tuiEnv{ctx: ctx, base: strings.TrimSuffix(*base, "/"), dir: *dir}
-	r := autoResearch{env: env, again: *again, max: *limit, now: time.Now, out: out}
+	r := autoResearch{env: env, again: *again, max: *limit, picks: *picks, now: time.Now, out: out}
 	if *writer != "none" {
 		r.write = func(ctx context.Context, v stockNote) (noteWriteUp, error) {
 			return writeUpInvestigation(ctx, filepath.Join(*dir, "model-journal"), model.Provider(*writer), *modelName, v)
@@ -231,7 +246,7 @@ func runResearch(ctx context.Context, args []string, out, errOut io.Writer) erro
 	if !*show {
 		return r.run(ctx)
 	}
-	due, err := researchDue(ctx, env, time.Now(), *again)
+	due, err := researchDue(ctx, env, time.Now(), *again, *picks)
 	if err != nil {
 		return err
 	}

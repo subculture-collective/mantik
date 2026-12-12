@@ -26,7 +26,10 @@ func tuiTabs() []tuiTab {
 	const quick, slow = 15 * time.Second, time.Minute
 	return []tuiTab{
 		{"home", "Home", []*tuiSection{{id: "home", title: "Overview", every: quick, load: loadHome}}},
-		{"stocks", "Stocks", []*tuiSection{{id: "stocks", title: "Stocks", every: 20 * time.Second, load: loadStocks, actions: stockActions()}}},
+		{"stocks", "Stocks", []*tuiSection{
+			{id: "stocks", title: "Stocks", every: 20 * time.Second, load: loadStocks, actions: stockActions()},
+			{id: "scan", title: "Market scan", every: slow, load: loadMarketScan, actions: stockActions()},
+		}},
 		{"portfolio", "Portfolio", []*tuiSection{
 			{id: "account", title: "Holdings", every: quick, load: loadHoldings, actions: stockActions()},
 			{id: "orders", title: "Orders", every: quick, load: loadOrders, actions: stockActions()},
@@ -914,6 +917,7 @@ var recordLists = [][2]string{
 	{"Paper evaluation plans", "/v1/paper-evaluation-declarations"}, {"Paper evaluation results", "/v1/paper-evaluation-assessments"}, {"Paper record archives", "/v1/paper-record-archives"},
 	{"Allocation rules", "/v1/allocation-policies"}, {"Allocation comparisons", "/v1/allocation-comparisons"}, {"Feed collectors", "/v1/feed-collectors"}, {"Feed archives", "/v1/feed-archives"}, {"Feed rules", "/v1/feed-readiness-policy"},
 	{"Corporate action sources", "/v1/corporate-action-sources"}, {"Corporate reference sources", "/v1/corporate-reference-sources"}, {"Health", "/v1/operations"}, {"Service status", "/v1/status"}, {"Supervision tools", "/v1/supervision/tools"}, {"Broker account", "/v1/broker-account"},
+	{"Market scans", "/v1/market/scans"},
 }
 
 func loadRecordLists(_ context.Context, e *tuiEnv) (tuiPane, error) {

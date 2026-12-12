@@ -23,7 +23,11 @@ type TradingRecords struct {
 	Runs      []ProgrammeRun                 `json:"programme_runs"`
 	Trials    []TrialListing                 `json:"trials"`
 	DailyBars []DailyBarListing              `json:"daily_bars"`
-	CashRates []CashRateListing              `json:"cash_rates"`
+	// DailyBarStocks counts every stock with stored daily bars, and
+	// DailyBarLast is the latest stored session; DailyBars lists at most 500.
+	DailyBarStocks int64             `json:"daily_bar_stocks"`
+	DailyBarLast   string            `json:"daily_bar_last"`
+	CashRates      []CashRateListing `json:"cash_rates"`
 }
 
 // GateListing is one strategy gate without its retained return series.
@@ -129,7 +133,15 @@ func (p *Postgres) TradingRecords(ctx context.Context) (TradingRecords, error) {
 		if out.Trials, err = listRows(ctx, tx, "SELECT family, count(*), max(started_at) FROM mantik_strategy_trials GROUP BY family ORDER BY family LIMIT $1", pgx.RowToStructByPos[TrialListing]); err != nil {
 			return err
 		}
-		if out.DailyBars, err = listRows(ctx, tx, "SELECT symbol, count(DISTINCT bar_date), min(bar_date)::text, max(bar_date)::text FROM mantik_daily_bars GROUP BY symbol ORDER BY symbol LIMIT $1", pgx.RowToStructByPos[DailyBarListing]); err != nil {
+		// A ticker belongs to one asset on any date and every stored date has
+		// a first revision, so counting first revisions counts dates without
+		// sorting a market-sized table.
+		if out.DailyBars, err = listRows(ctx, tx, `SELECT symbol, count(*) FILTER (WHERE revision=1), min(bar_date)::text, max(bar_date)::text,
+			count(*) OVER (), (max(max(bar_date)) OVER ())::text FROM mantik_daily_bars GROUP BY symbol ORDER BY symbol LIMIT $1`, func(row pgx.CollectableRow) (DailyBarListing, error) {
+			var b DailyBarListing
+			err := row.Scan(&b.Symbol, &b.Days, &b.First, &b.Last, &out.DailyBarStocks, &out.DailyBarLast)
+			return b, err
+		}); err != nil {
 			return err
 		}
 		out.CashRates, err = listRows(ctx, tx, `SELECT DISTINCT ON (series) series, count(*) OVER (PARTITION BY series), rate_date::text, percent::text

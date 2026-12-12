@@ -22,6 +22,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/generatedcandidate"
 	"git.subcult.tv/subculture-collective/mantik/internal/hypothesis"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketscan"
 	"git.subcult.tv/subculture-collective/mantik/internal/newscase"
 	"git.subcult.tv/subculture-collective/mantik/internal/paperaccount"
 	"git.subcult.tv/subculture-collective/mantik/internal/paperledger"
@@ -61,6 +62,7 @@ type Memory struct {
 	optionData                 map[string]OptionRecord
 	kalshi                     kalshiStore
 	dailyBars                  map[string]map[string][]DailyBar
+	marketScans                map[string]marketscan.Scan
 	cashRates                  map[string]map[string][]CashRate
 	cashRateResponses          map[string]CashRateResponse
 	tiingoDaily                map[string]map[string][]TiingoDaily

@@ -22,7 +22,7 @@ loopback service on the port in that file. When output is not a terminal,
 | Tab | What it shows |
 | --- | --- |
 | Home | What needs attention, the account, the paper book, trading windows, markets, posts, background services. The top line says which session the market is in |
-| Stocks | Prices and moves of every stock that Mantik holds, follows, trades or keeps history for. One stock opens to a year's chart, numbers, posts, news and corporate actions |
+| Stocks | Prices and moves of every stock that Mantik holds, follows, trades or keeps history for. One stock opens to a year's chart, numbers, posts, news and corporate actions. The [market scan](market-scan.md) of the latest session, every list and row |
 | Portfolio | Account holdings and orders, the paper book's strategies, fills and deposits |
 | Social | Followed Bluesky accounts, their posts (with the newest page of archived posts), the research they started, retention limits |
 | Trading | Trading windows, collector runs, strategy tests and ideas, decisions |
@@ -47,7 +47,7 @@ the book has changed.
 | Where | Keys |
 | --- | --- |
 | Social › Accounts | `b` follow an account, `e` change its stocks, `a` look for any stock, `p` pause or resume it |
-| Stocks | `i` investigate, `w` watch |
+| Stocks | `i` investigate, `w` watch. On a market scan row, `i` asks the scan's question |
 | Portfolio › Paper book | `p` pause, `u` resume or `x` retire a strategy, `c` clear a halt, `d` record a deposit |
 | Trading › Collector | `a` run the collector now |
 | System › Problems | `x` recheck a problem |
@@ -87,8 +87,10 @@ mantik research --max 2     # investigate the first two
 `mantik research` investigates the stocks that are due. First come those that a
 followed account posted about; the saved note closes their research case. Then
 come the stocks you hold, watch or follow, in that order, each starting with
-the largest price move. A stock is due again after 20 hours (`--again`), or
-when an account posts about it again.
+the largest price move. Last come the top 10 picks of the latest
+[market scan](market-scan.md) (`--scan-picks`), each asking why it moved. A
+stock is due again after 20 hours (`--again`), or when an account posts about
+it again.
 
 [`mantik-research.timer`](../../scripts/systemd/mantik-research.timer) runs it
 every hour from 7:10 to 19:10 New York time on weekdays, two stocks a time:
@@ -142,3 +144,6 @@ account, 404 with `unknown_stock` for a symbol Alpaca does not know, 422 for a
 malformed symbol and 502 when Alpaca could not be read. Market readings are
 for people: the service does not retain them, and they are not evidence for a
 decision, a fill or qualification.
+
+The market scan's routes, which read recorded scans, are listed in its
+[reference](market-scan.md#service-routes).

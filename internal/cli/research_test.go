@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -14,18 +15,20 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketscan"
 	"git.subcult.tv/subculture-collective/mantik/internal/routing"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 )
 
 // researchService has an open case about POST, a holding in TEST, and a
-// followed account that names TEST. It counts the cases it closes.
-func researchService(t *testing.T, closed *[]string) string {
+// followed account that names TEST. It counts the cases it closes. Extra
+// answers are added to it.
+func researchService(t *testing.T, closed *[]string, extra ...map[string]any) string {
 	t.Helper()
 	at := time.Now().UTC().Add(-time.Hour)
 	c := domain.RoutingCase{ID: "case-1", Owner: routing.OwnedSocialResearchSource, Behavior: "research", Status: "open", UpdatedAt: at}
-	return tuiService(t, map[string]any{
+	answers := map[string]any{
 		"/v1/cases": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			now := c
 			if len(*closed) > 0 {
@@ -40,7 +43,11 @@ func researchService(t *testing.T, closed *[]string) string {
 			*closed = append(*closed, "case-1")
 			_, _ = w.Write([]byte(`{"status":"closed"}`))
 		}),
-	})
+	}
+	for _, e := range extra {
+		maps.Copy(answers, e)
+	}
+	return tuiService(t, answers)
 }
 
 func TestResearchInvestigatesWhatIsDue(t *testing.T) {
@@ -73,12 +80,45 @@ func TestResearchInvestigatesWhatIsDue(t *testing.T) {
 		t.Fatal(asked, out.String())
 	}
 	// A stock with a fresh note is not due again.
-	due, err := researchDue(t.Context(), env, time.Now(), 20*time.Hour)
+	due, err := researchDue(t.Context(), env, time.Now(), 20*time.Hour, 0)
 	if err != nil || len(due) != 0 {
 		t.Fatal(due, err)
 	}
-	if due, err = researchDue(t.Context(), env, time.Now().Add(21*time.Hour), 20*time.Hour); err != nil || len(due) != 1 || due[0].Symbol != "TEST" {
+	if due, err = researchDue(t.Context(), env, time.Now().Add(21*time.Hour), 20*time.Hour, 0); err != nil || len(due) != 1 || due[0].Symbol != "TEST" {
 		t.Fatal(due, err)
+	}
+}
+
+func TestResearchQueuesScanPicksLast(t *testing.T) {
+	var closed []string
+	row := func(symbol, reason string) marketscan.Row {
+		return marketscan.Row{AssetID: "id-" + symbol, Symbol: symbol, Reason: reason}
+	}
+	scan := marketscan.Scan{Picks: []marketscan.Row{row("TEST", "It rose 10.0%."), row("MOVE", "It rose 14.0% on 5.0 times its usual volume."), row("GAPS", "It fell 3.0%."), row("LAST", "It rose 1.0%.")}}
+	env := &tuiEnv{ctx: t.Context(), base: researchService(t, &closed, map[string]any{"/v1/market/scan": scan}), dir: t.TempDir()}
+	symbols := func(due []researchTask) string {
+		out := []string{}
+		for _, d := range due {
+			out = append(out, d.Symbol)
+		}
+		return strings.Join(out, ",")
+	}
+	// The top three picks come after the post's stock and the held one; TEST
+	// is due already, so it is not added twice.
+	due, err := researchDue(t.Context(), env, time.Now(), 20*time.Hour, 3)
+	if err != nil || symbols(due) != "POST,TEST,MOVE,GAPS" || due[2].Question != "It rose 14.0% on 5.0 times its usual volume. What explains that?" {
+		t.Fatal(symbols(due), due, err)
+	}
+	if due, err = researchDue(t.Context(), env, time.Now(), 20*time.Hour, 0); err != nil || symbols(due) != "POST,TEST" {
+		t.Fatal(symbols(due), err)
+	}
+	// A pick with a fresh note is not due.
+	if _, err := saveInvestigation(filepath.Join(env.dir, "investigations"), stockNote{Schema: investigationSchema, Symbol: "MOVE", At: time.Now().UTC().Truncate(time.Second), Evidence: []noteEvidence{}, Missing: map[string]string{}}); err != nil {
+		t.Fatal(err)
+	}
+	env.forget()
+	if due, err = researchDue(t.Context(), env, time.Now(), 20*time.Hour, 3); err != nil || symbols(due) != "POST,TEST,GAPS" {
+		t.Fatal(symbols(due), err)
 	}
 }
 
@@ -191,7 +231,7 @@ func TestResearchFollowsAnyStockPosts(t *testing.T) {
 		"/v1/cases/case-1":   domain.CaseInspection{Routing: &c, LastDefinition: &domain.TriggerDefinition{Requirements: domain.SourceRequirements{Symbol: "CSCO"}}},
 		"/v1/social-history": socialwatch.Catalog{ReceiverID: "receiver-1", Watches: []socialwatch.WatchView{{Policy: socialwatch.PolicyRecord{Command: socialwatch.PolicyCommand{Policy: policy}}}}, History: []socialwatch.Entry{}},
 	})}
-	due, err := researchDue(t.Context(), env, time.Now(), 20*time.Hour)
+	due, err := researchDue(t.Context(), env, time.Now(), 20*time.Hour, 0)
 	if err != nil || len(due) == 0 || due[0].Symbol != "CSCO" || !strings.Contains(due[0].Question, "posted about") {
 		t.Fatal(due, err)
 	}

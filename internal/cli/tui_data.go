@@ -17,6 +17,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketscan"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -112,6 +113,16 @@ func readable(err error) error {
 func isStatus(err error, status int) bool {
 	var failure *httpFailure
 	return errors.As(err, &failure) && failure.Status == status
+}
+
+// marketScan reads the latest market scan. It is false when the service has
+// recorded none, or is too old to scan.
+func (e *tuiEnv) marketScan(ctx context.Context) (marketscan.Scan, bool, error) {
+	scan, err := tuiGet[marketscan.Scan](ctx, e, "/v1/market/scan", tuiSlower)
+	if isStatus(err, 404) {
+		return scan, false, nil
+	}
+	return scan, err == nil, err
 }
 
 func (e *tuiEnv) social(ctx context.Context) (socialwatch.Catalog, error) {

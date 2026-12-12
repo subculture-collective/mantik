@@ -25,6 +25,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketscan"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -118,6 +119,7 @@ func tuiService(t *testing.T, replace map[string]any) string {
 			History: []socialwatch.Entry{{SHA256: "post-1", At: now, Capture: &socialwatch.CaptureRecord{Command: socialwatch.CaptureCommand{WatchID: "watch-someone"}, Source: post}}}},
 		"/v1/social-research-dispatches": map[string]any{"records": []any{map[string]any{"at": now, "links": []any{map[string]any{"symbol": "TEST", "case_id": "case-1"}}}}},
 		"/v1/market/quotes":              quotes,
+		"/v1/market/scan":                testScan(now),
 		"/v1/market/history":             service.MarketHistory{Closes: closes},
 		"/v1/market/stocks/TEST":         testStock("TEST"),
 		"/v1/market/stocks/SPY":          testStock("SPY"),
@@ -148,6 +150,15 @@ func tuiService(t *testing.T, replace map[string]any) string {
 	})))
 	t.Cleanup(s.Close)
 	return s.URL
+}
+
+// testScan has TEST as its one pick: it rose 14% on five times its volume.
+func testScan(now time.Time) marketscan.Scan {
+	ratio, average := 5.0, 100000.0
+	r := marketscan.Row{AssetID: "id-test", Symbol: "TEST", Open: "100", Close: "114", PreviousClose: "100", MovePercent: 14, Volume: 500000, AverageVolume: &average, VolumeRatio: &ratio,
+		Reason: "It rose 14.0% on 5.0 times its usual volume."}
+	return marketscan.Scan{Version: marketscan.Version, SessionDate: "2026-12-10", ObservedAt: now, ReferenceObservedAt: now, Config: marketscan.DefaultConfig(),
+		Counts: marketscan.Counts{Listed: 11000, Priced: 10500, Liquid: 5200, Ranked: 5100, ShareActions: 12}, Picks: []marketscan.Row{r}, Movers: []marketscan.Row{r}, Volume: []marketscan.Row{r}}
 }
 
 func testTUI(t *testing.T, base string) *tuiModel {
@@ -362,6 +373,26 @@ func TestTUIStocks(t *testing.T) {
 	wantOnScreen(t, m, "no stock has the symbol NOPE")
 	m.press("g", "not a symbol!", "enter")
 	wantOnScreen(t, m, "is not a stock symbol")
+}
+
+func TestTUIMarketScan(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	m.height = 90
+	m.tab, m.current[1] = 1, 1
+	m.do(m.refresh(true))
+	wantOnScreen(t, m, "Market scan", "Session 2026-12-10", "5200 passed the liquidity screen", "pick", "mover", "volume", "+14.00%", "5.0×", "It rose 14.0%", "TEST in the market scan", "Usual volume")
+	// Investigating a row asks the scan's question.
+	m.press("i")
+	wantOnScreen(t, m, "Investigate a stock", "What explains that?")
+	m.press("enter")
+	if got := m.lastRun(t); !strings.Contains(got, "investigate TEST") || !strings.Contains(got, "--question It rose 14.0% on 5.0 times its usual volume. What explains that?") {
+		t.Errorf("started %q", got)
+	}
+	// Without a recorded scan the section says how to get one.
+	m = testTUI(t, tuiService(t, map[string]any{"/v1/market/scan": 404}))
+	m.tab, m.current[1] = 1, 1
+	m.do(m.refresh(true))
+	wantOnScreen(t, m, "No market scan yet", "--market-scan")
 }
 
 func TestTUIStocksWithoutPrices(t *testing.T) {

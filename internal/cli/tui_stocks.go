@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/marketscan"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 )
@@ -40,7 +41,9 @@ func (e *tuiEnv) stocks(ctx context.Context) (stockUniverse, error) {
 		return u, err
 	}
 	u.symbols = append(sortedKeys(u.held), u.watched...)
-	if records, err := e.trading(ctx); err == nil { // the list is only shorter without them
+	// The stocks with daily prices, unless the market scan stored the whole
+	// market: its picks are in their own section.
+	if records, err := e.trading(ctx); err == nil && max(records.DailyBarStocks, int64(len(records.DailyBars))) <= alpaca.MaxViewSymbols {
 		for _, b := range records.DailyBars {
 			u.symbols = append(u.symbols, b.Symbol)
 		}
@@ -352,11 +355,21 @@ func stockActions() []tuiAction {
 		if row == nil {
 			return ""
 		}
+		if r, ok := row.value.(marketscan.Row); ok {
+			return r.Symbol
+		}
 		s, _ := row.value.(string)
 		return s
 	}
 	return []tuiAction{
-		{"i", "investigate", func(m *tuiModel, row *tuiRow) tea.Cmd { return m.askInvestigate(symbol(row)) }},
+		{"i", "investigate", func(m *tuiModel, row *tuiRow) tea.Cmd {
+			if row != nil {
+				if r, ok := row.value.(marketscan.Row); ok {
+					return m.askInvestigateAbout(r.Symbol, r.Question())
+				}
+			}
+			return m.askInvestigate(symbol(row))
+		}},
 		{"w", "watch or unwatch", func(m *tuiModel, row *tuiRow) tea.Cmd {
 			s := symbol(row)
 			if s == "" {

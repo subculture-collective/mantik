@@ -55,6 +55,9 @@ system design requires.
 
 ### 1. Scan (after each close)
 
+Built: [market scan](../reference/market-scan.md). It leaves out figures across
+a split rather than adjusting prices.
+
 A service worker, after the close on every trading day:
 
 1. Refreshes the list of active, tradable US stocks and ETFs from Alpaca.
@@ -152,8 +155,8 @@ far, and forward data cannot be fitted after the fact.
 Each step is one pull request, deployed and checked on the live install
 before the next starts.
 
-1. **Scan.** Worker, bar store, ranking, scan record, research queue, terminal
-   view, readiness.
+1. **Scan** (built). Worker, bar store, ranking, scan record, research queue,
+   terminal view, readiness.
 2. **Theories.** Typed theories from investigations, stored and shown.
 3. **History check.** The automatic engine run, discounting and the
    before-and-after-cutoff split.

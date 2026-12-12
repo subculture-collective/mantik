@@ -22,6 +22,8 @@
   declared recipes, metrics, and retained attempts.
 - [Daily-bar collection](reference/daily-bars-worker.md): opt-in service worker,
   exchange-close embargo, gap recovery and scoped readiness.
+- [Market scan](reference/market-scan.md): opt-in worker that ranks the listed
+  market after each close and feeds the top picks to research.
 - [Independent SPY comparison](reference/spy-comparison.md): reproducible
   calendar, adjusted-close and pay-date-return checks; current source-price blocker.
 - [Daily strategy trials](reference/strategy-trials.md): append-only attempts,

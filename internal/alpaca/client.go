@@ -114,6 +114,18 @@ func (c *Client) target(q Query, now time.Time) (string, error) {
 			v.Set("page_token", q.PageToken)
 		}
 		return c.dataOrigin + "/v1/corporate-actions?" + v.Encode(), nil
+	case "share_actions":
+		if len(q.Symbols) != 0 || q.Status != "" || !validCorporateActionPageToken(q.PageToken) {
+			return "", errors.New("invalid share-action query")
+		}
+		if _, _, err := calendarRange(q.Start, q.End); err != nil {
+			return "", err
+		}
+		v := url.Values{"types": {strings.Join(ShareActionTypes, ",")}, "start": {q.Start}, "end": {q.End}, "region": {"us"}, "data_quality": {"all"}, "sort": {"asc"}, "limit": {"1000"}}
+		if q.PageToken != "" {
+			v.Set("page_token", q.PageToken)
+		}
+		return c.dataOrigin + "/v1/corporate-actions?" + v.Encode(), nil
 	case "market_calendar":
 		if len(q.Symbols) != 0 || q.PageToken != "" {
 			return "", errors.New("calendar query does not accept symbols")
@@ -253,6 +265,17 @@ func (c *Client) fetch(ctx context.Context, q Query, observe func(ReadAttempt) e
 		}
 	}
 	return Response{}, errors.New("alpaca retry limit exhausted")
+}
+
+// PaceBars spaces this client's daily-bar requests, retries included, at least
+// interval apart. It refuses an interval shorter than the default, which
+// already uses most of the free plan's 200 requests a minute.
+func (c *Client) PaceBars(interval time.Duration) error {
+	if interval < barInterval || interval > time.Minute {
+		return fmt.Errorf("bar pacing must be between %v and 1m", barInterval)
+	}
+	c.barInterval = interval
+	return nil
 }
 
 // NewReadClient accepts exactly one credential mode for the GET-only data client.
