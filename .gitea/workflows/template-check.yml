@@ -30,6 +30,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # make verify builds the web app. Same versions as mise.toml and
+      # web/package.json; scripts/test_web_build.py fails when they drift apart.
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 26.15.0
       - name: Verify Mantik
         run: make verify
 

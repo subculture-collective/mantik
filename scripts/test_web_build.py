@@ -11,8 +11,13 @@ MISE = tomllib.loads((ROOT / "mise.toml").read_text())["tools"]
 PACKAGE = json.loads((ROOT / "web/package.json").read_text())
 DOCKERFILE = (ROOT / "Dockerfile").read_text()
 WORKFLOWS = {
-    name: (ROOT / ".github/workflows" / name).read_text()
-    for name in ("mirror-ci.yml", "release.yml")
+    name: (ROOT / name).read_text()
+    for name in (
+        ".github/workflows/mirror-ci.yml",
+        ".github/workflows/release.yml",
+        # Gitea verifies main after each merge.
+        ".gitea/workflows/template-check.yml",
+    )
 }
 
 
