@@ -90,9 +90,14 @@ Every response carries `Content-Security-Policy` (same-origin scripts and
 styles, no framing), `Referrer-Policy: no-referrer`, `X-Content-Type-Options:
 nosniff` and `X-Frame-Options: DENY`.
 
+## On the tailnet
+
+[Web app on the tailnet](../runbooks/web-app.md) runs `mantik web` as a user
+service (`scripts/systemd/mantik-web.service`) and publishes it over HTTPS with
+`tailscale serve`, with rollback steps. Tailscale accepts tailnet traffic
+before the host firewall sees it, so the sign-in is what limits access.
+
 ## Not yet
 
 - The React app and its build.
-- Running `mantik web` as a user service and publishing it with
-  `tailscale serve`.
 - Local routes for services, logs, private files and jobs.
