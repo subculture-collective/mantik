@@ -18,8 +18,27 @@ const MaxFeedRetentionBytes = 2 << 20
 
 // A v1 retention also kept every social research input. Since v2 the social
 // journal rotation owns those inputs, and a retention names none of them.
+// Since v3 the SEC insider-case rotation owns market-wide SEC inputs too.
 const feedRetentionV1 = "mantik-feed-retention-v1"
 const feedRetentionV2 = "mantik-feed-retention-v2"
+const feedRetentionV3 = "mantik-feed-retention-v3"
+
+func knownFeedRetention(schema string) bool {
+	return schema == feedRetentionV1 || schema == feedRetentionV2 || schema == feedRetentionV3
+}
+
+// retentionNamesInput reports whether a retention of this schema keeps a
+// routing input from this source by hash. Inputs a rotation owns are left out,
+// so the rotation can archive them once their work is finished.
+func retentionNamesInput(schema, source string) bool {
+	switch schema {
+	case feedRetentionV1:
+		return true
+	case feedRetentionV2:
+		return source != routing.OwnedSocialResearchSource
+	}
+	return source != routing.OwnedSocialResearchSource && source != routing.OwnedSECMarketSource
+}
 
 // A retirement names the actual paper checkpoint verified before the owner
 // removes sources. Kept hashes distinguish intentional retirement from loss of
@@ -46,7 +65,7 @@ type FeedKeptSource struct {
 func (r FeedRetention) Validate() error {
 	sha := r.SHA256
 	r.SHA256 = ""
-	if r.Schema != feedRetentionV1 && r.Schema != feedRetentionV2 || !ValidReceiverID(r.ReceiverID) || r.Sequence < 1 ||
+	if !knownFeedRetention(r.Schema) || !ValidReceiverID(r.ReceiverID) || r.Sequence < 1 ||
 		r.Sequence == 1 && r.PreviousSHA256 != "" || r.Sequence > 1 && !decisionPin.MatchString(r.PreviousSHA256) ||
 		r.Checkpoint.Validate() != nil || r.Checkpoint.ReceiverID != r.ReceiverID || r.Prefixes == nil || r.Kept == nil ||
 		len(r.Prefixes) != r.Checkpoint.Archive.Registrations || workerplan.Hash(r.Prefixes) != r.Checkpoint.PrefixesSHA256 ||
@@ -201,12 +220,12 @@ func retainedFeedSources(feed FeedEvidenceSnapshot, checkpoint PaperFeedCheckpoi
 	if checkpoint.Validate() != nil {
 		return FeedEvidenceSnapshot{}, nil, ErrFeedArchiveConflict
 	}
-	return planRetainedFeed(feedRetentionV2, feed, checkpoint.PaperFeedCheckpointHeader, checkpoint.Prefixes, previous)
+	return planRetainedFeed(feedRetentionV3, feed, checkpoint.PaperFeedCheckpointHeader, checkpoint.Prefixes, previous)
 }
 
 func planRetainedFeed(schema string, feed FeedEvidenceSnapshot, checkpoint PaperFeedCheckpointHeader, prefixes []PaperFeedPrefix, previous *FeedRetention) (FeedEvidenceSnapshot, *FeedRetention, error) {
 	canonical, err := canonicalArchiveSource(feed)
-	if err != nil || schema != feedRetentionV1 && schema != feedRetentionV2 || checkpoint.Validate() != nil || checkpoint.ReceiverID != feed.ReceiverID || workerplan.Hash(canonical) != checkpoint.Archive.SourceSHA256 {
+	if err != nil || !knownFeedRetention(schema) || checkpoint.Validate() != nil || checkpoint.ReceiverID != feed.ReceiverID || workerplan.Hash(canonical) != checkpoint.Archive.SourceSHA256 {
 		return FeedEvidenceSnapshot{}, nil, ErrFeedArchiveConflict
 	}
 	index := newFeedPrefixIndex(feed)
@@ -336,7 +355,7 @@ func planRetainedFeed(schema string, feed FeedEvidenceSnapshot, checkpoint Paper
 	}
 	if out.Routing != nil {
 		for id, i := range out.Routing.Inputs {
-			if schema == feedRetentionV1 || i.Input.Source != routing.OwnedSocialResearchSource {
+			if retentionNamesInput(schema, i.Input.Source) {
 				add("input", id)
 			}
 		}

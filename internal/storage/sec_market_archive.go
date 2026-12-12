@@ -157,8 +157,10 @@ type secMarketRotation struct {
 }
 
 // planSECMarketRotation moves every case that is closed and old enough to the
-// archive. Its input, trigger and runtime leave the working state with it.
-func planSECMarketRotation(state *domain.RoutingState, at time.Time) (secMarketRotation, error) {
+// archive. Its input, trigger and runtime leave the working state with it. A
+// case whose input a feed retention still names (only retentions before v3 do)
+// waits for the next retention.
+func planSECMarketRotation(state *domain.RoutingState, retention *FeedRetention, at time.Time) (secMarketRotation, error) {
 	cat, err := secMarketCatalog(state)
 	if err != nil {
 		return secMarketRotation{}, err
@@ -166,13 +168,21 @@ func planSECMarketRotation(state *domain.RoutingState, at time.Time) (secMarketR
 	if !declarationTime(at) {
 		return secMarketRotation{}, routing.ErrInvalid
 	}
+	pinned := map[string]bool{}
+	if retention != nil {
+		for _, k := range retention.Kept {
+			if k.Kind == "input" {
+				pinned[k.ID] = true
+			}
+		}
+	}
 	cases := map[string]domain.RoutingCase{}
 	for _, c := range state.Cases {
 		cases[c.ID] = c
 	}
 	var finished []domain.SECMarketResearchDispatch
 	for _, r := range cat.Records {
-		if cases[r.CaseID].Status == "closed" && at.Sub(r.At) > secMarketCaseLife {
+		if cases[r.CaseID].Status == "closed" && at.Sub(r.At) > secMarketCaseLife && !pinned[r.InputID] {
 			finished = append(finished, r)
 		}
 	}
@@ -314,9 +324,14 @@ func (m *Memory) RotateSECMarket(ctx context.Context, now func() time.Time) (SEC
 	if err := verifySECMarketArchive(ctx, m.socialArchive, m.state.Routing, m.socialArchive.last(secMarketArchiveKind)); err != nil {
 		return SECMarketRotationReceipt{}, err
 	}
-	plan, err := planSECMarketRotation(m.state.Routing, now().UTC())
+	plan, err := planSECMarketRotation(m.state.Routing, m.feedRetention, now().UTC())
 	if err != nil || plan.receipt.Unchanged {
 		return plan.receipt, err
+	}
+	feed := m.decisionFeedLocked()
+	feed.Routing = plan.routing
+	if err := validateRetainedFeed(feed); err != nil {
+		return SECMarketRotationReceipt{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return SECMarketRotationReceipt{}, err
@@ -456,6 +471,12 @@ func (p *Postgres) RotateSECMarket(ctx context.Context, now func() time.Time) (S
 		return SECMarketRotationReceipt{}, err
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
+	// The collector -> state order of the feed and social rotation writers, so
+	// no feed retention can name an input between this plan and its commit.
+	feed, err := readFeedEvidence(ctx, tx, true)
+	if err != nil {
+		return SECMarketRotationReceipt{}, err
+	}
 	state, last, err := readSECMarketState(ctx, tx, true)
 	if err != nil {
 		return SECMarketRotationReceipt{}, err
@@ -463,9 +484,13 @@ func (p *Postgres) RotateSECMarket(ctx context.Context, now func() time.Time) (S
 	if err = verifySECMarketArchive(ctx, pgSocialArchive{tx}, state, last); err != nil {
 		return SECMarketRotationReceipt{}, err
 	}
-	plan, err := planSECMarketRotation(state, now().UTC())
+	plan, err := planSECMarketRotation(state, feed.Retention, now().UTC())
 	if err != nil || plan.receipt.Unchanged {
 		return plan.receipt, err
+	}
+	feed.Routing = plan.routing
+	if err = validateRetainedFeed(feed); err != nil {
+		return SECMarketRotationReceipt{}, err
 	}
 	batch := &pgx.Batch{}
 	for _, row := range plan.rows {

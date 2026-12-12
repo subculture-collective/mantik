@@ -381,8 +381,11 @@ the kind `sec_case`, in one transaction with the routing state. The rows form
 a hash chain numbered from 1: each names the one before it, and the routing
 state's `sec_market_archive` mark (`count`, `head_sha256`) pins the head. Rows
 cannot be updated or deleted, every row is checked against its own hash when it
-is read, and a page is checked against the chain. Without the flag nothing
-rotates and the room fills as before.
+is read, and a page is checked against the chain. A case whose routing input
+the newest feed retention still names stays until a later retention leaves it
+out; retentions since `mantik-feed-retention-v3` name no SEC inputs
+([feed archives](feed-archives.md)). Without the flag nothing rotates and the
+room fills as before.
 
 A retry of an archived signal returns its archived receipt with
 `duplicate: true`, even when the room is full; the same signal with changed

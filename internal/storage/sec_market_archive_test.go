@@ -261,3 +261,45 @@ func secMarketArchiveRace(t *testing.T, s secMarketArchiveBackend) {
 	}
 	pageSECMarketArchive(t, s, 25, total)
 }
+
+// A feed retention made before v3 names market-wide SEC inputs by hash. A case
+// whose input it names stays until a later retention leaves the input out, and
+// a feed archive that held the input accepts that the rotation moved it.
+func TestSECMarketRotationLeavesInputsARetentionNames(t *testing.T) {
+	ctx := t.Context()
+	base := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	m := NewMemory()
+	r, err := m.OpenSECMarketResearch(ctx, secMarketCommand(0, base), func() time.Time { return base })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CloseRoutingCase(ctx, r.Record.CaseID, routing.OwnedSECMarketSource, base.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	state := m.state.Routing
+	later := base.Add(27 * time.Hour)
+	named := &FeedRetention{Kept: []FeedKeptSource{{Kind: "input", ID: r.Record.InputID}}}
+	if plan, err := planSECMarketRotation(state, named, later); err != nil || !plan.receipt.Unchanged {
+		t.Fatal("a case left while a retention still named its input", plan.receipt, err)
+	}
+	plan, err := planSECMarketRotation(state, &FeedRetention{Kept: []FeedKeptSource{}}, later)
+	if err != nil || plan.receipt.Archived != 1 {
+		t.Fatal(plan.receipt, err)
+	}
+	if !retentionNamesInput(feedRetentionV2, routing.OwnedSECMarketSource) || retentionNamesInput(feedRetentionV3, routing.OwnedSECMarketSource) ||
+		retentionNamesInput(feedRetentionV3, routing.OwnedSocialResearchSource) || !retentionNamesInput(feedRetentionV3, "alpaca") {
+		t.Fatal("a v3 retention must leave out only the inputs a rotation owns")
+	}
+	before := FeedEvidenceSnapshot{ReceiverID: "receiver", Routing: state}
+	after := FeedEvidenceSnapshot{ReceiverID: "receiver", Routing: plan.routing}
+	if err := extendsActiveFeed(before, after); err != nil {
+		t.Fatal("the feed refused an SEC input the rotation archived:", err)
+	}
+	other := clone(state)
+	input := other.Inputs[r.Record.InputID]
+	input.Input.Source = "alpaca"
+	other.Inputs[r.Record.InputID] = input
+	if err := extendsActiveFeed(FeedEvidenceSnapshot{ReceiverID: "receiver", Routing: other}, after); !errors.Is(err, ErrFeedArchiveConflict) {
+		t.Fatal("the feed accepted a lost input that no rotation owns:", err)
+	}
+}
