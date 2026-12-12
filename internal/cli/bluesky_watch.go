@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/bluesky"
+	"git.subcult.tv/subculture-collective/mantik/internal/hostinfo"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 )
 
@@ -59,7 +60,7 @@ func parseSymbols(text string) ([]string, error) {
 	return list, nil
 }
 
-var stockSymbol = regexp.MustCompile(`^[A-Z][A-Z0-9.]{0,15}$`)
+var stockSymbol = hostinfo.StockSymbol
 
 // blueskyActor accepts a handle, an @handle, a profile address or a DID.
 func blueskyActor(text string) string {
