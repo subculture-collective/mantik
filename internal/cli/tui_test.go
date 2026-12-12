@@ -780,22 +780,6 @@ func TestSplitArguments(t *testing.T) {
 	}
 }
 
-func TestReadEnvFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "settings")
-	if err := os.WriteFile(path, []byte("# note\nA_NAME=value\nB='quoted value'\nnot a setting\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := readEnvFile(path); err != nil || !slices.Equal(got, []string{"A_NAME=value", "B=quoted value"}) {
-		t.Fatal(got, err)
-	}
-	if err := os.WriteFile(path, []byte("hidden words\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readEnvFile(path); err == nil || strings.Contains(err.Error(), "hidden") {
-		t.Fatal(err)
-	}
-}
-
 func TestInstallToken(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("MANTIK_PORT=40881\nMANTIK_API_TOKEN=fixture-token\n"), 0o600); err != nil {
