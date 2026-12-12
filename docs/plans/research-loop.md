@@ -47,6 +47,22 @@ missing.
 - **Build it in order,** one pull request per step, each merged and deployed as
   its checks pass.
 
+## Owner decisions, 2026-12-12
+
+- **The rehearsal keeps its $2,000 book.** The #169 rehearsal stays on its
+  capped book.
+- **Trial budgets come from the paper account's balance,** not a fixed amount.
+  The existing capital distributor sizes the trial pool from the Alpaca paper
+  account's equity at each cycle, without margin, less the capital other books
+  such as the rehearsal already hold. Its existing shares apply: the trial
+  pool is 5% of that balance, shared equally, with at most 1% per trial. On
+  2026-12-12 the account held $100,110; less the rehearsal's $2,000 that is
+  $981 per trial with up to five running, or $613 each with eight. A strategy
+  that passes its forward test moves to the qualified share: 65% of the
+  balance, split by inverse volatility, at most 20% per strategy and 5% per
+  stock. The rest stays cash. Step 4 adds a book funding mode that reads this
+  balance instead of a fixed opening amount.
+
 ## The loop
 
 Each step runs by itself on a schedule. A model writes theories and
@@ -147,7 +163,7 @@ far, and forward data cannot be fitted after the fact.
 | Research runs | Up to 2 an hour, 07:10–19:10 New York time (today's timer) |
 | Theories per investigation | Up to 3 |
 | Trials running at once | 8 |
-| Trial budget | Decided at step 4, against the book it trades in. The owner wants the full paper account used. |
+| Trial budget | 5% of the paper account's balance (equity, no margin, less other books' capital), shared equally, at most 1% per trial |
 | Forward window | 126 sessions |
 
 ## Build order
