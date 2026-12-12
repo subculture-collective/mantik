@@ -25,7 +25,7 @@ loopback service on the port in that file. When output is not a terminal,
 | Stocks | Prices and moves of every stock that Mantik holds, follows, trades or keeps history for. One stock opens to a year's chart, numbers, posts, news and corporate actions. The [market scan](market-scan.md) of the latest session, every list and row |
 | Portfolio | Account holdings and orders, the paper book's strategies, fills and deposits |
 | Social | Followed Bluesky accounts, their posts (with the newest page of archived posts), the research they started, retention limits |
-| Trading | Trading windows, collector runs, strategy tests and ideas, decisions |
+| Trading | Trading windows, [forward trials](forward-trials.md#in-the-terminal-app-and-the-daily-brief) and their admission runs, collector runs, strategy tests and ideas, decisions |
 | Research | Investigations, the [theories](theories.md) they proposed, daily briefs, research cases, news cases, questions, trials, methods |
 | System | Readiness, problems, background services and their logs, kept data, the activity log |
 | Runs | Things to start, the output of what was started, every `mantik` command |
@@ -160,5 +160,6 @@ for people: the service does not retain them, and they are not evidence for a
 decision, a fill or qualification.
 
 The market scan's routes, which read recorded scans, are listed in its
-[reference](market-scan.md#service-routes), and the history check's in
-[its reference](theory-check.md#service-routes).
+[reference](market-scan.md#service-routes), the history check's in
+[its reference](theory-check.md#service-routes), and the forward trials' in
+[theirs](forward-trials.md#routes).

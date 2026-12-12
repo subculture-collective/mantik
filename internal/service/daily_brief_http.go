@@ -116,6 +116,17 @@ func dailyBriefRoutes(mux *http.ServeMux, store storage.Store, clock Clock, toke
 			return
 		}
 		source := BriefSource{Book: b, AsOf: in.AsOf, CapturedAt: now, Families: families}
+		if ft, ok := store.(storage.ForwardTrialStore); ok {
+			source.ForwardTrials = &BriefForwardTrials{ObservedAt: clock.Now().UTC()}
+			trials, err := ft.ForwardTrials(ctx)
+			if err != nil {
+				source.ForwardTrials.Unavailable = "forward_trials_unavailable"
+			} else if len(trials) == 0 {
+				source.ForwardTrials = nil
+			} else {
+				source.ForwardTrials.Trials, source.ForwardTrials.Books = trials, ForwardTrialBooks(ctx, store, trials)
+			}
+		}
 		// Bound both publication and downstream receipt size; fail closed at capacity.
 		if _, e := BuildDailyBrief(source, nil); e != nil {
 			write(w, 422, map[string]string{"error": "finalized brief source unavailable or exceeds bound"})

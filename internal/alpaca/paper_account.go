@@ -123,25 +123,52 @@ func (r *PaperAccountReader) PaperAccount(ctx context.Context) (PaperAccountStat
 
 // get returns fixed error text, so no response body or credential can leak.
 func (r *PaperAccountReader) get(ctx context.Context, path string, target any) error {
+	_, err := r.read(ctx, path, target)
+	return err
+}
+
+// read is get that also returns the original response bytes.
+func (r *PaperAccountReader) read(ctx context.Context, path string, target any) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.origin+path, nil)
 	if err != nil {
-		return errors.New("invalid paper account request")
+		return nil, errors.New("invalid paper account request")
 	}
 	r.credentials.authorize(req.Header)
 	res, err := r.http.Do(req)
 	if err != nil {
-		return errors.New("paper account could not be reached")
+		return nil, errors.New("paper account could not be reached")
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
-		return errors.New("paper account refused the credentials")
+		return nil, errors.New("paper account refused the credentials")
 	}
 	if res.StatusCode != http.StatusOK {
-		return errors.New("paper account read failed")
+		return nil, errors.New("paper account read failed")
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, MaxBytes+1))
 	if err != nil || len(raw) > MaxBytes || json.Unmarshal(raw, target) != nil {
-		return errors.New("paper account returned an unusable response")
+		return nil, errors.New("paper account returned an unusable response")
 	}
-	return nil
+	return raw, nil
+}
+
+// AccountEquity reads the account's equity and returns the original response,
+// so the caller can keep it and record its digest. It never reads buying
+// power or margin, and refuses another or an inactive account.
+func (r *PaperAccountReader) AccountEquity(ctx context.Context) (string, []byte, error) {
+	var account struct {
+		ID             string `json:"id"`
+		Status         string `json:"status"`
+		TradingBlocked bool   `json:"trading_blocked"`
+		AccountBlocked bool   `json:"account_blocked"`
+		Equity         string `json:"equity"`
+	}
+	raw, err := r.read(ctx, "/v2/account", &account)
+	if err != nil {
+		return "", nil, err
+	}
+	if account.ID != r.account || account.Status != "ACTIVE" || account.TradingBlocked || account.AccountBlocked || !decimalPattern.MatchString(account.Equity) {
+		return "", nil, errors.New("paper account mismatch, unavailable, blocked or without equity")
+	}
+	return account.Equity, raw, nil
 }

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the Mantik forward-trial collector once per weekday session
+
+[Timer]
+# 20 minutes after the open, after the rehearsal's collector.
+OnCalendar=Mon..Fri *-*-* 09:50:00 America/New_York
+Persistent=false
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch the forward-trial safety policy
+
+[Path]
+# Admission replaces the file only when the trial book's symbols change.
+PathChanged=%h/.local/state/mantik/trial/safety.json
+Unit=mantik-trial-restart.service
+
+[Install]
+WantedBy=default.target

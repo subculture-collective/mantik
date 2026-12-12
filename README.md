@@ -360,6 +360,8 @@ manifest-verified 2016-to-date history.
 
 Canonical strategy forward windows use the separate [forward declaration contract](docs/reference/forward-declarations.md). It binds prospective clocks, its own benchmark, minimums and actual trial-family search bound to the capped-book runner, with multiweek holds and no qualification credit. Legacy threshold replay retains its original rules.
 
+[Forward trials](docs/reference/forward-trials.md) are step 4 of the [research loop](docs/plans/research-loop.md). Each weekday, `mantik forward-trials --action admit` takes history-check leads, best score first, onto a trial book on a second paper account: at most 8 at once and 64 symbols per book. It declares each trial's 126-session window and plan before the trial trades. `mantik trial-collect` then stages one cycle with a sleeve per running trial for that book's own supervisor. The book is funded from the account's recorded equity, and each trial gets at most 1% of it. The units in `scripts/systemd/mantik-trial-*` ship disabled; the reference lists the owner's setup steps. No model admits, sizes or trades a trial, and a trial's record is evidence for a later assessment, not proof of profit.
+
 Prospective strategy qualification uses [predeclared assessments](docs/reference/forward-assessments.md), distinct execution evidence, and automatic paper sleeve admission. Incubation and synthetic fixtures earn no qualification credit.
 
 Qualification collection is accepted only by the compiled durable collection

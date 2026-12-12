@@ -10,10 +10,12 @@ import (
 	"math/big"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
+	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/workhealth"
 )
@@ -30,6 +32,81 @@ type BriefSource struct {
 	AsOf       time.Time
 	CapturedAt time.Time
 	Families   map[string]BriefFamilyObservation `json:",omitempty"`
+	// ForwardTrials is a separately clocked read of every forward trial and
+	// its book's sleeve records. It grants nothing.
+	ForwardTrials *BriefForwardTrials `json:",omitempty"`
+}
+
+// BriefForwardTrials freezes the forward trials and their books' sleeve
+// records as read at ObservedAt.
+type BriefForwardTrials struct {
+	Trials      []forwardtrial.Trial
+	Books       map[string]ForwardTrialBook
+	ObservedAt  time.Time
+	Unavailable string `json:",omitempty"`
+}
+
+// BriefTrial is one forward trial in the brief.
+type BriefTrial struct {
+	TrialID, Name, BookID, SleeveID, State, Budget string
+	Symbols                                        []string
+	WindowStart, WindowEnd, OutcomeDeadline        time.Time
+	Cycles, Orders, OpenOrders, Fills              int
+	Holdings                                       map[string]string
+}
+
+// briefTrialsShown keeps a finished trial in the brief for a week.
+const briefTrialsShown = 7 * 24 * time.Hour
+
+// TrialState says where a trial stands at at: waiting for its window,
+// running, closing (no new buys; positions held until they exit) or finished.
+func TrialState(t forwardtrial.Trial, r account.SleeveRecord, at time.Time) string {
+	switch {
+	case at.Before(t.WindowStart):
+		return "waiting"
+	case at.Before(t.WindowEnd):
+		return "running"
+	case at.Before(t.OutcomeDeadline) || r.OpenOrders > 0 || len(r.Holdings) > 0:
+		return "closing"
+	}
+	return "finished"
+}
+
+func briefTrials(f *BriefForwardTrials, at time.Time) ([]BriefTrial, string) {
+	if f == nil {
+		return nil, ""
+	}
+	if f.Unavailable != "" {
+		return nil, f.Unavailable
+	}
+	if f.ObservedAt.Before(at) {
+		return nil, "observed_before_brief_clock"
+	}
+	var out []BriefTrial
+	for _, t := range f.Trials {
+		book := f.Books[t.BookID]
+		r := book.Sleeves[t.SleeveID]
+		state := TrialState(t, r, at)
+		if book.Unavailable != "" {
+			state = "unknown (" + book.Unavailable + ")"
+		} else if state == "finished" && at.Sub(t.OutcomeDeadline) > briefTrialsShown {
+			continue
+		}
+		v := BriefTrial{TrialID: t.ID, Name: t.Name, BookID: t.BookID, SleeveID: t.SleeveID, State: state, Symbols: t.Symbols,
+			WindowStart: t.WindowStart, WindowEnd: t.WindowEnd, OutcomeDeadline: t.OutcomeDeadline,
+			Cycles: r.Cycles, Orders: r.Orders, OpenOrders: r.OpenOrders, Fills: r.Fills, Holdings: r.Holdings}
+		if r.Allocation != nil {
+			v.Budget = r.Allocation.Budget
+		}
+		out = append(out, v)
+	}
+	slices.SortFunc(out, func(a, b BriefTrial) int {
+		if c := a.WindowStart.Compare(b.WindowStart); c != 0 {
+			return c
+		}
+		return strings.Compare(a.TrialID, b.TrialID)
+	})
+	return out, ""
 }
 
 // BriefFamilyObservation freezes a separately clocked registry read. It grants
@@ -82,6 +159,8 @@ type DailyBrief struct {
 	HealthUnavailable                                                    string             `json:",omitempty"`
 	HealthSourceID                                                       string             `json:",omitempty"`
 	Halted                                                               bool
+	Trials                                                               []BriefTrial `json:",omitempty"`
+	TrialsUnavailable                                                    string       `json:",omitempty"`
 }
 
 func unavailable(reason string) BriefValue { return BriefValue{Unavailable: reason} }
@@ -497,6 +576,7 @@ func BuildDailyBrief(source BriefSource, benchmark *BriefBenchmark) (DailyBrief,
 	}
 	slices.Sort(out.Refusals)
 	slices.Sort(out.IdleCashReasons)
+	out.Trials, out.TrialsUnavailable = briefTrials(frozen.ForwardTrials, frozen.AsOf)
 	return out, nil
 }
 
@@ -528,6 +608,20 @@ func RenderDailyBrief(w io.Writer, b DailyBrief) error {
 	}
 	for _, s := range b.Strategies {
 		if _, e = fmt.Fprintf(w, "Strategy %s / %s: %s; review action %s (%s), applies to later decisions; budget USD %s; scale %s; ceiling USD %s; pending %v; reasons %v; retained target %v; family %s (observed %s)\n", s.SleeveID, s.StrategyID, s.State, s.Action, s.ReviewID, value(s.Budget), value(s.Scale), value(s.BudgetCeiling), s.PendingOrders, s.Reasons, s.Target, s.FamilyStatus, clock(s.FamilyObservedAt)); e != nil {
+			return e
+		}
+	}
+	if b.TrialsUnavailable != "" {
+		if _, e = fmt.Fprintf(w, "Forward trials: unavailable (%s)\n", b.TrialsUnavailable); e != nil {
+			return e
+		}
+	}
+	for _, t := range b.Trials {
+		budget := "none yet"
+		if t.Budget != "" {
+			budget = "USD " + t.Budget
+		}
+		if _, e = fmt.Fprintf(w, "Forward trial %s (%s) on %s / %s: %s; stocks %v; window %s to %s, all sold by %s; %d cycles; %d orders (%d open), %d fills; holds %v; budget %s\n", t.TrialID, t.Name, t.BookID, t.SleeveID, t.State, t.Symbols, t.WindowStart.Format(time.RFC3339), t.WindowEnd.Format(time.RFC3339), t.OutcomeDeadline.Format(time.RFC3339), t.Cycles, t.Orders, t.OpenOrders, t.Fills, t.Holdings, budget); e != nil {
 			return e
 		}
 	}

@@ -136,6 +136,18 @@ explicitly marked; even a recent retained report does not establish current
 health or renew entry permission. No synthetic workflow heartbeat becomes
 book-specific safety proof.
 
+## Forward trials
+
+When the service has [forward trials](forward-trials.md), the brief source
+also carries a separately clocked read of every trial and its trial book's
+sleeve records (`ForwardTrials`). The brief then lists each trial with its
+state, stocks, window, cycles, orders, holdings and budget. A trial that
+finished more than a week before the brief's clock is left out. A read made
+before the brief's clock, or one that failed, makes the section unavailable
+rather than stale. The section is empty without trials, so earlier receipts
+keep their hashes. Like the rest of the brief, it grants no trading
+authority.
+
 ## Explicit notification and recovery
 
 A current-user mode-0600 `--notification-config` JSON file selects `URL` and an

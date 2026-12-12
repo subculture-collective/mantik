@@ -1,0 +1,17 @@
+[Unit]
+Description=Mantik forward-trial admission (one run a day, research loop step 4)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Owner-edited settings, shared with the other trial services: see
+# docs/reference/forward-trials.md. State lives in a fixed folder so the
+# supervisor's condition and the policy watch can name it.
+Environment=TRIAL_ORDER_FEE=1 MANTIK_REPLAY_DIR=%h/.local/state/mantik/trial/replay
+EnvironmentFile=%h/.config/mantik/trial.env
+UMask=0077
+ExecStartPre=/bin/mkdir -p %h/.local/state/mantik/trial/journal
+# Admission rewrites safety.json only when the book's symbols change;
+# mantik-trial-safety.path then restarts the supervisor.
+ExecStart=%h/.local/bin/mantik forward-trials --action admit --database-env DATABASE_URL --book ${TRIAL_BOOK} --credentials-file ${TRIAL_CREDENTIALS} --journal %h/.local/state/mantik/trial/journal/admit --safety-config %h/.local/state/mantik/trial/safety.json --quotes-file %h/.local/state/mantik/trial/quotes.json --order-fee ${TRIAL_ORDER_FEE}

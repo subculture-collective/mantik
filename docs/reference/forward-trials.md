@@ -163,15 +163,173 @@ days, and alpha of 500 basis points. Step 5 has not built this policy yet, so
 assessing a trial answers `unavailable` with reason
 `forward_only_policy_not_built`.
 
+## The daily cycle
+
+`mantik trial-collect` builds one cycle for the trial book each weekday and
+stages it for the book's supervisor, as `qual-collect` does for the
+rehearsal. It never trades itself. It:
+
+1. Takes every trial of the book whose window has opened and that is still
+   running (see above). With none, it records `idle` and stops.
+2. Reads the market calendar and refuses to run outside a session. A missed
+   session is recorded as `missed` and never filled in later.
+3. Stores and reads daily bars for every trial stock, back to each rule's
+   warm-up, and the stocks' splits and dividends. It also stores SPY's daily
+   bars, which the benchmark needs; a failure there does not stop the cycle.
+4. Reads the trial account's equity from `/v2/account`, keeps the original
+   response in `<journal>/balances/<sha256>.json` (mode 0600), and builds the
+   balance reading from it. The reading is the last read before the decision
+   clock.
+5. Reads quotes newer than the decision clock for every trial stock, and sets
+   buy and sell limits from the highest slippage among the trials' gates.
+6. Writes one incubation cycle with one sleeve per trial. Each sleeve is bound
+   to its gate and forward declaration and reads only its own stocks' bars and
+   actions. The cycle carries the balance reading, and it waits until the book
+   records the cycle.
+
+Every attempt adds one line to `<journal>/trial-cycles.jsonl`: `collected`,
+`idle`, `missed` or `failed`, with the reason and the trials in the cycle.
+
+The runner treats each trial sleeve by its forward declaration:
+
+- Before the window opens, the sleeve holds nothing.
+- While entry is open, the rule decides the sleeve's targets.
+- After entry closes, the sleeve buys nothing new and keeps what it holds.
+- When the exit is due (5 days before the 90-day holding limit), the sleeve
+  sells everything.
+
+A trial past its window stays in the cycle until its sleeve has sold
+everything and has no open order.
+
+## Safety and supervision
+
+The trial book has its own supervisor and safety-quote reader, separate from
+the rehearsal's. Both read the safety policy once when they start. The policy
+must name every symbol the book has ever ordered, so admission writes it:
+
+- `forward-trials --action admit --safety-config <path> --quotes-file <path>`
+  writes a policy with every symbol of every trial admitted to the book, a fee
+  allowance for each, the 90-day holding limit and a 60-second interval.
+- It rewrites the file only when that symbol set changes. A run that admits
+  nothing, or admits only stocks the book already covers, leaves the file
+  untouched.
+- A book with no trial gets no policy file, so the supervisor does not start.
+
+`mantik-trial-safety.path` watches the file and restarts the trial supervisor
+and safety-quote reader when it changes. Admission runs an hour before the
+open, so the restart happens before the day's cycle. A restart pauses
+protective work only while the supervisor rechecks the book's history: with
+`MANTIK_REPLAY_DIR` set (the units set it), that takes seconds. The safety
+worker watches at most 64 symbols, which is why admission caps the book at 64.
+
+Every safeguard of the rehearsal applies to each trial sleeve:
+
+- the safety worker sells a sleeve's shares at the 90-day holding limit;
+- risk breakers, retirement and review exits act on that sleeve alone;
+- no trial buys unless the book's own orders and fills were reconciled with
+  the account within the last minute and the safety worker is running and
+  covers its stocks;
+- the book's loss brakes and owner controls apply to every trial.
+
+Nothing cancels orders or sells positions account-wide: every order and exit
+is a book order of one sleeve.
+
+## Setup (owner steps)
+
+Nothing is installed by default. To start trials:
+
+1. Create a second Alpaca paper account. The rehearsal keeps its own.
+2. Save its credentials as JSON (`{"key": "…", "secret": "…"}`) at
+   `~/.config/mantik/trial-credentials.json`, mode 0600.
+3. Write `~/.config/mantik/trial.env`, mode 0600:
+
+   | Variable | Value |
+   | --- | --- |
+   | `DATABASE_URL` | The service's database |
+   | `TRIAL_BOOK` | The trial book's ID, for example `trial-book` |
+   | `TRIAL_ACCOUNT_ID` | The second paper account's ID |
+   | `TRIAL_CREDENTIALS` | The credentials file from step 2 |
+   | `TRIAL_FEED`, `TRIAL_ORDER_FEE` | Optional: the quote feed (`iex`) and each order's fee allowance in dollars (`1`) |
+
+4. Create the trial book with `mantik incubation --action init`, using the
+   configuration under [The trial book](#the-trial-book) with that account's
+   ID and its cash as `OpeningCash`.
+5. Install and enable the units:
+
+   ```bash
+   cp scripts/systemd/mantik-trial-* ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now mantik-trial-safety.path mantik-trial-admit.timer mantik-trial-collect.timer
+   systemctl --user enable mantik-trial-supervisor mantik-trial-safety-quotes
+   ```
+
+The units keep their state in `~/.local/state/mantik/trial`: `safety.json`,
+`quotes.json`, `stage.json`, `replay/` and the journals under `journal/`. The
+supervisor and quote reader start once the first admission writes
+`safety.json`, and again at each login after that.
+
+| Unit | Runs |
+| --- | --- |
+| `mantik-trial-admit.timer` | Admission, weekdays at 08:30 New York time |
+| `mantik-trial-collect.timer` | The trial cycle, weekdays at 09:50 New York time |
+| `mantik-trial-supervisor.service` | The trial book's supervisor |
+| `mantik-trial-safety-quotes.service` | Its safety quotes |
+| `mantik-trial-safety.path` | Restarts both when the safety policy changes |
+
+To stop trials, disable the two timers. Leave the supervisor running until
+every trial sleeve has sold its shares.
+
+## What step 5 reads
+
+Step 5 is not built. Its assessment of a trial will read:
+
+- the trial record (`mantik_forward_trials`) for the forward declaration and
+  plan, and therefore the window, the outcome deadline and the benchmark;
+- the trial book's journal: each `incubation_plan` event holds the sleeve's
+  decision, targets, the balance reading and its orders, and the fills that
+  follow give the sleeve's daily holdings and returns;
+- SPY's stored daily bars and actions over the window, for the benchmark;
+- the number of trials admitted, which sets the level the forward t must
+  clear.
+
+Until then, assessing a trial's plan answers `unavailable` with reason
+`forward_only_policy_not_built`.
+
+## In the terminal app and the daily brief
+
+The Trading tab has two sections:
+
+- **Forward trials** lists each trial with its state (`waiting`, `running`,
+  `closing` or `finished`), stocks, holdings and cycles. A trial's detail
+  shows its theory and history score, its window, its forward record
+  (holdings, last target, cycles, orders, fills and budget), its records, and
+  what its next cycle may do.
+- **Trial admissions** lists admission runs, with every admission and skip
+  and its reason.
+
+The daily brief adds one `Forward trial` line per trial, read separately from
+the book: its state, stocks, window, cycles, orders, holdings and budget. A
+finished trial stays in the brief for a week. A brief whose trials were read
+before its clock says they are unavailable.
+
 ## Commands
 
 ```sh
 mantik forward-trials --action admit \
-  --database-env MANTIK_DATABASE_URL \
-  --book trial-book \
+  --database-env DATABASE_URL --book trial-book \
   --credentials-file ~/.config/mantik/trial-credentials.json \
-  --journal ~/.local/state/mantik/trial-admit-journal
+  --journal ~/.local/state/mantik/trial/journal/admit \
+  --safety-config ~/.local/state/mantik/trial/safety.json \
+  --quotes-file ~/.local/state/mantik/trial/quotes.json
+
+mantik trial-collect \
+  --database-env DATABASE_URL --book trial-book \
+  --credentials-file ~/.config/mantik/trial-credentials.json \
+  --journal ~/.local/state/mantik/trial/journal/collect \
+  --stage ~/.local/state/mantik/trial/stage.json
 ```
+
+`forward-trials`:
 
 | Flag | Meaning |
 | --- | --- |
@@ -180,14 +338,31 @@ mantik forward-trials --action admit \
 | `--book` | The trial book (admit) |
 | `--credentials-file` | Mode-0600 Alpaca credentials for the trial account (admit). Admission reads only the market calendar |
 | `--journal` | Absolute path of a private journal directory for the calendar read (admit) |
+| `--safety-config`, `--quotes-file` | Absolute paths of the trial supervisor's safety policy and its quotes file. Give both or neither (admit) |
+| `--order-fee` | Fee allowance per order written into the safety policy, in dollars (default `1`) |
 
 `--action show` prints every trial, the last 30 runs and each lead's latest
 decision as JSON.
 
+`trial-collect`:
+
+| Flag | Meaning |
+| --- | --- |
+| `--database-env` | Environment variable holding the PostgreSQL URL |
+| `--book` | The trial book. It must be funded from its account balance |
+| `--credentials-file` | Mode-0600 Alpaca credentials for the trial account |
+| `--journal` | Absolute path of a private journal directory |
+| `--stage` | Absolute path of the cycle file the trial supervisor reads as `--input` |
+| `--feed` | Quote feed (default `iex`) |
+| `--order-fee` | Fee allowance per order, in dollars (default `1`) |
+
 ## Routes
 
 `GET /v1/forward-trials` returns `trials` (oldest admission first), `runs`
-(the last 30, latest first) and `decisions` (each lead's latest decision).
+(the last 30, latest first), `decisions` (each lead's latest decision) and
+`books`: for each trial book, every sleeve's record (cycles, orders, open
+orders, fills, holdings, last target and budget), read from the book's journal
+when asked.
 
 ## Storage
 
