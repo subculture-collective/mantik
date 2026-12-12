@@ -102,6 +102,23 @@ func TestPaceBars(t *testing.T) {
 	}
 }
 
+func TestPaceRequests(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{}`) })
+	if c.PaceRequests(500*time.Millisecond) == nil || c.PaceRequests(2*time.Minute) == nil {
+		t.Fatal("pacing faster than a second or slower than a minute was accepted")
+	}
+	if err := c.PaceRequests(2 * time.Second); err != nil || c.interval != 2*time.Second || c.barInterval != 2*time.Second {
+		t.Fatal(err, c.interval, c.barInterval)
+	}
+	// Slower bar pacing is kept.
+	if err := c.PaceBars(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PaceRequests(time.Second); err != nil || c.interval != time.Second || c.barInterval != 5*time.Second {
+		t.Fatal(err, c.interval, c.barInterval)
+	}
+}
+
 func TestActiveStockAssetsAsksForTheActiveListOnly(t *testing.T) {
 	var statuses []string
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {

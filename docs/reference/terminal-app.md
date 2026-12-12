@@ -82,6 +82,15 @@ rules over prices and volume that later steps of the research loop test. The
 service checks and stores them, and the note lists which it kept and why it
 dropped the others. A theory cannot place an order either.
 
+**Research → Theories** lists every theory. Its Check column shows the
+[history check](theory-check.md): `waiting` for a kept theory not checked yet,
+`lead` with its score, `dropped:` with the reason, `failed (n of 3)` when the
+latest attempt failed, and `—` for a theory dropped when it was proposed.
+Opening a row shows the theory, then a HISTORY CHECK section with the
+outcome, the window, the cutoff note, each run, the base run by year, the
+before- and after-cutoff periods and the deflated Sharpe. A lead passed a
+filter on history and nothing more.
+
 ### On a schedule
 
 ```bash
@@ -151,4 +160,5 @@ for people: the service does not retain them, and they are not evidence for a
 decision, a fill or qualification.
 
 The market scan's routes, which read recorded scans, are listed in its
-[reference](market-scan.md#service-routes).
+[reference](market-scan.md#service-routes), and the history check's in
+[its reference](theory-check.md#service-routes).

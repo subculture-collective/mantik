@@ -3,8 +3,9 @@
 A theory is a trading rule that an investigation proposes: a typed strategy
 spec, the stocks it trades and the reason for it in one sentence. It is step 2
 of the [research loop](../plans/research-loop.md). The service checks each
-theory and keeps the ones that compile; later steps test the kept ones on
-history and then forward on paper.
+theory and keeps the ones that compile. The [history check](theory-check.md)
+then tests the kept ones on history, and a later step will test leads forward
+on paper.
 
 A theory is research only. It cannot place an order, set a size, or start a
 trial. Its `gross` is the weight the rule would hold in a simulation, not an
@@ -78,6 +79,15 @@ Each investigation that proposed theories is one immutable row in
 
 Nothing is deleted.
 
+## What happens next
+
+When the service runs with `--theory-check`, each kept theory gets a
+[history check](theory-check.md): the engine runs it on about five years of
+daily bars, at the usual and a harsher cost and with its windows halved and
+doubled, and records it as a `lead` or `dropped` with the reason. A lead
+passed a filter on history and nothing more; it is not evidence and starts no
+trial. Dropped theories are not checked.
+
 ## Service routes
 
 All need the service token.
@@ -93,10 +103,13 @@ A submission is at most 384 KiB with at most 6 proposals and 200 facts.
 ## In the terminal app
 
 **Research → Theories** lists every theory, newest first: when it was proposed,
-the stock investigated, kept or dropped, its name and cadence or why it was
-dropped, the stocks it trades and the reason. Opening a row shows the spec, the
-proposer and each piece of evidence it cites. A note under **Investigations**
-lists its theories too.
+the stock investigated, kept or dropped, its history check, its name and
+cadence or why it was dropped, the stocks it trades and the reason. The Check
+column reads `waiting`, `lead` with its score, `dropped:` with the reason,
+`failed (n of 3)`, or `—` for a theory dropped when it was proposed. Opening a
+row shows the spec, the proposer, each piece of evidence it cites and the
+[history check](theory-check.md#in-the-terminal-app). A note under
+**Investigations** lists its theories too.
 
 ## Rollback
 
