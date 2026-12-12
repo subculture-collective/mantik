@@ -55,11 +55,70 @@ The service checks every proposal itself. A proposal that fails is kept as
 | its spec is not a strategy definition | The spec has an unknown field or the wrong shape. |
 | its spec does not compile | [`spec.CompileFor`](../../internal/strategy/spec/spec.go) refused it, for the number of stocks it trades. |
 | it reads data the history check does not have | The spec reads macro series, cash rates or option chains. A kept theory reads only daily bars, and its own stocks as a fixed universe. |
-| it is the same strategy as theory N | Two proposals compiled to the same strategy ID. |
+| it is the same strategy as theory N | Two proposals compiled to the same strategy ID, or to the same [rule](#repeats) on the same stocks under different names. |
 | an investigation keeps at most 3 theories | The model proposed more than three that passed. |
+| it repeats theory SET/N, the same rule on the same stocks, … | An earlier investigation already tried this rule on these stocks. See [Repeats](#repeats). |
 
 A kept theory also records its strategy ID, name, kind (`expression` or the
 library recipe), cadence and warm-up in sessions.
+
+## Repeats
+
+A theory is tried once on its stocks. When a set is stored, the service drops
+each kept theory that repeats one an earlier investigation already tried, and
+records which one in the theory's `repeats` field (`{"set_id", "number"}`)
+with a reason such as "it repeats theory 20261212T041445Z-LEE/1, the same rule
+on the same stocks, which the history check dropped: it never traded".
+
+Two theories are the same **rule** when their specs compile to the same
+strategy once the name is ignored, and they trade the same stocks in any
+order. A strategy ID alone is not enough: it includes the name, which the
+model may change, and leaves out the stocks. The same rule on other stocks is
+a new theory. The rule is
+[`theorycheck.Rule`](../../internal/theorycheck/rule.go).
+
+An earlier theory blocks a repeat when it was kept and its rule has a
+verdict or is still being tested:
+
+| Earlier theory | Blocks a repeat | Counts as failed |
+| --- | --- | --- |
+| waiting for or in its history check | yes | no |
+| dropped by its history check, for any reason | yes | yes |
+| a lead, in a forward trial, or its trial passed | yes | no |
+| its forward trial failed | yes | yes |
+| its forward trial ended as `aborted_operational` | yes | no |
+| all three check attempts failed, so it has no verdict | no | no |
+| dropped when proposed, or itself a repeat | no | no |
+
+A failed theory is one the history check dropped or whose forward trial
+failed. An outage that ends a trial is not a verdict on the theory, so it does
+not count as failed, but it still blocks a repeat: a rule gets one forward
+trial. A repeat of a theory that is still being tested adds no evidence, would
+count twice in the deflated Sharpe's number of theories checked, and could
+become a second trial of the same rule.
+
+The same filter runs in three places, so a theory stored before this release
+is covered too:
+
+1. When a set is stored, against every stored theory on the stocks of the new
+   theory's first stock.
+2. In the [history check](theory-check.md#repeats), which records a repeat as
+   `dropped` with `repeats` and reads no bars.
+3. In [forward-trial admission](forward-trials.md#admission), which skips a
+   lead that repeats an earlier theory.
+
+In the check and in admission, "earlier" means an earlier note time, then a
+lower set ID, then a lower theory number. A stored set never changes: a theory
+dropped as a repeat keeps its spec, stocks and reason, and has no strategy ID.
+
+Limits:
+
+- Only the latest 500 sets that mention the theory's first stock are
+  compared.
+- A copy dropped because its twin was still being checked stays dropped, even
+  if all three of the twin's attempts later fail.
+- A rule dropped on data grounds, such as too few sessions on a young stock,
+  is not tried again on those stocks, though a later check might pass.
 
 ## What is stored
 
@@ -76,7 +135,8 @@ Each investigation that proposed theories is one immutable row in
   and the name is empty.
 - `summary` of the write-up and every numbered piece of `evidence` the model
   read: prices, headlines, corporate actions and posts.
-- `theories`, each kept or dropped as above.
+- `theories`, each kept or dropped as above, with `repeats` on a theory
+  dropped as a repeat.
 - `recorded_at`, when the service checked them.
 
 Nothing is deleted.
@@ -88,7 +148,9 @@ When the service runs with `--theory-check`, each kept theory gets a
 daily bars, at the usual and a harsher cost and with its windows halved and
 doubled, and records it as a `lead` or `dropped` with the reason. A lead
 passed a filter on history and nothing more; it is not evidence and starts no
-trial. Dropped theories are not checked.
+trial. Dropped theories are not checked. The best leads go to
+[forward paper trials](forward-trials.md), whose outcome is the last stage of
+a theory's record.
 
 ## Service routes
 
@@ -102,15 +164,52 @@ All need the service token.
 
 A submission is at most 384 KiB with at most 6 proposals and 200 facts.
 
+## Theory records
+
+A theory's record follows it from proposal to its forward trial's outcome.
+These routes are read-only and need the service token.
+
+| Route | Result |
+| --- | --- |
+| `GET /v1/theory-records` | `{"records": [...]}`: every theory of the latest 100 sets. |
+| `GET /v1/theory-records/stocks/{symbol}` | Every theory tried on the stock: from investigations of it and from investigations of other stocks whose theories trade it. Latest 100 sets. |
+| `GET /v1/theory-records/strategies/{strategy}` | Every theory with that strategy ID. |
+
+Records are listed latest note first, then by theory number. A malformed
+symbol or strategy ID, or any query parameter, answers `400`. Each record has:
+
+- `set_id`, `number`, `symbol`, `question`, `note_at`, `summary` and
+  `proposer` of the investigation;
+- `theory`: the proposal with its spec, stocks, reason, cited evidence IDs,
+  status and, when kept, its strategy ID and name;
+- `rule`, for a kept theory, as in [Repeats](#repeats);
+- `stage`: `not_kept`, `repeat`, `waiting`, `checking`, `unchecked`,
+  `dropped`, `lead`, `trial`, `passed`, `failed` or `aborted`;
+- `failed`: true when the history check dropped it or its forward trial
+  failed;
+- `reason`: why it is at that stage;
+- `repeats`: the theory it repeats, if any;
+- `checks`: every history-check attempt, with its status, reason, score and
+  time but without its inputs or runs;
+- `trial` and `outcome`: its forward trial and the trial's outcome, if any.
+
+Evidence and check runs are left out; `GET /v1/theories/{id}` and
+`GET /v1/theory-checks/{set}/{number}` have them. A record is built when it is
+asked for from the immutable rows; nothing new is stored.
+
 ## In the terminal app
 
 **Research → Theories** lists every theory, newest first: when it was proposed,
-the stock investigated, kept or dropped, its history check, its name and
-cadence or why it was dropped, the stocks it trades and the reason. The Check
-column reads `waiting`, `lead` with its score, `dropped:` with the reason,
-`failed (n of 3)`, or `—` for a theory dropped when it was proposed. Opening a
-row shows the spec, the proposer, each piece of evidence it cites and the
-[history check](theory-check.md#in-the-terminal-app). A note under
+the stock investigated, kept or dropped, its stage, its name and cadence or
+why it was dropped, the stocks it trades and the reason. The Stage column
+reads `waiting`, `lead` with its score, `dropped:` with the reason,
+`failed (n of 3)`, `—` for a theory dropped when it was proposed,
+`repeat of SET/N`, `no verdict` after three failed check attempts, or the
+forward trial's stage. Opening a row shows the spec, the proposer, each piece
+of evidence it cites, the
+[history check](theory-check.md#in-the-terminal-app) and a RECORD section with
+the stage, the reason, the theory it repeats and its forward trial and
+outcome. `t` on a stock opens every theory tried on it. A note under
 **Investigations** lists its theories too.
 
 ## Rollback
@@ -118,3 +217,7 @@ row shows the spec, the proposer, each piece of evidence it cites and the
 Releases before this change refuse schema 136. Going back to one needs the
 database dump taken before the upgrade, restored into an empty database. The
 note files keep the proposals either way.
+
+Repeats and theory records add no migration. A release before them reads
+stored sets and checks with `repeats` and ignores the field; it treats a
+repeat as an ordinary dropped theory or dropped check.

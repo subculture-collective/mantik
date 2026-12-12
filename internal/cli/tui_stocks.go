@@ -386,5 +386,11 @@ func stockActions() []tuiAction {
 			}
 			return m.refresh(true)
 		}},
+		{"t", "theories tried", func(m *tuiModel, row *tuiRow) tea.Cmd {
+			if s := symbol(row); s != "" {
+				return openRecords(m, "/v1/theory-records/stocks/"+s)
+			}
+			return nil
+		}},
 	}
 }

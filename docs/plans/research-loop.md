@@ -120,7 +120,7 @@ evidence:
 
 Nothing from this step counts toward qualification.
 
-Built, not yet released: [theory history check](../reference/theory-check.md),
+Built, released as v0.1.19: [theory history check](../reference/theory-check.md),
 behind `serve --theory-check`. Each kept theory gets a base run at the
 engine's default cost, a stress run at 20 basis points of slippage and two
 neighbours, on about five years of daily bars and a $1,000 cash account. It is
@@ -205,6 +205,39 @@ record and the outcome. The next investigation of a stock reads the theories
 already tried on it. The research desk reads which kinds of theory passed or
 failed. A theory that failed is not proposed again.
 
+Being built, not yet released. Built so far:
+
+- **Theory records.** `GET /v1/theory-records`, by stock and by strategy ID,
+  join each theory's set, history checks, forward trial and outcome into one
+  record with a stage and a reason, built when asked from the immutable rows
+  ([reference](../reference/theories.md#theory-records)). The terminal app
+  shows the stage in Research → Theories, a RECORD section in each theory, and
+  `t` on a stock opens every theory tried on it.
+- **Repeats.** A theory that repeats an earlier one is dropped when its set is
+  stored, by the history check before it reads anything, and by admission
+  ([reference](../reference/theories.md#repeats)).
+
+Decisions made while building it:
+
+- **What a repeat is.** The same rule on the same stocks: the strategy the
+  spec compiles to with its name ignored, plus the sorted stock list. The
+  strategy ID alone includes the name, which the model can change, and leaves
+  out the stocks. The same rule on other stocks is a new theory, so a rule
+  that failed on one stock can still be tried on another.
+- **What blocks a repeat.** Any earlier kept theory with a verdict or still
+  being tested: waiting, checking, dropped by the check, a lead, in a trial,
+  passed, failed or aborted. Blocking more than failures keeps a copy from
+  counting twice in the deflated Sharpe's number of theories and from
+  becoming a second trial of the same rule. A theory whose three check
+  attempts all failed has no verdict and does not block.
+- **Failed.** Dropped by the history check, for any reason, or a forward trial
+  that failed. `aborted_operational` is not a failure, since an outage says
+  nothing about the theory, but it still blocks a repeat: a rule gets one
+  forward trial, as the database already allows one trial per strategy ID.
+- **No migration.** A repeat is a dropped theory or a dropped check with a new
+  optional `repeats` field, so the schema stays at 140 and an older release
+  reads the rows.
+
 ## What this costs
 
 A forward trial takes 126 trading sessions, about six months, before it can
@@ -242,12 +275,14 @@ before the next starts.
    the trial pool's daily cycle, and trials in the app and brief
    ([reference](../reference/forward-trials.md)). Trials start once the owner
    sets up the second paper account.
-5. **Forward test and plan** (built, not yet released). The forward-only
+5. **Forward test and plan** (built, released as v0.1.21). The forward-only
    assessment policy, promotion to a qualified sleeve on the trial book whose
    targets join the trial book's daily cycle, daily reviews of promoted
    sleeves, and outcomes in the app and brief
    ([reference](../reference/forward-trials.md#assessment)).
-6. **Feedback.** Theory records read back by research and the desk.
+6. **Feedback** (being built, not yet released). Theory records read back
+   by research and the desk, and repeats dropped
+   ([reference](../reference/theories.md#theory-records)).
 
 The open-ended Bluesky and market-wide SEC intake, now being built, feed step
 1's queue.

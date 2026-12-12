@@ -13,6 +13,8 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
+	"git.subcult.tv/subculture-collective/mantik/internal/theorycheck"
+	"git.subcult.tv/subculture-collective/mantik/internal/theoryrecord"
 )
 
 // ForwardTrialRunListing is how many admission runs GET /v1/forward-trials
@@ -24,6 +26,7 @@ const ForwardTrialRunListing = 30
 // declaration and assessment plan.
 type ForwardTrialAdmissionStore interface {
 	storage.ForwardTrialStore
+	storage.TheoryRecordStore
 	strategygate.Store
 	forward.Store
 	DeclareForwardAssessment(context.Context, forward.AssessmentPlan, func() time.Time) (forward.AssessmentPlanRecord, error)
@@ -93,7 +96,11 @@ func AdmitForwardTrials(ctx context.Context, store ForwardTrialAdmissionStore, b
 	for _, d := range decisions {
 		last[forwardtrial.Key(d.SetID, d.Number)] = d
 	}
-	sel := admit.Select(leads, trials, book, active, last, now)
+	repeats, err := leadRepeats(ctx, store, leads, trials)
+	if err != nil {
+		return forwardtrial.Run{}, false, err
+	}
+	sel := admit.Select(leads, trials, book, active, last, repeats, now)
 	admitted := []forwardtrial.Trial{}
 	for _, l := range sel.Admit {
 		recs, err := admit.Build(l, book, id, start, now)
@@ -108,6 +115,37 @@ func AdmitForwardTrials(ctx context.Context, store ForwardTrialAdmissionStore, b
 	run := forwardtrial.Run{Schema: forwardtrial.RunSchema, ID: id, BookID: book, At: now, WindowStart: start.UTC(), CalendarSHA256: calendarSHA256,
 		Leads: sel.Waiting, Running: sel.Running, Symbols: sel.Symbols, Decisions: sel.Decisions}
 	return store.RecordForwardTrialRun(ctx, run, admitted)
+}
+
+// leadRepeats says, for each lead not yet admitted, why it repeats an earlier
+// theory with the same rule on the same stocks (research loop step 6). Such a
+// lead is skipped: its twin failed, or is already a lead or a trial.
+func leadRepeats(ctx context.Context, store ForwardTrialAdmissionStore, leads []forwardtrial.Lead, trials []forwardtrial.Trial) (map[string]string, error) {
+	admitted := map[string]bool{}
+	for _, t := range trials {
+		admitted[forwardtrial.Key(t.SetID, t.Number)] = true
+	}
+	prior := map[string][]theoryrecord.Record{}
+	out := map[string]string{}
+	for _, l := range leads {
+		k := forwardtrial.Key(l.Check.SetID, l.Check.Number)
+		rule, err := theorycheck.Rule(l.Theory)
+		if admitted[k] || err != nil || len(l.Theory.Symbols) == 0 {
+			continue
+		}
+		records, ok := prior[l.Theory.Symbols[0]]
+		if !ok {
+			if records, err = theoryrecord.Prior(ctx, store, l.Theory); err != nil {
+				return nil, err
+			}
+			prior[l.Theory.Symbols[0]] = records
+		}
+		self := theoryrecord.Self(l.Check.SetID, l.Check.Number, l.Theory)
+		if first, ok := theoryrecord.FirstBlocking(rule, records, func(r theoryrecord.Record) bool { return theoryrecord.Before(r, self) }); ok {
+			out[k] = theoryrecord.RepeatReason(first)
+		}
+	}
+	return out, nil
 }
 
 // declareForwardTrial writes a trial's gate, decision, window and plan. Each

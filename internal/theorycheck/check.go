@@ -34,18 +34,27 @@ func Build(sub theory.Submission, recordedAt time.Time) (theory.Set, error) {
 	for _, f := range s.Evidence {
 		known[f.ID] = true
 	}
-	ids := map[string]int{}
+	ids, rules := map[string]int{}, map[string]int{}
 	kept := 0
 	for i, p := range sub.Proposals {
 		t := check(p, i+1, known)
 		if t.Status == theory.Kept {
-			switch first, repeated := ids[t.StrategyID]; {
+			// A renamed copy compiles to another strategy but the same rule.
+			rule, _ := Rule(t)
+			first, repeated := ids[t.StrategyID]
+			if same, ok := rules[rule]; !repeated && ok && rule != "" {
+				first, repeated = same, true
+			}
+			switch {
 			case repeated:
 				t = drop(t, fmt.Sprintf("it is the same strategy as theory %d", first))
 			case kept == theory.MaxTheories:
 				t = drop(t, fmt.Sprintf("an investigation keeps at most %d theories", theory.MaxTheories))
 			default:
 				ids[t.StrategyID] = t.Number
+				if rule != "" {
+					rules[rule] = t.Number
+				}
 				kept++
 			}
 		}

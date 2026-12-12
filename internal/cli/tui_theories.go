@@ -9,7 +9,9 @@ import (
 	"strconv"
 	"strings"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/theory"
+	"git.subcult.tv/subculture-collective/mantik/internal/theoryrecord"
 )
 
 // theoryCount is "1 theory" or "n theories".
@@ -90,7 +92,14 @@ func loadTheories(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 			}
 		}
 	}
-	pane := tuiPane{columns: []tuiColumn{{title: "Proposed", width: 13}, {title: "From", width: 7}, {title: "Status", width: 8}, {title: "Check", width: 18}, {title: "Theory", width: 24}, {title: "Trades", width: 16, optional: true}, {title: "Why", optional: true}},
+	// So are the records: each theory's trial, outcome or repeat.
+	records := map[string]*theoryrecord.Record{}
+	if got, err := tuiGet[service.TheoryRecords](ctx, e, "/v1/theory-records", tuiSlower); err == nil {
+		for i := range got.Records {
+			records[theoryRecordKey(got.Records[i])] = &got.Records[i]
+		}
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Proposed", width: 13}, {title: "From", width: 7}, {title: "Status", width: 8}, {title: "Stage", width: 18}, {title: "Theory", width: 24}, {title: "Trades", width: 16, optional: true}, {title: "Why", optional: true}},
 		empty: "No investigation has proposed a theory yet. Research asks for up to three with each write-up."}
 	kept := 0
 	for _, s := range list.Sets {
@@ -102,11 +111,11 @@ func loadTheories(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 				kept++
 			}
 			id, key := s.ID, theoryCheckKey(s.ID, t.Number)
-			check := checks[key]
+			check, record := checks[key], records[key]
 			pane.rows = append(pane.rows, tuiRow{key: key, value: t,
-				cells: []tuiCell{timeCell(s.NoteAt), textCell(s.Symbol), status, theoryCheckCell(t, check), textCell(name), textCell(strings.Join(t.Symbols, " ")), textCell(t.Reason)},
+				cells: []tuiCell{timeCell(s.NoteAt), textCell(s.Symbol), status, theoryStageCell(t, check, record), textCell(name), textCell(strings.Join(t.Symbols, " ")), textCell(t.Reason)},
 				detail: func(width int) []string {
-					return append(theoryLines(s.Symbol, s.Proposer, t, nil, width), theoryCheckLines(t, check, width)...)
+					return append(append(theoryLines(s.Symbol, s.Proposer, t, nil, width), theoryCheckLines(t, check, width)...), theoryRecordLines(record, width)...)
 				},
 				load: func() (func(int) []string, error) {
 					full, err := tuiGet[theory.Set](e.ctx, e, "/v1/theories/"+id, tuiSlower)
@@ -124,13 +133,13 @@ func loadTheories(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 						}
 					}
 					return func(width int) []string {
-						return append(theoryLines(s.Symbol, s.Proposer, t, full.Evidence, width), theoryCheckLines(t, latest, width)...)
+						return append(append(theoryLines(s.Symbol, s.Proposer, t, full.Evidence, width), theoryCheckLines(t, latest, width)...), theoryRecordLines(record, width)...)
 					}, nil
 				}})
 		}
 	}
 	pane.head = func(width int) []string {
-		return paragraph(toneDim, fmt.Sprintf("%s kept from %s. A kept theory compiled and reads only prices and volume; the history check then tests it on five years of daily bars and keeps it as a lead or drops it. A lead passed a filter and nothing more. None of these can place an order.", theoryCount(kept), plural(len(list.Sets), "investigation")), width)
+		return paragraph(toneDim, fmt.Sprintf("%s kept from %s. A kept theory compiled and reads only prices and volume; the history check then tests it on five years of daily bars and keeps it as a lead or drops it, and the best leads go to forward paper trials. A lead passed a filter and nothing more. A theory that repeats one already tried on the same stocks is dropped. None of these can place an order.", theoryCount(kept), plural(len(list.Sets), "investigation")), width)
 	}
 	return pane, nil
 }

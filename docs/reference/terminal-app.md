@@ -47,7 +47,7 @@ the book has changed.
 | Where | Keys |
 | --- | --- |
 | Social › Accounts | `b` follow an account, `e` change its stocks, `a` look for any stock, `p` pause or resume it |
-| Stocks | `i` investigate, `w` watch. On a market scan row, `i` asks the scan's question |
+| Stocks | `i` investigate, `w` watch, `t` the theories tried on the stock. On a market scan row, `i` asks the scan's question |
 | Portfolio › Paper book | `p` pause, `u` resume or `x` retire a strategy, `c` clear a halt, `d` record a deposit |
 | Trading › Collector | `a` run the collector now |
 | System › Problems | `x` recheck a problem |
@@ -82,14 +82,24 @@ rules over prices and volume that later steps of the research loop test. The
 service checks and stores them, and the note lists which it kept and why it
 dropped the others. A theory cannot place an order either.
 
-**Research → Theories** lists every theory. Its Check column shows the
+**Research → Theories** lists every theory. Its Stage column says how far
+the theory got. Before a forward trial it shows the
 [history check](theory-check.md): `waiting` for a kept theory not checked yet,
 `lead` with its score, `dropped:` with the reason, `failed (n of 3)` when the
 latest attempt failed, and `—` for a theory dropped when it was proposed.
-Opening a row shows the theory, then a HISTORY CHECK section with the
-outcome, the window, the cutoff note, each run, the base run by year, the
-before- and after-cutoff periods and the deflated Sharpe. A lead passed a
-filter on history and nothing more.
+`repeat of SET/N` marks a theory dropped because it repeats one already tried
+on the same stocks, and `no verdict` one whose three check attempts all
+failed. After admission it shows `in forward trial`, then `trial passed`,
+`trial failed` or `trial ended by an outage`. Opening a row shows the theory,
+then a HISTORY CHECK section with the outcome, the window, the cutoff note,
+each run, the base run by year, the before- and after-cutoff periods and the
+deflated Sharpe, then a RECORD section with the stage, the reason, the
+theory it repeats, the forward trial and its outcome. A lead passed a filter
+on history and nothing more, and a passed trial is forward evidence on paper,
+not proof that a rule makes money.
+
+`t` on a stock opens every theory tried on it, from
+[`/v1/theory-records/stocks/{symbol}`](theories.md#theory-records).
 
 ### On a schedule
 
@@ -161,5 +171,6 @@ decision, a fill or qualification.
 
 The market scan's routes, which read recorded scans, are listed in its
 [reference](market-scan.md#service-routes), the history check's in
-[its reference](theory-check.md#service-routes), and the forward trials' in
-[theirs](forward-trials.md#routes).
+[its reference](theory-check.md#service-routes), the forward trials' in
+[theirs](forward-trials.md#routes), and each theory's whole record in
+[the theories reference](theories.md#theory-records).
