@@ -775,6 +775,13 @@ func loadHealth(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	if err != nil {
 		return tuiPane{}, err
 	}
+	return healthPane(ops, exchangecalendar.PhaseAt(time.Now())), nil
+}
+
+// healthPane lists the service's parts and each paper book's safety workers,
+// failing ones first. The web app's System › Health (web/src/sections/health.ts)
+// copies it; TestWebHealthFixture keeps the two the same.
+func healthPane(ops domain.OperationsSnapshot, phase exchangecalendar.Phase) tuiPane {
 	pane := tuiPane{columns: []tuiColumn{{title: "Part"}, {title: "State", width: 16}, {title: "Why", optional: true}, {title: "Last worked", width: 13}}}
 	for _, name := range sortedKeys(ops.Readiness.Capabilities) {
 		c := ops.Readiness.Capabilities[name]
@@ -800,7 +807,6 @@ func loadHealth(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	}
 	// Each paper book's safety worker keeps its own records. They do not change
 	// the service's readiness above, so they never raise an alert.
-	phase := exchangecalendar.PhaseAt(time.Now())
 	for _, b := range ops.BookWorkers {
 		c := b.Readiness
 		state, t := bookWorkerState(c, phase)
@@ -814,7 +820,7 @@ func loadHealth(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		rank := map[tone]int{toneBad: 0, toneGood: 1, toneDim: 2}
 		return rank[a.cells[1].tone] - rank[b.cells[1].tone]
 	})
-	return pane, nil
+	return pane
 }
 
 func loadProblems(ctx context.Context, e *tuiEnv) (tuiPane, error) {

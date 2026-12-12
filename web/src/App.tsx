@@ -1,11 +1,15 @@
-export function App() {
+import { useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { RouterProvider } from "@tanstack/react-router";
+import { makeRouter, type AppRouter } from "./router";
+
+/** App is the whole web app. Tests pass their own router and query client. */
+export function App({ router, queryClient }: { router?: AppRouter; queryClient?: QueryClient }) {
+  const [client] = useState(() => queryClient ?? new QueryClient());
+  const [r] = useState(() => router ?? makeRouter());
   return (
-    <main>
-      <h1>Mantik</h1>
-      <p>Autonomous paper research. The sections arrive in later changes.</p>
-      <form method="post" action="/sign-out">
-        <button type="submit">Sign out</button>
-      </form>
-    </main>
+    <QueryClientProvider client={client}>
+      <RouterProvider router={r} />
+    </QueryClientProvider>
   );
 }

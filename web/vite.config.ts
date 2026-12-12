@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
@@ -11,6 +12,7 @@ const outDir = resolve(import.meta.dirname, "../internal/web/dist");
 export default defineConfig({
   plugins: [
     react(),
+    tailwindcss(),
     {
       name: "keep-dist-gitkeep",
       apply: "build",
@@ -19,6 +21,7 @@ export default defineConfig({
       },
     },
   ],
+  resolve: { alias: { "@": resolve(import.meta.dirname, "src") } },
   build: { outDir, emptyOutDir: true },
   server: {
     // `pnpm dev` forwards the service routes to a running `mantik web`.

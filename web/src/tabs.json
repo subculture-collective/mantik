@@ -1,0 +1,96 @@
+[
+  {
+    "id": "home",
+    "title": "Home",
+    "sections": [
+      { "id": "home", "title": "Overview" }
+    ]
+  },
+  {
+    "id": "stocks",
+    "title": "Stocks",
+    "sections": [
+      { "id": "stocks", "title": "Stocks" },
+      { "id": "scan", "title": "Market scan" },
+      { "id": "all", "title": "All stocks" }
+    ]
+  },
+  {
+    "id": "portfolio",
+    "title": "Portfolio",
+    "sections": [
+      { "id": "account", "title": "Holdings" },
+      { "id": "orders", "title": "Orders" },
+      { "id": "book", "title": "Paper book" },
+      { "id": "fills", "title": "Fills" },
+      { "id": "deposits", "title": "Deposits" }
+    ]
+  },
+  {
+    "id": "social",
+    "title": "Social",
+    "sections": [
+      { "id": "accounts", "title": "Accounts" },
+      { "id": "posts", "title": "Posts" },
+      { "id": "research", "title": "Research started" },
+      { "id": "insider", "title": "Insider filings" },
+      { "id": "limits", "title": "Limits" }
+    ]
+  },
+  {
+    "id": "trading",
+    "title": "Trading",
+    "sections": [
+      { "id": "windows", "title": "Windows" },
+      { "id": "forward-trials", "title": "Forward trials" },
+      { "id": "trial-admissions", "title": "Trial admissions" },
+      { "id": "collector", "title": "Collector" },
+      { "id": "strategies", "title": "Tests" },
+      { "id": "ideas", "title": "Ideas" },
+      { "id": "decisions", "title": "Decisions" }
+    ]
+  },
+  {
+    "id": "research",
+    "title": "Research",
+    "sections": [
+      { "id": "notes", "title": "Investigations" },
+      { "id": "theories", "title": "Theories" },
+      { "id": "theory-outcomes", "title": "Theory outcomes" },
+      { "id": "briefs", "title": "Daily briefs" },
+      { "id": "cases", "title": "Cases" },
+      { "id": "news", "title": "News cases" },
+      { "id": "questions", "title": "Questions" },
+      { "id": "trials", "title": "Trials" },
+      { "id": "methods", "title": "Methods" }
+    ]
+  },
+  {
+    "id": "system",
+    "title": "System",
+    "sections": [
+      { "id": "health", "title": "Health" },
+      { "id": "problems", "title": "Problems" },
+      { "id": "services", "title": "Services" },
+      { "id": "data", "title": "Data" },
+      { "id": "activity", "title": "Activity" }
+    ]
+  },
+  {
+    "id": "runs",
+    "title": "Runs",
+    "sections": [
+      { "id": "start", "title": "Start a run" },
+      { "id": "jobs", "title": "Output" },
+      { "id": "commands", "title": "All commands" }
+    ]
+  },
+  {
+    "id": "records",
+    "title": "Records",
+    "sections": [
+      { "id": "lists", "title": "All records" },
+      { "id": "list", "title": "Opened" }
+    ]
+  }
+]

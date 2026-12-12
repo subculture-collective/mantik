@@ -16,8 +16,9 @@
 - [Augr corpus assessment](research/augr-corpus-assessment.md): recovered source
   locations, hashes, candidate mappings, and reproduction gaps.
 - [Stack reference](reference/stack.md): toolchain and persistence.
-- [Web app](reference/web-app.md): `mantik web`, its sign-in and the
-  token-adding `/v1` forward.
+- [Web app](reference/web-app.md): `mantik web`, its sign-in, the
+  token-adding `/v1` forward, its pages and URLs, and the parity test with the
+  terminal app.
 - [Dataset contracts](reference/datasets.md): content pins, provenance, replay
   cutoffs, and quality admission.
 - [Experiment contracts](reference/experiments.md): baseline methods, controls,

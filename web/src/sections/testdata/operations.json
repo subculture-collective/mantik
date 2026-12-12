@@ -1,0 +1,164 @@
+{
+  "readiness": {
+    "scope": "service",
+    "ready": false,
+    "status": "degraded",
+    "at": "2026-12-12T20:44:00Z",
+    "mode": "paper",
+    "capabilities": {
+      "daily_bars": {
+        "ready": false,
+        "status": "stale",
+        "code": "daily_bars_stale",
+        "evidence_refs": [
+          "daily-bars:SPY:2026-12-11"
+        ]
+      },
+      "feed_coverage": {
+        "ready": true,
+        "status": "ready",
+        "code": "ready",
+        "evidence_refs": []
+      },
+      "market_scan": {
+        "ready": true,
+        "status": "ready",
+        "code": "ready",
+        "evidence_refs": []
+      },
+      "protective_monitoring": {
+        "ready": true,
+        "status": "ready",
+        "code": "ready",
+        "evidence_refs": []
+      },
+      "sec_copy_intake": {
+        "ready": false,
+        "status": "not_configured",
+        "code": "not_configured",
+        "evidence_refs": []
+      },
+      "social_bluesky_intake": {
+        "ready": false,
+        "status": "degraded",
+        "code": "connector_unavailable",
+        "evidence_refs": null
+      },
+      "storage": {
+        "ready": true,
+        "status": "ready",
+        "code": "ready",
+        "evidence_refs": []
+      },
+      "theory_check": {
+        "ready": false,
+        "status": "not_configured",
+        "code": "not_configured",
+        "evidence_refs": []
+      }
+    }
+  },
+  "workers": {
+    "daily_bars": {
+      "capability": "daily_bars",
+      "worker_id": "service",
+      "at": "2026-12-12T20:44:00Z",
+      "last_success_at": "2026-12-11T18:44:00Z",
+      "interval_millis": 60000,
+      "evidence_refs": [
+        "alpaca:timeout"
+      ],
+      "failure_count": 3,
+      "error_code": "alpaca_unavailable",
+      "stopped": false
+    },
+    "market_scan": {
+      "capability": "market_scan",
+      "worker_id": "service",
+      "at": "2026-12-12T20:44:00Z",
+      "last_success_at": "2026-12-12T16:44:00Z",
+      "interval_millis": 3600000,
+      "stopped": false
+    },
+    "protective_monitoring": {
+      "capability": "protective_monitoring",
+      "worker_id": "service",
+      "at": "2026-12-12T20:44:00Z",
+      "last_success_at": "2026-12-12T20:43:30Z",
+      "interval_millis": 60000,
+      "stopped": false
+    },
+    "social_bluesky_intake": {
+      "capability": "social_bluesky_intake",
+      "worker_id": "service",
+      "at": "2026-12-12T20:44:00Z",
+      "last_success_at": "0001-01-01T00:00:00Z",
+      "interval_millis": 600000,
+      "stopped": true
+    }
+  },
+  "book_workers": [
+    {
+      "book": "evidence25-book-2",
+      "capability": "protective_monitoring",
+      "readiness": {
+        "ready": false,
+        "status": "degraded",
+        "code": "quote_stale",
+        "evidence_refs": [
+          "quote:SPY"
+        ]
+      },
+      "worker": {
+        "capability": "protective_monitoring",
+        "worker_id": "supervisor",
+        "book": "evidence25-book-2",
+        "at": "2026-12-12T20:44:00Z",
+        "last_success_at": "2026-12-12T15:44:00Z",
+        "interval_millis": 60000,
+        "failure_count": 1,
+        "error_code": "quote_stale",
+        "stopped": false
+      }
+    },
+    {
+      "book": "evidence25-book-2",
+      "capability": "action_delivery",
+      "readiness": {
+        "ready": true,
+        "status": "ready",
+        "code": "ready",
+        "evidence_refs": []
+      },
+      "worker": {
+        "capability": "action_delivery",
+        "worker_id": "supervisor",
+        "book": "evidence25-book-2",
+        "at": "2026-12-12T20:44:00Z",
+        "last_success_at": "2026-12-12T20:43:00Z",
+        "interval_millis": 60000,
+        "stopped": false
+      }
+    },
+    {
+      "book": "trial-book",
+      "capability": "protective_monitoring",
+      "readiness": {
+        "ready": false,
+        "status": "stopped",
+        "code": "worker_stopped",
+        "evidence_refs": []
+      },
+      "worker": {
+        "capability": "protective_monitoring",
+        "worker_id": "trial-supervisor",
+        "book": "trial-book",
+        "at": "2026-12-12T20:44:00Z",
+        "last_success_at": "2026-12-10T18:44:00Z",
+        "interval_millis": 60000,
+        "stopped": true
+      }
+    }
+  ],
+  "exceptions": null
+}

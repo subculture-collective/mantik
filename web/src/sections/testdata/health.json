@@ -1,0 +1,482 @@
+{
+  "closed": [
+    {
+      "key": "daily_bars",
+      "cells": [
+        {
+          "text": "Daily stock prices",
+          "tone": "none"
+        },
+        {
+          "text": "stale",
+          "tone": "bad"
+        },
+        {
+          "text": "daily bars stale",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1797014640
+        }
+      ]
+    },
+    {
+      "key": "social_bluesky_intake",
+      "cells": [
+        {
+          "text": "Bluesky posts",
+          "tone": "none"
+        },
+        {
+          "text": "degraded",
+          "tone": "bad"
+        },
+        {
+          "text": "connector unavailable",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": -62135596800
+        }
+      ]
+    },
+    {
+      "key": "book:trial-book/protective_monitoring",
+      "cells": [
+        {
+          "text": "Protective monitoring, trial-book",
+          "tone": "none"
+        },
+        {
+          "text": "stopped",
+          "tone": "bad"
+        },
+        {
+          "text": "worker stopped",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1796928240
+        }
+      ]
+    },
+    {
+      "key": "feed_coverage",
+      "cells": [
+        {
+          "text": "Live quote feed",
+          "tone": "none"
+        },
+        {
+          "text": "working",
+          "tone": "good"
+        },
+        {
+          "text": "ready",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "none"
+        }
+      ]
+    },
+    {
+      "key": "market_scan",
+      "cells": [
+        {
+          "text": "Market scan",
+          "tone": "none"
+        },
+        {
+          "text": "working",
+          "tone": "good"
+        },
+        {
+          "text": "ready",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1797093840
+        }
+      ]
+    },
+    {
+      "key": "protective_monitoring",
+      "cells": [
+        {
+          "text": "Protective monitoring",
+          "tone": "none"
+        },
+        {
+          "text": "working",
+          "tone": "good"
+        },
+        {
+          "text": "ready",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1797108210
+        }
+      ]
+    },
+    {
+      "key": "storage",
+      "cells": [
+        {
+          "text": "Storage",
+          "tone": "none"
+        },
+        {
+          "text": "working",
+          "tone": "good"
+        },
+        {
+          "text": "ready",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "none"
+        }
+      ]
+    },
+    {
+      "key": "book:evidence25-book-2/action_delivery",
+      "cells": [
+        {
+          "text": "Action delivery, evidence25-book-2",
+          "tone": "none"
+        },
+        {
+          "text": "working",
+          "tone": "good"
+        },
+        {
+          "text": "ready",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1797108180
+        }
+      ]
+    },
+    {
+      "key": "sec_copy_intake",
+      "cells": [
+        {
+          "text": "SEC insider filings",
+          "tone": "none"
+        },
+        {
+          "text": "off",
+          "tone": "dim"
+        },
+        {
+          "text": "not configured",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "none"
+        }
+      ]
+    },
+    {
+      "key": "theory_check",
+      "cells": [
+        {
+          "text": "Theory check",
+          "tone": "none"
+        },
+        {
+          "text": "off",
+          "tone": "dim"
+        },
+        {
+          "text": "not configured",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "none"
+        }
+      ]
+    },
+    {
+      "key": "book:evidence25-book-2/protective_monitoring",
+      "cells": [
+        {
+          "text": "Protective monitoring, evidence25-book-2",
+          "tone": "none"
+        },
+        {
+          "text": "market closed",
+          "tone": "dim"
+        },
+        {
+          "text": "quote stale",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1797090240
+        }
+      ]
+    }
+  ],
+  "regular": [
+    {
+      "key": "daily_bars",
+      "cells": [
+        {
+          "text": "Daily stock prices",
+          "tone": "none"
+        },
+        {
+          "text": "stale",
+          "tone": "bad"
+        },
+        {
+          "text": "daily bars stale",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1797014640
+        }
+      ]
+    },
+    {
+      "key": "social_bluesky_intake",
+      "cells": [
+        {
+          "text": "Bluesky posts",
+          "tone": "none"
+        },
+        {
+          "text": "degraded",
+          "tone": "bad"
+        },
+        {
+          "text": "connector unavailable",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": -62135596800
+        }
+      ]
+    },
+    {
+      "key": "book:evidence25-book-2/protective_monitoring",
+      "cells": [
+        {
+          "text": "Protective monitoring, evidence25-book-2",
+          "tone": "none"
+        },
+        {
+          "text": "degraded",
+          "tone": "bad"
+        },
+        {
+          "text": "quote stale",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1797090240
+        }
+      ]
+    },
+    {
+      "key": "book:trial-book/protective_monitoring",
+      "cells": [
+        {
+          "text": "Protective monitoring, trial-book",
+          "tone": "none"
+        },
+        {
+          "text": "stopped",
+          "tone": "bad"
+        },
+        {
+          "text": "worker stopped",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1796928240
+        }
+      ]
+    },
+    {
+      "key": "feed_coverage",
+      "cells": [
+        {
+          "text": "Live quote feed",
+          "tone": "none"
+        },
+        {
+          "text": "working",
+          "tone": "good"
+        },
+        {
+          "text": "ready",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "none"
+        }
+      ]
+    },
+    {
+      "key": "market_scan",
+      "cells": [
+        {
+          "text": "Market scan",
+          "tone": "none"
+        },
+        {
+          "text": "working",
+          "tone": "good"
+        },
+        {
+          "text": "ready",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1797093840
+        }
+      ]
+    },
+    {
+      "key": "protective_monitoring",
+      "cells": [
+        {
+          "text": "Protective monitoring",
+          "tone": "none"
+        },
+        {
+          "text": "working",
+          "tone": "good"
+        },
+        {
+          "text": "ready",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1797108210
+        }
+      ]
+    },
+    {
+      "key": "storage",
+      "cells": [
+        {
+          "text": "Storage",
+          "tone": "none"
+        },
+        {
+          "text": "working",
+          "tone": "good"
+        },
+        {
+          "text": "ready",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "none"
+        }
+      ]
+    },
+    {
+      "key": "book:evidence25-book-2/action_delivery",
+      "cells": [
+        {
+          "text": "Action delivery, evidence25-book-2",
+          "tone": "none"
+        },
+        {
+          "text": "working",
+          "tone": "good"
+        },
+        {
+          "text": "ready",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1797108180
+        }
+      ]
+    },
+    {
+      "key": "sec_copy_intake",
+      "cells": [
+        {
+          "text": "SEC insider filings",
+          "tone": "none"
+        },
+        {
+          "text": "off",
+          "tone": "dim"
+        },
+        {
+          "text": "not configured",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "none"
+        }
+      ]
+    },
+    {
+      "key": "theory_check",
+      "cells": [
+        {
+          "text": "Theory check",
+          "tone": "none"
+        },
+        {
+          "text": "off",
+          "tone": "dim"
+        },
+        {
+          "text": "not configured",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "none"
+        }
+      ]
+    }
+  ]
+}

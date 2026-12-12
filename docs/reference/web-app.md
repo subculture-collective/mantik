@@ -5,8 +5,9 @@ user, like the terminal app, and keeps the service token on the server: the
 browser signs in to `mantik web`, and `mantik web` adds the token when it
 forwards a read to the service. [ADR-0004](../adr/0004-web-frontend.md)
 records why. The app is a React and TypeScript single-page app built with Vite
-and embedded in the binary (roadmap #333). So far it is one page that says
-Mantik and has a sign-out button.
+and embedded in the binary (roadmap #333). It has the terminal app's tabs and
+sections; so far only System › Health shows data, and the other sections say
+they are not in the web app yet.
 
 ## Running it
 
@@ -91,9 +92,118 @@ Every response carries `Content-Security-Policy` (same-origin scripts and
 styles, no framing), `Referrer-Policy: no-referrer`, `X-Content-Type-Options:
 nosniff` and `X-Frame-Options: DENY`.
 
+## Pages
+
+The tab bar lists the [terminal app](terminal-app.md)'s tabs, and the bar under
+it the open tab's sections, with the same names and in the same order. `/`
+opens Home and `/<tab>` opens the tab's first section, as the terminal app
+does. A section that is not built yet says so and names where the terminal app
+shows it. On a phone both bars scroll sideways.
+
+The URL holds what a section shows, so a reload or a link opened on another
+device shows the same view:
+
+```text
+/<tab>/<section>?q=<filter>&sort=<column>&desc=1&row=<row key>
+/system/health?q=bluesky&sort=last&desc=1&row=social_bluesky_intake
+```
+
+| Part | Meaning |
+|---|---|
+| `<tab>/<section>` | The terminal app's ids from `tuiTabs()`, such as `system/health`. An unknown one shows "The web app has no such page". |
+| `q` | The filter. As with `/` in the terminal app, every word must appear somewhere in the row (its key or any cell), ignoring case. |
+| `sort`, `desc` | The column id the rows are sorted by, and `desc=1` for largest first. Without `sort` the rows keep the order the section gives them, as the terminal app does before `s`. |
+| `row` | The opened row's key. |
+
+Values are plain text, not JSON. Typing a filter or sorting replaces the
+browser's history entry; opening a row adds one, so Back closes it.
+
+Tables:
+
+- Pressing a column heading sorts by it, again sorts largest first, and a third
+  time returns to the section's order. A column sorts by number when any of its
+  rows has a number (times sort by time), with the rows that have none last in
+  either direction; other columns sort by text as Go's `strings.Compare` does,
+  so capitals come before lower case.
+- Cells use the terminal app's tones: green for working, red for failing,
+  amber for a warning, grey for off or unimportant.
+- Columns the terminal app drops first on a narrow terminal (Why, in Health)
+  are hidden below 768 px.
+- Pressing a row, or Enter on it, opens its details: the row's records drawn
+  field by field, nested records indented under their name and list items as
+  "1 of 3", as the terminal app draws them. On a wide screen the details sit
+  beside the table; on a narrow one they replace it until Close or Back.
+- The table draws every row. All stocks (about 13,200 rows) will need TanStack
+  Virtual when it is added.
+
+Each section reads its service route through the `/v1` forward when it opens
+and again every interval the terminal app uses for it (15 seconds for Health),
+while the page is visible. The line above the table says:
+
+| State | Text |
+|---|---|
+| Reading | "Reading…" until the first answer. |
+| Read | "Read at 15:00:01, 29s ago." |
+| Out of date | The data is older than twice the interval, for example after the page was hidden: "Out of date: read at ...". Shown in amber. |
+| Failed | "Not updated: ... Showing what was read at ...", in red. The last data stays on screen. If no read has worked yet, the table area shows the error and **Try again**. |
+
+A section with no rows says so (Health: "The service reports no parts."), and
+a filter that matches nothing says so with a
+**Clear the filter** link. A read answered with `401 sign_in_required` (the
+session ended) sends the browser to `/sign-in` with a full page load.
+
+The theme follows the system's light or dark setting. The button beside
+**Sign out** switches to light, then dark, then back to the system setting;
+the choice is kept in that browser's local storage.
+
+### System › Health
+
+The same table as the terminal app's System › Health, from `GET
+/v1/operations`: Part, State, Why and Last worked, failing parts first, then
+working ones, then those that are off. Each paper book's safety workers follow
+the service's parts, and a book worker that is degraded outside regular trading
+hours reads "market closed" in grey, as in the terminal app. The market phase
+is taken when the snapshot was read, by a copy of the exchange calendar's
+`PhaseAt` in `web/src/lib/market.ts`. A row opens to its readiness record and,
+when it has one, its worker record.
+
+## Sections and parity
+
+Three files keep the web app in step with the terminal app:
+
+- `web/src/tabs.json` lists every tab and section of `tuiTabs()` with its id
+  and title, in order. `TestWebTabsMatchTerminal` in `internal/cli` fails when
+  it differs.
+- `web/src/sections.json` lists the sections the web app has built: tab,
+  section, `everySeconds` (the terminal app's `every`) and the action keys it
+  has. `TestWebSectionsManifest` fails on a terminal section or action key that
+  is neither in the manifest nor on `webPending` in that test, on a
+  `webPending` entry the manifest already has, and on an interval that differs
+  from `tuiTabs()`. `web/src/sections/registry.test.ts` fails when the
+  manifest and the app's section list differ. A section is added by building
+  it, registering it in `web/src/sections/registry.ts`, listing it in the
+  manifest and removing it from `webPending`.
+- Go writes test fixtures that the web tests read, so a ported mapping cannot
+  drift from the Go one. `TestWebHealthFixture` writes an operations snapshot
+  and the rows `healthPane` makes of it, in and outside regular hours, to
+  `web/src/sections/testdata/`; `TestWebPhaseFixture` in
+  `internal/exchangecalendar` writes `PhaseAt` for 276 instants around
+  holidays, closures, weekends and clock changes to
+  `web/src/lib/testdata/market-phases.json`. Rewrite both with
+  `UPDATE_WEB_FIXTURES=1 go test -run TestWeb ./internal/cli ./internal/exchangecalendar`.
+
+A table section is a `TableSection` (`web/src/sections/TableSection.tsx`) with
+a service path and a function that turns the answer into a `Pane`
+(`web/src/table/pane.ts`): columns, rows of cells with a tone and an optional
+number to sort by, and each row's details. It mirrors the terminal app's
+`tuiPane`, so a section is ported by rewriting its Go loader in TypeScript.
+
 ## The app and its build
 
-The source is in `web/`: React, TypeScript, Vite, pnpm and Vitest. `make web`
+The source is in `web/`: React, TypeScript, Vite, pnpm and Vitest, with
+TanStack Router, Query and Table, Tailwind CSS 4 and the shadcn/ui components
+the app uses (in `web/src/components/ui`; `web/components.json` configures the
+shadcn CLI). `@/` in an import is `web/src/`. `make web`
 installs packages from `web/pnpm-lock.yaml`, type-checks, lints, runs the tests
 and builds. Vite writes the build to `internal/web/dist`, which
 `internal/web/app.go` embeds with `//go:embed all:dist`. `make build` and
@@ -202,6 +312,8 @@ a fixture no longer matches Go's encoding; rewrite them with
 
 ## Not yet
 
+- Every section but System › Health, and every action.
+- The command palette and the terminal app's key bindings.
 - Running `mantik web` as a user service and publishing it with
   `tailscale serve`.
 - Local routes for services, logs, private files and jobs.
