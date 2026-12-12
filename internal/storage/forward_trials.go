@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/theory"
 )
@@ -44,6 +45,9 @@ type ForwardTrialStore interface {
 	LastForwardTrialDecisions(context.Context) ([]forwardtrial.Decision, error)
 	// ForwardTrials lists every trial, oldest admission first.
 	ForwardTrials(context.Context) ([]forwardtrial.Trial, error)
+	// ForwardTrialOutcomes lists every trial's concluded assessment, oldest
+	// first. AssessForward writes each with the book's qualification event.
+	ForwardTrialOutcomes(context.Context) ([]forwardtrial.Outcome, error)
 }
 
 // forwardTrialWrite validates a run and its trials together.
@@ -207,11 +211,58 @@ func (m *Memory) ForwardTrials(ctx context.Context) ([]forwardtrial.Trial, error
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.forwardTrialList(), nil
+}
+
+// forwardTrialList is every trial, oldest admission first. The caller holds m.mu.
+func (m *Memory) forwardTrialList() []forwardtrial.Trial {
 	out := []forwardtrial.Trial{}
 	for _, t := range m.forwardTrials {
 		out = append(out, clone(t))
 	}
 	slices.SortFunc(out, oldestTrial)
+	return out
+}
+
+// recordForwardTrialOutcomeLocked keeps a trial's concluded assessment. The
+// caller holds m.mu and has just retained the book's qualification event.
+func (m *Memory) recordForwardTrialOutcomeLocked(t *forwardtrial.Trial, a forward.Assessment) error {
+	if a.Policy != forward.AssessmentPolicyForwardOnly {
+		return nil
+	}
+	if t == nil {
+		return forwardtrial.ErrInvalid
+	}
+	o, err := forwardtrial.NewOutcome(*t, a)
+	if err != nil {
+		return err
+	}
+	if _, ok := m.forwardTrialOutcomes[t.ID]; ok {
+		return ErrForwardTrialConflict
+	}
+	if m.forwardTrialOutcomes == nil {
+		m.forwardTrialOutcomes = map[string]forwardtrial.Outcome{}
+	}
+	m.forwardTrialOutcomes[t.ID] = o
+	return nil
+}
+
+func oldestOutcome(a, b forwardtrial.Outcome) int {
+	return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.TrialID, b.TrialID))
+}
+
+// ForwardTrialOutcomes lists every trial's concluded assessment, oldest first.
+func (m *Memory) ForwardTrialOutcomes(ctx context.Context) ([]forwardtrial.Outcome, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []forwardtrial.Outcome{}
+	for _, o := range m.forwardTrialOutcomes {
+		out = append(out, clone(o))
+	}
+	slices.SortFunc(out, oldestOutcome)
 	return out, nil
 }
 
@@ -347,7 +398,12 @@ func (p *Postgres) LastForwardTrialDecisions(ctx context.Context) ([]forwardtria
 
 // ForwardTrials lists every trial, oldest admission first.
 func (p *Postgres) ForwardTrials(ctx context.Context) ([]forwardtrial.Trial, error) {
-	rows, err := p.pool.Query(ctx, "SELECT payload FROM mantik_forward_trials ORDER BY admitted_at, id")
+	return loadForwardTrials(ctx, p.pool)
+}
+
+// loadForwardTrials reads every trial inside q, oldest admission first.
+func loadForwardTrials(ctx context.Context, q cappedQuery) ([]forwardtrial.Trial, error) {
+	rows, err := q.Query(ctx, "SELECT payload FROM mantik_forward_trials ORDER BY admitted_at, id")
 	if err != nil {
 		return nil, err
 	}
@@ -361,6 +417,52 @@ func (p *Postgres) ForwardTrials(ctx context.Context) ([]forwardtrial.Trial, err
 	})
 	if out == nil {
 		out = []forwardtrial.Trial{}
+	}
+	return out, err
+}
+
+// insertForwardTrialOutcome writes a trial's concluded assessment inside the
+// transaction that retains its qualification event.
+func insertForwardTrialOutcome(ctx context.Context, tx pgx.Tx, t *forwardtrial.Trial, a forward.Assessment) error {
+	if a.Policy != forward.AssessmentPolicyForwardOnly {
+		return nil
+	}
+	if t == nil {
+		return forwardtrial.ErrInvalid
+	}
+	o, err := forwardtrial.NewOutcome(*t, a)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(o)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO mantik_forward_trial_outcomes(trial_id,plan_id,book_id,set_id,number,attempt,strategy_id,status,concluded_at,payload)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, o.TrialID, o.PlanID, o.BookID, o.SetID, o.Number, o.Attempt, o.StrategyID, o.Status, o.At, raw)
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" {
+		return ErrForwardTrialConflict
+	}
+	return err
+}
+
+// ForwardTrialOutcomes lists every trial's concluded assessment, oldest first.
+func (p *Postgres) ForwardTrialOutcomes(ctx context.Context) ([]forwardtrial.Outcome, error) {
+	rows, err := p.pool.Query(ctx, "SELECT payload FROM mantik_forward_trial_outcomes ORDER BY concluded_at, trial_id")
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (forwardtrial.Outcome, error) {
+		var raw []byte
+		var o forwardtrial.Outcome
+		if err := row.Scan(&raw); err != nil {
+			return o, err
+		}
+		return o, json.Unmarshal(raw, &o)
+	})
+	if out == nil {
+		out = []forwardtrial.Outcome{}
 	}
 	return out, err
 }

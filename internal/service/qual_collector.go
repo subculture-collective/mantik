@@ -142,19 +142,28 @@ func QualBaseBars(bars []storage.DailyBar, start time.Time) ([]storage.DailyBar,
 // two cycles' indices is the return between them, with each dividend reinvested
 // when the stock goes ex.
 func QualStockIndex(symbol string, bars []storage.DailyBar, actions []marketdata.CorporateAction, q account.IncubationQuote, at time.Time) (string, error) {
-	series, err := marketdata.Adjust(symbol, bars, actions, at)
+	index, err := qualIndexAt(symbol, bars, actions, incubationMarks(map[string]account.IncubationQuote{symbol: q})[symbol], at)
 	if err != nil {
 		return "", err
 	}
-	if len(series.Bars) == 0 {
-		return "", errors.New("benchmark has no base bar")
+	return index.FloatString(18), nil
+}
+
+// qualIndexAt is QualStockIndex for a price mark, with the actions known at at.
+func qualIndexAt(symbol string, bars []storage.DailyBar, actions []marketdata.CorporateAction, mark string, at time.Time) (*big.Rat, error) {
+	series, err := marketdata.Adjust(symbol, bars, actions, at)
+	if err != nil {
+		return nil, err
 	}
-	mid, mok := new(big.Rat).SetString(incubationMarks(map[string]account.IncubationQuote{symbol: q})[symbol])
+	if len(series.Bars) == 0 {
+		return nil, errors.New("benchmark has no base bar")
+	}
+	mid, mok := new(big.Rat).SetString(mark)
 	base, bok := new(big.Rat).SetString(series.Bars[0].Close)
 	if !mok || !bok || mid.Sign() <= 0 || base.Sign() <= 0 {
-		return "", fmt.Errorf("benchmark %s has no usable price", symbol)
+		return nil, fmt.Errorf("benchmark %s has no usable price", symbol)
 	}
-	return mid.Quo(mid, base).FloatString(18), nil
+	return mid.Quo(mid, base), nil
 }
 
 // QualOrderLimits prices each side to execute now: buys up to the ask plus the
@@ -188,6 +197,30 @@ type QualCycleData struct {
 	Fees               map[string]string
 }
 
+// NewBenchmarkObservation records a benchmark index observed at observedAt
+// with its source statement, valid for a cycle that executes at executeAt.
+func NewBenchmarkObservation(strategyID, index, source string, observedAt, executeAt time.Time) (forward.BenchmarkObservation, error) {
+	obs := forward.BenchmarkObservation{
+		StrategyID:    strategyID,
+		Index:         index,
+		EvidenceClass: "prospective_market_unqualified",
+		ObservedAt:    observedAt,
+		ReceivedAt:    observedAt,
+	}
+	raw, err := json.Marshal(struct {
+		StrategyID, Index, EvidenceClass, Source string
+		ObservedAt, ReceivedAt                   time.Time
+	}{obs.StrategyID, obs.Index, obs.EvidenceClass, source, obs.ObservedAt, obs.ReceivedAt})
+	if err != nil {
+		return obs, err
+	}
+	obs.Raw, obs.SourceSHA256 = raw, forward.SourceDigest(raw)
+	if err := obs.Validate(executeAt); err != nil {
+		return obs, fmt.Errorf("benchmark observation: %w", err)
+	}
+	return obs, nil
+}
+
 // AssembleQualificationCycle builds the reviewed incubation input for one
 // qualification cycle. The strategy template (compile config, sleeve, gate,
 // risk) is operator-reviewed static config; everything time-varying comes
@@ -207,23 +240,9 @@ func AssembleQualificationCycle(planID, benchStrategyID string, tmpl IncubationS
 			return IncubationInput{}, fmt.Errorf("quote %s: %w", symbol, err)
 		}
 	}
-	obs := forward.BenchmarkObservation{
-		StrategyID:    benchStrategyID,
-		Index:         data.BenchmarkIndex,
-		EvidenceClass: "prospective_market_unqualified",
-		ObservedAt:    data.BenchmarkAt,
-		ReceivedAt:    data.BenchmarkAt,
-	}
-	raw, err := json.Marshal(struct {
-		StrategyID, Index, EvidenceClass, Source string
-		ObservedAt, ReceivedAt                   time.Time
-	}{obs.StrategyID, obs.Index, obs.EvidenceClass, data.BenchmarkSource, obs.ObservedAt, obs.ReceivedAt})
+	obs, err := NewBenchmarkObservation(benchStrategyID, data.BenchmarkIndex, data.BenchmarkSource, data.BenchmarkAt, executeAt)
 	if err != nil {
 		return IncubationInput{}, err
-	}
-	obs.Raw, obs.SourceSHA256 = raw, forward.SourceDigest(raw)
-	if err := obs.Validate(executeAt); err != nil {
-		return IncubationInput{}, fmt.Errorf("benchmark observation: %w", err)
 	}
 	entry := tmpl
 	entry.Bars = data.Bars

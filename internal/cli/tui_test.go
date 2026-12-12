@@ -824,3 +824,24 @@ func testForwardTrials(now time.Time) service.ForwardTrialListing {
 	return service.ForwardTrialListing{Trials: []forwardtrial.Trial{trial}, Runs: []forwardtrial.Run{run}, Decisions: []forwardtrial.Decision{decision, skip},
 		Books: map[string]service.ForwardTrialBook{"trial-book": {Sleeves: map[string]account.SleeveRecord{trial.SleeveID: record}, ObservedAt: now}}}
 }
+
+func TestTUIForwardTrialsShowPromotion(t *testing.T) {
+	now := time.Now().UTC()
+	listing := testForwardTrials(now)
+	book := listing.Books["trial-book"]
+	book.Standings = map[string]service.TrialStanding{listing.Trials[0].SleeveID: {Status: "passed", Reason: "forward_only_alpha_passed", At: now.Add(-time.Hour),
+		AlphaT: "2.910", CriticalT: "2.394", ProgrammeTotal: 3, Promotion: "promoted", Review: "hold: within_budget", ReviewedAt: now.Add(-30 * time.Minute)}}
+	listing.Books["trial-book"] = book
+	m := testTUI(t, tuiService(t, map[string]any{"/v1/forward-trials": listing}))
+	m.width, m.height = 160, 90
+	for i, tab := range m.tabs {
+		for j, sec := range tab.sections {
+			if sec.id == "forward-trials" {
+				m.tab, m.current[i] = i, j
+			}
+		}
+	}
+	m.do(m.refresh(true))
+	wantOnScreen(t, m, "qualified", "Assessment", "passed (forward_only_alpha_passed)", "Forward t", "2.910, needed 2.394 with 3 trials in the programme",
+		"promoted to a qualified sleeve on the trial book", "hold: within_budget", "forward evidence on paper")
+}

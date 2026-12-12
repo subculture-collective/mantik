@@ -15,6 +15,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
+	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -34,13 +35,20 @@ type TrialCycleData struct {
 	// Balance is the account's equity reading for this cycle. Sizing uses
 	// the lower of it and the book's own equity.
 	Balance *allocation.AccountBalance
+	// Benchmark is the hold-SPY index observed with the quotes. Each trial's
+	// forward-only assessment compares its sleeve with it.
+	Benchmark *forward.BenchmarkObservation
+	// Risk is a promoted sleeve's sizing risk (TrialRisk). A trial sleeve
+	// without one sizes with "1", as every trial shares its pool equally.
+	Risk map[string]string
 }
 
 // TrialsInCycle returns the book's trials that take part in a cycle at at:
 // their window has started, and their outcome is still open or their sleeve
 // still holds shares or an open order. A trial past its window is kept until
 // its sleeve is flat, so the runner can close it; the runner holds no
-// position past the declared exit.
+// position past the declared exit. A promoted trial is passed as active, so
+// it keeps trading as a qualified sleeve.
 func TrialsInCycle(trials []forwardtrial.Trial, book string, active map[string]bool, at time.Time) []forwardtrial.Trial {
 	var out []forwardtrial.Trial
 	for _, t := range trials {
@@ -80,6 +88,9 @@ func AssembleTrialCycle(book string, trials []forwardtrial.Trial, data TrialCycl
 	if data.Balance == nil {
 		return IncubationInput{}, account.ErrBalanceRequired
 	}
+	if data.Benchmark == nil || data.Benchmark.Validate(executeAt) != nil {
+		return IncubationInput{}, errors.New("a trial cycle needs the benchmark index observed with its quotes")
+	}
 	for symbol, q := range data.Quotes {
 		if err := account.ValidateIncubationQuote(q, decidedAt, executeAt); err != nil {
 			return IncubationInput{}, fmt.Errorf("quote %s: %w", symbol, err)
@@ -87,7 +98,7 @@ func AssembleTrialCycle(book string, trials []forwardtrial.Trial, data TrialCycl
 	}
 	in := IncubationInput{
 		Calendar: data.Calendar, DecidedAt: decidedAt, ExecuteAt: executeAt, At: decidedAt,
-		Quotes: data.Quotes, Limits: data.Limits, SellLimits: data.SellLimits, Fees: data.Fees, Balance: data.Balance,
+		Quotes: data.Quotes, Limits: data.Limits, SellLimits: data.SellLimits, Fees: data.Fees, Balance: data.Balance, Benchmark: data.Benchmark,
 	}
 	seen := map[string]bool{}
 	for _, t := range trials {
@@ -99,8 +110,12 @@ func AssembleTrialCycle(book string, trials []forwardtrial.Trial, data TrialCycl
 		if err != nil {
 			return IncubationInput{}, err
 		}
+		risk := "1"
+		if r, ok := data.Risk[t.SleeveID]; ok {
+			risk = r
+		}
 		entry := IncubationStrategyInput{
-			SleeveID: t.SleeveID, GateID: t.GateID, Risk: "1", ForwardDeclarationID: t.DeclarationID,
+			SleeveID: t.SleeveID, GateID: t.GateID, Risk: risk, ForwardDeclarationID: t.DeclarationID,
 			Expression: &def, Assets: slices.Clone(t.Symbols),
 			Bars: map[string][]storage.DailyBar{}, Actions: map[string][]marketdata.CorporateAction{},
 		}
@@ -166,6 +181,12 @@ type TrialCycleRecord struct {
 	BookID  string    `json:"book_id"`
 	CycleID string    `json:"cycle_id,omitempty"`
 	Trials  []string  `json:"trials,omitempty"`
+	// Assessed is each trial assessed before the cycle: its status and
+	// reason, or the error.
+	Assessed map[string]string `json:"assessed,omitempty"`
+	// Reviewed is each promoted sleeve's daily review: its action and
+	// reasons, or the error.
+	Reviewed map[string]string `json:"reviewed,omitempty"`
 }
 
 // AppendTrialCycleRecord appends one attempt to <dir>/trial-cycles.jsonl

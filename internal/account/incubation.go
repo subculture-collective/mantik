@@ -35,12 +35,17 @@ type IncubationPlan struct {
 	Health *workhealth.Report `json:",omitempty"`
 	// ForwardDeclarations binds optional prospective evidence clocks by sleeve.
 	ForwardDeclarations map[string]string `json:",omitempty"`
-	Costs               map[string]executioncost.Model
-	InputSHA256         string
-	DecidedAt           time.Time
-	Rebalance           allocation.RebalanceRequest
-	Quotes              map[string]IncubationQuote
-	Decisions           []IncubationDecision
+	// Benchmark is a forward-trial cycle's observed total-return benchmark
+	// index, read with the cycle's quotes. A forward-only assessment marks the
+	// trial's benchmark with it. Qualification plans carry theirs in
+	// Qualification instead; plans without one keep their bytes.
+	Benchmark   *forward.BenchmarkObservation `json:",omitempty"`
+	Costs       map[string]executioncost.Model
+	InputSHA256 string
+	DecidedAt   time.Time
+	Rebalance   allocation.RebalanceRequest
+	Quotes      map[string]IncubationQuote
+	Decisions   []IncubationDecision
 }
 
 // ValidateIncubationQuote enforces the fixed 60-second execution freshness bound.
@@ -66,6 +71,9 @@ func validateIncubationPlan(s CappedState, c BookCommand) error {
 	}
 	if e := CheckRebalanceBalance(s.Config, p.Rebalance); e != nil {
 		return e
+	}
+	if p.Benchmark != nil && (p.Qualification != nil || p.Benchmark.Validate(c.At) != nil) {
+		return errors.New("invalid incubation benchmark observation")
 	}
 	// Any preceding application is information unavailable before this decision.
 	for _, e := range s.Events {

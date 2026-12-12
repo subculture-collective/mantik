@@ -24,14 +24,24 @@ func Qualification(s CappedState, sleeve string) *forward.Assessment {
 
 // concludedQualification reports whether a book may retain an assessment. Every
 // conclusion ends its window; only a pass earns credit and promotes the sleeve.
+// A forward-only window is never a rehearsal.
 func concludedQualification(q forward.Assessment) bool {
 	switch q.Status {
-	case "passed", "failed", "rehearsal_complete":
+	case "passed", "failed":
+		return q.Policy == forward.AssessmentPolicy || q.Policy == forward.AssessmentPolicyV2 || q.Policy == forward.AssessmentPolicyForwardOnly
+	case "rehearsal_complete":
 		return q.Policy == forward.AssessmentPolicy || q.Policy == forward.AssessmentPolicyV2
 	case "aborted_operational":
-		return q.Policy == forward.AssessmentPolicyV2
+		return q.Policy == forward.AssessmentPolicyV2 || q.Policy == forward.AssessmentPolicyForwardOnly
 	}
 	return false
+}
+
+// ForwardOnlyGrant reports whether a qualification grant is a promoted forward
+// trial's. Such a sleeve trades a fixed rule: once promoted it sizes as a
+// qualified strategy, not at the forward-only cap.
+func ForwardOnlyGrant(q *forward.Assessment) bool {
+	return q != nil && q.Status == "passed" && q.Policy == forward.AssessmentPolicyForwardOnly
 }
 
 func replayQualification(s CappedState, c BookCommand, r *bookReplay) error {
@@ -54,6 +64,11 @@ func replayQualification(s CappedState, c BookCommand, r *bookReplay) error {
 			return errors.New("qualification owner differs")
 		}
 		owner.Stage = "qualified"
+		if ForwardOnlyGrant(q) {
+			// A forward trial's gate marks its sleeve model-driven only to
+			// hold it at the forward-only cap until its forward test.
+			owner.ModelDriven = false
+		}
 		r.sleeves[q.SleeveID] = owner
 	}
 	return nil

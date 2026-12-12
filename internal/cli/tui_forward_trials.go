@@ -21,7 +21,7 @@ func (e *tuiEnv) forwardTrials(ctx context.Context) (service.ForwardTrialListing
 // trialStateCell colours a trial's state.
 func trialStateCell(state string) tuiCell {
 	switch state {
-	case "running":
+	case "running", "qualified":
 		return toneCell(state, toneGood)
 	case "closing":
 		return toneCell(state, toneWarn)
@@ -83,7 +83,8 @@ func loadForwardTrials(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	for _, t := range trials {
 		book := r.Books[t.BookID]
 		rec := book.Sleeves[t.SleeveID]
-		state := service.TrialState(t, rec, now)
+		standing, concluded := book.Standings[t.SleeveID]
+		state := service.TrialStateWith(t, rec, standing, now)
 		if book.Unavailable != "" {
 			state = "unknown"
 		}
@@ -106,8 +107,15 @@ func loadForwardTrials(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 				record = [][2]string{{"Book", "unavailable (" + plainText(book.Unavailable) + ")"}}
 			}
 			out = append(out, headed("Forward record", factLines(record, width))...)
+			if concluded {
+				out = append(out, headed("Assessment", factLines(trialStandingFacts(standing), width))...)
+			}
 			out = append(out, headed("Records", factLines([][2]string{{"Gate", plainText(t.GateID)}, {"Window", plainText(t.DeclarationID)}, {"Assessment plan", plainText(t.PlanID)}, {"Admission run", plainText(t.RunID)}}, width))...)
-			return append(append(out, ""), paragraph(toneDim, "A trial trades paper money with at most 1% of the trial account. Its record is evidence for a later assessment, not proof that the rule works.", width)...)
+			note := "A trial trades paper money with at most 1% of the trial account. Its record is evidence for a later assessment, not proof that the rule works."
+			if standing.Promotion == "promoted" {
+				note = "A promoted trial trades paper money from the qualified share, up to 20% of the trial account. Its pass is forward evidence on paper, not proof that the rule makes money."
+			}
+			return append(append(out, ""), paragraph(toneDim, note, width)...)
 		}
 		pane.rows = append(pane.rows, tuiRow{key: t.ID, value: t, detail: base,
 			cells: []tuiCell{textCell(t.Name), trialStateCell(state), textCell(strings.Join(t.Symbols, " ")), textCell(holdingsText(rec.Holdings)), numCell(strconv.Itoa(rec.Cycles), float64(rec.Cycles)), timeCell(t.WindowStart)},
@@ -118,6 +126,10 @@ func loadForwardTrials(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 				}
 				next := "may buy or sell toward its rule"
 				switch {
+				case standing.Promotion == "promoted":
+					next = "trades toward its rule as a qualified sleeve, sized from the qualified share"
+				case standing.Promotion != "":
+					next = "sells everything it holds; a review withdrew its promotion"
 				case v.ExitDue || v.HoldExpired:
 					next = "sells everything it holds"
 				case !v.EntryEligible && v.OutcomeOpen:
@@ -131,6 +143,27 @@ func loadForwardTrials(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 			}})
 	}
 	return pane, nil
+}
+
+// trialStandingFacts describes a trial's concluded assessment and what came
+// of it.
+func trialStandingFacts(s service.TrialStanding) [][2]string {
+	out := [][2]string{{"Result", plainText(s.Status) + " (" + plainText(s.Reason) + ")"}, {"Assessed", s.At.Local().Format("2 Jan 2006 15:04")}}
+	if s.AlphaT != "" && s.CriticalT != "" {
+		out = append(out, [2]string{"Forward t", plainText(s.AlphaT) + ", needed " + plainText(s.CriticalT) + " with " + plural(s.ProgrammeTotal, "trial") + " in the programme"})
+	}
+	promotion := "not promoted"
+	switch s.Promotion {
+	case "promoted":
+		promotion = "promoted to a qualified sleeve on the trial book"
+	case "demoted", "retired":
+		promotion = s.Promotion + " by a daily review"
+	}
+	out = append(out, [2]string{"Promotion", promotion})
+	if s.Review != "" {
+		out = append(out, [2]string{"Last review", plainText(s.Review) + ", " + s.ReviewedAt.Local().Format("2 Jan 2006 15:04")})
+	}
+	return out
 }
 
 func loadTrialAdmissions(ctx context.Context, e *tuiEnv) (tuiPane, error) {

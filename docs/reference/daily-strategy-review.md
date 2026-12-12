@@ -43,6 +43,12 @@ Absent history requires `BacktestUnavailable`; forward-only/model versions
 cannot import historical performance. Twenty historical samples are required
 for growth.
 
+A promoted [forward trial](forward-trials.md#daily-reviews) is declared by
+`mantik trial-collect`, not through this route. Its reference returns are the
+forward window's daily net returns that passed its assessment, bound to that
+assessment's SHA-256, because the trial has no historical backtest. The route
+still refuses them.
+
 A review supplies `DeclarationID`, `At`, `Mark` and an optional `Benchmark`.
 `Mark` binds `Prices`, `SourceSHA256`, `EvidenceClass`, `ObservedAt` and
 `ReceivedAt`. It must be prospective, received by `At` and no older than one

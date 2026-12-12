@@ -15,14 +15,16 @@ import (
 	"strconv"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/theory"
 )
 
 const (
-	// TrialSchema and RunSchema name the stored records.
-	TrialSchema = "mantik-forward-trial-v1"
-	RunSchema   = "mantik-forward-trial-run-v1"
+	// TrialSchema, RunSchema and OutcomeSchema name the stored records.
+	TrialSchema   = "mantik-forward-trial-v1"
+	RunSchema     = "mantik-forward-trial-run-v1"
+	OutcomeSchema = "mantik-forward-trial-outcome-v1"
 	// MaxRunning is how many trials may run at once.
 	MaxRunning = 8
 	// MaxSymbols is the trial book's symbol limit: the safety worker watches
@@ -121,6 +123,45 @@ type Trial struct {
 	WindowEnd       time.Time `json:"window_end"`
 	OutcomeDeadline time.Time `json:"outcome_deadline"`
 	AdmittedAt      time.Time `json:"admitted_at"`
+}
+
+// Outcome is a trial's concluded forward-only assessment: passed, failed or
+// aborted_operational. It names the theory (SetID and Number), the history
+// check that made it a lead (Attempt) and the trial, and keeps the whole
+// assessment with its reason. It is written once, with the book's
+// qualification event, and never changes. A pass is forward evidence on
+// paper, not proof that the rule makes money.
+type Outcome struct {
+	Schema     string             `json:"schema"`
+	TrialID    string             `json:"trial_id"`
+	BookID     string             `json:"book_id"`
+	SetID      string             `json:"set_id"`
+	Number     int                `json:"number"`
+	Attempt    int                `json:"attempt"`
+	StrategyID string             `json:"strategy_id"`
+	PlanID     string             `json:"plan_id"`
+	Status     string             `json:"status"`
+	Reason     string             `json:"reason"`
+	At         time.Time          `json:"at"`
+	Assessment forward.Assessment `json:"assessment"`
+}
+
+// NewOutcome records a trial's concluded assessment.
+func NewOutcome(t Trial, a forward.Assessment) (Outcome, error) {
+	o := Outcome{Schema: OutcomeSchema, TrialID: t.ID, BookID: t.BookID, SetID: t.SetID, Number: t.Number, Attempt: t.Attempt, StrategyID: t.StrategyID, PlanID: t.PlanID, Status: a.Status, Reason: a.Reason, At: a.At, Assessment: a}
+	return o, o.Validate()
+}
+
+// Validate checks that an outcome is a concluded forward-only assessment of
+// its own trial.
+func (o Outcome) Validate() error {
+	a := o.Assessment
+	if o.Schema != OutcomeSchema || !strategytrial.ValidID(o.TrialID) || a.TrialID != o.TrialID || a.PlanID != o.PlanID || a.StrategyID != o.StrategyID || a.Status != o.Status || a.Reason != o.Reason || !a.At.Equal(o.At) ||
+		a.Policy != forward.AssessmentPolicyForwardOnly || o.Status != "passed" && o.Status != "failed" && o.Status != "aborted_operational" || a.QualificationCredit != (o.Status == "passed") ||
+		o.SetID == "" || o.Number < 1 || o.Attempt < 1 || !validTime(o.At) {
+		return ErrInvalid
+	}
+	return nil
 }
 
 // Running reports whether a trial still counts against the limits at at: its

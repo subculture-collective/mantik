@@ -21,10 +21,17 @@ const AssessmentPolicyV2 = "prospective-daily-alpha-v2"
 
 // AssessmentPolicyForwardOnly is the forward-only policy a forward trial is
 // declared under (research loop step 4): its forward record alone, with no
-// gate alpha, judged at a level divided by the trials admitted in the same
-// programme. It uses the v2 window rules. Step 5 builds its scoring; until
-// then an assessment under it is unavailable.
+// gate alpha, judged at the plan's level divided by the number of trials in
+// the forward-trial programme (research loop step 5). It uses the v2 window
+// rules and daily exposure-matched series.
 const AssessmentPolicyForwardOnly = "prospective-forward-only-v1"
+
+// ProgrammeRule names which trials count toward a forward-only assessment's
+// family-wise level: every forward trial recorded, on any trial book, when the
+// assessment is computed. Trial records are never deleted and an assessment
+// can only run after the trial's outcome deadline, so the count can only grow:
+// nothing done later can lower the bar an assessment had to clear.
+const ProgrammeRule = "forward-trials-recorded-at-assessment-v1"
 
 // AssessmentPolicyV2Sessions is the fixed v2 window length in sessions.
 const AssessmentPolicyV2Sessions = 126
@@ -134,6 +141,28 @@ type Assessment struct {
 	AlphaT       string `json:",omitempty"`
 	CombinedT    string `json:",omitempty"`
 	CriticalT    string `json:",omitempty"`
+	// Forward-only evidence (empty for v1 and v2 assessments, preserving
+	// their bytes). TrialID names the assessed forward trial. Programme lists
+	// the trial IDs counted under ProgrammeRule, so ProgrammeTotal is the K
+	// of the family-wise level, which Level states as a decimal.
+	TrialID        string   `json:",omitempty"`
+	ProgrammeRule  string   `json:",omitempty"`
+	Programme      []string `json:",omitempty"`
+	ProgrammeTotal int      `json:",omitempty"`
+	Level          string   `json:",omitempty"`
+	// Volatility is the standard deviation of the daily net returns. A
+	// promoted sleeve's share of the qualified pool is inverse to it.
+	Volatility string `json:",omitempty"`
+	// Daily is the window's daily series: net return and excess over the
+	// exposure-matched benchmark, both on the sleeve's peak exposure.
+	Daily []DailyReturn `json:",omitempty"`
+}
+
+// DailyReturn is one New York day of a forward-only window.
+type DailyReturn struct {
+	Date   string `json:"date"`
+	Net    string `json:"net"`
+	Excess string `json:"excess"`
 }
 
 type AssessmentStore interface {
@@ -148,11 +177,15 @@ func SourceDigest(raw []byte) string { h := sha256.Sum256(raw); return hex.Encod
 // CriticalT is the one-sided normal critical value at 0.05/k, matching the
 // gate's pooled-alpha level. Implemented here (Acklam's approximation) so
 // the storage assessor need not import the backtest package.
-func CriticalT(k int) float64 {
+func CriticalT(k int) float64 { return CriticalTAt(0.05, k) }
+
+// CriticalTAt is the one-sided normal critical value at level/k: the gate's
+// Bonferroni rule at a declared level.
+func CriticalTAt(level float64, k int) float64 {
 	if k < 1 {
 		k = 1
 	}
-	return invNormalCDF(1 - 0.05/float64(k))
+	return invNormalCDF(1 - level/float64(k))
 }
 
 func invNormalCDF(p float64) float64 {

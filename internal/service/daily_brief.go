@@ -53,6 +53,11 @@ type BriefTrial struct {
 	WindowStart, WindowEnd, OutcomeDeadline        time.Time
 	Cycles, Orders, OpenOrders, Fills              int
 	Holdings                                       map[string]string
+	// Outcome is the trial's concluded assessment and Promotion what came
+	// of a pass; Review is a promoted sleeve's latest daily review.
+	Outcome   string `json:",omitempty"`
+	Promotion string `json:",omitempty"`
+	Review    string `json:",omitempty"`
 }
 
 // briefTrialsShown keeps a finished trial in the brief for a week.
@@ -86,7 +91,8 @@ func briefTrials(f *BriefForwardTrials, at time.Time) ([]BriefTrial, string) {
 	for _, t := range f.Trials {
 		book := f.Books[t.BookID]
 		r := book.Sleeves[t.SleeveID]
-		state := TrialState(t, r, at)
+		standing, concluded := book.Standings[t.SleeveID]
+		state := TrialStateWith(t, r, standing, at)
 		if book.Unavailable != "" {
 			state = "unknown (" + book.Unavailable + ")"
 		} else if state == "finished" && at.Sub(t.OutcomeDeadline) > briefTrialsShown {
@@ -97,6 +103,9 @@ func briefTrials(f *BriefForwardTrials, at time.Time) ([]BriefTrial, string) {
 			Cycles: r.Cycles, Orders: r.Orders, OpenOrders: r.OpenOrders, Fills: r.Fills, Holdings: r.Holdings}
 		if r.Allocation != nil {
 			v.Budget = r.Allocation.Budget
+		}
+		if concluded {
+			v.Outcome, v.Promotion, v.Review = standing.Status+" ("+standing.Reason+")", standing.Promotion, standing.Review
 		}
 		out = append(out, v)
 	}
@@ -623,6 +632,19 @@ func RenderDailyBrief(w io.Writer, b DailyBrief) error {
 		}
 		if _, e = fmt.Fprintf(w, "Forward trial %s (%s) on %s / %s: %s; stocks %v; window %s to %s, all sold by %s; %d cycles; %d orders (%d open), %d fills; holds %v; budget %s\n", t.TrialID, t.Name, t.BookID, t.SleeveID, t.State, t.Symbols, t.WindowStart.Format(time.RFC3339), t.WindowEnd.Format(time.RFC3339), t.OutcomeDeadline.Format(time.RFC3339), t.Cycles, t.Orders, t.OpenOrders, t.Fills, t.Holdings, budget); e != nil {
 			return e
+		}
+		if t.Outcome != "" {
+			promotion := "not promoted"
+			if t.Promotion != "" {
+				promotion = t.Promotion
+			}
+			review := "none"
+			if t.Review != "" {
+				review = t.Review
+			}
+			if _, e = fmt.Fprintf(w, "  assessed %s; %s; last review %s\n", t.Outcome, promotion, review); e != nil {
+				return e
+			}
 		}
 	}
 	if _, e = fmt.Fprintf(w, "Refusals (retained coverage only): %v\nIdle cash reasons: %v\nHealth: ", b.Refusals, b.IdleCashReasons); e != nil {

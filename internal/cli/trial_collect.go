@@ -11,12 +11,16 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/executioncost"
+	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial/admit"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
@@ -62,7 +66,7 @@ func runTrialCollect(ctx context.Context, args []string, out, errOut io.Writer) 
 		return errors.New("trial-collect journal and stage must be absolute paths")
 	}
 	rec := service.TrialCycleRecord{Status: "collected", BookID: c.book}
-	cycleID, trials, err := collectTrialCycle(ctx, c)
+	cycleID, trials, err := collectTrialCycle(ctx, c, &rec)
 	rec.At, rec.CycleID, rec.Trials = time.Now().UTC(), cycleID, trials
 	if err != nil {
 		rec.Status, rec.Reason = "failed", err.Error()
@@ -87,10 +91,14 @@ func runTrialCollect(ctx context.Context, args []string, out, errOut io.Writer) 
 	return err
 }
 
-// collectTrialCycle stages one cycle and waits until the book retains it. It
-// returns the cycle ID once staged and the IDs of the trials in it.
-func collectTrialCycle(ctx context.Context, c trialCollectConfig) (string, []string, error) {
-	store, err := storage.OpenPostgres(ctx, c.databaseURL)
+// collectTrialCycle assesses the book's trials whose outcome deadline has
+// passed, then stages one cycle and waits until the book retains it. It
+// returns the cycle ID once staged and the IDs of the trials in it, and notes
+// each assessment and review in rec.
+func collectTrialCycle(ctx context.Context, c trialCollectConfig, rec *service.TrialCycleRecord) (string, []string, error) {
+	// A promoted sleeve's grant is rechecked against its original evidence
+	// whenever the book retains a plan for it.
+	store, err := storage.OpenPostgresWithQualificationEvaluator(ctx, c.databaseURL, service.EvaluateQualificationCollection)
 	if err != nil {
 		return "", nil, err
 	}
@@ -103,15 +111,42 @@ func collectTrialCycle(ctx context.Context, c trialCollectConfig) (string, []str
 	if state.Config.FundingMode != account.BalanceFunded {
 		return "", nil, errors.New("trial-collect needs a book funded from its account balance")
 	}
-	active, err := account.ActiveSleeves(state)
-	if err != nil {
-		return "", nil, err
-	}
 	all, err := store.ForwardTrials(ctx)
 	if err != nil {
 		return "", nil, err
 	}
 	now := time.Now().UTC()
+	// Assessment is code: each trial past its outcome deadline is assessed
+	// once its evidence is complete, and a pass promotes its sleeve.
+	outcomes, err := store.ForwardTrialOutcomes(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	if due := service.DueTrialAssessments(all, outcomes, c.book, now); len(due) > 0 {
+		rec.Assessed = map[string]string{}
+		for _, t := range due {
+			a, err := store.AssessForward(ctx, t.PlanID, nil)
+			if err != nil {
+				rec.Assessed[t.ID] = "error: " + err.Error()
+				continue
+			}
+			rec.Assessed[t.ID] = a.Status + ": " + a.Reason
+		}
+		if state, err = store.CappedBook(ctx, c.book); err != nil {
+			return "", nil, err
+		}
+	}
+	active, err := account.ActiveSleeves(state)
+	if err != nil {
+		return "", nil, err
+	}
+	promoted, err := service.PromotedSleeves(state)
+	if err != nil {
+		return "", nil, err
+	}
+	for sleeve := range promoted {
+		active[sleeve] = true
+	}
 	trials := service.TrialsInCycle(all, c.book, active, now)
 	ids := make([]string, 0, len(trials))
 	for _, t := range trials {
@@ -180,10 +215,30 @@ func collectTrialCycle(ctx context.Context, c trialCollectConfig) (string, []str
 		bars[symbol] = all[max(0, len(all)-warmup-5):]
 		since[symbol] = bars[symbol][0].Date
 	}
-	// The trials' benchmark is holding SPY. Keeping its daily bars here lets
-	// a later assessment read the benchmark over each window; a failure does
-	// not cost the cycle.
-	_, _ = qualBars(ctx, store, creds, fetchBars, admit.BenchmarkAsset, from, now)
+	// The trials' benchmark is holding SPY. Its index is SPY's price over
+	// its adjusted close on the last session before the book opened, so
+	// every cycle of every window shares one base and only ratios matter.
+	benchmark, err := admit.Benchmark()
+	if err != nil {
+		return "", ids, err
+	}
+	benchFrom := from
+	if before := state.Config.OpenedAt.AddDate(0, 0, -10); before.Before(benchFrom) {
+		benchFrom = before
+	}
+	benchBars, err := qualBars(ctx, store, creds, fetchBars, admit.BenchmarkAsset, benchFrom, now)
+	if err != nil {
+		return "", ids, qualMissed("benchmark_index: " + err.Error())
+	}
+	if benchBars, err = service.QualBaseBars(benchBars, state.Config.OpenedAt); err != nil {
+		return "", ids, qualMissed("benchmark_index: " + err.Error())
+	}
+	if last := qualLastClosed(calendar, now); benchBars[len(benchBars)-1].Date < last {
+		return "", ids, qualMissed("benchmark_index: " + admit.BenchmarkAsset + " has no bar for " + last)
+	}
+	if base := benchBars[0].Date; since[admit.BenchmarkAsset] == "" || base < since[admit.BenchmarkAsset] {
+		since[admit.BenchmarkAsset] = base
+	}
 	actions, err := qualActions(ctx, reads, readClient, since, now)
 	if err != nil {
 		return "", ids, qualMissed("corporate_actions: " + err.Error())
@@ -207,6 +262,25 @@ func collectTrialCycle(ctx context.Context, c trialCollectConfig) (string, []str
 		}
 	}
 
+	readQuotes := func(symbols []string, after time.Time) (map[string]account.IncubationQuote, error) {
+		return fetchQualQuotes(ctx, func(ctx context.Context, q alpaca.Query) (alpaca.Response, error) {
+			return reads.CollectDailyRead(ctx, readClient, q)
+		}, symbols, after)
+	}
+	// The overseer reviews each promoted sleeve before the decision clock,
+	// so a demotion or cut applies to this cycle.
+	risk := map[string]string{}
+	var reviewed []forwardtrial.Trial
+	for _, t := range trials {
+		if q, ok := promoted[t.SleeveID]; ok {
+			risk[t.SleeveID] = service.TrialRisk(q)
+			reviewed = append(reviewed, t)
+		}
+	}
+	if len(reviewed) > 0 {
+		rec.Reviewed = reviewTrialSleeves(ctx, store, c, state, reviewed, promoted, readQuotes, benchBars, actions[admit.BenchmarkAsset])
+	}
+
 	// The balance is the last read the decision uses. Its original response
 	// is kept beside the journal; the book records its digest.
 	observed := time.Now().UTC()
@@ -228,13 +302,22 @@ func collectTrialCycle(ctx context.Context, c trialCollectConfig) (string, []str
 	// The decision clock starts after every read the decision may use. Every
 	// quote must be newer than it, and the order must follow within a minute.
 	decidedAt := time.Now().UTC()
-	quotes, err := fetchQualQuotes(ctx, func(ctx context.Context, q alpaca.Query) (alpaca.Response, error) {
-		return reads.CollectDailyRead(ctx, readClient, q)
-	}, symbols, decidedAt)
+	quotes, err := readQuotes(withSymbol(symbols, admit.BenchmarkAsset), decidedAt)
 	if err != nil {
 		return "", ids, qualMissed(err.Error())
 	}
 	executeAt := time.Now().UTC()
+	index, err := service.QualStockIndex(admit.BenchmarkAsset, benchBars, actions[admit.BenchmarkAsset], quotes[admit.BenchmarkAsset], decidedAt)
+	if err != nil {
+		return "", ids, qualMissed("benchmark_index: " + err.Error())
+	}
+	observation, err := service.NewBenchmarkObservation(benchmark.StrategyID, index, admit.BenchmarkAsset+" quote midpoint over its adjusted close before the book opened", quotes[admit.BenchmarkAsset].OccurredAt, executeAt)
+	if err != nil {
+		return "", ids, qualMissed("benchmark_index: " + err.Error())
+	}
+	if !slices.Contains(symbols, admit.BenchmarkAsset) {
+		delete(quotes, admit.BenchmarkAsset)
+	}
 	limits, sellLimits, err := service.QualOrderLimits(quotes, slippage)
 	if err != nil {
 		return "", ids, qualMissed(err.Error())
@@ -249,6 +332,7 @@ func collectTrialCycle(ctx context.Context, c trialCollectConfig) (string, []str
 	}
 	input, err := service.AssembleTrialCycle(c.book, trials, service.TrialCycleData{
 		Bars: bars, Actions: cycleActions, Quotes: quotes, Calendar: calendar, Limits: limits, SellLimits: sellLimits, Fees: fees, Balance: &reading,
+		Benchmark: &observation, Risk: risk,
 	}, decidedAt, executeAt)
 	if err != nil {
 		return "", ids, qualMissed("assemble: " + err.Error())
@@ -263,4 +347,86 @@ func collectTrialCycle(ctx context.Context, c trialCollectConfig) (string, []str
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	return input.ID, ids, waitBookCycle(ctx, store, c.book, input.ID, "incubation_plan", 2*time.Second)
+}
+
+func withSymbol(symbols []string, symbol string) []string {
+	if slices.Contains(symbols, symbol) {
+		return symbols
+	}
+	return append(slices.Clone(symbols), symbol)
+}
+
+// reviewTrialSleeves runs one daily review of each promoted trial sleeve. It
+// freezes a sleeve's comparison on its first review, and skips a sleeve
+// already reviewed this New York day. A failed review costs that sleeve's
+// review, not the cycle; it returns each sleeve's result.
+func reviewTrialSleeves(ctx context.Context, store *storage.Postgres, c trialCollectConfig, state account.CappedState, trials []forwardtrial.Trial, grants map[string]*forward.Assessment, readQuotes func([]string, time.Time) (map[string]account.IncubationQuote, error), benchBars []storage.DailyBar, benchActions []marketdata.CorporateAction) map[string]string {
+	out := map[string]string{}
+	today := service.NewYorkDay(time.Now())
+	var due []forwardtrial.Trial
+	for _, t := range trials {
+		if !service.SizedQualified(state, t.SleeveID) {
+			out[t.SleeveID] = "waiting for its first qualified cycle"
+			continue
+		}
+		if !service.ReviewDeclared(state, t.SleeveID) {
+			d := service.TrialReviewDeclaration(t, *grants[t.SleeveID])
+			next, err := store.ApplyCappedBook(ctx, c.book, state.Version, account.BookCommand{ID: "review-declare-" + d.ID, Kind: "review_declare", At: time.Now().UTC(), ReviewDeclaration: &d})
+			if err != nil {
+				out[t.SleeveID] = "declare: " + err.Error()
+				continue
+			}
+			state = next
+		}
+		if last := service.LastReview(state, t.SleeveID); last != nil && service.NewYorkDay(last.Input.At) == today {
+			out[t.SleeveID] = "already reviewed today"
+			continue
+		}
+		due = append(due, t)
+	}
+	if len(due) == 0 {
+		return out
+	}
+	symbols := []string{admit.BenchmarkAsset}
+	for _, t := range due {
+		for _, s := range t.Symbols {
+			symbols = withSymbol(symbols, s)
+		}
+	}
+	quotes, err := readQuotes(symbols, time.Now().UTC())
+	if err != nil {
+		for _, t := range due {
+			out[t.SleeveID] = "quotes: " + err.Error()
+		}
+		return out
+	}
+	if err = os.MkdirAll(filepath.Join(c.journal, "reviews"), 0o700); err != nil {
+		for _, t := range due {
+			out[t.SleeveID] = err.Error()
+		}
+		return out
+	}
+	reviews := service.StrategyReviewService{Store: store}
+	for _, t := range due {
+		at := time.Now().UTC()
+		own := map[string]account.IncubationQuote{admit.BenchmarkAsset: quotes[admit.BenchmarkAsset]}
+		for _, s := range t.Symbols {
+			own[s] = quotes[s]
+		}
+		in, raw, err := service.TrialReview(t.SleeveID, admit.BenchmarkAsset, own, benchBars, benchActions, service.LastReview(state, t.SleeveID), at)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(c.journal, "reviews", in.Mark.SourceSHA256+".json"), raw, 0o600)
+		}
+		if err != nil {
+			out[t.SleeveID] = err.Error()
+			continue
+		}
+		r, err := reviews.Review(ctx, c.book, service.TrialReviewID(t.SleeveID, at), in)
+		if err != nil {
+			out[t.SleeveID] = err.Error()
+			continue
+		}
+		out[t.SleeveID] = r.Action + ": " + strings.Join(r.Reasons, ", ")
+	}
+	return out
 }

@@ -5,13 +5,16 @@ A forward trial is a small paper-money test of a theory that the
 [research loop](../plans/research-loop.md). Each trial trades its theory's own
 stocks, 1 to 20 of them, as one sleeve of a trial book. The trial book is a
 [capped book](capped-equity-book.md) on a second Alpaca paper account and is
-funded from that account's balance. A trial's forward record is what step 5
-will assess.
+funded from that account's balance. Once a trial's outcome deadline passes,
+step 5 [assesses](#assessment) its forward record. A pass
+[promotes](#promotion) the trial's sleeve to a qualified sleeve on the same
+book; a fail ends it.
 
-Admission is code. No model admits, sizes, trades or starts a trial. A trial
-earns no historical credit: its gate decision is `forward_only`, the same
-status a model-driven strategy gets, and nothing about a trial suggests the
-theory is profitable.
+Admission, assessment and promotion are code. No model admits, sizes, trades,
+assesses or promotes a trial. A trial earns no historical credit: its gate
+decision is `forward_only`, the same status a model-driven strategy gets. A
+pass is forward evidence on paper. It does not show that the theory makes
+money.
 
 ## The trial book
 
@@ -66,6 +69,10 @@ The trial pool is 5% of that equity, shared equally among running trials, at
 most 1% each. This is the existing allocation rule for sleeves that are not
 qualified: they share 5% of equity, and a `forward_only` sleeve is capped at 1%.
 With 8 trials running, each gets 0.625%.
+
+A [promoted](#promotion) trial leaves the trial pool and joins the qualified
+share: 65% of equity, shared among qualified sleeves by inverse volatility, at
+most 20% each.
 
 The fixed $2,000 terms for `synthetic_schedule` and `owner_receipts` books are
 unchanged.
@@ -159,9 +166,8 @@ SPY over the same window.
 The plan's policy, `prospective-forward-only-v1`, follows the policy v2 timing
 rules: 126 sessions, a window of at least 168 days, an outcome at least 189
 days after the start, a replay tolerance (`0.01`), purge and embargo of 90
-days, and alpha of 500 basis points. Step 5 has not built this policy yet, so
-assessing a trial answers `unavailable` with reason
-`forward_only_policy_not_built`.
+days, and alpha of 500 basis points. [Assessment](#assessment) describes the
+test.
 
 ## The daily cycle
 
@@ -169,26 +175,50 @@ assessing a trial answers `unavailable` with reason
 stages it for the book's supervisor, as `qual-collect` does for the
 rehearsal. It never trades itself. It:
 
-1. Takes every trial of the book whose window has opened and that is still
-   running (see above). With none, it records `idle` and stops.
-2. Reads the market calendar and refuses to run outside a session. A missed
+1. [Assesses](#assessment) each trial of the book whose outcome deadline has
+   passed and that has no recorded outcome.
+2. Takes every trial of the book whose window has opened and that is still
+   running (see above), and every promoted trial. With none, it records
+   `idle` and stops.
+3. Reads the market calendar and refuses to run outside a session. A missed
    session is recorded as `missed` and never filled in later.
-3. Stores and reads daily bars for every trial stock, back to each rule's
-   warm-up, and the stocks' splits and dividends. It also stores SPY's daily
-   bars, which the benchmark needs; a failure there does not stop the cycle.
-4. Reads the trial account's equity from `/v2/account`, keeps the original
+4. Stores and reads daily bars for every trial stock, back to each rule's
+   warm-up, and the stocks' splits and dividends. It also stores and reads
+   SPY's daily bars and actions back to the last session before the book
+   opened. Without them, or without a bar for the last closed session, the
+   cycle is `missed`.
+5. [Reviews](#daily-reviews) each promoted sleeve, at most once a New York
+   day.
+6. Reads the trial account's equity from `/v2/account`, keeps the original
    response in `<journal>/balances/<sha256>.json` (mode 0600), and builds the
    balance reading from it. The reading is the last read before the decision
    clock.
-5. Reads quotes newer than the decision clock for every trial stock, and sets
-   buy and sell limits from the highest slippage among the trials' gates.
-6. Writes one incubation cycle with one sleeve per trial. Each sleeve is bound
+7. Reads quotes newer than the decision clock for every trial stock and SPY,
+   and sets buy and sell limits from the highest slippage among the trials'
+   gates.
+8. Builds the benchmark observation from SPY's quote (below).
+9. Writes one incubation cycle with one sleeve per trial. Each sleeve is bound
    to its gate and forward declaration and reads only its own stocks' bars and
-   actions. The cycle carries the balance reading, and it waits until the book
-   records the cycle.
+   actions. A promoted sleeve sizes with its [risk](#promotion); every other
+   trial sleeve sizes with `1`. The cycle carries the balance reading and the
+   benchmark observation, and it waits until the book records the cycle.
 
 Every attempt adds one line to `<journal>/trial-cycles.jsonl`: `collected`,
 `idle`, `missed` or `failed`, with the reason and the trials in the cycle.
+The line also has `assessed`, each assessment's status and reason by trial,
+and `reviewed`, each review's action and reasons by sleeve, when there were
+any.
+
+### The benchmark in each cycle
+
+Every cycle records a hold-SPY total-return index
+(`forward.BenchmarkObservation`), observed with the cycle's quotes. The index
+is SPY's quote midpoint divided by its close on the last session before the
+book opened, with later dividends added back and splits adjusted, as the
+rehearsal's [qualification cycle](forward-assessments.md#collect-through-compiled-service-code)
+does. Every trial on the book shares that base, so only the ratio between two
+cycles matters. The cycle refuses an observation more than one minute old at
+execution. SPY's quote is kept in the cycle only if a trial trades SPY.
 
 The runner treats each trial sleeve by its forward declaration:
 
@@ -279,37 +309,140 @@ supervisor and quote reader start once the first admission writes
 To stop trials, disable the two timers. Leave the supervisor running until
 every trial sleeve has sold its shares.
 
-## What step 5 reads
+## Assessment
 
-Step 5 is not built. Its assessment of a trial will read:
+A trial is assessed under policy `prospective-forward-only-v1` once its
+outcome deadline has passed. `trial-collect` does this at the start of each
+run; `mantik forward-assessment --action assess --id <plan>` and
+`POST /v1/forward-assessment-plans/{id}/assess` do the same for one trial. No
+model takes part, and the assessment reads only recorded data: the trial
+record, the trial book's journal and the forward declaration.
 
-- the trial record (`mantik_forward_trials`) for the forward declaration and
-  plan, and therefore the window, the outcome deadline and the benchmark;
-- the trial book's journal: each `incubation_plan` event holds the sleeve's
-  decision, targets, the balance reading and its orders, and the fills that
-  follow give the sleeve's daily holdings and returns;
-- SPY's stored daily bars and actions over the window, for the benchmark;
-- the number of trials admitted, which sets the level the forward t must
-  clear.
+The assessment marks the sleeve at every cycle of its window and takes one
+return per New York day, as [policy v2](forward-assessments.md#policy-prospective-daily-alpha-v2)
+does. Each day's return is the change in the sleeve's value less the
+benchmark's change on the amount the sleeve held invested at the previous
+mark. The benchmark is SPY held at the sleeve's own exposure, so a day in cash
+earns the benchmark nothing and counts as no excess. Every return is divided
+by the largest amount the sleeve had invested at any mark.
 
-Until then, assessing a trial's plan answers `unavailable` with reason
-`forward_only_policy_not_built`.
+The test is the forward t alone: the plain t-statistic of the daily excess
+returns. There is no gate t, because a trial earns no historical credit. The t
+must reach the one-sided critical value at level `AlphaBasisPoints / 10000 /
+K`, where `K` is the number of trials in the programme. This is the gate's
+family-wise rule. With 500 basis points and 8 trials, the level is 0.625% and
+the critical t is about 2.50.
+
+### The programme
+
+The programme is every forward trial recorded on any trial book when the
+assessment is computed (rule `forward-trials-recorded-at-assessment-v1`). A
+trial is assessed only after its outcome deadline, and trials are never
+deleted, so `K` can only grow between a trial's admission and its assessment.
+Nobody can lower the bar after seeing a result. The assessment records the
+rule, the sorted trial IDs and `K`. A later check of the grant uses that
+recorded list and confirms each trial in it still exists.
+
+### Outcomes
+
+| Status | Reason | When |
+| --- | --- | --- |
+| `passed` | `forward_only_alpha_passed` | 126 marked sessions, at least 2 independent trades, net excess above zero, forward t at or above the critical value, drawdown within 30%, and replay within tolerance |
+| `failed` | `no_forward_trades` | The sleeve took part in 126 sessions and never traded |
+| `failed` | `too_few_forward_trades` | Fewer than 2 flat-to-flat trades |
+| `failed` | `net_forward_alpha_not_above_zero`, `forward_alpha_below_critical`, `declared_drawdown_exceeded`, `paper_replay_divergence` | The evidence is complete and one bar is missed |
+| `aborted_operational` | `too_few_forward_sessions`, `operational_collection_incomplete` | Fewer than 126 sessions were marked: cycles were missed. This is an outage, not a result about the theory |
+| `unavailable` | For example `outcome_window_not_closed`, `pending_window_orders`, `owner_or_hard_risk_control`, `forward_trial_record_unavailable` | Nothing is recorded; the next run assesses again |
+
+A trial whose plan is not a recorded trial's plan stays `unavailable`
+(`forward_trial_record_unavailable`), so it can never pass. An owner pause or
+a hard risk halt makes a complete pass `unavailable` rather than failed: the
+control is a decision about the book now, not evidence about the theory.
+
+A concluded assessment is immutable: its `qualification` event is kept in the
+book's journal and its outcome in `mantik_forward_trial_outcomes`. A retry
+returns the recorded result.
+
+### What step 6 reads
+
+Each concluded trial has one row in `mantik_forward_trial_outcomes`: the
+trial, its plan, book, theory set, number and attempt, its strategy, the
+status, when it concluded, and a payload with the reason, the assessment's
+SHA-256, its forward t and critical value, the programme count and whether it
+earned credit. Step 6 can read which theory, which history check and which
+trial failed, and why. It should not count `aborted_operational` against the
+theory.
+
+## Promotion
+
+A pass promotes the trial's sleeve in the same transaction that records the
+assessment. Promotion is code acting on the recorded pass; there is no manual
+step.
+
+- **Where it trades.** On the same trial book and the same second paper
+  account. The sleeve keeps its ID, strategy, gate and stocks. Its stage
+  becomes `qualified`, and it is no longer counted as model-driven, so the
+  1% cap no longer applies. Keeping it on the trial book means the rehearsal's
+  book and account never change, the trial's safety worker already watches
+  its stocks, and the sleeve's record runs on from its trial without a
+  transfer.
+- **Size.** The sleeve sizes from the qualified share: 65% of the trial
+  account's equity, split among qualified sleeves by inverse volatility, at
+  most 20% each, and at most 5% in any one stock. Its risk is its forward
+  window's daily net volatility, at least `0.001`, so a sleeve that barely
+  moved cannot take the whole share.
+- **Costs.** The runner keeps charging the gate's model-driven cost model.
+- **Admission.** A promoted trial no longer counts toward the 8 running
+  trials, so admission can fill its place. Its stocks still count toward the
+  book's 64 symbols.
+- **Daily plan.** From the next cycle, the sleeve's targets are in the trial
+  book's plan, and the brief and terminal app show it as `qualified`.
+
+The trial's 90-day holding limit still applies: the trial book's safety policy
+sells any position held 90 days, and a promoted rule then buys again only if
+its rule says so.
+
+### Daily reviews
+
+The existing overseer (policy `daily-sleeve-review-v1`, see
+[daily strategy oversight](daily-strategy-review.md)) reviews each promoted
+sleeve once a New York day, before the decision clock. It can cut, demote or
+retire the sleeve as it does any qualified sleeve. A demotion or retirement
+withdraws the grant: the sleeve gets no budget, sells what it holds, and a
+retried assessment cannot restore it.
+
+- `trial-collect` declares the review comparison once, at the sleeve's first
+  review: benchmark `spy`, drawdown budget 0.15 (cut at 15%, demote at 22.5%,
+  retire at 30%, the trial's declared ceiling), and as reference returns the
+  forward window's daily net returns that passed, bound to the assessment's
+  SHA-256.
+- The first review waits for the first cycle that sized the sleeve as
+  qualified. A review records the sleeve's dollar ceiling from that budget.
+- Each review marks the sleeve's stocks and SPY at quote midpoints. The
+  benchmark return is the hold-SPY index's change since the previous review.
+  The statement behind each review is kept in
+  `<journal>/reviews/<sha256>.json` (mode 0600).
+- A failed review costs that sleeve's review, not the cycle.
 
 ## In the terminal app and the daily brief
 
 The Trading tab has two sections:
 
 - **Forward trials** lists each trial with its state (`waiting`, `running`,
-  `closing` or `finished`), stocks, holdings and cycles. A trial's detail
-  shows its theory and history score, its window, its forward record
-  (holdings, last target, cycles, orders, fills and budget), its records, and
-  what its next cycle may do.
+  `closing`, `finished`, or `qualified` once promoted), stocks, holdings and
+  cycles. A trial's detail shows its theory and history score, its window,
+  its forward record (holdings, last target, cycles, orders, fills and
+  budget), its assessment once concluded (result, forward t and the t needed,
+  the programme count, promotion and last review), its records, and what its
+  next cycle may do.
 - **Trial admissions** lists admission runs, with every admission and skip
   and its reason.
 
 The daily brief adds one `Forward trial` line per trial, read separately from
-the book: its state, stocks, window, cycles, orders, holdings and budget. A
-finished trial stays in the brief for a week. A brief whose trials were read
+the book: its state, stocks, window, cycles, orders, holdings and budget.
+Once a trial is assessed, a second line gives the result, its promotion and
+the last review. A finished
+trial stays in the brief for a week. A brief whose trials were read
 before its clock says they are unavailable.
 
 ## Commands
@@ -361,8 +494,9 @@ decision as JSON.
 `GET /v1/forward-trials` returns `trials` (oldest admission first), `runs`
 (the last 30, latest first), `decisions` (each lead's latest decision) and
 `books`: for each trial book, every sleeve's record (cycles, orders, open
-orders, fills, holdings, last target and budget), read from the book's journal
-when asked.
+orders, fills, holdings, last target and budget) and `standings`, each
+concluded trial sleeve's assessment, promotion and last review, read from the
+book's journal when asked.
 
 ## Storage
 
@@ -374,3 +508,8 @@ Migration `0139_forward_trials.sql` adds two immutable tables:
   unique.
 
 Updates and deletes are refused on both.
+
+Migration `0140_forward_trial_outcomes.sql` adds
+`mantik_forward_trial_outcomes`: one immutable row per concluded trial,
+referencing its trial and its history check. The trial and its plan are each
+unique. Schema 140 needs this release or later.

@@ -15,7 +15,9 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
+	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial/admit"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
@@ -100,12 +102,16 @@ func TestTrialCycleRunsEverySleeveOnItsOwnStocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	data.Balance = &reading
+	if _, err = AssembleTrialCycle("trial-book", trials, data, decided, execution); err == nil {
+		t.Fatal("a trial cycle was assembled without its benchmark observation")
+	}
+	data.Benchmark = trialTestBenchmark(t, execution)
 	in, err := AssembleTrialCycle("trial-book", trials, data, decided, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(in.Strategies) != 3 || in.Balance == nil || in.Qualification != nil {
-		t.Fatal(len(in.Strategies), in.Balance != nil, in.Qualification != nil)
+	if len(in.Strategies) != 3 || in.Balance == nil || in.Qualification != nil || in.Benchmark == nil {
+		t.Fatal(len(in.Strategies), in.Balance != nil, in.Qualification != nil, in.Benchmark != nil)
 	}
 	for i, entry := range in.Strategies {
 		trial := trials[i]
@@ -227,4 +233,18 @@ func trialTestBars(symbol string, sessions []alpaca.Session) []storage.DailyBar 
 		out = append(out, storage.DailyBar{AssetID: symbol, Symbol: symbol, Date: session.Date, Open: price, High: price, Low: price, Close: price, VWAP: price, Volume: 100000, ObservedAt: seen, PublishedAt: seen, AvailableAt: seen})
 	}
 	return out
+}
+
+// trialTestBenchmark is a hold-SPY index observation taken at at.
+func trialTestBenchmark(t *testing.T, at time.Time) *forward.BenchmarkObservation {
+	t.Helper()
+	b, err := admit.Benchmark()
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := NewBenchmarkObservation(b.StrategyID, "1.2", "contract fixture", at, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &obs
 }

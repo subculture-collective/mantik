@@ -154,7 +154,9 @@ Keep exploratory notes in `docs/research/` until they become stable references.
   retries, routes and readiness.
 - [Forward trials](forward-trials.md): admission of history-check leads to
   forward paper trials on a balance-funded trial book, the generated gate,
-  window and plan, the 8-trial and 64-symbol limits, command and route.
+  window and plan, the 8-trial and 64-symbol limits, the forward-only
+  assessment, promotion to a qualified sleeve, daily reviews, commands and
+  route.
 - [Independent SPY comparison](spy-comparison.md): retained-input reproduction,
   declared tolerances, source discrepancies and qualification limits.
 - [Portfolio gates and risk](portfolio-gates-and-risk.md): immutable gate
