@@ -6,7 +6,7 @@ import type { domain } from "@/api/types.gen";
 import { shortTime, unixSeconds } from "@/lib/time";
 import type { Cell, Pane, Row, Tone } from "@/table/pane";
 
-// feedNames in internal/cli/tui_home.go.
+// FeedNames in internal/overview/parts.go.
 const feedNames: Record<string, string> = {
   daily_bars: "Daily stock prices",
   social_bluesky_intake: "Bluesky posts",
