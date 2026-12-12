@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/hostinfo"
 	"git.subcult.tv/subculture-collective/mantik/internal/privatejournal"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
@@ -24,18 +25,13 @@ import (
 // briefNotificationConfig is explicit owner configuration, never server/model
 // output. Credentials are environment names, never argv or retained receipt data.
 type briefNotificationConfig struct{ URL, TokenEnv string }
-type briefRequest struct {
-	ServiceURL, BookID, Date string
-	AsOf                     time.Time
-	Benchmark                *service.BriefBenchmark
-	NotificationURL          string
-}
-type briefReceipt struct {
-	Request briefRequest
-	Source  service.BriefSource
-	Brief   service.DailyBrief
-	SHA256  string
-}
+
+// The request and receipt types are in internal/hostinfo, which reads saved
+// briefs for the web server too.
+type (
+	briefRequest = hostinfo.BriefRequest
+	briefReceipt = hostinfo.BriefReceipt
+)
 type briefDelivery struct{ ReceiptSHA256, Destination, IdempotencyKey string }
 
 var briefBookID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
