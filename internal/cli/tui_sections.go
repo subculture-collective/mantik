@@ -324,7 +324,7 @@ func loadWatches(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		}
 		n := posts[p.ID]
 		detail := func(width int) []string {
-			facts := [][2]string{{"Account", watchName(w)}, {"Looks for", strings.Join(p.Symbols, ", ")}, {"State", state}, {"Posts kept", fmt.Sprint(n)}, {"Posts may be", "up to " + plural(int(p.MaxObservationDelaySeconds/3600), "hour") + " old"}, {"Last read", shortTime(w.LastCheckedAt)}, {"Followed since", shortTime(w.Policy.RegisteredAt)}, {"Version", fmt.Sprint(w.Policy.Version)}, {"Account ID", p.AccountID}}
+			facts := [][2]string{{"Account", watchName(w)}, {"Looks for", watchStocks(p)}, {"State", state}, {"Posts kept", fmt.Sprint(n)}, {"Posts may be", "up to " + plural(int(p.MaxObservationDelaySeconds/3600), "hour") + " old"}, {"Last read", shortTime(w.LastCheckedAt)}, {"Followed since", shortTime(w.Policy.RegisteredAt)}, {"Version", fmt.Sprint(w.Policy.Version)}, {"Account ID", p.AccountID}}
 			if w.ConnectorError != "" {
 				facts = append(facts, [2]string{"Problem", strings.ReplaceAll(plainText(w.ConnectorError), "_", " ")})
 			}
@@ -344,7 +344,7 @@ func loadWatches(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 			}
 			return out
 		}
-		pane.rows = append(pane.rows, tuiRow{key: p.ID, value: w, detail: detail, cells: []tuiCell{textCell(watchName(w)), textCell(strings.Join(p.Symbols, ", ")), numCell(fmt.Sprint(n), float64(n)), toneCell(state, t), timeCell(w.LastCheckedAt)}})
+		pane.rows = append(pane.rows, tuiRow{key: p.ID, value: w, detail: detail, cells: []tuiCell{textCell(watchName(w)), textCell(watchStocks(p)), numCell(fmt.Sprint(n), float64(n)), toneCell(state, t), timeCell(w.LastCheckedAt)}})
 	}
 	return pane, nil
 }

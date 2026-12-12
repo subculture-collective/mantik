@@ -46,7 +46,7 @@ the book has changed.
 
 | Where | Keys |
 | --- | --- |
-| Social › Accounts | `b` follow an account, `e` change its stocks, `p` pause or resume it |
+| Social › Accounts | `b` follow an account, `e` change its stocks, `a` look for any stock, `p` pause or resume it |
 | Stocks | `i` investigate, `w` watch |
 | Portfolio › Paper book | `p` pause, `u` resume or `x` retire a strategy, `c` clear a halt, `d` record a deposit |
 | Trading › Collector | `a` run the collector now |
@@ -111,13 +111,19 @@ Mantik itself trades and protects positions in regular hours only.
 ## Following a Bluesky account
 
 ```bash
+mantik bluesky-watch --account name.bsky.social
 mantik bluesky-watch --account name.bsky.social --symbols AAPL,SPY
+mantik bluesky-watch --account name.bsky.social --any-stock
 mantik bluesky-watch --account name.bsky.social --pause
 ```
 
 This resolves the account's permanent ID on Bluesky's public API and writes a
-`research` [social watch](owned-social-watches.md). Repeating it with other
-symbols edits the watch. Posts are read only while the service runs with
+`research` [social watch](owned-social-watches.md). A new account looks for any
+listed US stock its posts name as `$SYMBOL`, unless `--symbols` lists up to 16.
+Repeating the command with `--symbols` or `--any-stock` edits the watch. In the
+app, leaving the Stocks field empty means any stock. Any-stock watches need the
+service's market view (`--paper-account-credentials-file`) to check that a
+symbol is a listed stock. Posts are read only while the service runs with
 [`--social-bluesky-journal`](owned-social-watches.md#bluesky-intake-14).
 
 ## Service routes

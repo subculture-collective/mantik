@@ -19,7 +19,9 @@ func blueskyClient(origin string) (*bluesky.Client, error) {
 	return bluesky.NewClientWithOrigin(origin, nil)
 }
 
-func openSocialBluesky(f socialBlueskyFlags, automaticDispatch bool) (*service.SocialBlueskyWorker, *bluesky.Journal, error) {
+// openSocialBluesky checks any-stock posts against stocks, the market view,
+// which may be nil.
+func openSocialBluesky(f socialBlueskyFlags, automaticDispatch bool, stocks service.StockChecker) (*service.SocialBlueskyWorker, *bluesky.Journal, error) {
 	if f.journal == "" && f.origin == "" {
 		return nil, nil, nil
 	}
@@ -34,7 +36,7 @@ func openSocialBluesky(f socialBlueskyFlags, automaticDispatch bool) (*service.S
 	if err != nil {
 		return nil, nil, err
 	}
-	worker, err := service.NewSocialBlueskyWorker(client, journal, automaticDispatch)
+	worker, err := service.NewSocialBlueskyWorker(client, journal, automaticDispatch, stocks)
 	if err != nil {
 		_ = journal.Close()
 		return nil, nil, err

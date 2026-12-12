@@ -13,7 +13,11 @@ existing Augr data or service is used.
 `previous_sha256` and `policy`. The policy contains:
 
 - Stable watch `id`, opaque `provider` and stable `account_id`.
-- A sorted, unique list of 1–16 intended instrument symbols.
+- A sorted, unique list of 1–16 intended instrument symbols, or an empty list
+  with `any_stock: true`. An any-stock watch matches a recording that names at
+  least one symbol. Only a `bluesky` watch with `behavior: research` may set
+  it; copy-follow and rule behaviours need a fixed list. Policies without the
+  field omit it, so their bytes and hashes are unchanged.
 - Intended `behavior`: `research`, `decision_review`, `configured_rule`, or
   the inactive `bounded_paper_follow` intent described in [copy sources](owned-copy-sources.md).
   Only `configured_rule` accepts a required `rule_id`.
@@ -460,7 +464,21 @@ records when its response was received and that body's SHA-256. Symbol-matched p
 journal above as `recorded_social_unqualified` captures bound to the current
 watch policy: symbols come from tag facets, `$TICKER` cashtags, or uppercase
 whole-word tokens for tickers of two or more characters, so a bare `A` never
-matches single-character ticker A. A repost is retained only with its explicit
+matches single-character ticker A.
+
+An any-stock watch takes only `$TICKER` cashtags and tag facets written with a
+`$`. Hashtags and bare uppercase words are ignored, because words such as `#AI`
+or `NOW` are also tickers. Each candidate is checked with Alpaca's asset
+endpoint through the market view (`--paper-account-credentials-file`) and kept
+only if it is an active, tradable `us_equity` on a listed exchange, not OTC.
+A post keeps at most 16 symbols, the first in symbol order. A post that names
+no listed stock is not captured. Checks are kept for 24 hours, and a cycle makes
+at most 10, so a post that waits for a check is read again on the next cycle.
+Without the market view, or when a check fails, the post is not captured and
+the watch reports `stock_check_not_configured` or `stock_check_unavailable`.
+A captured post opens one research case per kept symbol, as with a fixed list.
+
+A repost is retained only with its explicit
 parent reference, and requests research only when that parent is itself an
 active retained source, so cross-watch reposts deduplicate onto the parent
 claim instead of multiplying research. Write-once retained markers in the

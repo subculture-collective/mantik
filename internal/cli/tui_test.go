@@ -403,8 +403,10 @@ func TestTUIInvestigates(t *testing.T) {
 func TestTUIFollowsAccounts(t *testing.T) {
 	m := testTUI(t, tuiService(t, nil))
 	m.press("b", "@someone.else.com", "enter", "enter")
-	wantOnScreen(t, m, "Name at least one stock")
-	m.press("$test, spy", "enter")
+	if got, want := m.lastRun(t), "bluesky-watch --api-url "+m.env.base+" --account someone.else.com --any-stock --resume"; got != want {
+		t.Errorf("started %q, want %q", got, want)
+	}
+	m.press("b", "@someone.else.com", "enter", "$test, spy", "enter")
 	if got, want := m.lastRun(t), "bluesky-watch --api-url "+m.env.base+" --account someone.else.com --symbols SPY,TEST --resume"; got != want {
 		t.Errorf("started %q, want %q", got, want)
 	}
@@ -412,13 +414,29 @@ func TestTUIFollowsAccounts(t *testing.T) {
 	if got := m.lastRun(t); !strings.HasSuffix(got, "--account did:plc:someone --symbols QQQ,TEST") {
 		t.Errorf("started %q", got)
 	}
+	m.press("a", "y")
+	if got := m.lastRun(t); !strings.HasSuffix(got, "--account did:plc:someone --any-stock") {
+		t.Errorf("started %q", got)
+	}
 	m.press("p", "n")
-	if n := len(m.env.jobList()); n != 2 {
+	if n := len(m.env.jobList()); n != 4 {
 		t.Fatal("a refused change was made", n)
 	}
 	m.press("p", "y")
 	if got := m.lastRun(t); !strings.HasSuffix(got, "--account did:plc:someone --pause") {
 		t.Errorf("started %q", got)
+	}
+}
+
+func TestTUIShowsAnyStockWatches(t *testing.T) {
+	policy := socialwatch.Policy{ID: "watch-someone", Provider: "bluesky", AccountID: "did:plc:someone", Symbols: []string{}, AnyStock: true, Behavior: "research", MaxObservationDelaySeconds: 86400, Enabled: true}
+	m := testTUI(t, tuiService(t, map[string]any{"/v1/social-history": socialwatch.Catalog{ReceiverID: "receiver-1", Watches: []socialwatch.WatchView{{Policy: socialwatch.PolicyRecord{Command: socialwatch.PolicyCommand{Policy: policy}, SHA256: "abc"}, ConnectorHandle: "someone.example.com"}}, History: []socialwatch.Entry{}}}))
+	m.press("4")
+	wantOnScreen(t, m, "any stock", "Looks for")
+	m.press("a")
+	wantOnScreen(t, m, "already looks for any stock")
+	if n := len(m.env.jobList()); n != 0 {
+		t.Fatal("started a change that changes nothing", n)
 	}
 }
 
