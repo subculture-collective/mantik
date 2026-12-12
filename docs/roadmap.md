@@ -12,6 +12,8 @@ paper run of at least six months. 2.0, live trading, starts only after the
 portfolio beats SPY after costs over that run.
 
 The approved design is [the trading system design](plans/trading-system.md).
+The [research loop plan](plans/research-loop.md) (2026-12-11) joins its parts into
+one daily loop: scan, theory, history check, forward trial, plan and feedback.
 The work is tracked in
 [roadmap #47](https://github.com/subculture-collective/mantik/issues/47).
 
