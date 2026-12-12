@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategy/library"
@@ -60,6 +61,10 @@ func TestIncubationInputPinsRecipeAndSource(t *testing.T) {
 	newID, _ := after.Strategies[0].Strategy.Spec().ID()
 	if oldID == newID {
 		t.Fatal("recipe identity unchanged")
+	}
+	in.Balance = &allocation.AccountBalance{AccountID: "paper", Equity: "100"}
+	if withBalance, e := incubationRequest(in); e != nil || withBalance.Balance != in.Balance || withBalance.InputSHA256 == after.InputSHA256 {
+		t.Fatal("an account-balance reading must reach the runner and its hash", e)
 	}
 	in.Strategies[0].Library = nil
 	if _, e = incubationRequest(in); e == nil {

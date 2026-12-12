@@ -44,7 +44,7 @@ func incubationRequestFromJournal(ctx context.Context, in incubationInput, journ
 	if e != nil {
 		return service.IncubationRequest{}, e
 	}
-	req := service.IncubationRequest{Qualification: in.Qualification, ID: in.ID, InputSHA256: hash, DecidedAt: in.DecidedAt, ExecuteAt: in.ExecuteAt, Quotes: in.Quotes, Limits: in.Limits, SellLimits: in.SellLimits, Fees: in.Fees, Calendar: in.Calendar, Protective: in.Protective}
+	req := service.IncubationRequest{Qualification: in.Qualification, ID: in.ID, InputSHA256: hash, DecidedAt: in.DecidedAt, ExecuteAt: in.ExecuteAt, Quotes: in.Quotes, Limits: in.Limits, SellLimits: in.SellLimits, Fees: in.Fees, Calendar: in.Calendar, Protective: in.Protective, Balance: in.Balance}
 	if in.Protective {
 		return req, nil
 	}
