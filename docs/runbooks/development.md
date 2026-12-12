@@ -2,8 +2,9 @@
 
 ## Toolchain and checks
 
-Use `mise install` and `mise exec -- COMMAND`, or place Go 1.26.9 on PATH.
-Docker Compose and Python 3 are needed for container and integration checks.
+Use `mise install` and `mise exec -- COMMAND`, or place Go 1.26.9, Node 26.15.0
+and pnpm 12.29.0 on PATH. Docker Compose and Python 3 are needed for container
+and integration checks.
 
 ```bash
 mise exec -- make verify
@@ -11,6 +12,31 @@ mise exec -- make test-race
 mise exec -- make test-integration
 make compose-build
 ```
+
+### The web app
+
+`web/` holds the React app that `mantik web` serves (see
+[Web app](../reference/web-app.md)). `make web` runs, in `web/`,
+`pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test`
+(Vitest) and `pnpm build`. Vite writes the build into `internal/web/dist`, and
+Go embeds that directory. `make build` and `make verify` run `make web` first.
+The Docker image builds it in a Node stage, so `make compose-build`,
+`scripts/install.sh` and the release image need no host Node.
+
+Git ignores the build and `web/node_modules`; only `internal/web/dist/.gitkeep`
+is tracked, so a fresh checkout compiles without Node:
+
+```bash
+mise exec -- go vet ./...
+mise exec -- go test ./internal/web/...
+```
+
+Without a build, `mantik web` shows a placeholder page. For live work on the
+app, run `mantik web` and, in `web/`, `pnpm dev`; the dev server forwards `/v1`
+to `127.0.0.1:40881`. Add a package with `pnpm add` and commit
+`web/pnpm-lock.yaml`. The Node and pnpm versions appear in `mise.toml`,
+`web/package.json` (`packageManager`), the `Dockerfile` and both GitHub
+workflows; `make install-check` fails when they differ.
 
 The integration harness creates a uniquely named PostgreSQL container and a
 Go 1.26.9 test container. They share only the disposable database network

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
@@ -84,7 +85,7 @@ func newHomeHarness(t *testing.T, answers map[string]any) (*harness, *homeServic
 	svc := newHomeServer(t, answers)
 	u, _ := url.Parse(svc.URL)
 	var err error
-	h.server, err = New(Config{Service: u, Token: testToken, Secret: h.secret, Host: fakeHost{}, Log: slog.New(slog.NewTextHandler(&h.log, nil)), Now: func() time.Time { return h.now }})
+	h.server, err = New(Config{Service: u, Token: testToken, Secret: h.secret, Host: fakeHost{}, App: fstest.MapFS{}, Log: slog.New(slog.NewTextHandler(&h.log, nil)), Now: func() time.Time { return h.now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +212,7 @@ func TestWebHomeServiceRefusesTheToken(t *testing.T) {
 	svc := newHomeServer(t, homeAnswers())
 	su, _ := url.Parse(svc.URL)
 	var err error
-	h.server, err = New(Config{Service: su, Token: "wrong", Secret: h.secret, Host: fakeHost{}, Log: slog.New(slog.NewTextHandler(&h.log, nil)), Now: func() time.Time { return h.now }})
+	h.server, err = New(Config{Service: su, Token: "wrong", Secret: h.secret, Host: fakeHost{}, App: fstest.MapFS{}, Log: slog.New(slog.NewTextHandler(&h.log, nil)), Now: func() time.Time { return h.now }})
 	if err != nil {
 		t.Fatal(err)
 	}

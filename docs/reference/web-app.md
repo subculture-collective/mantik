@@ -4,8 +4,9 @@
 user, like the terminal app, and keeps the service token on the server: the
 browser signs in to `mantik web`, and `mantik web` adds the token when it
 forwards a read to the service. [ADR-0004](../adr/0004-web-frontend.md)
-records why. The page it serves is a placeholder until the React app lands (roadmap
-#333).
+records why. The app is a React and TypeScript single-page app built with Vite
+and embedded in the binary (roadmap #333). So far it is one page that says
+Mantik and has a sign-out button.
 
 ## Running it
 
@@ -126,6 +127,38 @@ A part that could not be read is empty (or left out) and named in `failed`; the
 answer is still `200`. A list with nothing in it is `[]`, not `null`. The route
 shows the first paper book; picking another is not yet possible.
 
+## The app and its build
+
+The source is in `web/`: React, TypeScript, Vite, pnpm and Vitest. `make web`
+installs packages from `web/pnpm-lock.yaml`, type-checks, lints, runs the tests
+and builds. Vite writes the build to `internal/web/dist`, which
+`internal/web/app.go` embeds with `//go:embed all:dist`. `make build` and
+`make verify` run `make web` first, and the Dockerfile builds the app in a Node stage,
+so the binary in the image, and the CLI `scripts/install.sh` copies out of it,
+serve the app. Node and pnpm versions are pinned in `mise.toml`.
+
+Git tracks only `internal/web/dist/.gitkeep`. A checkout that never built the
+app still passes `go vet ./...` and `go test ./...`. In a binary built that
+way, `GET /` shows a placeholder page, and every other path that is not a
+service route answers 404.
+
+What the server does with a signed-in request that is not `/v1/...` or
+`/api/...`:
+
+- A path that names a file in the build gets that file, with a content type
+  chosen from its extension.
+- Files under `/assets/`, whose names carry a content hash, get
+  `Cache-Control: public, max-age=31536000, immutable`. `index.html` and the
+  other files get `Cache-Control: no-cache`.
+- A path with no file extension that matches no file gets `index.html` with
+  status 200, so a client-side route such as `/stocks/ACHR` loads on a reload.
+- A missing path with a file extension, such as an old
+  `/assets/index-abc123.js`, answers 404, not `index.html`.
+- Paths with a segment that starts with a dot answer 404.
+
+The sign-in page and the security headers are unchanged. The Vite build has no
+inline script, so the content security policy needs no script exception.
+
 ## On the tailnet
 
 [Web app on the tailnet](../runbooks/web-app.md) runs `mantik web` as a user
@@ -135,5 +168,4 @@ before the host firewall sees it, so the sign-in is what limits access.
 
 ## Not yet
 
-- The React app and its build.
 - Local routes for logs, private files and jobs.

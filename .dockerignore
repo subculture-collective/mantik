@@ -4,6 +4,9 @@
 !.env.example
 **/node_modules
 **/dist
+# The image builds the web app in its own Node stage.
+web/dist
+internal/web/dist
 **/.next
 **/bin
 **/coverage

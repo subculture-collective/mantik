@@ -28,6 +28,16 @@ jobs:
         go-version-file: go.mod
         cache: true
         cache-dependency-path: go.sum
+    # Same versions as mise.toml and web/package.json; scripts/test_web_build.py
+    # fails when they drift apart.
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      with:
+        package_json_file: web/package.json
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      with:
+        node-version: 26.15.0
+        cache: pnpm
+        cache-dependency-path: web/pnpm-lock.yaml
     - name: Verify Mantik
       run: make verify
     - name: Build container images

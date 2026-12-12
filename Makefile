@@ -7,7 +7,7 @@ SHELL := /usr/bin/env bash
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*##"; printf "Commands:\n"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-verify: fmt-check lint test build compose-config open-pilot-check pilot-check backtesting-contract-check recovery-contract-check release-preflight-check rehearsal-check model-outage-check spy-check-contract-check install-check ## Run all checks
+verify: fmt-check lint test web build compose-config open-pilot-check pilot-check backtesting-contract-check recovery-contract-check release-preflight-check rehearsal-check model-outage-check spy-check-contract-check install-check ## Run all checks
 
 fmt: ## Format Go files
 	@find cmd internal migrations research/options scripts/testshard scripts/spycheck scripts/gatecheck scripts/capitalcheck scripts/kalshicheck -name '*.go' -print0 | xargs -0 -r gofmt -w
@@ -40,8 +40,11 @@ fmt-check: ## Check formatting without changing sources
 compose-build: ## Build local container images without starting services
 	docker compose build
 
-.PHONY: build install install-service demo test-race test-race-cli test-race-other test-race-service test-integration
-build: ## Build the Mantik CLI/service
+.PHONY: web build install install-service demo test-race test-race-cli test-race-other test-race-service test-integration
+web: ## Check and build the web app into internal/web/dist (needs Node and pnpm from mise.toml)
+	cd web && pnpm install --frozen-lockfile && pnpm typecheck && pnpm lint && pnpm test && pnpm build
+
+build: web ## Build the web app, then the Mantik CLI/service with it embedded
 	go build -trimpath -o bin/mantik ./cmd/mantik
 
 PREFIX ?= $(HOME)/.local
@@ -94,6 +97,7 @@ release-preflight-check: ## Check source/image preflight guards without starting
 install-check: ## Check the one-command installer contract without installing anything
 	python3 -m unittest discover -s scripts -p 'test_install.py'
 	python3 -m unittest discover -s scripts -p 'test_release_workflow.py'
+	python3 -m unittest discover -s scripts -p 'test_web_build.py'
 
 rehearsal-check: ## Check isolated model outage and rehearsal cleanup without external services
 	python3 -m unittest discover -s scripts -p 'test_rehearsal*.py'

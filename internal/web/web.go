@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -44,6 +45,9 @@ type Config struct {
 	Log       *slog.Logger
 	Now       func() time.Time
 	Transport http.RoundTripper
+	// App is the built React app. Nil means the one embedded in the binary.
+	// Without an index.html in it, the server shows a placeholder page.
+	App fs.FS
 }
 
 // Server is the web app's HTTP handler.
@@ -88,12 +92,11 @@ func New(cfg Config) (*Server, error) {
 	mux.Handle("/api/", s.signedIn(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, "there is no such route", "not_found")
 	})))
-	mux.Handle("GET /{$}", s.signedIn(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(placeholder)
-	})))
-	mux.Handle("/", s.signedIn(http.NotFoundHandler()))
+	app := cfg.App
+	if app == nil {
+		app = builtApp()
+	}
+	mux.Handle("/", s.signedIn(appHandler(app)))
 	s.handler = http.NewCrossOriginProtection().Handler(mux)
 	return s, nil
 }
