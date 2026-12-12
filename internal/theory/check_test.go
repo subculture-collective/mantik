@@ -61,6 +61,11 @@ func TestCheckValidate(t *testing.T) {
 		"score above":    func(c *Check) { c.Score = new(1.5) },
 		"score below":    func(c *Check) { c.Score = new(-0.1) },
 		"too big":        func(c *Check) { c.Inputs.Trials = []string{strings.Repeat("x", MaxCheckBytes)} },
+		"lead data drop": func(c *Check) { c.DataDrop = true },
+		"repeat data drop": func(c *Check) {
+			c.Status, c.Score, c.Results, c.Inputs.Trials, c.DataDrop = Dropped, nil, nil, []string{}, true
+			c.Repeats = &Ref{SetID: "20261201T150000Z-LEE", Number: 1}
+		},
 	} {
 		c := validCheck()
 		change(&c)
@@ -76,6 +81,10 @@ func TestCheckValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Status, c.Results = Failed, nil
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	c.Status, c.DataDrop = Dropped, true
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}

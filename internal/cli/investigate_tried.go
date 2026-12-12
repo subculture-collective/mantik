@@ -26,7 +26,7 @@ var triedTheoryStage = map[string]string{
 	theoryrecord.NotKept:   "not kept when proposed",
 	theoryrecord.Waiting:   "waiting for its history check",
 	theoryrecord.Checking:  "in its history check",
-	theoryrecord.Unchecked: "no verdict, because its history check could not run; it may be proposed again",
+	theoryrecord.Unchecked: "no verdict, because its history check could not run or its data could not test it; it may be proposed again",
 	theoryrecord.Dropped:   "FAILED the history check",
 	theoryrecord.Lead:      "a lead from the history check, waiting for a forward paper trial",
 	theoryrecord.InTrial:   "in a forward paper trial",

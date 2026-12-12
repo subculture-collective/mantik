@@ -23,6 +23,9 @@ func theoryStageCell(t theory.Theory, c *theory.Check, r *theoryrecord.Record) t
 		}
 		return toneCell("repeat", toneDim)
 	case theoryrecord.Unchecked:
+		if n := len(r.Checks); n > 0 && r.Checks[n-1].DataDrop {
+			return toneCell("no verdict: its data", toneBad)
+		}
 		return toneCell("no verdict: every check failed", toneBad)
 	case theoryrecord.InTrial:
 		return toneCell("in forward trial", toneGood)

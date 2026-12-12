@@ -170,6 +170,22 @@ func TestMarkRepeats(t *testing.T) {
 	}
 }
 
+// A theory the history check dropped for its data got no verdict on its
+// rule, so it neither counts as failed nor blocks a later copy.
+func TestDataDropDoesNotBlock(t *testing.T) {
+	day := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	thin := set(t, "LEE", day, spec("lee_thin", 5))
+	drop := check(thin, 1, 1, theory.Dropped, "its stocks have 40 sessions after the spec's 5-session warm-up; the check needs 126")
+	drop.DataDrop = true
+	prior := Build([]theory.Set{thin}, []theory.Check{drop}, nil, nil)
+	if r := prior[0]; r.Stage != Unchecked || r.Blocks() || r.Failed || !strings.Contains(r.Reason, "40 sessions") || !r.Checks[0].DataDrop {
+		t.Fatalf("data drop: %+v", r)
+	}
+	if got := MarkRepeats(set(t, "LEE", day.Add(24*time.Hour), spec("lee_thin_again", 5)), prior); got.Theories[0].Status != theory.Kept || got.Theories[0].Repeats != nil {
+		t.Fatalf("a rule dropped for its data may be tried again: %+v", got.Theories[0])
+	}
+}
+
 func TestFirstBlockingTakesTheEarliest(t *testing.T) {
 	day := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
 	a := set(t, "LEE", day, spec("a", 5))

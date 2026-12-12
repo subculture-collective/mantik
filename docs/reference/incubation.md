@@ -211,7 +211,9 @@ of the decision clock, so that cycle keeps its refusal.
 
 The safety configuration contains `QuotesFile` (an absolute path), `Symbols`,
 `Fees`, `MaximumHoldingSeconds` (1 second through 90 days), and `IntervalSeconds`
-(1–60 seconds). It is read once when supervision starts. `QuotesFile` must differ
+(1–60 seconds). It is read once when supervision starts. The holding limit
+applies to every sleeve except a qualified one, which holds as long as its
+rule says; a demoted or retired sleeve is limited again. `QuotesFile` must differ
 from both configuration and cycle paths. The configuration and quote file must
 be regular files owned by the invoking user with mode 0600; symlinks are refused.
 They are service configuration, never strategy or model output.

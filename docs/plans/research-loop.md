@@ -62,6 +62,17 @@ missing.
   balance, split by inverse volatility, at most 20% per strategy and 5% per
   stock. The rest stays cash. Step 4 adds a book funding mode that reads this
   balance instead of a fixed opening amount.
+- **Trials run on a second paper account.** The owner created it on
+  2026-12-12, and the trial book `trial-book` opened on it with $100,000.
+- **Promoted strategies have no time limit.** A strategy that passes its
+  forward trial holds a position as long as its rule says; its breakers,
+  reviews and the book's brakes still apply. A trial keeps its fixed terms.
+- **Data does not block a later try.** A history-check drop for the theory's
+  data (a stock not listed and tradable, too little history, or a corporate
+  action the check cannot adjust for) gives no verdict, so a later theory with
+  the same rule is checked again.
+- **Desk declarations leave out the outcome counts,** so the desk keeps seeing
+  only data after its model's cutoff.
 
 ## The loop
 
@@ -290,14 +301,14 @@ before the next starts.
    ([reference](../reference/theory-check.md)).
 4. **Forward trials** (built, released as v0.1.20). Admission, declarations,
    the trial pool's daily cycle, and trials in the app and brief
-   ([reference](../reference/forward-trials.md)). Trials start once the owner
-   sets up the second paper account.
+   ([reference](../reference/forward-trials.md)). Trials run on the second
+   paper account since 2026-12-12.
 5. **Forward test and plan** (built, released as v0.1.21). The forward-only
    assessment policy, promotion to a qualified sleeve on the trial book whose
    targets join the trial book's daily cycle, daily reviews of promoted
    sleeves, and outcomes in the app and brief
    ([reference](../reference/forward-trials.md#assessment)).
-6. **Feedback** (built, not yet released). Theory records read back by
+6. **Feedback** (built, released as v0.1.22). Theory records read back by
    research and the desk, and repeats dropped
    ([reference](../reference/theories.md#theory-records)).
 

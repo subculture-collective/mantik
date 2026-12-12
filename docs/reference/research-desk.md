@@ -89,7 +89,10 @@ without the field hashes and prompts exactly as before.
 The counts come from history checks that read years of prices before the
 model's cutoff, and from forward trials. They are aggregates, not prices, but
 they do carry some knowledge of earlier markets into a desk that otherwise
-sees only data after the cutoff. Leave the field out when that matters.
+sees only data after the cutoff. Leave the field out when that matters. Owner
+decision, 2026-12-12: Mantik's own desk declarations leave it out, so the desk
+keeps seeing only data after its model's cutoff. Investigations still get
+their stock's tried theories as a record.
 
 ## Tools and evidence
 

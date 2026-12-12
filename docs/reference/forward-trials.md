@@ -257,7 +257,8 @@ worker watches at most 64 symbols, which is why admission caps the book at 64.
 
 Every safeguard of the rehearsal applies to each trial sleeve:
 
-- the safety worker sells a sleeve's shares at the 90-day holding limit;
+- the safety worker sells a trial sleeve's shares at the 90-day holding
+  limit; a [promoted](#promotion) sleeve has no time limit;
 - risk breakers, retirement and review exits act on that sleeve alone;
 - no trial buys unless the book's own orders and fills were reconciled with
   the account within the last minute and the safety worker is running and
@@ -403,9 +404,16 @@ step.
 - **Daily plan.** From the next cycle, the sleeve's targets are in the trial
   book's plan, and the brief and terminal app show it as `qualified`.
 
-The trial's 90-day holding limit still applies: the trial book's safety policy
-sells any position held 90 days, and a promoted rule then buys again only if
-its rule says so.
+A promoted sleeve has no time limit (owner decision, 2026-12-12): it holds a
+position as long as its rule says. The safety worker skips the policy's
+90-day holding limit for a qualified sleeve. Its risk breakers, retirement,
+daily reviews, the book's loss brakes and owner controls still apply. A
+demoted or retired sleeve is no longer qualified, so the limit applies to it
+again and it sells what it holds.
+
+A trial sleeve keeps its trial's terms: it sells a position 5 days before it
+has been held 90 days, and buys again only if its rule says so. The trial is
+a fixed test, and its assessment counts on positions inside those terms.
 
 ### Daily reviews
 

@@ -169,15 +169,21 @@ drops the theory, and its reason is recorded.
 
 | Dropped because | |
 | --- | --- |
-| X is not an active, tradable US stock on a listed exchange in Alpaca's asset list | Read before any bars. |
-| X has a *kind* on *date* that the check cannot adjust for (*why*) | A spin-off or another action that hands holders other shares. |
-| its stocks have N sessions after the spec's warm-up; the check needs 126 | Too little shared history. |
+| X is not an active, tradable US stock on a listed exchange in Alpaca's asset list | Read before any bars. A data drop. |
+| X has a *kind* on *date* that the check cannot adjust for (*why*) | A spin-off or another action that hands holders other shares. A data drop. |
+| its stocks have N sessions after the spec's warm-up; the check needs 126 | Too little shared history. A data drop. |
 | its base run asked for a short position, which the check's cash account cannot hold | The run stopped at its first short target. The same applies to the stress run. A neighbour that asks for one is reported as skipped. |
 | its base run never traded | No fill at all. |
 | it never held a position at a $1000 budget | Cash on every session. |
 | it lost X% after costs over the whole window | The base run's return is zero or less. |
 | at 20 basis points of slippage it returned X% | The stress run's return is zero or less. |
 | after the proposer's training cutoff (date) it returned X% over N sessions | Applies only when the cutoff is known and at least 60 sessions follow it. |
+
+The first three are data drops: the check could not test the rule on the
+theory's stocks, which says nothing about the rule. The check records
+`data_drop: true`, the theory gets no verdict, and a later theory with the
+same rule on the same stocks is checked again (owner decision, 2026-12-12; see
+[Repeats](theories.md#repeats)). Every other drop is a verdict on the rule.
 
 A theory that is not dropped becomes a `lead`. Its reason gives the base and
 stress returns and the return after the cutoff, or says the cutoff is unknown
@@ -286,6 +292,7 @@ The evidence reference names the last theory checked, as
 | `repeat of SET/N` | Dropped as a repeat of an earlier theory, when it was proposed or by the check |
 | `failed (1 of 3)` | The latest attempt failed |
 | `no verdict: every check failed` | All three attempts failed |
+| `no verdict: its data` | Dropped for its data; the reason is in the check |
 | `—` | Dropped when it was proposed, so never checked |
 
 The column is called Stage: after admission it shows the

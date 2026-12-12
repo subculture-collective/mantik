@@ -46,7 +46,8 @@ type OutcomeCounts struct {
 	Tried int `json:"tried"`
 	// Waiting counts theories waiting for or in their history check.
 	Waiting int `json:"waiting"`
-	// Unchecked counts theories whose three check attempts all failed.
+	// Unchecked counts theories with no verdict: their three check attempts
+	// all failed, or the check dropped them for their data.
 	Unchecked    int `json:"unchecked"`
 	CheckDropped int `json:"check_dropped"`
 	Leads        int `json:"leads"`

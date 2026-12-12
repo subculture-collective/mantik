@@ -318,11 +318,20 @@ func (w *IncubationSafetyWorker) coverageSnapshot(store IncubationStore, state a
 		if err != nil {
 			return healthCheck(false, "book_safety_state_unavailable", at)
 		}
-		if !opened.IsZero() && !at.Before(opened.Add(w.policy.MaximumHolding)) || snap.Risk.Breakers[owner.StrategyID] || snap.Risk.Retired[owner.StrategyID] || account.ReviewExitRequired(state, sleeve, owner.StrategyID, at) {
+		if w.holdingDue(state, sleeve, opened, at) || snap.Risk.Breakers[owner.StrategyID] || snap.Risk.Retired[owner.StrategyID] || account.ReviewExitRequired(state, sleeve, owner.StrategyID, at) {
 			return healthCheck(false, "book_safety_protection_due", at, "sleeve:"+sleeve)
 		}
 	}
 	return check
+}
+
+// holdingDue reports whether a sleeve has held its position past the
+// policy's maximum holding. A qualified sleeve has no time limit: it holds as
+// long as its rule says, and its breakers, retirement, daily reviews and the
+// book's brakes still apply. A demoted or retired sleeve is no longer
+// qualified, so the limit applies to it again.
+func (w *IncubationSafetyWorker) holdingDue(state account.CappedState, sleeve string, opened, at time.Time) bool {
+	return !opened.IsZero() && !at.Before(opened.Add(w.policy.MaximumHolding)) && account.Qualification(state, sleeve) == nil
 }
 
 func (w *IncubationSafetyWorker) cycle(ctx context.Context, clock Clock) (account.CappedState, error) {
@@ -379,7 +388,7 @@ func (w *IncubationSafetyWorker) cycle(ctx context.Context, clock Clock) (accoun
 			return state, err
 		}
 		openedBySleeve[sleeve] = opened
-		if snap.Risk.Breakers[owner.StrategyID] || snap.Risk.Retired[owner.StrategyID] || account.ReviewExitRequired(state, sleeve, owner.StrategyID, at) || !opened.IsZero() && !at.Before(opened.Add(w.policy.MaximumHolding)) {
+		if snap.Risk.Breakers[owner.StrategyID] || snap.Risk.Retired[owner.StrategyID] || account.ReviewExitRequired(state, sleeve, owner.StrategyID, at) || w.holdingDue(state, sleeve, opened, at) {
 			trigger[sleeve] = true
 		}
 		id := bindings[sleeve]

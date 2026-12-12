@@ -31,7 +31,8 @@ const (
 	Waiting = "waiting"
 	// Checking: its latest history check failed and attempts remain.
 	Checking = "checking"
-	// Unchecked: every history-check attempt failed, so it got no verdict.
+	// Unchecked: it got no verdict, because every history-check attempt
+	// failed or the check dropped it for its data, not its rule.
 	Unchecked = "unchecked"
 	// Dropped: the history check dropped it.
 	Dropped = "dropped"
@@ -48,12 +49,14 @@ const (
 
 // Check is one history-check attempt, without its inputs and runs.
 type Check struct {
-	Attempt   int         `json:"attempt"`
-	Status    string      `json:"status"`
-	Reason    string      `json:"reason"`
-	Score     *float64    `json:"score,omitempty"`
-	Repeats   *theory.Ref `json:"repeats,omitempty"`
-	CheckedAt time.Time   `json:"checked_at"`
+	Attempt int         `json:"attempt"`
+	Status  string      `json:"status"`
+	Reason  string      `json:"reason"`
+	Score   *float64    `json:"score,omitempty"`
+	Repeats *theory.Ref `json:"repeats,omitempty"`
+	// DataDrop marks a drop for the theory's data, not its rule.
+	DataDrop  bool      `json:"data_drop,omitempty"`
+	CheckedAt time.Time `json:"checked_at"`
 }
 
 // Trial is the forward trial a lead was admitted to.
@@ -111,8 +114,9 @@ func (r Record) Ref() theory.Ref { return theory.Ref{SetID: r.SetID, Number: r.N
 // Blocks reports whether a later theory with the same rule on the same
 // stocks is a repeat of this one. Every kept theory blocks while it waits,
 // is checked, leads or trades, and after any verdict. A theory whose every
-// history check failed got no verdict, so a later copy may try again; a
-// theory dropped when proposed, or as a repeat, was never tried.
+// history check failed, or that the check dropped for its data, got no
+// verdict, so a later copy may try again; a theory dropped when proposed,
+// or as a repeat, was never tried.
 //
 // A trial ended by an outage (aborted_operational) is not a failure, but it
 // still blocks: a strategy gets one forward trial, and admission would
@@ -144,7 +148,7 @@ func Build(sets []theory.Set, checks []theory.Check, trials []forwardtrial.Trial
 	attempts := map[theory.Ref][]Check{}
 	for _, c := range checks {
 		k := theory.Ref{SetID: c.SetID, Number: c.Number}
-		attempts[k] = append(attempts[k], Check{Attempt: c.Attempt, Status: c.Status, Reason: c.Reason, Score: c.Score, Repeats: c.Repeats, CheckedAt: c.CheckedAt})
+		attempts[k] = append(attempts[k], Check{Attempt: c.Attempt, Status: c.Status, Reason: c.Reason, Score: c.Score, Repeats: c.Repeats, DataDrop: c.DataDrop, CheckedAt: c.CheckedAt})
 	}
 	admitted := map[theory.Ref]forwardtrial.Trial{}
 	for _, t := range trials {
@@ -212,6 +216,8 @@ func stage(r *Record) {
 		r.Stage, r.Reason = Lead, last.Reason
 	case last.Status == theory.Dropped && last.Repeats != nil:
 		r.Stage, r.Reason, r.Repeats = Repeat, last.Reason, last.Repeats
+	case last.Status == theory.Dropped && last.DataDrop:
+		r.Stage, r.Reason = Unchecked, last.Reason
 	case last.Status == theory.Dropped:
 		r.Stage, r.Reason, r.Failed = Dropped, last.Reason, true
 	case len(r.Checks) >= theory.MaxCheckAttempts:

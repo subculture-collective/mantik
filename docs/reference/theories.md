@@ -83,11 +83,16 @@ verdict or is still being tested:
 | Earlier theory | Blocks a repeat | Counts as failed |
 | --- | --- | --- |
 | waiting for or in its history check | yes | no |
-| dropped by its history check, for any reason | yes | yes |
+| dropped by its history check for its rule: it shorted, never traded or held, or lost | yes | yes |
+| dropped by its history check for its data: a stock not listed and tradable, too little history, or a corporate action the check cannot adjust for | no | no |
 | a lead, in a forward trial, or its trial passed | yes | no |
 | its forward trial failed | yes | yes |
 | its forward trial ended as `aborted_operational` | yes | no |
 | all three check attempts failed, so it has no verdict | no | no |
+
+A data drop says nothing about the rule, so it neither blocks a repeat nor
+counts as failed (owner decision, 2026-12-12). Its stage is `unchecked`, like
+a theory whose every check failed, and its check carries `data_drop: true`.
 | dropped when proposed, or itself a repeat | no | no |
 
 A failed theory is one the history check dropped or whose forward trial
@@ -185,8 +190,8 @@ symbol or strategy ID, or any query parameter, answers `400`. Each record has:
 - `rule`, for a kept theory, as in [Repeats](#repeats);
 - `stage`: `not_kept`, `repeat`, `waiting`, `checking`, `unchecked`,
   `dropped`, `lead`, `trial`, `passed`, `failed` or `aborted`;
-- `failed`: true when the history check dropped it or its forward trial
-  failed;
+- `failed`: true when the history check dropped it for its rule or its
+  forward trial failed;
 - `reason`: why it is at that stage;
 - `repeats`: the theory it repeats, if any;
 - `checks`: every history-check attempt, with its status, reason, score and
@@ -246,7 +251,8 @@ the stock investigated, kept or dropped, its stage, its name and cadence or
 why it was dropped, the stocks it trades and the reason. The Stage column
 reads `waiting`, `lead` with its score, `dropped:` with the reason,
 `failed (n of 3)`, `—` for a theory dropped when it was proposed,
-`repeat of SET/N`, `no verdict` after three failed check attempts, or the
+`repeat of SET/N`, `no verdict` after three failed check attempts or a drop
+for the theory's data, or the
 forward trial's stage. Opening a row shows the spec, the proposer, each piece
 of evidence it cites, the
 [history check](theory-check.md#in-the-terminal-app) and a RECORD section with

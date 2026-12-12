@@ -172,7 +172,7 @@ func TestRisingTheoryIsALead(t *testing.T) {
 
 func TestLosingTheoryIsDropped(t *testing.T) {
 	c, _ := check(t, input(t, "claude-sonnet-5-5", sessions(2), -0.001))
-	if c.Status != theory.Dropped || !strings.HasPrefix(c.Reason, "it lost ") || c.Score != nil || c.Results == nil || c.Results.Stress.Role != "stress" || len(c.Results.Neighbours) != 2 {
+	if c.Status != theory.Dropped || !strings.HasPrefix(c.Reason, "it lost ") || c.Score != nil || c.DataDrop || c.Results == nil || c.Results.Stress.Role != "stress" || len(c.Results.Neighbours) != 2 {
 		t.Fatalf("%s %s %+v", c.Status, c.Reason, c.Results)
 	}
 }
@@ -226,6 +226,10 @@ func TestDropsAndFailures(t *testing.T) {
 			if c.Status != tc.status || !strings.Contains(c.Reason, tc.reason) || c.Score != nil {
 				t.Fatalf("%s: %s", c.Status, c.Reason)
 			}
+			// Every drop here is for the theory's data, not its rule.
+			if c.DataDrop != (tc.status == theory.Dropped) {
+				t.Fatal("data drop", c.DataDrop)
+			}
 			if tc.status == theory.Failed && name != "dropped" {
 				// A failed check before the base run started does not
 				// count toward n.
@@ -248,7 +252,7 @@ func TestShortTargetIsDropped(t *testing.T) {
 	raw, id := compile(t, spec.Definition{Name: "short_test", Gross: 1, Score: &spec.Expr{Op: "sub", Args: []*spec.Expr{{Op: "field", Field: "close"}, {Op: "mean", Window: 20, Args: []*spec.Expr{{Op: "field", Field: "close"}}}}}})
 	in.Set.Theories = []theory.Theory{{Number: 1, Spec: raw, Symbols: []string{"TEST"}, Reason: "It shorts.", Evidence: []string{"P1"}, Status: theory.Kept, StrategyID: id, Name: "short_test", Kind: "expression", Cadence: "daily", Warmup: 20}}
 	c, store := check(t, in)
-	if c.Status != theory.Dropped || !strings.Contains(c.Reason, "short position") || c.Results != nil || len(c.Inputs.Trials) != 1 {
+	if c.Status != theory.Dropped || !strings.Contains(c.Reason, "short position") || c.Results != nil || len(c.Inputs.Trials) != 1 || c.DataDrop {
 		t.Fatalf("%s %s %+v", c.Status, c.Reason, c.Inputs.Trials)
 	}
 	// The stopped run is in the registry, so it still counts as a try.

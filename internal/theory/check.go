@@ -51,7 +51,13 @@ type Check struct {
 	// Repeats, on a dropped check, names the earlier theory with the same
 	// rule on the same stocks that made this one a repeat. Such a check reads
 	// and runs nothing.
-	Repeats   *Ref          `json:"repeats,omitempty"`
+	Repeats *Ref `json:"repeats,omitempty"`
+	// DataDrop, on a dropped check, says the check dropped the theory for
+	// its data, not its rule: a stock is not a listed, tradable US stock,
+	// the stocks have too little history, or one has a corporate action the
+	// check cannot adjust for. That is no verdict on the rule, so a later
+	// theory with the same rule on the same stocks is checked again.
+	DataDrop  bool          `json:"data_drop,omitempty"`
 	Inputs    CheckInputs   `json:"inputs"`
 	Results   *CheckResults `json:"results,omitempty"`
 	StartedAt time.Time     `json:"started_at"`
@@ -190,6 +196,8 @@ func (c Check) Validate() error {
 		return fail("score")
 	case !c.Repeats.valid(), c.Repeats != nil && (c.Status != Dropped || c.Results != nil || len(c.Inputs.Trials) > 0 || c.Repeats.SetID == c.SetID && c.Repeats.Number == c.Number):
 		return fail("repeat")
+	case c.DataDrop && (c.Status != Dropped || c.Repeats != nil):
+		return fail("data drop")
 	}
 	if raw, err := json.Marshal(c); err != nil || len(raw) > MaxCheckBytes {
 		return fmt.Errorf("%w: a theory check is at most %d bytes", ErrInvalid, MaxCheckBytes)

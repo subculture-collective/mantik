@@ -512,3 +512,29 @@ func TestIncubationSharingABookWithCopyFollowCanOnlyExit(t *testing.T) {
 		t.Fatal(err, b.posts)
 	}
 }
+
+// A qualified sleeve holds as long as its rule says: the policy's holding
+// limit applies only until it is qualified and again once it is demoted.
+func TestIncubationSafetyHoldingLimitSkipsQualifiedSleeves(t *testing.T) {
+	w := &IncubationSafetyWorker{policy: IncubationSafetyPolicy{MaximumHolding: time.Hour}}
+	opened := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	at := opened.Add(400 * 24 * time.Hour)
+	state := account.CappedState{}
+	if !w.holdingDue(state, "s", opened, at) {
+		t.Fatal("a sleeve that is not qualified kept its position past the holding limit")
+	}
+	if w.holdingDue(state, "s", time.Time{}, at) || w.holdingDue(state, "s", opened, opened.Add(time.Hour-time.Nanosecond)) {
+		t.Fatal("a flat sleeve, or one inside the limit, was due")
+	}
+	state.Events = append(state.Events, account.BookCommand{Qualification: &forward.Assessment{SleeveID: "s", Status: "passed"}})
+	if w.holdingDue(state, "s", opened, at) {
+		t.Fatal("a qualified sleeve was sold at the holding limit")
+	}
+	if !w.holdingDue(state, "other", opened, at) {
+		t.Fatal("another sleeve's qualification lifted this sleeve's limit")
+	}
+	state.Events = append(state.Events, account.BookCommand{Review: &account.StrategyReview{SleeveID: "s", Action: "demote"}})
+	if !w.holdingDue(state, "s", opened, at) {
+		t.Fatal("a demoted sleeve kept its position past the holding limit")
+	}
+}

@@ -137,7 +137,7 @@ func Check(ctx context.Context, store strategytrial.Store, in Input, now func() 
 	}
 	c.Status, c.Reason = status, clip(reason, 600)
 	if c.Status != theory.Dropped {
-		c.Repeats = nil
+		c.Repeats, c.DataDrop = nil, false
 	}
 	if c.Status == theory.Lead {
 		c.Score = c.Results.Deflated.Value
@@ -179,6 +179,7 @@ func run(ctx context.Context, store strategytrial.Store, in Input, c *theory.Che
 		}
 	}
 	if len(unlisted) > 0 {
+		c.DataDrop = true
 		return theory.Dropped, strings.Join(unlisted, ", ") + " is not an active, tradable US stock on a listed exchange in Alpaca's asset list", nil
 	}
 	data, err := prepare(in, c)
@@ -186,6 +187,7 @@ func run(ctx context.Context, store strategytrial.Store, in Input, c *theory.Che
 		return "", "", err
 	}
 	if data.drop != "" {
+		c.DataDrop = true
 		return theory.Dropped, data.drop, nil
 	}
 	base, err := spec.CompileFor(def, len(in.Assets))
@@ -198,6 +200,7 @@ func run(ctx context.Context, store strategytrial.Store, in Input, c *theory.Che
 	first := len(data.calendar) - data.sessions(base.Spec().Warmup)
 	c.Inputs.From, c.Inputs.Sessions = data.calendar[first], len(data.calendar)-first
 	if c.Inputs.Sessions < MinSessions {
+		c.DataDrop = true
 		return theory.Dropped, fmt.Sprintf("its stocks have %d sessions after the spec's %d-session warm-up; the check needs %d", max(0, c.Inputs.Sessions), base.Spec().Warmup, MinSessions), nil
 	}
 	results := &theory.CheckResults{Neighbours: []theory.Run{}, Years: []theory.Year{}}
