@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
@@ -61,9 +62,11 @@ type harness struct {
 	cookie  string // a signed-in session, set by tests that need one
 }
 
-func newHarness(t *testing.T) *harness { return newHarnessWithApp(t, nil) }
+// newHarness serves no built app, so the tests do not depend on whether this
+// checkout ran the frontend build.
+func newHarness(t *testing.T) *harness { return newHarnessWithApp(t, fstest.MapFS{}) }
 
-// newHarnessWithApp serves app instead of the build embedded in the binary.
+// newHarnessWithApp serves app. A nil app is the build embedded in the binary.
 func newHarnessWithApp(t *testing.T, app fs.FS) *harness {
 	t.Helper()
 	h := &harness{t: t, service: newFakeService(t), now: time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)}
