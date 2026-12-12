@@ -15,72 +15,26 @@ import (
 	"strings"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/hostinfo"
 	"git.subcult.tv/subculture-collective/mantik/internal/model"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/theory"
 )
 
-const investigationSchema = "mantik-stock-investigation-v1"
+const investigationSchema = hostinfo.InvestigationSchema
 
 // investigationDailyCalls bounds advisory write-ups in one UTC day.
 const investigationDailyCalls = 40
 
-// stockNote is a private note about one stock. It is advisory research:
-// Mantik never reads it back as evidence, and it cannot place an order.
-type stockNote struct {
-	Schema    string            `json:"schema"`
-	Authority string            `json:"authority"`
-	Symbol    string            `json:"symbol"`
-	Name      string            `json:"name,omitempty"`
-	Question  string            `json:"question,omitempty"`
-	At        time.Time         `json:"at"`
-	Evidence  []noteEvidence    `json:"evidence"`
-	Missing   map[string]string `json:"missing,omitempty"`
-	WriteUp   *noteWriteUp      `json:"write_up,omitempty"`
-	// WriteUpFailure says why there is no write-up.
-	WriteUpFailure string `json:"write_up_failure,omitempty"`
-	// Theories is what the service recorded of the write-up's theories, and
-	// TheoriesFailure why it recorded none.
-	Theories        *theory.Summary `json:"theories,omitempty"`
-	TheoriesFailure string          `json:"theories_failure,omitempty"`
-	// TriedTheories are the lines the prompt gave about theories already
-	// tried on the stock. They are a record, not evidence.
-	TriedTheories []string `json:"tried_theories,omitempty"`
-}
-
-// noteEvidence is one numbered fact. Finding IDs refer to it.
-type noteEvidence struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"` // price, news, event or post
-	At     string `json:"at,omitempty"`
-	Source string `json:"source"`
-	Text   string `json:"text"`
-	URL    string `json:"url,omitempty"`
-}
-
-type noteFinding struct {
-	Text     string   `json:"text"`
-	Evidence []string `json:"evidence"`
-}
-
-// noteWriteUp is a model's reading of the numbered evidence.
-type noteWriteUp struct {
-	Provider     model.Provider `json:"provider"`
-	Model        string         `json:"model,omitempty"`
-	PromptSHA256 string         `json:"prompt_sha256"`
-	Summary      string         `json:"summary"`
-	Findings     []noteFinding  `json:"findings"`
-	Risks        []noteFinding  `json:"risks"`
-	Questions    []string       `json:"questions"`
-	// Dropped counts statements left out because they cited no evidence.
-	Dropped int `json:"dropped"`
-	// Theories are the trading theories the model proposed, as written. The
-	// service checks them; see stockNote.Theories.
-	Theories []theory.Proposal `json:"theories,omitempty"`
-	// UnreadTheories counts proposals that were not in the requested form.
-	UnreadTheories int `json:"unread_theories,omitempty"`
-}
+// The note types and their files are in internal/hostinfo, which the web
+// server shares with the terminal app.
+type (
+	stockNote    = hostinfo.Investigation
+	noteEvidence = hostinfo.Evidence
+	noteFinding  = hostinfo.Finding
+	noteWriteUp  = hostinfo.WriteUp
+)
 
 // mantikStateDir holds this user's private files.
 func mantikStateDir() (string, error) {
@@ -293,49 +247,13 @@ func readTheories(raw json.RawMessage) ([]theory.Proposal, int) {
 }
 
 func saveInvestigation(dir string, v stockNote) (string, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", errors.New("cannot create the investigations directory")
-	}
-	raw, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	path := filepath.Join(dir, v.At.UTC().Format("20060102T150405Z")+"-"+v.Symbol+".json")
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", errors.New("cannot create the investigation file")
-	}
-	_, err = f.Write(append(raw, '\n'))
-	return path, errors.Join(err, f.Close())
+	return hostinfo.SaveInvestigation(dir, v)
 }
-
-var investigationFile = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z-[A-Z][A-Z0-9.]{0,15}\.json$`)
 
 // loadInvestigations reads saved notes, newest first. A missing directory
 // holds none.
 func loadInvestigations(dir string, limit int) ([]stockNote, error) {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, errors.New("cannot read the investigations directory")
-	}
-	out := []stockNote{}
-	for _, e := range slices.Backward(entries) {
-		if len(out) == limit {
-			break
-		}
-		if !e.Type().IsRegular() || !investigationFile.MatchString(e.Name()) {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		var v stockNote
-		if err == nil && json.Unmarshal(raw, &v) == nil && v.Schema == investigationSchema {
-			out = append(out, v)
-		}
-	}
-	return out, nil
+	return hostinfo.LoadInvestigations(dir, limit)
 }
 
 // stockNoteLines lays a note out as plain text.

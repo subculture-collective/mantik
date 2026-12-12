@@ -200,8 +200,13 @@ an embedded struct (`theory.Outcomes`). `go test ./scripts/webtypes` fails when
 a fixture no longer matches Go's encoding; rewrite them with
 `UPDATE_WEB_TYPE_FIXTURES=1 go test ./scripts/webtypes`.
 
+## On the tailnet
+
+[Web app on the tailnet](../runbooks/web-app.md) runs `mantik web` as a user
+service (`scripts/systemd/mantik-web.service`) and publishes it over HTTPS with
+`tailscale serve`, with rollback steps. Tailscale accepts tailnet traffic
+before the host firewall sees it, so the sign-in is what limits access.
+
 ## Not yet
 
-- Running `mantik web` as a user service and publishing it with
-  `tailscale serve`.
 - Local routes for services, logs, private files and jobs.

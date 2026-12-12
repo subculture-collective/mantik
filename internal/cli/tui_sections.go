@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/hostinfo"
 	"git.subcult.tv/subculture-collective/mantik/internal/programme"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
@@ -708,23 +708,10 @@ func loadNotes(_ context.Context, e *tuiEnv) (tuiPane, error) {
 // loadBriefs lists the paper book's saved daily reports, newest first.
 func loadBriefs(_ context.Context, e *tuiEnv) (tuiPane, error) {
 	pane := tuiPane{columns: []tuiColumn{{title: "Day", width: 12}, {title: "Equity", width: 12, right: true}, {title: "Return", width: 10, right: true}, {title: "Paper book"}}, empty: "No daily brief is saved yet. Start one in Runs."}
-	dir := filepath.Join(e.dir, "briefs")
-	files, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return pane, nil
-	}
+	receipts, err := hostinfo.LoadBriefs(filepath.Join(e.dir, "briefs"))
 	if err != nil {
-		return pane, errors.New("cannot read the daily briefs")
+		return pane, err
 	}
-	var receipts []briefReceipt
-	for _, f := range files {
-		raw, err := os.ReadFile(filepath.Join(dir, f.Name()))
-		var r briefReceipt
-		if err == nil && json.Unmarshal(raw, &r) == nil && r.Request.Date != "" && r.Brief.BookID != "" {
-			receipts = append(receipts, r)
-		}
-	}
-	slices.SortStableFunc(receipts, func(a, b briefReceipt) int { return strings.Compare(b.Request.Date, a.Request.Date) })
 	for _, r := range receipts {
 		b := r.Brief
 		value := func(v service.BriefValue) string {

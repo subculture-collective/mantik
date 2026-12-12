@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,8 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
-	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -20,99 +17,34 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/hostjob"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 )
 
 // --- jobs -----------------------------------------------------------------------
 
-// tuiJob is one command the app started. It runs beside the app.
-type tuiJob struct {
-	id      int
-	title   string
-	argv    []string
-	started time.Time
-	cancel  context.CancelFunc
-	done    chan struct{}
+// tuiJob is one command the app started. hostjob runs it; this adds how the
+// terminal draws it.
+type tuiJob struct{ *hostjob.Job }
 
-	mu     sync.Mutex
-	output []byte
-	ended  time.Time
-	err    error
-}
+func (j *tuiJob) running() bool { return j.Running() }
 
-const (
-	maxJobOutput = 256 << 10
-	maxJobs      = 50
-)
-
-func (j *tuiJob) Write(p []byte) (int, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.output = append(j.output, p...)
-	if over := len(j.output) - maxJobOutput; over > 0 {
-		j.output = j.output[over:]
-	}
-	return len(p), nil
-}
-
-func (j *tuiJob) running() bool {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.ended.IsZero()
-}
-
-func (j *tuiJob) state() (lines []string, ended time.Time, err error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	for line := range strings.SplitSeq(strings.TrimRight(string(j.output), "\n"), "\n") {
-		if i := strings.LastIndexByte(strings.TrimRight(line, "\r"), '\r'); i >= 0 {
-			line = line[i+1:]
-		}
-		lines = append(lines, plainLine(line))
-	}
-	return lines, j.ended, j.err
-}
+func (j *tuiJob) state() (lines []string, ended time.Time, err error) { return j.State() }
 
 // plainLine keeps a line's spacing, which plainText does not.
-func plainLine(line string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\t' {
-			return ' '
-		}
-		if r < ' ' || r >= 0x7f && r < 0xa0 {
-			return -1
-		}
-		return r
-	}, ansi.Strip(strings.ReplaceAll(line, "\t", "    ")))
-}
+func plainLine(line string) string { return hostjob.PlainLine(line) }
 
 func (e *tuiEnv) jobList() []*tuiJob {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return slices.Clone(e.jobs)
+	var out []*tuiJob
+	for _, j := range e.runner.Jobs() {
+		out = append(out, &tuiJob{j})
+	}
+	return out
 }
 
-func (e *tuiEnv) runningJobs() int {
-	n := 0
-	for _, j := range e.jobList() {
-		if j.running() {
-			n++
-		}
-	}
-	return n
-}
+func (e *tuiEnv) runningJobs() int { return e.runner.Running() }
 
-func (e *tuiEnv) stopJobs() {
-	for _, j := range e.jobList() {
-		j.cancel()
-	}
-	for _, j := range e.jobList() {
-		select {
-		case <-j.done:
-		case <-time.After(6 * time.Second):
-		}
-	}
-}
+func (e *tuiEnv) stopJobs() { e.runner.StopAll() }
 
 // startMantik runs one of Mantik's own commands.
 func (m *tuiModel) startMantik(title string, env []string, args ...string) tea.Cmd {
@@ -120,35 +52,15 @@ func (m *tuiModel) startMantik(title string, env []string, args ...string) tea.C
 }
 
 func (m *tuiModel) startJob(title string, env []string, argv ...string) tea.Cmd {
-	ctx, cancel := context.WithCancel(m.env.ctx)
-	j := &tuiJob{title: title, argv: argv, started: m.now(), cancel: cancel, done: make(chan struct{})}
-	m.env.mu.Lock()
-	m.env.started++
-	j.id = m.env.started
-	if len(m.env.jobs) >= maxJobs && !m.env.jobs[0].running() {
-		m.env.jobs = slices.Delete(m.env.jobs, 0, 1)
+	hj, err := m.env.runner.Start(title, env, argv...)
+	if err != nil {
+		m.say(toneBad, title+" failed: "+plainText(err.Error()))
+		return nil
 	}
-	m.env.jobs = append(m.env.jobs, j)
-	m.env.mu.Unlock()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Stdout, cmd.Stderr = j, j
-	cmd.Env = append(os.Environ(), env...)
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGINT) }
-	cmd.WaitDelay = 5 * time.Second
+	j := &tuiJob{hj}
 	m.say(toneNone, title+"… Its output is in Runs.")
-	go func() {
-		defer cancel()
-		err := cmd.Run()
-		if ctx.Err() != nil {
-			err = errors.New("stopped")
-		}
-		j.mu.Lock()
-		j.ended, j.err = time.Now(), err
-		j.mu.Unlock()
-		close(j.done)
-	}()
 	return func() tea.Msg {
-		<-j.done
+		<-j.Done()
 		return tuiJobDoneMsg{j}
 	}
 }
@@ -162,13 +74,13 @@ func (m *tuiModel) jobDone(j *tuiJob) tea.Cmd {
 	}
 	switch {
 	case err != nil && last != "":
-		m.say(toneBad, j.title+" failed: "+truncateRunes(last, 160))
+		m.say(toneBad, j.Title+" failed: "+truncateRunes(last, 160))
 	case err != nil:
-		m.say(toneBad, j.title+" failed: "+plainText(err.Error()))
+		m.say(toneBad, j.Title+" failed: "+plainText(err.Error()))
 	case len(said) == 1:
 		m.say(toneGood, truncateRunes(last, 160))
 	default:
-		m.say(toneGood, j.title+" is done.")
+		m.say(toneGood, j.Title+" is done.")
 	}
 	m.env.forget()
 	s := m.section()
@@ -183,21 +95,21 @@ func loadJobs(_ context.Context, e *tuiEnv) (tuiPane, error) {
 	pane := tuiPane{columns: []tuiColumn{{title: "Started", width: 13}, {title: "Run"}, {title: "State", width: 12}, {title: "Took", width: 8, right: true, optional: true}}, empty: "Nothing has been started from this terminal yet."}
 	for _, j := range slices.Backward(e.jobList()) {
 		_, ended, err := j.state()
-		state, t, took := "running", toneWarn, time.Since(j.started)
+		state, t, took := "running", toneWarn, time.Since(j.Started)
 		if !ended.IsZero() {
-			state, t, took = "done", toneGood, ended.Sub(j.started)
+			state, t, took = "done", toneGood, ended.Sub(j.Started)
 			if err != nil {
 				state, t = "failed", toneBad
 			}
 		}
-		pane.rows = append(pane.rows, tuiRow{key: strconv.Itoa(j.id), value: j, cells: []tuiCell{timeCell(j.started), textCell(j.title), toneCell(state, t), numCell(took.Truncate(time.Second).String(), took.Seconds())}, detail: j.lines})
+		pane.rows = append(pane.rows, tuiRow{key: strconv.Itoa(j.ID), value: j, cells: []tuiCell{timeCell(j.Started), textCell(j.Title), toneCell(state, t), numCell(took.Truncate(time.Second).String(), took.Seconds())}, detail: j.lines})
 	}
 	return pane, nil
 }
 
 func (j *tuiJob) lines(width int) []string {
 	lines, ended, err := j.state()
-	out := []string{titleLine(j.title), paint(toneDim, commandLine(j.argv))}
+	out := []string{titleLine(j.Title), paint(toneDim, commandLine(j.Argv))}
 	if err != nil {
 		out = append(out, paint(toneBad, "Failed: "+plainText(err.Error())))
 	}
@@ -270,7 +182,7 @@ func jobActions() []tuiAction {
 		if !j.running() {
 			return nil
 		}
-		m.overlay = &confirmOverlay{title: "Stop this run?", lines: []string{j.title}, yes: func(*tuiModel) tea.Cmd { j.cancel(); return nil }}
+		m.overlay = &confirmOverlay{title: "Stop this run?", lines: []string{j.Title}, yes: func(*tuiModel) tea.Cmd { j.Stop(); return nil }}
 		return nil
 	}}}
 }
@@ -828,7 +740,7 @@ func (m *tuiModel) askCommand(name, args string) tea.Cmd {
 					list[i] = filepath.Join(home, a[2:])
 				}
 			}
-			env, err := readEnvFile(v[0])
+			env, err := hostjob.ReadEnvFile(v[0])
 			if err != nil {
 				return nil, err
 			}
@@ -844,30 +756,3 @@ func (m *tuiModel) askCommand(name, args string) tea.Cmd {
 		},
 	})
 }
-
-// readEnvFile reads NAME=value lines. Their values are never shown.
-func readEnvFile(path string) ([]string, error) {
-	if path == "" {
-		return nil, nil
-	}
-	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(path, "~/") {
-		path = filepath.Join(home, path[2:])
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil || len(raw) > 64<<10 {
-		return nil, errors.New("the settings file cannot be read")
-	}
-	var out []string
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if ok && envName.MatchString(key) {
-			out = append(out, key+"="+strings.Trim(value, `"'`))
-		}
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("%s holds no settings", filepath.Base(path))
-	}
-	return out, nil
-}
-
-var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
