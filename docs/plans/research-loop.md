@@ -1,0 +1,167 @@
+# Research loop: scan, theory, test, plan
+
+Status: route and build order chosen by the owner on 2026-12-11. This plan
+joins parts Mantik already has into one daily loop. It works inside the
+[trading system design](trading-system.md) and changes none of its anti-goals.
+
+## What Augr did
+
+Augr found stocks, wrote theories about them, tested them and made trading
+plans. Its pieces, and what each got right or wrong:
+
+| Stage | Augr | Verdict |
+| --- | --- | --- |
+| Scan | Weekly universe refresh from Polygon; a pre-market screen (price $5–500, 500k shares a day, top 30 by volume, momentum and volatility); hourly gap and mover scans; news, social, earnings and SEC 8-K scanners | Right idea. Every run looked at the whole market, not a fixed list. |
+| Theory | A model wrote each stock's rules as JSON over about 30 indicators; a 12-role debate turned a stock into a trade plan | Typed rules were right. Model-set sizes and stops were not. |
+| Test | Five years of daily bars, 20 random variants, kept anything with Sharpe at least 0.5, drawdown under 20%, 10 trades and a 6-month/3-month walk-forward check | Too weak. Many model rules times 20 variants, judged with no allowance for how many were tried, finds luck. |
+| Plan | An allocator (35% target exposure, 20% cash) and paper orders through Alpaca | Never ran: discovered strategies were created paused and nothing switched them on. |
+| Feedback | Nightly re-sweeps and a weekly tournament | Fitted the same history again; never used forward results. |
+
+Augr also had two or three parallel discovery paths, about 50 scheduled jobs and
+files of 3,700 lines. Mantik keeps the loop and drops the rest.
+
+## What Mantik has today
+
+Mantik has most of the parts. Nothing joins them.
+
+| Stage | Existing part | Missing link |
+| --- | --- | --- |
+| Scan | A liquidity screen (`stock-universe`: at least $5 and $1 million traded a day over 20 sessions); live quotes and history through the service; social and SEC intake | The screen runs by hand on a frozen list. Research only looks at held, watched and followed stocks. |
+| Theory | Investigations that write a note per stock; typed strategy specs ([`internal/strategy/spec`](../../internal/strategy/spec/spec.go)) and library recipes; the research desk, which composes specs and backtests them | Notes end in prose. Nothing turns a note into a spec. |
+| Test | The trial registry, the backtest gate and the research programme | All by hand. Owner decision 9 keeps a model's theory off history unless it cites an earlier paper. |
+| Trade | Incubation, which runs specs, recipes and analyst cycles on the capped paper book; qual-collect and the supervisor | Only hand-written inputs reach it. |
+| Judge | Forward declarations and the 126-session forward assessment | Its pass rule needs a gate pass first. |
+| Plan | The capital distributor, risk limits and the daily brief | The brief shows what happened, not what the book will do next. |
+| Learn | Outcomes and evaluations | Nothing feeds them back into the next theory. |
+
+The programme has run eleven ideas on history and none passed. The test is
+working; the supply of ideas and the path to paper trading are what is
+missing.
+
+## Owner decisions, 2026-12-11
+
+- **Forward paper trials.** A model's theory earns money only through forward
+  paper results. A quick history check ranks theories; the ones worth trying
+  trade small paper positions; their forward record alone faces the strict
+  test. Decision 9 stays: no model theory earns credit from history.
+- **Build it in order,** one pull request per step, each merged and deployed as
+  its checks pass.
+
+## The loop
+
+Each step runs by itself on a schedule. A model writes theories and
+explanations. Code decides everything that touches money, as the trading
+system design requires.
+
+### 1. Scan (after each close)
+
+A service worker, after the close on every trading day:
+
+1. Refreshes the list of active, tradable US stocks and ETFs from Alpaca.
+2. Adds the day's bars for all of them to the daily bar store, keeping about a
+   year per stock. The first run backfills the year.
+3. Applies the liquidity screen to the whole list.
+4. Ranks the liquid stocks by the day's move, volume against its 20-day
+   average, opening gap, and new 52-week highs and lows.
+5. Records the scan: its date, inputs, screen and ranked lists.
+
+Research reads the latest scan. After followed posts, held and watched stocks,
+it adds the top scan picks to its queue, each with the question the scan raises
+("It rose 14% on five times its usual volume. Why?"). Open-ended social and SEC
+intake add their own events to the same queue. The terminal app shows the scan
+and can investigate any row.
+
+### 2. Theory (each investigation)
+
+An investigation may end with up to three theories. Each is a typed spec: a
+library recipe or an expression over the reviewed operators, the stocks it
+trades, its holding cadence, and the reason in one sentence. A spec that does
+not compile is dropped and the reason is kept. Theories are stored with their
+note, their proposer (model and version) and the evidence the model read.
+They cannot place orders, set sizes or activate anything.
+
+### 3. Quick history check (when a theory is stored)
+
+Code runs each new theory through the engine on the stored bars: walk-forward,
+costs at the account's size, and a few neighbours. It is a filter, not
+evidence:
+
+- The score is discounted for every theory tried so far (a deflated Sharpe
+  ratio over the trial registry's count).
+- Results after the proposing model's training cutoff are reported apart from
+  those before it, because the model may remember the earlier prices.
+- A theory that does not trade, cannot hold a position at the book's size, or
+  loses after costs is dropped. The best of the rest become leads.
+
+Nothing from this step counts toward qualification.
+
+### 4. Forward trial (from the next session)
+
+Code admits leads to the trial pool, up to a fixed number at a time. Each lead
+gets a forward declaration made before its first trade: a 126-session window,
+its benchmark and a small fixed budget. The trial pool's daily cycle collects
+bars and quotes and stages every running trial for the supervisor, so trials
+run on the existing incubation, safety and ledger code, with protective exits.
+
+The terminal app and the daily brief show each trial: when it started, what it
+holds, what it plans to buy or sell at the next cycle, and its forward record.
+
+### 5. Forward test and plan (at the end of each window)
+
+At 126 sessions the forward assessment scores the trial's daily returns
+against a benchmark matched to its exposure. A new forward-only policy uses the
+forward t alone, at a level divided by the number of trials admitted in the
+same forward programme. That is the same family-wise rule as the backtest gate,
+charged where the evidence is.
+
+- **Pass:** the strategy is qualified. The capital distributor gives it a
+  sleeve, and its targets join the daily plan.
+- **Fail:** the window ends with no credit, and the theory is marked failed.
+- The overseer keeps watching a qualified strategy and demotes it on drawdown
+  or decay, as it does today.
+
+### 6. Learn
+
+Every theory keeps its whole record: the note, the history check, the forward
+record and the outcome. The next investigation of a stock reads the theories
+already tried on it. The research desk reads which kinds of theory passed or
+failed. A theory that failed is not proposed again.
+
+## What this costs
+
+A forward trial takes 126 trading sessions, about six months, before it can
+pass. Until then a trial trades only its small budget. Augr's route was faster
+because it trusted history; Mantik's history test has refused every idea so
+far, and forward data cannot be fitted after the fact.
+
+## Settings, with defaults the owner can change
+
+| Setting | Default |
+| --- | --- |
+| Scan time | 16:30 New York time on trading days |
+| Scan screen | At least $5 and $1 million traded a day over 20 sessions (the existing default) |
+| Scan picks added to research | 10 a day |
+| Research runs | Up to 2 an hour, 07:10–19:10 New York time (today's timer) |
+| Theories per investigation | Up to 3 |
+| Trials running at once | 8 |
+| Trial budget | Decided at step 4, against the book it trades in. The owner wants the full paper account used. |
+| Forward window | 126 sessions |
+
+## Build order
+
+Each step is one pull request, deployed and checked on the live install
+before the next starts.
+
+1. **Scan.** Worker, bar store, ranking, scan record, research queue, terminal
+   view, readiness.
+2. **Theories.** Typed theories from investigations, stored and shown.
+3. **History check.** The automatic engine run, discounting and the
+   before-and-after-cutoff split.
+4. **Forward trials.** Admission, declarations, the trial pool's daily cycle,
+   and trials in the app and brief.
+5. **Forward test and plan.** The forward-only assessment policy, promotion
+   to a sleeve, and the daily plan.
+6. **Feedback.** Theory records read back by research and the desk.
+
+The open-ended Bluesky and market-wide SEC intake, now being built, feed step
+1's queue.
