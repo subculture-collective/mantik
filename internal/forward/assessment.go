@@ -19,6 +19,13 @@ const AssessmentPolicy = "prospective-purged-day-sign-v1"
 // combined with the gate's backtest alpha t. v1 assessments replay unchanged.
 const AssessmentPolicyV2 = "prospective-daily-alpha-v2"
 
+// AssessmentPolicyForwardOnly is the forward-only policy a forward trial is
+// declared under (research loop step 4): its forward record alone, with no
+// gate alpha, judged at a level divided by the trials admitted in the same
+// programme. It uses the v2 window rules. Step 5 builds its scoring; until
+// then an assessment under it is unavailable.
+const AssessmentPolicyForwardOnly = "prospective-forward-only-v1"
+
 // AssessmentPolicyV2Sessions is the fixed v2 window length in sessions.
 const AssessmentPolicyV2Sessions = 126
 
@@ -44,10 +51,10 @@ type AssessmentPlan struct {
 }
 
 func (p AssessmentPlan) Validate(d Declaration, at time.Time) error {
-	if !strategytrial.ValidID(p.ID) || len(p.ID) > 64 || p.DeclarationID != d.ID || p.Policy != AssessmentPolicy && p.Policy != AssessmentPolicyV2 || !at.Before(d.WindowStart) || p.TrainEnd.Before(d.WindowStart) || !p.HoldoutStart.Before(d.WindowEnd) || p.PurgeSeconds < d.MaxHoldingSeconds || p.EmbargoSeconds < d.MaxHoldingSeconds || p.PurgeSeconds > MaxSeconds || p.EmbargoSeconds > MaxSeconds || p.HoldoutStart.Before(p.TrainEnd.Add(time.Duration(p.PurgeSeconds+p.EmbargoSeconds)*time.Second)) || p.AlphaBasisPoints < 1 || p.AlphaBasisPoints > 1000 {
+	if !strategytrial.ValidID(p.ID) || len(p.ID) > 64 || p.DeclarationID != d.ID || p.Policy != AssessmentPolicy && p.Policy != AssessmentPolicyV2 && p.Policy != AssessmentPolicyForwardOnly || !at.Before(d.WindowStart) || p.TrainEnd.Before(d.WindowStart) || !p.HoldoutStart.Before(d.WindowEnd) || p.PurgeSeconds < d.MaxHoldingSeconds || p.EmbargoSeconds < d.MaxHoldingSeconds || p.PurgeSeconds > MaxSeconds || p.EmbargoSeconds > MaxSeconds || p.HoldoutStart.Before(p.TrainEnd.Add(time.Duration(p.PurgeSeconds+p.EmbargoSeconds)*time.Second)) || p.AlphaBasisPoints < 1 || p.AlphaBasisPoints > 1000 {
 		return ErrInvalid
 	}
-	if p.Policy == AssessmentPolicyV2 {
+	if p.Policy == AssessmentPolicyV2 || p.Policy == AssessmentPolicyForwardOnly {
 		// A declaration that cannot pass under v2 is refused up front: it
 		// must declare a replay tolerance, and cycles must be able to run on
 		// 126 sessions. They may run until the outcome deadline, so the

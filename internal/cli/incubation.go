@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/analyst"
 	"git.subcult.tv/subculture-collective/mantik/internal/cappedbook"
@@ -43,7 +44,7 @@ func incubationRequestFromJournal(ctx context.Context, in incubationInput, journ
 	if e != nil {
 		return service.IncubationRequest{}, e
 	}
-	req := service.IncubationRequest{Qualification: in.Qualification, ID: in.ID, InputSHA256: hash, DecidedAt: in.DecidedAt, ExecuteAt: in.ExecuteAt, Quotes: in.Quotes, Limits: in.Limits, SellLimits: in.SellLimits, Fees: in.Fees, Calendar: in.Calendar, Protective: in.Protective}
+	req := service.IncubationRequest{Qualification: in.Qualification, ID: in.ID, InputSHA256: hash, DecidedAt: in.DecidedAt, ExecuteAt: in.ExecuteAt, Quotes: in.Quotes, Limits: in.Limits, SellLimits: in.SellLimits, Fees: in.Fees, Calendar: in.Calendar, Protective: in.Protective, Balance: in.Balance}
 	if in.Protective {
 		return req, nil
 	}
@@ -175,8 +176,10 @@ func runIncubation(ctx context.Context, args []string, out, errOut io.Writer) er
 		if in.Config == nil || in.Config.ID != *id {
 			return errors.New("init requires matching capped book configuration")
 		}
-		if in.Config.OpeningCash != "2000" || in.Config.DepositAmount != "500" || in.Config.EveryWeeks != 2 {
-			return errors.New("incubation init requires the fixed 2000 opening cash and 500 biweekly schedule")
+		// An account-balance book sizes from its paper account's equity; the
+		// ledger checks its own terms. Every other book keeps the fixed terms.
+		if in.Config.FundingMode != account.BalanceFunded && (in.Config.OpeningCash != "2000" || in.Config.DepositAmount != "500" || in.Config.EveryWeeks != 2) {
+			return errors.New("incubation init requires the fixed 2000 opening cash and 500 biweekly schedule, or funding mode account_balance")
 		}
 		state, e := s.CreateCappedBook(ctx, *in.Config)
 		if e != nil {

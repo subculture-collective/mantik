@@ -20,6 +20,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/feedcollector"
 	"git.subcult.tv/subculture-collective/mantik/internal/fixturecapital"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/generatedcandidate"
 	"git.subcult.tv/subculture-collective/mantik/internal/hypothesis"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketscan"
@@ -66,6 +67,8 @@ type Memory struct {
 	marketScans                map[string]marketscan.Scan
 	theorySets                 map[string]theory.Set
 	theoryChecks               map[string][]theory.Check
+	forwardTrialRuns           map[string]forwardtrial.Run
+	forwardTrials              map[string]forwardtrial.Trial
 	cashRates                  map[string]map[string][]CashRate
 	cashRateResponses          map[string]CashRateResponse
 	tiingoDaily                map[string]map[string][]TiingoDaily

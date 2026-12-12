@@ -41,6 +41,9 @@ func validateGateDeclaration(d strategygate.Declaration) error {
 	if e := d.Validate(); e != nil {
 		return e
 	}
+	if d.Policy == strategygate.PolicyForwardTrial {
+		return errors.New("a forward-trial gate runs no backtest; only forward-trial admission records it")
+	}
 	var spec strategy.Spec
 	if json.Unmarshal(d.Spec, &spec) != nil {
 		return strategygate.ErrInvalid

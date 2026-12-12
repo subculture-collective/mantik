@@ -39,7 +39,7 @@ func validateGateDecision(r strategygate.Record, d strategygate.Decision) error 
 	if json.Unmarshal(r.Declaration.Spec, &spec) != nil {
 		return strategygate.ErrInvalid
 	}
-	if d.Status != "failed" && d.Status != strategygate.AdmissionStatus(spec.ModelDriven, spec.Probe) {
+	if d.Status != "failed" && d.Status != strategygate.AdmissionStatusFor(r.Declaration.Policy, spec.ModelDriven, spec.Probe) {
 		return strategygate.ErrInvalid
 	}
 	return nil

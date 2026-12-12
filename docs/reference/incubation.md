@@ -25,7 +25,9 @@ choose a development or production database implicitly.
 
 - `--action init --input config.json` retains `Config`, an ordinary
   `account.CappedConfig` with the same ID. Use the intended $2,000 book and $500
-  biweekly flow configuration. Init does not contact or fund a broker.
+  biweekly flow configuration, or funding mode `account_balance` for a
+  [forward-trial book](forward-trials.md#the-trial-book). Init does not
+  contact or fund a broker.
 - `--action run --input cycle.json` compiles reviewed library/expression recipes
   or loads a retained analyst receipt, makes decisions and retains sizing.
   It also requires `--journal`, `--credentials-file` and `--account-id`, using

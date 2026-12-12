@@ -59,6 +59,10 @@ type RebalanceRequest struct {
 	// SellLimits optionally bounds sells below Limits, which then bounds only
 	// buys: one marketable price cannot serve both sides of the spread.
 	SellLimits map[string]string `json:",omitempty"`
+	// Balance is the account-balance book's recorded equity reading. The
+	// book sizes from it; other books refuse it. Omitted, old requests keep
+	// their bytes.
+	Balance *AccountBalance `json:",omitempty"`
 }
 
 // SizingPosition is an authoritative filled holding, attributed to one sleeve.

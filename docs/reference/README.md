@@ -152,6 +152,9 @@ Keep exploratory notes in `docs/research/` until they become stable references.
 - [Theory history check](theory-check.md): the engine runs of each kept
   theory, the data and cutoff rules, the drop rules, the deflated score,
   retries, routes and readiness.
+- [Forward trials](forward-trials.md): admission of history-check leads to
+  forward paper trials on a balance-funded trial book, the generated gate,
+  window and plan, the 8-trial and 64-symbol limits, command and route.
 - [Independent SPY comparison](spy-comparison.md): retained-input reproduction,
   declared tolerances, source discrepancies and qualification limits.
 - [Portfolio gates and risk](portfolio-gates-and-risk.md): immutable gate

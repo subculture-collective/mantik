@@ -1,0 +1,167 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/forward"
+	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
+	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial/admit"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
+)
+
+// ForwardTrialRunListing is how many admission runs GET /v1/forward-trials
+// returns, the latest first.
+const ForwardTrialRunListing = 30
+
+// ForwardTrialAdmissionStore holds what forward-trial admission reads and
+// writes: leads, trials, the trial book, and the generated gate, forward
+// declaration and assessment plan.
+type ForwardTrialAdmissionStore interface {
+	storage.ForwardTrialStore
+	strategygate.Store
+	forward.Store
+	DeclareForwardAssessment(context.Context, forward.AssessmentPlan, func() time.Time) (forward.AssessmentPlanRecord, error)
+	CappedBook(context.Context, string) (account.CappedState, error)
+	StrategyTrials(context.Context, string) ([]strategytrial.Record, error)
+}
+
+// AdmitForwardTrials runs one day's forward-trial admission on a trial book
+// (research loop step 4). start is the open of the next session, read from
+// the calendar whose digest is calendarSHA256. A book admits at most one run
+// a New York day: a second call returns the stored run and false.
+//
+// For each admitted lead it declares a forward-trial gate and records its
+// forward_only decision, then declares the forward window and assessment
+// plan, all before the window opens, and last records the run with its
+// trials. A crash part way leaves unused records that a retry reuses or
+// replaces; the trial counts only once its run is recorded.
+func AdmitForwardTrials(ctx context.Context, store ForwardTrialAdmissionStore, book string, start time.Time, calendarSHA256 string, clock func() time.Time) (forwardtrial.Run, bool, error) {
+	if clock == nil {
+		clock = func() time.Time { return time.Now().UTC() }
+	}
+	now := clock().UTC()
+	id, err := forwardtrial.RunID(book, now)
+	if err != nil {
+		return forwardtrial.Run{}, false, err
+	}
+	if r, err := store.ForwardTrialRun(ctx, id); err == nil || !errors.Is(err, storage.ErrForwardTrialRunNotFound) {
+		return r, false, err
+	}
+	if !start.After(now) {
+		return forwardtrial.Run{}, false, errors.New("forward trial windows must open after admission")
+	}
+	state, err := store.CappedBook(ctx, book)
+	if err != nil {
+		return forwardtrial.Run{}, false, err
+	}
+	if state.Config.FundingMode != account.BalanceFunded || state.Config.Type != account.Cash {
+		return forwardtrial.Run{}, false, forwardtrial.ErrBook
+	}
+	active, err := account.ActiveSleeves(state)
+	if err != nil {
+		return forwardtrial.Run{}, false, err
+	}
+	leads, err := store.TheoryLeads(ctx)
+	if err != nil {
+		return forwardtrial.Run{}, false, err
+	}
+	trials, err := store.ForwardTrials(ctx)
+	if err != nil {
+		return forwardtrial.Run{}, false, err
+	}
+	decisions, err := store.LastForwardTrialDecisions(ctx)
+	if err != nil {
+		return forwardtrial.Run{}, false, err
+	}
+	last := map[string]forwardtrial.Decision{}
+	for _, d := range decisions {
+		last[forwardtrial.Key(d.SetID, d.Number)] = d
+	}
+	sel := admit.Select(leads, trials, book, active, last, now)
+	admitted := []forwardtrial.Trial{}
+	for _, l := range sel.Admit {
+		recs, err := admit.Build(l, book, id, start, now)
+		if err != nil {
+			return forwardtrial.Run{}, false, err
+		}
+		if err = declareForwardTrial(ctx, store, recs, clock); err != nil {
+			return forwardtrial.Run{}, false, err
+		}
+		admitted = append(admitted, recs.Trial)
+	}
+	run := forwardtrial.Run{Schema: forwardtrial.RunSchema, ID: id, BookID: book, At: now, WindowStart: start.UTC(), CalendarSHA256: calendarSHA256,
+		Leads: sel.Waiting, Running: sel.Running, Symbols: sel.Symbols, Decisions: sel.Decisions}
+	return store.RecordForwardTrialRun(ctx, run, admitted)
+}
+
+// declareForwardTrial writes a trial's gate, decision, window and plan. Each
+// write is retry-safe and refuses a changed record.
+func declareForwardTrial(ctx context.Context, store ForwardTrialAdmissionStore, recs admit.Records, clock func() time.Time) error {
+	g, err := store.DeclareStrategyGate(ctx, recs.Gate)
+	if err != nil {
+		return err
+	}
+	family, err := store.StrategyTrials(ctx, recs.Gate.Family)
+	if err != nil {
+		return err
+	}
+	decision, err := admit.GateDecision(recs.Gate, family, g.DeclaredAt)
+	if err != nil {
+		return err
+	}
+	if _, err = store.RecordStrategyGate(ctx, decision); err != nil {
+		return err
+	}
+	// The window is declared after its gate's decision, on this machine's
+	// clock or the database's, whichever is later.
+	at := func() time.Time {
+		now := clock().UTC()
+		if now.Before(decision.At) {
+			return decision.At
+		}
+		return now
+	}
+	if _, err = store.DeclareForward(ctx, recs.Declaration, at); err != nil {
+		return err
+	}
+	_, err = store.DeclareForwardAssessment(ctx, recs.Plan, at)
+	return err
+}
+
+// forwardTrialRoutes reads forward trials and the admission log.
+func forwardTrialRoutes(mux *http.ServeMux, store storage.Store) {
+	s, ok := store.(storage.ForwardTrialStore)
+	if !ok {
+		return
+	}
+	mux.HandleFunc("GET /v1/forward-trials", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" || r.URL.ForceQuery {
+			write(w, 400, map[string]string{"error": "query parameters are not supported"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), raceDeadlineScale*5*time.Second)
+		defer cancel()
+		trials, err := s.ForwardTrials(ctx)
+		if err != nil {
+			failed(w, err)
+			return
+		}
+		runs, err := s.ForwardTrialRuns(ctx, ForwardTrialRunListing)
+		if err != nil {
+			failed(w, err)
+			return
+		}
+		decisions, err := s.LastForwardTrialDecisions(ctx)
+		if err != nil {
+			failed(w, err)
+			return
+		}
+		write(w, 200, map[string]any{"trials": trials, "runs": runs, "decisions": decisions})
+	})
+}
