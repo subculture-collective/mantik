@@ -360,8 +360,17 @@ const (
 	PolicyV3 = "backtest-gate-v3"
 )
 
+// PolicyForwardTrial admits a model-proposed theory that the history check
+// made a lead (research loop step 4). It runs no backtest and earns no
+// historical credit (owner decision 9): its only admissible status is
+// forward_only, so the theory trades as a forward trial at the forward-only
+// cap. Admission code records it; the backtest evaluator refuses it.
+const PolicyForwardTrial = "forward-trial-v1"
+
 // ValidPolicy reports whether a declaration names a known gate policy.
-func ValidPolicy(p string) bool { return p == PolicyV1 || p == PolicyV2 || p == PolicyV3 }
+func ValidPolicy(p string) bool {
+	return p == PolicyV1 || p == PolicyV2 || p == PolicyV3 || p == PolicyForwardTrial
+}
 
 // AdmitsIncubation excludes synthetic and legacy unclassified decisions from
 // new exposure. Forward-only models have no historical performance admission.
@@ -382,6 +391,20 @@ func AdmissionStatus(modelDriven, probe bool) string {
 		return "probe"
 	}
 	return "passed"
+}
+
+// AdmissionStatusFor is AdmissionStatus under a declaration's policy. A
+// forward-trial gate admits only a fixed rule, and only as forward_only; it
+// has no admissible status for a model-driven or probe spec. Every other
+// policy keeps AdmissionStatus unchanged.
+func AdmissionStatusFor(policy string, modelDriven, probe bool) string {
+	if policy == PolicyForwardTrial {
+		if modelDriven || probe {
+			return ""
+		}
+		return "forward_only"
+	}
+	return AdmissionStatus(modelDriven, probe)
 }
 
 // Validate checks internal status/check consistency, not external provenance.

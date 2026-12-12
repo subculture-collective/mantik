@@ -3,6 +3,9 @@
 Issue #92 adds policy `prospective-purged-day-sign-v1`, an immutable assessment
 plan, a distinct qualification execution mode, and automatic paper admission.
 Issue #167 adds policy [`prospective-daily-alpha-v2`](#policy-prospective-daily-alpha-v2).
+[Forward trials](forward-trials.md) reserve policy `prospective-forward-only-v1`:
+its plans follow the v2 timing rules, and assessing one answers `unavailable`
+with reason `forward_only_policy_not_built` until research loop step 5 builds it.
 Sections that name no policy apply to both; the statistics under
 [Assess and apply](#assess-and-apply) are v1's.
 It does not complete the natural portfolio window (#108), establish real market
@@ -18,7 +21,7 @@ Declare a separate `forward.AssessmentPlan` before `WindowStart`:
 | Field | Meaning |
 | --- | --- |
 | `ID`, `DeclarationID` | Immutable assessment identity and existing forward declaration. One assessment plan per declaration. |
-| `Policy` | `prospective-purged-day-sign-v1` or `prospective-daily-alpha-v2`. |
+| `Policy` | `prospective-purged-day-sign-v1`, `prospective-daily-alpha-v2` or the reserved `prospective-forward-only-v1`. |
 | `TrainEnd` | End of the in-window calibration segment, no earlier than the window start. |
 | `PurgeSeconds`, `EmbargoSeconds` | Each at least the declaration's maximum holding duration. |
 | `HoldoutStart` | At least `TrainEnd + purge + embargo`, strictly before the entry-window end. |

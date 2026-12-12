@@ -469,3 +469,8 @@ var TheoryChecks string
 //
 //go:embed 0138_sec_market_archive.sql
 var SECMarketArchive string
+
+// ForwardTrials records forward-trial admission runs and admitted trials.
+//
+//go:embed 0139_forward_trials.sql
+var ForwardTrials string

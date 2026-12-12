@@ -71,6 +71,10 @@ type IncubationRequest struct {
 	// SellLimits optionally prices sells; Limits prices buys and, without it,
 	// sells too.
 	SellLimits map[string]string
+	// Balance is the paper account's equity reading for an account-balance
+	// book (allocation.AccountBalance). The plan's rebalance records it, and
+	// the book sizes from it. Other books refuse one.
+	Balance *allocation.AccountBalance
 }
 
 // IncubationResult is an inspectable plan, its exact sizing, and paper orders.
@@ -146,7 +150,7 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 	var cycleErrors []error
 	for _, event := range state.Events {
 		if event.ID == req.ID {
-			if event.Kind != kind || event.Incubation == nil || event.Incubation.InputSHA256 != req.InputSHA256 || !event.Incubation.DecidedAt.Equal(req.DecidedAt) || !event.At.Equal(req.ExecuteAt) || !reflect.DeepEqual(event.Incubation.Quotes, req.Quotes) || !reflect.DeepEqual(event.Incubation.Rebalance.Limits, req.Limits) || !maps.Equal(event.Incubation.Rebalance.SellLimits, req.SellLimits) || !reflect.DeepEqual(event.Incubation.Rebalance.Fees, req.Fees) {
+			if event.Kind != kind || event.Incubation == nil || event.Incubation.InputSHA256 != req.InputSHA256 || !event.Incubation.DecidedAt.Equal(req.DecidedAt) || !event.At.Equal(req.ExecuteAt) || !reflect.DeepEqual(event.Incubation.Quotes, req.Quotes) || !reflect.DeepEqual(event.Incubation.Rebalance.Limits, req.Limits) || !maps.Equal(event.Incubation.Rebalance.SellLimits, req.SellLimits) || !reflect.DeepEqual(event.Incubation.Rebalance.Fees, req.Fees) || !reflect.DeepEqual(event.Incubation.Rebalance.Balance, req.Balance) {
 				return out, account.ErrBookConflict
 			}
 			if req.Qualification != nil && (event.Incubation.Qualification == nil || !bytes.Equal(event.Incubation.Qualification.Input, req.QualificationInput) || event.Incubation.Qualification.PlanID != req.Qualification.PlanID || !reflect.DeepEqual(event.Incubation.Qualification.Benchmark, req.Qualification.Benchmark)) {
@@ -205,7 +209,7 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 					bindings[s.SleeveID] = id
 				}
 			}
-			p := account.IncubationPlan{Qualification: req.Qualification, ForwardDeclarations: bindings, Costs: map[string]executioncost.Model{}, InputSHA256: req.InputSHA256, DecidedAt: req.DecidedAt, Quotes: req.Quotes, Rebalance: allocation.RebalanceRequest{ID: "inc-" + req.ID, At: req.ExecuteAt, Limits: req.Limits, SellLimits: req.SellLimits, Fees: req.Fees}}
+			p := account.IncubationPlan{Qualification: req.Qualification, ForwardDeclarations: bindings, Costs: map[string]executioncost.Model{}, InputSHA256: req.InputSHA256, DecidedAt: req.DecidedAt, Quotes: req.Quotes, Rebalance: allocation.RebalanceRequest{ID: "inc-" + req.ID, At: req.ExecuteAt, Limits: req.Limits, SellLimits: req.SellLimits, Fees: req.Fees, Balance: req.Balance}}
 			roster, err := account.PortfolioRoster(state)
 			if err != nil {
 				return out, err
@@ -234,7 +238,7 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 				if err != nil {
 					return out, err
 				}
-				if g.Decision == nil || !g.Decision.AdmitsIncubation() || g.Decision.StrategyID != sid || g.Decision.At.After(req.DecidedAt) || g.DeclaredAt.After(req.DecidedAt) || g.Declaration.Account != string(state.Config.Type) || g.Decision.Status != strategygate.AdmissionStatus(s.Strategy.Spec().ModelDriven, s.Strategy.Spec().Probe) {
+				if g.Decision == nil || !g.Decision.AdmitsIncubation() || g.Decision.StrategyID != sid || g.Decision.At.After(req.DecidedAt) || g.DeclaredAt.After(req.DecidedAt) || g.Declaration.Account != string(state.Config.Type) || g.Decision.Status != strategygate.AdmissionStatusFor(g.Declaration.Policy, s.Strategy.Spec().ModelDriven, s.Strategy.Spec().Probe) {
 					return out, errors.New("eligible incubation gate required before decision")
 				}
 				assets := slices.Clone(s.Assets)
@@ -291,7 +295,10 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 						return out, forward.ErrConflict
 					}
 				}
-				cost, costErr := executioncost.FromDeclaration(g.Declaration.BaseCost, s.Strategy.Spec().ModelDriven)
+				// A forward-only gate admits a model-driven spec or a forward
+				// trial's theory; both size and cost as model-driven sleeves.
+				forwardOnly := g.Decision.Status == "forward_only"
+				cost, costErr := executioncost.FromDeclaration(g.Declaration.BaseCost, forwardOnly)
 				if costErr != nil {
 					return out, costErr
 				}
@@ -381,7 +388,7 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 				if stale[i] && !flat {
 					return out, errors.New("gate_search_history_changed")
 				}
-				sleeve := allocation.Sleeve{ID: s.SleeveID, StrategyID: g.Decision.StrategyID, Stage: stage, ModelDriven: s.Strategy.Spec().ModelDriven, GateID: s.GateID, Risk: s.Risk, Minimum: g.Decision.Minimum}
+				sleeve := allocation.Sleeve{ID: s.SleeveID, StrategyID: g.Decision.StrategyID, Stage: stage, ModelDriven: forwardOnly, GateID: s.GateID, Risk: s.Risk, Minimum: g.Decision.Minimum}
 				if owner, retained := roster[s.SleeveID]; retained && flat && owner.StrategyID == sleeve.StrategyID && owner.GateID == sleeve.GateID {
 					sleeve = owner
 				}

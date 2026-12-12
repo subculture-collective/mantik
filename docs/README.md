@@ -29,6 +29,9 @@
 - [Theory history check](reference/theory-check.md): opt-in worker that runs
   each kept theory on five years of daily bars and keeps it as a lead or
   drops it; a filter, not evidence.
+- [Forward trials](reference/forward-trials.md): code admits history-check
+  leads to small forward paper trials on a second, balance-funded paper
+  account.
 - [Independent SPY comparison](reference/spy-comparison.md): reproducible
   calendar, adjusted-close and pay-date-return checks; current source-price blocker.
 - [Daily strategy trials](reference/strategy-trials.md): append-only attempts,

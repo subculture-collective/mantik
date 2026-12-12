@@ -88,3 +88,37 @@ func ForwardHoldingOpened(s CappedState, sleeve string, at time.Time) (time.Time
 	}
 	return opened, nil
 }
+
+// ActiveSleeves lists the sleeves that hold shares in any symbol or have an
+// order that can still fill. A sleeve not listed is flat and has nothing open.
+func ActiveSleeves(s CappedState) (map[string]bool, error) {
+	r, e := replay(s)
+	if e != nil {
+		return nil, e
+	}
+	held, out := map[string]*big.Rat{}, map[string]bool{}
+	for _, o := range r.orders {
+		full, e := bookRat(o.order.Quantity)
+		if e != nil {
+			return nil, e
+		}
+		if !o.released && o.filled.Cmp(full) < 0 {
+			out[o.order.SleeveID] = true
+		}
+		key := o.order.SleeveID + "/" + o.order.Symbol
+		if held[key] == nil {
+			held[key] = new(big.Rat)
+		}
+		if o.order.Side == "sell" {
+			held[key].Sub(held[key], o.filled)
+		} else {
+			held[key].Add(held[key], o.filled)
+		}
+	}
+	for _, o := range r.orders {
+		if held[o.order.SleeveID+"/"+o.order.Symbol].Sign() != 0 {
+			out[o.order.SleeveID] = true
+		}
+	}
+	return out, nil
+}

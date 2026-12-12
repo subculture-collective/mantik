@@ -534,6 +534,7 @@ func reviewSizing(s CappedState, c BookCommand, r *bookReplay) (allocation.Rebal
 	req := *c.Rebalance
 	req.Targets = slices.Clone(req.Targets)
 	snap := sizingSnapshot(r, c.Marks)
+	snap.Equity = balanceSizingEquity(s.Config, req, snap.Equity)
 	snap.BudgetScales = map[string]string{}
 	snap.BudgetCeilings = map[string]string{}
 	cutoff := c.At

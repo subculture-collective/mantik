@@ -164,6 +164,15 @@ const SyntheticSchedule = "synthetic_schedule"
 // immutable creation-time choice, never a relabelling of a synthetic book.
 const OwnerReceipts = "owner_receipts"
 
+// BalanceFunded sizes from the paper account's equity, read at each cycle and
+// recorded in the rebalance (allocation.AccountBalance), instead of a fixed
+// opening amount and deposits. The book must be the account's only book: a
+// cash book with no deposits. OpeningCash is the account's cash when the book
+// opens; the ledger still bounds every order with its own cash, and sizing
+// uses the lower of the reading and the ledger's equity. It never reads
+// buying power or margin.
+const BalanceFunded = "account_balance"
+
 // Equal reports whether two configs are semantically identical, including
 // borrow terms. CappedConfig is not comparable with == because BorrowRates
 // is a map.
@@ -175,15 +184,19 @@ func (c CappedConfig) Equal(other CappedConfig) bool {
 }
 
 func (c CappedConfig) validate() error {
-	if c.FundingMode != "" && c.FundingMode != SyntheticSchedule && c.FundingMode != OwnerReceipts {
+	if c.FundingMode != "" && c.FundingMode != SyntheticSchedule && c.FundingMode != OwnerReceipts && c.FundingMode != BalanceFunded {
 		return errors.New("invalid capped book funding mode")
 	}
 	if c.FundingMode == OwnerReceipts && (c.OpeningCash != "2000" || c.DepositAmount != "500" || c.EveryWeeks != 2) {
 		return errors.New("owner receipt book requires fixed 2000 opening cash and 500 biweekly terms")
 	}
+	balance := c.FundingMode == BalanceFunded
+	if balance && (c.Type != Cash || c.DepositAmount != "0" || c.EveryWeeks != 0 || c.MaxGrossLeverage != "" || c.FinancingRate != "" || len(c.BorrowRates) > 0) {
+		return errors.New("account balance book requires a cash book with no deposits, leverage, financing or borrowing")
+	}
 	a, e := bookRat(c.OpeningCash)
 	d, de := bookRat(c.DepositAmount)
-	if !bookID.MatchString(c.ID) || !bookID.MatchString(c.BrokerAccountID) || !c.Type.Valid() || c.Type == "" || c.OpenedAt.IsZero() || c.OpenedAt.Year() < 1900 || e != nil || de != nil || a.Sign() <= 0 || d.Sign() <= 0 || c.EveryWeeks < 1 || c.EveryWeeks > 52 {
+	if !bookID.MatchString(c.ID) || !bookID.MatchString(c.BrokerAccountID) || !c.Type.Valid() || c.Type == "" || c.OpenedAt.IsZero() || c.OpenedAt.Year() < 1900 || e != nil || de != nil || a.Sign() <= 0 || !balance && (d.Sign() <= 0 || c.EveryWeeks < 1 || c.EveryWeeks > 52) {
 		return errors.New("invalid capped book configuration")
 	}
 	for symbol, rateText := range c.BorrowRates {
@@ -491,6 +504,9 @@ func replay(s CappedState) (*bookReplay, error) {
 			if e := checkIncubationRebalance(s, c); e != nil {
 				return nil, e
 			}
+			if e := CheckRebalanceBalance(s.Config, *c.Rebalance); e != nil {
+				return nil, e
+			}
 			if e := observePortfolio(s.Config, r, c.Marks, c.At); e != nil {
 				return nil, e
 			}
@@ -739,6 +755,9 @@ func SnapshotCapped(s CappedState, prices map[string]string, at time.Time) (Capp
 func (c CappedConfig) DueDeposits(through time.Time) ([]BookCommand, error) {
 	if e := c.validate(); e != nil {
 		return nil, e
+	}
+	if c.FundingMode == BalanceFunded {
+		return []BookCommand{}, nil
 	}
 	zone, e := time.LoadLocation("America/Chicago")
 	if e != nil {

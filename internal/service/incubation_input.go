@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketdata"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -31,7 +32,9 @@ type IncubationInput struct {
 	Quotes               map[string]account.IncubationQuote
 	Limits, Fees         map[string]string
 	SellLimits           map[string]string `json:",omitempty"`
-	Strategies           []IncubationStrategyInput
+	// Balance is an account-balance book's equity reading for this cycle.
+	Balance    *allocation.AccountBalance `json:",omitempty"`
+	Strategies []IncubationStrategyInput
 }
 
 // IncubationStrategyInput binds executable configuration to original source observations.
@@ -88,7 +91,7 @@ func IncubationRequestFromInput(in IncubationInput) (IncubationRequest, error) {
 	if e != nil {
 		return IncubationRequest{}, e
 	}
-	req := IncubationRequest{Qualification: in.Qualification, ID: in.ID, InputSHA256: hash, DecidedAt: in.DecidedAt, ExecuteAt: in.ExecuteAt, Quotes: in.Quotes, Limits: in.Limits, SellLimits: in.SellLimits, Fees: in.Fees, Calendar: in.Calendar, Protective: in.Protective}
+	req := IncubationRequest{Qualification: in.Qualification, ID: in.ID, InputSHA256: hash, DecidedAt: in.DecidedAt, ExecuteAt: in.ExecuteAt, Quotes: in.Quotes, Limits: in.Limits, SellLimits: in.SellLimits, Fees: in.Fees, Calendar: in.Calendar, Protective: in.Protective, Balance: in.Balance}
 	req.QualificationInput = raw
 	if in.Qualification != nil && (in.Qualification.SearchTotal != nil || len(in.Qualification.DecisionSources) != 0 || len(in.Qualification.Input) != 0) {
 		return req, forward.ErrInvalid

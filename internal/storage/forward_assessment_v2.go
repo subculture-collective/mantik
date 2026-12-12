@@ -476,7 +476,20 @@ func evaluateAssessmentForGate(p forward.AssessmentPlanRecord, w forward.Record,
 		gateT, gateK := gateAlpha(g)
 		return evaluateForwardV2(p, w, b, starts, pending, at, gateT, gateK)
 	}
+	if p.Plan.Policy == forward.AssessmentPolicyForwardOnly {
+		return forwardOnlyUnavailable(p, w, b, starts, at)
+	}
 	return evaluateForward(p, w, b, starts, pending, at)
+}
+
+// forwardOnlyUnavailable answers an assessment under the forward-only policy,
+// whose scoring is research loop step 5. It reports unavailable, which a later
+// assessment can replace, and never passes or fails a trial.
+func forwardOnlyUnavailable(p forward.AssessmentPlanRecord, w forward.Record, b account.CappedState, starts []strategytrial.Start, at time.Time) forward.Assessment {
+	d := w.Declaration
+	a := forward.Assessment{PlanID: p.Plan.ID, DeclarationID: d.ID, StrategyID: d.StrategyID, SleeveID: d.SleeveID, Policy: forward.AssessmentPolicyForwardOnly, At: at.UTC(), Status: "unavailable", Reason: "forward_only_policy_not_built", PlanSHA256: p.SHA256, WindowSHA256: w.SHA256, SourceSHA256: w.SourceSHA256, JournalVersion: b.Version, JournalSHA256: workerplan.Hash(b), SearchStarts: starts, SearchTotal: int64(len(starts)), FamilySHA256: workerplan.Hash(starts), FillSHA256: []string{}}
+	a.SHA256 = workerplan.Hash(a)
+	return a
 }
 
 func (m *Memory) evaluateAssessment(p forward.AssessmentPlanRecord, w forward.Record, b account.CappedState, starts []strategytrial.Start, pending bool, at time.Time) forward.Assessment {

@@ -35,7 +35,9 @@ retain and report every start as `SearchTotal`. A recorded v1 decision keeps
 its meaning; choose the policy when declaring, never after seeing a result.
 `backtest-gate-v3` (#158) replaces the per-fold statistics with one pooled
 alpha test; see [backtest-gate-v3](#backtest-gate-v3-pooled-alpha). The list
-below is v1 and v2.
+below is v1 and v2. `forward-trial-v1` runs no backtest: only
+[forward-trial admission](forward-trials.md) records it, always as
+`forward_only`, and the backtest evaluator refuses it.
 
 - at least two complete folds of twenty or more OOS sessions;
 - all predeclared training, test and cost-stress attempts complete;

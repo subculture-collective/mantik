@@ -23,6 +23,7 @@ Commands:
   forward-assessment  Declare or show the assessment of a trading window
   daily-brief  Write the daily report for a paper book
   qual-collect  Collect one qualification cycle from daily bars + live quotes (missed cycles recorded, never back-filled)
+  forward-trials  Admit history-check leads to forward paper trials, or show the trials and admission log
   safety-quotes  Keep a supervisor's safety quotes file current
   alpaca-paper  Submit, recover and reconcile stock or protected multi-leg paper orders
   bluesky-watch  Follow a Bluesky account for posts about chosen stocks, or pause one

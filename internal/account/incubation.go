@@ -64,6 +64,9 @@ func validateIncubationPlan(s CappedState, c BookCommand) error {
 	if p == nil || !incubationPlanJSONSize(*p) || !hashText.MatchString(p.InputSHA256) || p.DecidedAt.IsZero() || !p.Rebalance.At.Equal(c.At) || !p.DecidedAt.Before(c.At) || p.DecidedAt.Before(s.Config.OpenedAt) || len(p.Decisions) != len(p.Rebalance.Sleeves) || len(p.Decisions) == 0 || len(p.Decisions) > 64 || len(p.Quotes) == 0 || len(p.Quotes) > 256 {
 		return errors.New("invalid incubation plan")
 	}
+	if e := CheckRebalanceBalance(s.Config, p.Rebalance); e != nil {
+		return e
+	}
 	// Any preceding application is information unavailable before this decision.
 	for _, e := range s.Events {
 		if e.ID == c.ID {

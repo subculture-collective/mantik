@@ -194,3 +194,11 @@ original semantics and bytes. The default config JSON remains unchanged. No
 implicit conversion, historical funding fabrication or account-limit change is
 permitted by selecting a mode. A different funding mode requires a new book;
 there is no migration in this change.
+
+`"account_balance"` sizes a cash book from its paper account's equity, read
+at each cycle and recorded in the rebalance so replay sizes from the same
+number. Sizing uses the lower of the reading and the ledger's equity; a cycle
+without a reading may only hold or exit. The book takes no deposits, leverage,
+financing or borrowing, and must be the only book on its account, so no other
+book's capital is subtracted. Forward trials use it; see
+[forward trials](forward-trials.md#funding-from-the-account-balance).
