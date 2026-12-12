@@ -59,7 +59,7 @@ type SecMarketSource interface {
 
 // SecMarketWorker reads Form 4 filings for every US issuer from EDGAR's
 // current-filings feed, retains each raw response, and opens a research case
-// for a large open-market purchase by an officer, director or 10% owner.
+// for a large open-market purchase by an officer or director.
 // It is research input only: it creates no copy observation, follow intent,
 // order or decision.
 type SecMarketWorker struct {
@@ -424,6 +424,12 @@ func (w *SecMarketWorker) decide(s *secfilings.MarketFiling, doc *secfilings.For
 		s.Outcome = "amendment_recorded"
 	case len(insiders) == 0:
 		s.Outcome = "not_insider"
+	// Activist funds that hold 10% of closed-end funds buy them most days to
+	// narrow the discount; that says little about the issuer's business.
+	case !slices.ContainsFunc(insiders, func(o secfilings.MarketOwner) bool {
+		return slices.Contains(o.Roles, "officer") || slices.Contains(o.Roles, "director")
+	}):
+		s.Outcome = "ten_percent_owner_only"
 	case s.PurchaseCents < SecMarketPurchaseThresholdCents:
 		s.Outcome = "below_threshold"
 	case now.Sub(s.AcceptedAt) > 23*time.Hour: // routing accepts a day; leave room to open the case

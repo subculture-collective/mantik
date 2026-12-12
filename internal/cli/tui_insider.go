@@ -18,6 +18,7 @@ var insiderOutcomes = map[string]string{
 	"case_capacity":           "case room full",
 	"below_threshold":         "bought too little",
 	"not_insider":             "buyer not an insider",
+	"ten_percent_owner_only":  "10% owner only",
 	"sale_recorded":           "sale",
 	"no_open_market_purchase": "no market purchase",
 	"amendment_recorded":      "amendment",
@@ -46,7 +47,7 @@ func loadInsiderFilings(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		return tuiPane{}, err
 	}
 	pane.head = func(width int) []string {
-		rule := "An open-market buy of " + service.ShortDollars(f.ThresholdCents) + " or more by an officer, director or 10% owner starts research, at most " +
+		rule := "An open-market buy of " + service.ShortDollars(f.ThresholdCents) + " or more by an officer or director starts research, at most " +
 			plural(f.MaxCasesPerDay, "case") + " a day. " + strconv.Itoa(len(opened.Records)) + " of " + strconv.Itoa(opened.Capacity) + " cases used."
 		return paragraph(toneDim, rule, width)
 	}

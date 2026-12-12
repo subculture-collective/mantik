@@ -226,7 +226,7 @@ func TestSecMarketWorkerOpensBoundedResearchCasesForLargeInsiderBuys(t *testing.
 	for _, f := range w.Filings().Filings {
 		outcomes[f.Accession[len(f.Accession)-1:]] = f
 	}
-	want := map[string]string{"1": "case_opened", "2": "case_opened", "3": "case_opened", "4": "daily_limit", "5": "below_threshold",
+	want := map[string]string{"1": "case_opened", "2": "case_opened", "3": "case_opened", "4": "ten_percent_owner_only", "5": "below_threshold",
 		"6": "sale_recorded", "7": "multi_ticker_issuer", "8": "unmapped_issuer", "9": "not_insider", "0": "daily_limit"}
 	for n, outcome := range want {
 		if outcomes[n].Outcome != outcome {
