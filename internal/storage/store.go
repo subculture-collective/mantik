@@ -65,6 +65,7 @@ type Memory struct {
 	dailyBars                  map[string]map[string][]DailyBar
 	marketScans                map[string]marketscan.Scan
 	theorySets                 map[string]theory.Set
+	theoryChecks               map[string][]theory.Check
 	cashRates                  map[string]map[string][]CashRate
 	cashRateResponses          map[string]CashRateResponse
 	tiingoDaily                map[string]map[string][]TiingoDaily

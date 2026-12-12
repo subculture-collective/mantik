@@ -18,6 +18,9 @@ const marketScanPace = 600 * time.Millisecond
 type marketScanFlags struct {
 	enabled                  bool
 	credentials, journal, at string
+	// shared is set when the history check reads the credentials file
+	// without the scan.
+	shared bool
 }
 
 type marketScanSource struct {
@@ -45,8 +48,8 @@ func (s marketScanSource) Bars(ctx context.Context, symbols []string, start, end
 // must not be another worker's: a journal is locked by the process using it.
 func openMarketScan(f marketScanFlags) (*service.MarketScanWorker, *alpaca.Journal, error) {
 	if !f.enabled {
-		if f.credentials != "" || f.journal != "" {
-			return nil, nil, errors.New("market-scan-credentials-file and market-scan-journal need --market-scan")
+		if f.journal != "" || f.credentials != "" && !f.shared {
+			return nil, nil, errors.New("market-scan-journal needs --market-scan, and market-scan-credentials-file needs --market-scan or --theory-check")
 		}
 		return nil, nil, nil
 	}

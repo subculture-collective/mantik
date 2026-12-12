@@ -282,6 +282,17 @@ func (c *Client) PaceBars(interval time.Duration) error {
 	return nil
 }
 
+// PaceRequests spaces every request of this client, bar requests included,
+// at least interval apart. It refuses an interval shorter than the default
+// one second.
+func (c *Client) PaceRequests(interval time.Duration) error {
+	if interval < time.Second || interval > time.Minute {
+		return errors.New("request pacing must be between 1s and 1m")
+	}
+	c.interval, c.barInterval = interval, max(c.barInterval, interval)
+	return nil
+}
+
 // NewReadClient accepts exactly one credential mode for the GET-only data client.
 func NewReadClient(credentials PaperCredentials, feed string) (*Client, error) {
 	if credentials.OAuthToken == "" {

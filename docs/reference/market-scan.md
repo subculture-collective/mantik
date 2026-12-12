@@ -21,12 +21,13 @@ mantik serve \
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--market-scan` | off | Runs the scan worker |
-| `--market-scan-credentials-file` | none | Alpaca key and secret, or OAuth token, in the usual mode-0600 JSON file. The paper-account file works |
+| `--market-scan-credentials-file` | none | Alpaca key and secret, or OAuth token, in the usual mode-0600 JSON file. The paper-account file works. The [theory history check](theory-check.md) reads the same file |
 | `--market-scan-journal` | none | A private directory for the original provider responses. It must not be another worker's journal: the process that opens a journal locks it |
 | `--market-scan-at` | `16:30` | New York time to scan each session, from 16:15 to 23:59. A session's bars are complete 15 minutes after the 16:00 close |
 
-The credentials and journal flags are refused without `--market-scan`, and
-`--market-scan` is refused without them.
+The journal flag is refused without `--market-scan`, and the credentials flag
+without `--market-scan` or `--theory-check`. `--market-scan` is refused
+without both.
 
 ## When it runs
 

@@ -458,3 +458,8 @@ var MarketScans string
 //
 //go:embed 0136_theory_sets.sql
 var TheorySets string
+
+// TheoryChecks records the quick history check of each kept theory.
+//
+//go:embed 0137_theory_checks.sql
+var TheoryChecks string

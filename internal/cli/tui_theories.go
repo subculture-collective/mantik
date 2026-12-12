@@ -78,7 +78,19 @@ func loadTheories(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	if err != nil {
 		return tuiPane{}, err
 	}
-	pane := tuiPane{columns: []tuiColumn{{title: "Proposed", width: 13}, {title: "From", width: 7}, {title: "Status", width: 8}, {title: "Theory", width: 24}, {title: "Trades", width: 16, optional: true}, {title: "Why", optional: true}},
+	// The checks are extra: without them every kept theory reads as waiting.
+	checks := map[string]*theory.Check{}
+	if got, err := tuiGet[struct {
+		Checks []theory.Check `json:"checks"`
+	}](ctx, e, "/v1/theory-checks", tuiSlower); err == nil {
+		for i := range got.Checks {
+			c := &got.Checks[i]
+			if k := theoryCheckKey(c.SetID, c.Number); checks[k] == nil || checks[k].Attempt < c.Attempt {
+				checks[k] = c
+			}
+		}
+	}
+	pane := tuiPane{columns: []tuiColumn{{title: "Proposed", width: 13}, {title: "From", width: 7}, {title: "Status", width: 8}, {title: "Check", width: 18}, {title: "Theory", width: 24}, {title: "Trades", width: 16, optional: true}, {title: "Why", optional: true}},
 		empty: "No investigation has proposed a theory yet. Research asks for up to three with each write-up."}
 	kept := 0
 	for _, s := range list.Sets {
@@ -89,21 +101,36 @@ func loadTheories(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 			} else {
 				kept++
 			}
-			id := s.ID
-			pane.rows = append(pane.rows, tuiRow{key: s.ID + " " + strconv.Itoa(t.Number), value: t,
-				cells:  []tuiCell{timeCell(s.NoteAt), textCell(s.Symbol), status, textCell(name), textCell(strings.Join(t.Symbols, " ")), textCell(t.Reason)},
-				detail: func(width int) []string { return theoryLines(s.Symbol, s.Proposer, t, nil, width) },
+			id, key := s.ID, theoryCheckKey(s.ID, t.Number)
+			check := checks[key]
+			pane.rows = append(pane.rows, tuiRow{key: key, value: t,
+				cells: []tuiCell{timeCell(s.NoteAt), textCell(s.Symbol), status, theoryCheckCell(t, check), textCell(name), textCell(strings.Join(t.Symbols, " ")), textCell(t.Reason)},
+				detail: func(width int) []string {
+					return append(theoryLines(s.Symbol, s.Proposer, t, nil, width), theoryCheckLines(t, check, width)...)
+				},
 				load: func() (func(int) []string, error) {
 					full, err := tuiGet[theory.Set](e.ctx, e, "/v1/theories/"+id, tuiSlower)
 					if err != nil {
 						return nil, err
 					}
-					return func(width int) []string { return theoryLines(s.Symbol, s.Proposer, t, full.Evidence, width) }, nil
+					latest := check
+					if t.Status == theory.Kept {
+						got, err := tuiGet[theory.Check](e.ctx, e, "/v1/theory-checks/"+id+"/"+strconv.Itoa(t.Number), tuiSlower)
+						switch {
+						case err == nil:
+							latest = &got
+						case !isStatus(err, 404):
+							return nil, err
+						}
+					}
+					return func(width int) []string {
+						return append(theoryLines(s.Symbol, s.Proposer, t, full.Evidence, width), theoryCheckLines(t, latest, width)...)
+					}, nil
 				}})
 		}
 	}
 	pane.head = func(width int) []string {
-		return paragraph(toneDim, fmt.Sprintf("%s kept from %s. A kept theory compiled and reads only prices and volume; the next step tests it on history. None of these can place an order.", theoryCount(kept), plural(len(list.Sets), "investigation")), width)
+		return paragraph(toneDim, fmt.Sprintf("%s kept from %s. A kept theory compiled and reads only prices and volume; the history check then tests it on five years of daily bars and keeps it as a lead or drops it. A lead passed a filter and nothing more. None of these can place an order.", theoryCount(kept), plural(len(list.Sets), "investigation")), width)
 	}
 	return pane, nil
 }
