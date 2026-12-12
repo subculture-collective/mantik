@@ -9,7 +9,7 @@ import (
 )
 
 // Scopes are independently inspectable; fixture readiness excludes real feeds.
-var Scopes = []string{"process", "daily_bars", "storage", "feed_coverage", "action_delivery", "protective_monitoring", "paper_outcome_collection", "paper_evaluation_assessment", "social_research_dispatch", "social_bluesky_intake", "sec_copy_intake", "copy_follow_exit", "market_scan", "paper_execution", "paper_decision", "paper_retention", "fixture_operation"}
+var Scopes = []string{"process", "daily_bars", "storage", "feed_coverage", "action_delivery", "protective_monitoring", "paper_outcome_collection", "paper_evaluation_assessment", "social_research_dispatch", "social_bluesky_intake", "sec_copy_intake", "sec_market_intake", "copy_follow_exit", "market_scan", "paper_execution", "paper_decision", "paper_retention", "fixture_operation"}
 
 // Readiness derives current availability without mutating persisted evidence.
 func Readiness(state domain.State, now time.Time, storageOK bool, scope string) domain.ReadinessReport {
@@ -22,6 +22,7 @@ func Readiness(state domain.State, now time.Time, storageOK bool, scope string) 
 	report.Capabilities["feed_coverage"] = cap(false, "not_configured", "real_feed_not_configured")
 	report.Capabilities["social_bluesky_intake"] = cap(false, "not_configured", "social_bluesky_not_configured")
 	report.Capabilities["sec_copy_intake"] = cap(false, "not_configured", "sec_copy_not_configured")
+	report.Capabilities["sec_market_intake"] = cap(false, "not_configured", "sec_market_not_configured")
 	report.Capabilities["copy_follow_exit"] = cap(false, "not_configured", "follow_exit_not_configured")
 	report.Capabilities["market_scan"] = cap(false, "not_configured", "market_scan_not_configured")
 	if !storageOK {

@@ -33,6 +33,9 @@ type ServiceOptions struct {
 	Daily        *DailyBarWorker
 	Bluesky      *SocialBlueskyWorker
 	SecCopy      *SecCopyWorker
+	// SecMarket reads insider filings for every US issuer and opens
+	// research cases. When nil its readiness stays not_configured.
+	SecMarket *SecMarketWorker
 	// PaperBroker enables real placement of retained follow intents. When
 	// nil the place route reports unavailable and nothing is posted.
 	PaperBroker cappedbook.Broker
@@ -60,7 +63,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	policy, acquisitions, references, bars, bluesky, secCopy := opts.Policy, opts.Acquisitions, opts.References, opts.Daily, opts.Bluesky, opts.SecCopy
 	paperBroker := opts.PaperBroker
 	followExit := opts.FollowExit
-	workers := readinessWorkers{bars: bars, bluesky: bluesky, secCopy: secCopy, followExit: followExit, marketScan: opts.MarketScan}
+	workers := readinessWorkers{bars: bars, bluesky: bluesky, secCopy: secCopy, secMarket: opts.SecMarket, followExit: followExit, marketScan: opts.MarketScan}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/feed-readiness-policy", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, struct {
@@ -97,6 +100,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	paperEvaluationAssessmentRoutes(mux, store, clock)
 	ownedAdmissionReviewRoutes(mux, store, clock)
 	socialWatchRoutes(mux, store, clock, bluesky, secCopy, paperBroker)
+	secMarketRoutes(mux, store, opts.SecMarket)
 	ownedAllocationRoutes(mux, store, clock)
 	paperExecutionRoutes(mux, store, clock)
 	fixtureCapitalRoutes(mux, store)

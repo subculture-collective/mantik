@@ -19,6 +19,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/marketscan"
 	"git.subcult.tv/subculture-collective/mantik/internal/model"
 	"git.subcult.tv/subculture-collective/mantik/internal/routing"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
 // researchMove is the move, in percent, that research asks about.
@@ -32,9 +33,10 @@ type researchTask struct {
 }
 
 // researchDue lists the stocks to investigate, most wanted first: the ones a
-// followed post opened a case about, then the ones held, watched or followed,
-// largest move first, then the top picks of the latest market scan. A stock
-// with a note from the last `again` is not due, unless a post came after it.
+// followed post or an insider filing opened a case about, then the ones held,
+// watched or followed, largest move first, then the top picks of the latest
+// market scan. A stock with a note from the last `again` is not due, unless a
+// post came after it.
 func researchDue(ctx context.Context, e *tuiEnv, now time.Time, again time.Duration, picks int) ([]researchTask, error) {
 	notes, err := e.notes()
 	if err != nil {
@@ -51,8 +53,28 @@ func researchDue(ctx context.Context, e *tuiEnv, now time.Time, again time.Durat
 	if err != nil {
 		return nil, err
 	}
+	var filed map[string]string // insider-filing case ID to its question
 	for _, c := range catalog.Routing {
-		if c.Owner != routing.OwnedSocialResearchSource || c.Behavior != "research" || c.Status != "open" {
+		if c.Behavior != "research" || c.Status != "open" {
+			continue
+		}
+		var question string
+		switch c.Owner {
+		case routing.OwnedSocialResearchSource:
+			question = "An account you follow posted about this stock. Does the other evidence support what it said?"
+		case routing.OwnedSECMarketSource:
+			if filed == nil {
+				filed = map[string]string{}
+				// A service without market-wide SEC intake has no list; the
+				// case still gets the general question below.
+				if opened, err := tuiGet[storage.SECMarketResearchCatalog](ctx, e, "/v1/sec-market-research", tuiFresh); err == nil {
+					for _, r := range opened.Records {
+						filed[r.CaseID] = r.Command.Question
+					}
+				}
+			}
+			question = cmp.Or(filed[c.ID], "An insider bought this stock on the open market. What in the other evidence explains the purchase?")
+		default:
 			continue
 		}
 		detail, err := tuiGet[domain.CaseInspection](ctx, e, "/v1/cases/"+c.ID, tuiFresh)
@@ -67,7 +89,7 @@ func researchDue(ctx context.Context, e *tuiEnv, now time.Time, again time.Durat
 			due[i].Cases = append(due[i].Cases, c)
 			continue
 		}
-		due = append(due, researchTask{Symbol: symbol, Question: "An account you follow posted about this stock. Does the other evidence support what it said?", Cases: []domain.RoutingCase{c}})
+		due = append(due, researchTask{Symbol: symbol, Question: question, Cases: []domain.RoutingCase{c}})
 	}
 
 	u, err := e.stocks(ctx)

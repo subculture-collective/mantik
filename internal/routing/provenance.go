@@ -20,6 +20,9 @@ func validSource(source, symbol, evidence string) bool {
 	if source == OwnedSocialResearchSource {
 		return symbolPattern.MatchString(symbol) && slices.Contains([]string{"recorded_social_unqualified", "recorded_copy_unqualified"}, evidence)
 	}
+	if source == OwnedSECMarketSource {
+		return symbolPattern.MatchString(symbol) && evidence == "recorded_market_unqualified"
+	}
 	if source == "fixture" {
 		return symbol == "DEMO" && evidence == "synthetic_unqualified"
 	}

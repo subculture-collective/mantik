@@ -62,3 +62,26 @@ func TestJournalLifecycle(t *testing.T) {
 		t.Fatal(has, err)
 	}
 }
+
+func TestMarketFilingsAreWriteOnceAndListedOldestFirst(t *testing.T) {
+	j, err := OpenJournal(filepath.Join(t.TempDir(), "sec"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = j.Close() }()
+	at := time.Date(2026, 12, 10, 21, 0, 0, 0, time.UTC)
+	for i, acc := range []string{"0000999999-26-000001", "0000999999-26-000002", "0000999999-26-000003"} {
+		f, err := j.RecordMarketFiling(MarketFiling{Accession: acc, Form: "4", ProcessedAt: at.Add(time.Duration(i) * time.Second), Outcome: "sale_recorded"})
+		if err != nil || f.SHA256 == "" || f.JournalID != j.ID {
+			t.Fatal(f, err)
+		}
+	}
+	recent, err := j.RecentMarketFilings(2)
+	if err != nil || len(recent) != 2 || recent[0].Accession != "0000999999-26-000002" || recent[1].Accession != "0000999999-26-000003" {
+		t.Fatal(recent, err)
+	}
+	// A different summary of the same read is refused, not overwritten.
+	if _, err := j.RecordMarketFiling(MarketFiling{Accession: "0000999999-26-000003", Form: "4", ProcessedAt: at.Add(2 * time.Second), Outcome: "case_opened"}); err == nil {
+		t.Fatal("rewrote a market filing")
+	}
+}

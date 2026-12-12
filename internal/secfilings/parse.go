@@ -3,6 +3,7 @@ package secfilings
 import (
 	"encoding/xml"
 	"errors"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,8 +35,23 @@ type Form4Document struct {
 	IssuerSymbol string
 	OwnerCIKs    []string
 	OwnerNames   []string
+	// OwnerRoles holds each reporting owner's stated relationship to the
+	// issuer, in the same order as OwnerCIKs.
+	OwnerRoles   []Form4Roles
 	Transactions []Form4Transaction
 }
+
+// Form4Roles is a reporting owner's relationship to the issuer.
+type Form4Roles struct {
+	Director     bool
+	Officer      bool
+	TenPercent   bool
+	Other        bool
+	OfficerTitle string
+}
+
+// Insider reports whether the owner is an officer, director or 10% owner.
+func (r Form4Roles) Insider() bool { return r.Director || r.Officer || r.TenPercent }
 
 type Form4Transaction struct {
 	Index            int
@@ -59,6 +75,13 @@ type form4Wire struct {
 			CIK  string `xml:"rptOwnerCik"`
 			Name string `xml:"rptOwnerName"`
 		} `xml:"reportingOwnerId"`
+		Relationship struct {
+			Director     string `xml:"isDirector"`
+			Officer      string `xml:"isOfficer"`
+			TenPercent   string `xml:"isTenPercentOwner"`
+			Other        string `xml:"isOther"`
+			OfficerTitle string `xml:"officerTitle"`
+		} `xml:"reportingOwnerRelationship"`
 	} `xml:"reportingOwner"`
 	NonDerivativeTable struct {
 		Transactions []struct {
@@ -114,6 +137,12 @@ func ParseForm4(body []byte) (Form4Document, error) {
 		}
 		doc.OwnerCIKs = append(doc.OwnerCIKs, cik)
 		doc.OwnerNames = append(doc.OwnerNames, strings.TrimSpace(o.ID.Name))
+		rel := o.Relationship
+		doc.OwnerRoles = append(doc.OwnerRoles, Form4Roles{
+			Director: xmlTrue(rel.Director), Officer: xmlTrue(rel.Officer),
+			TenPercent: xmlTrue(rel.TenPercent), Other: xmlTrue(rel.Other),
+			OfficerTitle: strings.TrimSpace(rel.OfficerTitle),
+		})
 	}
 	if len(doc.OwnerCIKs) == 0 {
 		return Form4Document{}, ErrConnectorUnavailable
@@ -134,6 +163,33 @@ func ParseForm4(body []byte) (Form4Document, error) {
 		})
 	}
 	return doc, nil
+}
+
+// xmlTrue reads an xs:boolean, which Form 4 writes as 1/0 or true/false.
+func xmlTrue(s string) bool {
+	s = strings.TrimSpace(s)
+	return s == "1" || strings.EqualFold(s, "true")
+}
+
+// OpenMarketPurchases totals the filing's open-market purchases: code P
+// transactions that acquired whole shares at a price exact in cents. A
+// purchase whose shares or price cannot be read exactly is left out of the
+// total rather than estimated; unread reports how many were left out.
+func (d Form4Document) OpenMarketPurchases() (shares, cents int64, unread int) {
+	for _, t := range d.Transactions {
+		if t.Code != "P" || t.AcquiredDisposed != "A" {
+			continue
+		}
+		n, okShares := ParseDecimalUnits(t.Shares)
+		price, okPrice := ParsePriceCents(t.PricePerShare)
+		if !okShares || !okPrice || n <= 0 || n > 100000000000 || price <= 0 || price > 100000000 || price > (math.MaxInt64-cents)/n {
+			unread++
+			continue
+		}
+		shares += n
+		cents += n * price
+	}
+	return shares, cents, unread
 }
 
 // parseXSDate reads an xs:date, which may carry a timezone suffix, as the

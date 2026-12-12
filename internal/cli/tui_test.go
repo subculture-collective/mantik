@@ -26,6 +26,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/loopbacktest"
 	"git.subcult.tv/subculture-collective/mantik/internal/marketscan"
+	"git.subcult.tv/subculture-collective/mantik/internal/secfilings"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -118,16 +119,21 @@ func tuiService(t *testing.T, replace map[string]any) string {
 		"/v1/social-history": socialwatch.Catalog{ReceiverID: "receiver-1", Watches: []socialwatch.WatchView{{Policy: socialwatch.PolicyRecord{Command: socialwatch.PolicyCommand{Policy: policy}, SHA256: "abc"}, ConnectorHandle: "someone.example.com", LastCheckedAt: now}},
 			History: []socialwatch.Entry{{SHA256: "post-1", At: now, Capture: &socialwatch.CaptureRecord{Command: socialwatch.CaptureCommand{WatchID: "watch-someone"}, Source: post}}}},
 		"/v1/social-research-dispatches": map[string]any{"records": []any{map[string]any{"at": now, "links": []any{map[string]any{"symbol": "TEST", "case_id": "case-1"}}}}},
-		"/v1/market/quotes":              quotes,
-		"/v1/market/scan":                testScan(now),
-		"/v1/market/history":             service.MarketHistory{Closes: closes},
-		"/v1/market/stocks/TEST":         testStock("TEST"),
-		"/v1/market/stocks/SPY":          testStock("SPY"),
-		"/v1/cases":                      map[string]any{"routing": []any{map[string]any{"id": "case-1", "status": "open", "owner": "someone", "updated_at": now}}},
-		"/v1/exceptions":                 domain.ExceptionPage{Items: []domain.OperationalException{{ID: "exception-1", Code: "worker_failed", Status: "open", At: now}}},
-		"/v1/activity":                   map[string]any{"through": 1, "items": []any{map[string]any{"sequence": 1, "event": map[string]any{"kind": "case.opened", "at": now, "case_id": "case-1"}}}},
-		"/v1/library":                    map[string]any{"methods": []any{map[string]any{"id": "method-1"}}},
-		"/v1/paper-decisions":            map[string]any{"records": []any{map[string]any{"id": "decision-1", "action": "enter", "at": now}}},
+		"/v1/sec-market-filings": service.SecMarketFilings{Configured: true, ThresholdCents: service.SecMarketPurchaseThresholdCents, MaxCasesPerDay: service.SecMarketMaxCasesPerDay, Filings: []secfilings.MarketFiling{
+			{Accession: "0000999999-26-000002", Form: "4", AcceptedAt: now, ProcessedAt: now, IssuerCIK: "0000777777", IssuerName: "Test Corp", Symbol: "TEST", Owners: []secfilings.MarketOwner{{CIK: "0000888889", Name: "An Officer", Roles: []string{"officer"}, OfficerTitle: "Chief Executive Officer"}}, Sales: 2, Outcome: "sale_recorded"},
+			{Accession: "0000999999-26-000001", Form: "4", AcceptedAt: now, ProcessedAt: now, IssuerCIK: "0000777777", IssuerName: "Test Corp", Symbol: "TEST", Owners: []secfilings.MarketOwner{{CIK: "0000888888", Name: "A Director", Roles: []string{"director"}}},
+				PurchaseShares: 10000, PurchaseCents: 250_000_00, Outcome: "case_opened", Question: "A director bought $250K of TEST on the open market. What in the other evidence explains the purchase?", CaseID: "case-1"}}},
+		"/v1/sec-market-research": storage.SECMarketResearchCatalog{Capacity: storage.MaxSECMarketDispatches, Records: []domain.SECMarketResearchDispatch{{CaseID: "case-1", At: now, Command: domain.SECMarketResearchCommand{Symbol: "TEST"}}}},
+		"/v1/market/quotes":       quotes,
+		"/v1/market/scan":         testScan(now),
+		"/v1/market/history":      service.MarketHistory{Closes: closes},
+		"/v1/market/stocks/TEST":  testStock("TEST"),
+		"/v1/market/stocks/SPY":   testStock("SPY"),
+		"/v1/cases":               map[string]any{"routing": []any{map[string]any{"id": "case-1", "status": "open", "owner": "someone", "updated_at": now}}},
+		"/v1/exceptions":          domain.ExceptionPage{Items: []domain.OperationalException{{ID: "exception-1", Code: "worker_failed", Status: "open", At: now}}},
+		"/v1/activity":            map[string]any{"through": 1, "items": []any{map[string]any{"sequence": 1, "event": map[string]any{"kind": "case.opened", "at": now, "case_id": "case-1"}}}},
+		"/v1/library":             map[string]any{"methods": []any{map[string]any{"id": "method-1"}}},
+		"/v1/paper-decisions":     map[string]any{"records": []any{map[string]any{"id": "decision-1", "action": "enter", "at": now}}},
 	}
 	for path, v := range replace {
 		answers[path] = v
@@ -684,4 +690,22 @@ func TestReadableErrors(t *testing.T) {
 	if err := fmt.Errorf("wrapped: %w", readable(&httpFailure{Status: 404})); !isStatus(err, 404) {
 		t.Error("the status is lost")
 	}
+}
+
+func TestTUIShowsInsiderFilings(t *testing.T) {
+	m := testTUI(t, tuiService(t, nil))
+	var section *tuiSection
+	for i, tab := range m.tabs {
+		for j, s := range tab.sections {
+			if s.id == "insider" {
+				m.tab, m.current[i], section = i, j, s
+			}
+		}
+	}
+	m.do(m.refresh(true))
+	wantOnScreen(t, m, "started research")
+	wantOnScreen(t, m, "$250K")
+	wantOnScreen(t, m, "1 of 256 cases used")
+	m.state(section).open = true
+	wantOnScreen(t, m, "A director bought $250K of TEST")
 }
