@@ -201,7 +201,17 @@ func (p *PaperBook) replay(c storage.KalshiBookCommand, rest []storage.KalshiBoo
 		}
 		return v.Fills, s.book.replayOrder(v.Order, v.At, fills)
 	case storage.KalshiBookFill:
-		return 0, errors.New("fill without its order")
+		var v paperMakerFill
+		if err := decodePayload(c.Payload, &v); err != nil {
+			return 0, err
+		}
+		if v.MakerFill == nil {
+			return 0, errors.New("fill without its order")
+		}
+		if !v.MakerFill.At.Equal(c.At) {
+			return 0, errors.New("maker fill clock differs from its command")
+		}
+		return 0, s.book.replayMakerFill(*v.MakerFill, c.Evidence)
 	case storage.KalshiBookCancel:
 		var v paperCancel
 		if err := decodePayload(c.Payload, &v); err != nil {
@@ -422,7 +432,8 @@ func (p *PaperBook) Execute(ctx context.Context, store SimulationStore, sleeve s
 }
 
 // PlaceWeatherMaker places a maker quote in one sleeve and records it as an
-// order. An abstention records nothing. Maker quotes never fill yet.
+// order. An abstention records nothing. The cycle's maker fill pass fills it
+// from trade prints.
 func (p *PaperBook) PlaceWeatherMaker(ctx context.Context, store WeatherTradingStore, sleeve, id, ticker, predictionID string, at time.Time, event EventObservation, policy MakerPolicy) (MakerDecision, error) {
 	s, err := p.sleeve(sleeve)
 	if err != nil {

@@ -47,6 +47,9 @@ type MakerIntent struct {
 	CalibratedProbability, QuarterKelly                     float64
 	ReservedMicros, FeeBoundMicros                          int64
 	Policy                                                  MakerPolicy
+	// FilledContracts counts the contracts maker fills have bought from
+	// trade prints; ReservedMicros then covers only the rest.
+	FilledContracts int64 `json:"FilledContracts,omitempty"`
 }
 
 // MakerDecision carries a fixed abstention reason or a separately booked intent.
@@ -118,7 +121,7 @@ func (b *NotionalBook) CancelMaker(id string, at time.Time) error {
 // rests until the cycle's fill pass executes it against a later book.
 func (b *NotionalBook) restoreMaker(q MakerIntent) error {
 	at := q.Order.At
-	if _, ok := b.makers[q.Order.ID]; ok || q.Order.ID == "" || len(q.Order.ID) > 128 || !q.Active || at.IsZero() || at.Before(b.last) || !q.ExpiresAt.After(at) || q.ReservedMicros <= 0 || b.activeMakers() >= 512 {
+	if _, ok := b.makers[q.Order.ID]; ok || q.Order.ID == "" || len(q.Order.ID) > 128 || !q.Active || q.FilledContracts != 0 || at.IsZero() || at.Before(b.last) || !q.ExpiresAt.After(at) || q.ReservedMicros <= 0 || b.activeMakers() >= 512 {
 		return errors.New("invalid recorded maker quote")
 	}
 	if _, done := b.settlements[q.Order.MarketTicker]; done {

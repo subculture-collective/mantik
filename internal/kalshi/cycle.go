@@ -35,15 +35,17 @@ type CycleStore interface {
 	SimulationStore
 	WeatherHistory
 	ResultReader
+	TradeReader
 	KalshiEventAsOf(context.Context, string, time.Time) (storage.KalshiEvent, bool, error)
 	WatchKalshiResults(context.Context, []storage.KalshiResultWatch) (int, error)
 }
 
 // MakerFillPass fills a sleeve's resting post-only intents from public trade
-// prints recorded since they were placed (#409). It runs before expiry and
-// returns how many intents it filled. Until it exists, maker intents stay
-// pending until they are cancelled, expire or their market settles.
-type MakerFillPass func(ctx context.Context, store CycleStore, book *PaperBook, sleeve string, now time.Time) (int, error)
+// prints recorded since they were placed. It runs before expiry and returns
+// the intents it filled and those it cancelled. FillMakersFromPrints is the
+// pass the service runs; without one, maker intents stay pending until they
+// are cancelled, expire or their market settles.
+type MakerFillPass func(ctx context.Context, store CycleStore, book *PaperBook, sleeve string, now time.Time) (MakerFillOutcome, error)
 
 // CycleOptions configure a cycle. Recipes is required; zero fractions take
 // the defaults.
@@ -243,8 +245,9 @@ func maintainSleeve(ctx context.Context, store CycleStore, book *PaperBook, slee
 		problems = append(problems, err)
 	}
 	if opts.MakerFills != nil {
-		n, err := opts.MakerFills(ctx, store, book, sleeve, now)
-		out.MakerFilled = n
+		got, err := opts.MakerFills(ctx, store, book, sleeve, now)
+		out.MakerFilled = len(got.Filled)
+		out.Cancelled = append(out.Cancelled, got.Cancelled...)
 		if err != nil {
 			problems = append(problems, fmt.Errorf("maker fills: %w", err))
 		}

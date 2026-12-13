@@ -15,8 +15,11 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
-// SimulationVersion names whole-contract, recorded-depth, taker-only simulation.
-const SimulationVersion = "kalshi-notional-depth-fees-v3"
+// SimulationVersion names the whole-contract simulation: taker fills against
+// recorded depth (unchanged since v3) and, since v4, resting maker buys
+// filled from public trade prints (MakerFillModel). Books recorded under v3
+// replay unchanged.
+const SimulationVersion = "kalshi-notional-depth-fees-v4"
 const dollarMicros int64 = 1000000
 
 // SimulationStore reads recorded markets and books without venue order access.
@@ -33,17 +36,23 @@ type SimOrder struct {
 	At                                    time.Time
 }
 
-// SimFill reports dollars in integer microdollars and whole contracts. Fee is
-// the conservative rounded-per-level taker fee; no resting maker fill is inferred.
+// SimFill reports dollars in integer microdollars and whole contracts. A
+// taker fill's fee is the conservative rounded-per-level taker fee. Maker is
+// set on a resting buy filled from trade prints; its MakerFill holds the
+// prints and the fee terms.
 type SimFill struct {
 	OrderID, MarketTicker, Side, Action string
 	Contracts, PriceMicros, FeeMicros   int64
 	At                                  time.Time
 	SourceSHA256, FeeSourceSHA256       string
+	Maker                               bool `json:"Maker,omitempty"`
 }
 
 // NotionalReport deliberately has no engine.Result/portfolio return field.
 // Cash excludes inventory value. Payout is official settlement cash only.
+// NettedMicros is the $1 a pair returned when a maker fill bought the side
+// opposite a held position. MakerFills lists each maker fill with its prints
+// and the stated limit of the model.
 type NotionalReport struct {
 	MakerOrders                          []MakerIntent
 	ReservedMicros                       int64
@@ -51,8 +60,10 @@ type NotionalReport struct {
 	IncludedInSPY                        bool
 	Version                              string
 	CashMicros, FeesMicros, PayoutMicros int64
+	NettedMicros                         int64
 	Positions                            map[string]int64
 	Fills                                []SimFill
+	MakerFills                           []MakerFill
 }
 
 type executed struct {
@@ -74,7 +85,9 @@ type NotionalBook struct {
 	settlements        map[string]bool
 	settledAt          map[string]time.Time
 	payouts            map[string]int64
+	netted             map[string]int64 // $1 a pair returned by netting, by market
 	fills              []SimFill
+	makerFills         []MakerFill
 }
 
 // NewNotionalBook opens a separate simulated cash book, in microdollars.
@@ -119,9 +132,15 @@ func ceilRat(r *big.Rat) int64 {
 // up to 1 microdollar, then buy/sell balance change aligned to $0.0001. Rounding
 // each displayed level independently and retaining no rebate is conservative.
 func takerFee(price, qty int64, multiplier *big.Rat) (int64, error) {
+	return quadraticFee(price, qty, multiplier, big.NewRat(7, 100))
+}
+
+// quadraticFee is rate × M × contracts × price × (1 − price), rounded up to a
+// microdollar.
+func quadraticFee(price, qty int64, multiplier, rate *big.Rat) (int64, error) {
 	fee := new(big.Rat).SetInt64(qty)
 	fee.Mul(fee, big.NewRat(price*(dollarMicros-price), dollarMicros*dollarMicros))
-	fee.Mul(fee, big.NewRat(7, 100))
+	fee.Mul(fee, rate)
 	fee.Mul(fee, multiplier)
 	fee.Mul(fee, big.NewRat(dollarMicros, 1))
 	if fee.Cmp(big.NewRat(1000000000000, 1)) > 0 {
@@ -328,7 +347,7 @@ func (b *NotionalBook) execute(ctx context.Context, store SimulationStore, o Sim
 		totalQty += qty
 		remaining -= qty
 		used[l.key] += qty
-		fills = append(fills, SimFill{o.ID, o.MarketTicker, o.Side, o.Action, qty, l.price, fee, book.ObservedAt, book.SHA256, market.SeriesSHA256 + "/" + event.SHA256})
+		fills = append(fills, SimFill{o.ID, o.MarketTicker, o.Side, o.Action, qty, l.price, fee, book.ObservedAt, book.SHA256, market.SeriesSHA256 + "/" + event.SHA256, false})
 	}
 	if b.cash+delta < b.pendingMakerMicros() || b.cash+delta > 1000000000000000 {
 		return nil, errors.New("insufficient notional cash or balance bound")
@@ -519,7 +538,7 @@ func (b *NotionalBook) realizedSince(since time.Time) int64 {
 	sum := int64(0)
 	for ticker, at := range b.settledAt {
 		if !at.Before(since) {
-			sum += b.payouts[ticker]
+			sum += b.payouts[ticker] + b.netted[ticker]
 		}
 	}
 	for _, f := range b.fills {
@@ -548,13 +567,24 @@ func (b *NotionalBook) Report() NotionalReport {
 		quotes = append(quotes, q)
 	}
 	slices.SortFunc(quotes, func(a, c MakerIntent) int { return strings.Compare(a.Order.ID, c.Order.ID) })
-	return NotionalReport{Kind: "kalshi_notional", IncludedInSPY: false, Version: SimulationVersion, CashMicros: b.cash, FeesMicros: b.fees, PayoutMicros: b.payout, Positions: positions, Fills: slices.Clone(b.fills), MakerOrders: quotes, ReservedMicros: b.pendingMakerMicros()}
+	netted := int64(0)
+	for _, n := range b.netted {
+		netted += n
+	}
+	return NotionalReport{Kind: "kalshi_notional", IncludedInSPY: false, Version: SimulationVersion, CashMicros: b.cash, FeesMicros: b.fees, PayoutMicros: b.payout, NettedMicros: netted, Positions: positions, Fills: slices.Clone(b.fills), MakerFills: slices.Clone(b.makerFills), MakerOrders: quotes, ReservedMicros: b.pendingMakerMicros()}
 }
 
 // simulationFee validates captured event/series fee evidence at the supplied clock.
 func simulationFee(market storage.KalshiMarket, event EventObservation, at time.Time) (*big.Rat, error) {
+	_, multiplier, err := simulationFeeTerms(market, event, at)
+	return multiplier, err
+}
+
+// simulationFeeTerms returns the fee type and multiplier in force, the
+// event's overrides taking precedence over the series.
+func simulationFeeTerms(market storage.KalshiMarket, event EventObservation, at time.Time) (string, *big.Rat, error) {
 	if event.Ticker != market.EventTicker || event.ObservedAt.IsZero() || event.ObservedAt.After(at) || simHash(event.Original) != event.SHA256 {
-		return nil, errors.New("missing or future event fee evidence")
+		return "", nil, errors.New("missing or future event fee evidence")
 	}
 	var ev struct {
 		Event struct {
@@ -565,11 +595,11 @@ func simulationFee(market storage.KalshiMarket, event EventObservation, at time.
 		} `json:"event"`
 	}
 	if json.Unmarshal([]byte(event.Original), &ev) != nil || ev.Event.Ticker != market.EventTicker || ev.Event.Series != market.SeriesTicker {
-		return nil, errors.New("event identity does not match market/series")
+		return "", nil, errors.New("event identity does not match market/series")
 	}
 	deadline, e := time.Parse(time.RFC3339, market.CloseTime)
 	if e != nil || !deadline.After(at) {
-		return nil, errors.New("market is closed")
+		return "", nil, errors.New("market is closed")
 	}
 	var series struct {
 		Series struct {
@@ -579,7 +609,7 @@ func simulationFee(market storage.KalshiMarket, event EventObservation, at time.
 		} `json:"series"`
 	}
 	if json.Unmarshal([]byte(market.SeriesOriginal), &series) != nil || series.Series.Ticker != market.SeriesTicker {
-		return nil, errors.New("invalid series fee evidence")
+		return "", nil, errors.New("invalid series fee evidence")
 	}
 	if ev.Event.FeeType != nil {
 		series.Series.FeeType = *ev.Event.FeeType
@@ -588,13 +618,13 @@ func simulationFee(market storage.KalshiMarket, event EventObservation, at time.
 		series.Series.Multiplier = *ev.Event.Multiplier
 	}
 	if !slices.Contains([]string{"quadratic", "quadratic_with_maker_fees", "quadratic_with_combo_maker_fees"}, series.Series.FeeType) {
-		return nil, errors.New("unsupported or missing fee schedule")
+		return "", nil, errors.New("unsupported or missing fee schedule")
 	}
 	multiplier, e := numberRat(series.Series.Multiplier.String())
 	if e != nil || multiplier.Cmp(big.NewRat(100, 1)) > 0 {
-		return nil, errors.New("invalid fee multiplier")
+		return "", nil, errors.New("invalid fee multiplier")
 	}
-	return multiplier, nil
+	return series.Series.FeeType, multiplier, nil
 }
 
 func validateOfficialSettlement(r storage.KalshiWeatherSettlement) error {

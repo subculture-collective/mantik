@@ -29,10 +29,10 @@ type KalshiCycleStore interface {
 }
 
 // KalshiCycleWorker runs every sleeve of one Kalshi paper book on a fixed
-// interval: fills, expiry, settlement, then each sleeve's recipe under the
-// safety checks (kalshi.RunCycle). It reads stored records only, calls no
-// model and places no real order, so it keeps running when every model is
-// unavailable. Call Run from only one goroutine.
+// interval: taker fills, maker fills from trade prints, expiry, settlement,
+// then each sleeve's recipe under the safety checks (kalshi.RunCycle). It
+// reads stored records only, calls no model and places no real order, so it
+// keeps running when every model is unavailable. Call Run from only one goroutine.
 type KalshiCycleWorker struct {
 	book     string
 	interval time.Duration
@@ -55,7 +55,7 @@ func NewKalshiCycleWorker(book string, interval time.Duration, recipes *kalshi.R
 	if recipes == nil {
 		return nil, errors.New("Kalshi cycle requires a recipe registry")
 	}
-	return &KalshiCycleWorker{book: book, interval: interval, options: kalshi.CycleOptions{Recipes: recipes}}, nil
+	return &KalshiCycleWorker{book: book, interval: interval, options: kalshi.CycleOptions{Recipes: recipes, MakerFills: kalshi.FillMakersFromPrints}}, nil
 }
 
 // Cycle loads the paper book, runs one cycle at now and saves it at the

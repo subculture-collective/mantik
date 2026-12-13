@@ -36,10 +36,12 @@ cash reserved by maker intents.
 
 `ExpireMakers` cancels elapsed intents, and official settlement cancels that
 market's outstanding intents. Displayed depth cannot establish resting queue
-position or maker executions. Accordingly these intents stay pending until
-expiry/settlement and generate no fabricated fills. The existing depth executor
-continues to model taker orders separately; this version supplies no automatic
-taker fallback. Simulation version is `kalshi-notional-depth-fees-v3`.
+position or maker executions, so snapshots never fill these intents. In the
+paper book's cycle they fill only from public trade prints
+([maker fills](kalshi-simulation.md#maker-fills-from-trade-prints)). The
+existing depth executor continues to model taker orders separately; this
+version supplies no automatic taker fallback. Simulation version is
+`kalshi-notional-depth-fees-v4`.
 
 The separate [paper settlement check](kalshi-paper-check.md) retains a public
 pre-close forecast and an explicitly operator-selected one-contract diagnostic

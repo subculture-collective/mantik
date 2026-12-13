@@ -331,7 +331,7 @@ func (b *NotionalBook) SleeveState() SleeveState {
 	s := SleeveState{CashMicros: b.cash, Positions: maps.Clone(b.positions)}
 	for _, q := range b.makers {
 		if q.Active {
-			s.Resting = append(s.Resting, RestingIntent{q.Order.ID, q.Order.MarketTicker, q.Order.Side, q.Order.Contracts, q.ReservedMicros, q.ExpiresAt})
+			s.Resting = append(s.Resting, RestingIntent{q.Order.ID, q.Order.MarketTicker, q.Order.Side, q.Order.Contracts - q.FilledContracts, q.ReservedMicros, q.ExpiresAt})
 		}
 	}
 	slices.SortFunc(s.Resting, func(a, c RestingIntent) int { return strings.Compare(a.ID, c.ID) })

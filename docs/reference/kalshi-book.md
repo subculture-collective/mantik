@@ -36,7 +36,7 @@ that wrote it. Commands:
 | --- | --- | --- |
 | `open` | A sleeve, its label and capital, and the recipe it runs, if any | none |
 | `order` | A taker order and its cutoff, with the number of fills that follow; or a resting intent: a maker quote, or a taker intent waiting for the next book | taker order: market, series, event, book; resting intent: market, event, book, and the calibration and prediction when a forecast was used |
-| `fill` | One taker fill, right after its order | book, series, event |
+| `fill` | One taker fill, right after its order; or one maker fill of a resting buy, on its own | taker fill: book, series, event; maker fill: placement book, series, event and the response pages that held its prints |
 | `cancel` | A resting intent withdrawn, with the reason when the cycle withdrew it | the intent's hashes |
 | `expiry` | Elapsed resting intents ended at a clock | none |
 | `settlement` | Kalshi's official result for one market | the retained result |
@@ -48,10 +48,12 @@ respects its limit and carries its order's evidence hashes. The hashes name
 the retained market, book, event and settlement records, so a fill can be
 checked against its sources later.
 
-A paused book refuses new orders and maker quotes. Cancels, expiry and
-settlement still apply, so a pause never strands risk. Maker quotes never
-fill yet: maker fills from trade prints are
-[#409](https://github.com/subculture-collective/mantik/issues/409).
+A paused book refuses new orders and maker quotes. Cancels, expiry,
+settlement and maker fills of quotes already resting still apply, so a pause
+never strands risk. A maker fill command carries the whole fill (prints, fee
+terms, queue ahead and the stated limit); replay checks it against its
+resting order, recomputes its fee from the recorded fee terms and its netting
+from the book, and applies it with the same arithmetic.
 
 ## The cycle
 
@@ -68,8 +70,18 @@ unavailable. Each run, at one clock:
    resting. Whatever does not fill is dropped, as with any taker order. An
    intent whose market closed, or whose fee evidence is missing, is
    cancelled with reason `fill_refused` or `fill_evidence_unavailable`.
-2. **Maker fills.** Not yet: the `kalshi.CycleOptions.MakerFills` hook is
-   where #409 fills post-only intents from trade prints, before expiry.
+2. **Maker fills** (`kalshi.FillMakersFromPrints`, model
+   `kalshi-notional-maker-prints-v4`). Each resting post-only buy fills from
+   the public trade prints made after it was placed and before the earlier
+   of its expiry and the cycle clock, at its limit price and at the cycle
+   clock. The rules are in
+   [the simulation reference](kalshi-simulation.md#maker-fills-from-trade-prints).
+   Each run applies the rules to all of the intent's prints from placement
+   and records only what it fills beyond earlier runs, so a print is never
+   counted twice and a print stored late still counts while the intent
+   rests. An intent whose placement book, market or event fee terms are
+   missing is cancelled with reason `fill_evidence_unavailable`. The report
+   counts intents filled in `maker_filled`.
 3. **Expiry** of every intent past its expiry time.
 4. **Settlement** of each market the sleeve holds or quotes, from the
    general table of official results (`PaperBook.SettleResult`). An
@@ -120,7 +132,7 @@ market is not paid again.
 | `degraded` | `kalshi_cycle_not_started` | No cycle has succeeded yet, and the worker started less than two intervals ago |
 | `degraded` | `kalshi_cycle_stale` | No cycle has succeeded in the last two intervals |
 
-Each run is logged with what it did in every sleeve: fills, expired and
+Each run is logged with what it did in every sleeve: taker and maker fills, expired and
 cancelled intents with reasons, settlements, placed intents, refusals by
 cap, abstentions by reason, and why a sleeve placed nothing (`stopped`).
 
