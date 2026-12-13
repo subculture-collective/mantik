@@ -160,7 +160,9 @@ mantik kalshi-book --action resume --book weather
 The command reads `--database-url`, or `DATABASE_URL` when the flag is
 absent. Balances and capital are dollar amounts such as `250` or `12.50`.
 `init` is repeatable with the same balance and refused with another one.
-`add-rehearsal` opens a no-credit rehearsal sleeve that runs the named
+Forward-trial sleeves are opened by
+[`forward-trials --action admit --venue kalshi`](forward-trials.md#kalshi-trials),
+which records each trial's declaration first. `add-rehearsal` opens a no-credit rehearsal sleeve that runs the named
 recipe (`kalshi-weather-maker-v1` or `kalshi-longshot-v1`, with their default
 parameters) on the cycle; its sleeve ID defaults to `rehearsal-<recipe>` and
 its capital to $1,000. `open` takes `--recipe` too.

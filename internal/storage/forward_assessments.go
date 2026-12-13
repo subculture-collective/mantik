@@ -143,7 +143,7 @@ func (m *Memory) AssessForward(ctx context.Context, id string, now func() time.T
 		at = now()
 	}
 	pending := m.strategyFamilyReadyLocked(w.Declaration.Family) != nil
-	in := newForwardOnlyInputs(m.forwardTrialList(), p.Plan.ID)
+	in := newForwardOnlyInputs(m.programmeLocked(), p.Plan.ID)
 	a := evaluateAssessmentForGate(p, w, b, sortedStarts(m.strategyTrials, w.Declaration.Family), pending, at, m.strategyGates[w.Declaration.GateID], in)
 	if a.Status == "unavailable" {
 		return a, nil
@@ -310,7 +310,7 @@ func (p *Postgres) AssessForward(ctx context.Context, id string, now func() time
 	if e != nil {
 		return forward.Assessment{}, e
 	}
-	trials, e := loadForwardTrials(ctx, tx)
+	trials, e := loadProgramme(ctx, tx)
 	if e != nil {
 		return forward.Assessment{}, e
 	}

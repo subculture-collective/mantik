@@ -107,7 +107,7 @@ describe("forwardTrialsPane", () => {
   });
 
   it("reads a listing without trials or books", () => {
-    const empty: service.ForwardTrialListing = { trials: null, runs: null, decisions: null, books: null };
+    const empty: service.ForwardTrialListing = { trials: null, runs: null, decisions: null, books: null, kalshi_trials: null, programme: { rule: "", total: 0, stock: 0, kalshi: 0 } };
     expect(forwardTrialsPane(empty, now).rows).toEqual([]);
     expect(forwardTrialsPane(empty, now).empty).toMatch(/^No forward trial is admitted\./);
   });

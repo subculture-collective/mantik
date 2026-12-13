@@ -635,16 +635,18 @@ type forwardOnlyInputs struct {
 	programme []string
 }
 
-// newForwardOnlyInputs takes the programme from every recorded trial and finds
-// the one that owns plan.
-func newForwardOnlyInputs(trials []forwardtrial.Trial, plan string) forwardOnlyInputs {
+// newForwardOnlyInputs takes the programme from every recorded trial, stock
+// and Kalshi, and finds the stock trial that owns plan.
+func newForwardOnlyInputs(p programmeTrials, plan string) forwardOnlyInputs {
 	var in forwardOnlyInputs
+	trials := p.stock
 	for i := range trials {
 		in.programme = append(in.programme, trials[i].ID)
 		if trials[i].PlanID == plan {
 			in.trial = &trials[i]
 		}
 	}
+	in.programme = append(in.programme, p.kalshi...)
 	slices.Sort(in.programme)
 	return in
 }

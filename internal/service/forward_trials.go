@@ -210,17 +210,38 @@ func forwardTrialRoutes(mux *http.ServeMux, store storage.Store) {
 			failed(w, err)
 			return
 		}
-		write(w, 200, ForwardTrialListing{Trials: trials, Runs: runs, Decisions: decisions, Books: ForwardTrialBooks(ctx, store, trials)})
+		kalshiTrials := []forwardtrial.KalshiTrial{}
+		if k, ok := store.(storage.KalshiForwardTrialStore); ok {
+			if kalshiTrials, err = k.KalshiForwardTrials(ctx); err != nil {
+				failed(w, err)
+				return
+			}
+		}
+		programme := ForwardProgramme{Rule: forward.ProgrammeRule, Stock: len(trials), Kalshi: len(kalshiTrials), Total: len(trials) + len(kalshiTrials)}
+		write(w, 200, ForwardTrialListing{Trials: trials, Runs: runs, Decisions: decisions, Books: ForwardTrialBooks(ctx, store, trials), KalshiTrials: kalshiTrials, Programme: programme})
 	})
 }
 
-// ForwardTrialListing is GET /v1/forward-trials: every trial, the latest
-// admission runs, each lead's last decision and each trial book's sleeves.
+// ForwardTrialListing is GET /v1/forward-trials: every stock trial, the
+// latest admission runs, each lead's last decision, each trial book's
+// sleeves, every Kalshi trial declaration and the programme they share.
 type ForwardTrialListing struct {
-	Trials    []forwardtrial.Trial        `json:"trials"`
-	Runs      []forwardtrial.Run          `json:"runs"`
-	Decisions []forwardtrial.Decision     `json:"decisions"`
-	Books     map[string]ForwardTrialBook `json:"books"`
+	Trials       []forwardtrial.Trial        `json:"trials"`
+	Runs         []forwardtrial.Run          `json:"runs"`
+	Decisions    []forwardtrial.Decision     `json:"decisions"`
+	Books        map[string]ForwardTrialBook `json:"books"`
+	KalshiTrials []forwardtrial.KalshiTrial  `json:"kalshi_trials"`
+	Programme    ForwardProgramme            `json:"programme"`
+}
+
+// ForwardProgramme is the forward programme now: K counts the stock and
+// Kalshi trials together under Rule (owner decision, 2026-12-13), so the
+// bar a trial must clear cannot be lowered for either venue.
+type ForwardProgramme struct {
+	Rule   string `json:"rule"`
+	Total  int    `json:"total"`
+	Stock  int    `json:"stock"`
+	Kalshi int    `json:"kalshi"`
 }
 
 // ForwardTrialBook is a trial book's sleeve records, read when asked. A book

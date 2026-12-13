@@ -155,7 +155,7 @@ func bindCollectionSearchTotal(s account.CappedState, c account.BookCommand, n i
 
 // A retained grant is not authority by shape or hash alone. Recheck its original
 // collection and statistical result before qualified allocation or submission.
-func validateQualifiedAdmissions(ctx context.Context, s account.CappedState, c account.BookCommand, eval QualificationEvaluator, read func(string) (forward.AssessmentPlanRecord, forward.Record, strategygate.Record, []strategytrial.Start, error), readTrials func() ([]forwardtrial.Trial, error)) error {
+func validateQualifiedAdmissions(ctx context.Context, s account.CappedState, c account.BookCommand, eval QualificationEvaluator, read func(string) (forward.AssessmentPlanRecord, forward.Record, strategygate.Record, []strategytrial.Start, error), readTrials func() (programmeTrials, error)) error {
 	needed, e := neededAdmissions(s, c)
 	if e != nil {
 		return e
@@ -197,16 +197,18 @@ func validateQualifiedAdmissions(ctx context.Context, s account.CappedState, c a
 }
 
 // recordedProgramme rebuilds a forward-only grant's inputs from the programme
-// it recorded. Trials are never deleted, so every listed trial must still
-// exist; a later trial does not change a concluded assessment.
-func recordedProgramme(q forward.Assessment, readTrials func() ([]forwardtrial.Trial, error)) (forwardOnlyInputs, error) {
+// it recorded. Trials, stock or Kalshi, are never deleted, so every listed
+// trial must still exist; a later trial does not change a concluded
+// assessment.
+func recordedProgramme(q forward.Assessment, readTrials func() (programmeTrials, error)) (forwardOnlyInputs, error) {
 	if readTrials == nil || len(q.Programme) == 0 {
 		return forwardOnlyInputs{}, forward.ErrInvalid
 	}
-	trials, e := readTrials()
+	programme, e := readTrials()
 	if e != nil {
 		return forwardOnlyInputs{}, e
 	}
+	trials := programme.stock
 	byID := map[string]*forwardtrial.Trial{}
 	for i := range trials {
 		byID[trials[i].ID] = &trials[i]
@@ -215,6 +217,9 @@ func recordedProgramme(q forward.Assessment, readTrials func() ([]forwardtrial.T
 	for _, id := range q.Programme {
 		t, ok := byID[id]
 		if !ok {
+			if slices.Contains(programme.kalshi, id) {
+				continue
+			}
 			return forwardOnlyInputs{}, forward.ErrInvalid
 		}
 		if t.PlanID == q.PlanID {

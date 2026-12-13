@@ -512,3 +512,9 @@ var KalshiHistoryChecks string
 //
 //go:embed 0146_kalshi_opportunities.sql
 var KalshiOpportunities string
+
+// KalshiForwardTrials records Kalshi forward-trial declarations, one per
+// recipe identity, counted in the forward programme with the stock trials.
+//
+//go:embed 0147_kalshi_forward_trials.sql
+var KalshiForwardTrials string

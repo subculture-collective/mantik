@@ -158,7 +158,8 @@ Keep exploratory notes in `docs/research/` until they become stable references.
   forward paper trials on a balance-funded trial book, the generated gate,
   window and plan, the 8-trial and 64-symbol limits, the forward-only
   assessment, promotion to a qualified sleeve, daily reviews, commands and
-  route.
+  route; Kalshi recipe trials (`--venue kalshi`) and the programme `K` they
+  share with stock trials.
 - [Independent SPY comparison](spy-comparison.md): retained-input reproduction,
   declared tolerances, source discrepancies and qualification limits.
 - [Portfolio gates and risk](portfolio-gates-and-risk.md): immutable gate

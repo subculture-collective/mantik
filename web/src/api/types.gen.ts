@@ -1297,6 +1297,38 @@ export namespace forwardtrial {
     outcome_deadline: string;
     admitted_at: string;
   }
+  /**
+   * KalshiTrial is a Kalshi recipe version's forward-trial declaration: recipe
+   * identity, markets in scope, budget, window and minimum events. It is
+   * recorded before its sleeve opens and never changes. HistoryCheckID names
+   * the passed check that made the recipe a lead; a recipe the history check
+   * cannot run has none.
+   */
+  export interface KalshiTrial {
+    schema: string;
+    id: string;
+    venue: string;
+    book_id: string;
+    sleeve_id: string;
+    recipe_identity: string;
+    recipe_label: string;
+    recipe: unknown;
+    series: string[] | null;
+    budget_micros: number /* int64 */;
+    policy: string;
+    minimum_events: number /* int */;
+    window_sessions: number /* int */;
+    /**
+     * MaximumDrawdown is the recipe's declared drawdown ceiling.
+     */
+    maximum_drawdown: number /* float64 */;
+    history_check_id?: string;
+    history_check_sha256?: string;
+    window_start: string;
+    window_end: string;
+    outcome_deadline: string;
+    declared_at: string;
+  }
 }
 
 export namespace hostinfo {
@@ -1728,14 +1760,28 @@ export namespace service {
     reviewed_at?: string;
   }
   /**
-   * ForwardTrialListing is GET /v1/forward-trials: every trial, the latest
-   * admission runs, each lead's last decision and each trial book's sleeves.
+   * ForwardTrialListing is GET /v1/forward-trials: every stock trial, the
+   * latest admission runs, each lead's last decision, each trial book's
+   * sleeves, every Kalshi trial declaration and the programme they share.
    */
   export interface ForwardTrialListing {
     trials: forwardtrial.Trial[] | null;
     runs: forwardtrial.Run[] | null;
     decisions: forwardtrial.Decision[] | null;
     books: { [key: string]: ForwardTrialBook} | null;
+    kalshi_trials: forwardtrial.KalshiTrial[] | null;
+    programme: ForwardProgramme;
+  }
+  /**
+   * ForwardProgramme is the forward programme now: K counts the stock and
+   * Kalshi trials together under Rule (owner decision, 2026-12-13), so the
+   * bar a trial must clear cannot be lowered for either venue.
+   */
+  export interface ForwardProgramme {
+    rule: string;
+    total: number /* int */;
+    stock: number /* int */;
+    kalshi: number /* int */;
   }
   /**
    * ForwardTrialBook is a trial book's sleeve records, read when asked. A book

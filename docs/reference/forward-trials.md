@@ -360,7 +360,10 @@ the critical t is about 2.50.
 ### The programme
 
 The programme is every forward trial recorded on any trial book when the
-assessment is computed (rule `forward-trials-recorded-at-assessment-v1`). A
+assessment is computed (rule `forward-trials-recorded-at-assessment-v1`):
+stock trials and [Kalshi trials](#kalshi-trials) together, as the owner
+decided on 2026-12-13. A Kalshi trial raises `K` for every stock trial
+assessed after it, and the reverse. A
 trial is assessed only after its outcome deadline, and trials are never
 deleted, so `K` can only grow between a trial's admission and its assessment.
 Nobody can lower the bar after seeing a result. The assessment records the
@@ -477,6 +480,60 @@ the last review. A finished
 trial stays in the brief for a week. A brief whose trials were read
 before its clock says they are unavailable.
 
+## Kalshi trials
+
+Kalshi recipe versions join the same programme
+([#410](https://github.com/subculture-collective/mantik/issues/410)). A
+Kalshi trial is a `trial` sleeve in a [Kalshi paper book](kalshi-book.md),
+not a sleeve of the stock trial book, and uses no Alpaca account. Assessment
+and promotion under `prospective-kalshi-event-v1` are
+[#413](https://github.com/subculture-collective/mantik/issues/413) and are
+not built yet.
+
+`mantik forward-trials --action admit --venue kalshi --book <paper book>`
+considers every recipe the [cycle](kalshi-book.md#the-cycle) can run
+(`kalshi-longshot-v1` and `kalshi-weather-maker-v1` today), in label order,
+and skips, with the reason:
+
+- a recipe version that already has a trial. A recipe identity gets one
+  trial; the table refuses a second;
+- a recipe the [history check](kalshi-recipes.md) can run whose latest
+  concluded check did not pass the filter. A failed run concludes nothing,
+  so the check before it counts. With no check the reason is "has no lead";
+  after a `dropped` check it is "dropped it";
+- any recipe once 8 Kalshi trials are running. A trial runs until its
+  outcome deadline;
+- any recipe when the book's unallocated balance is below $1,000.
+
+A recipe the history check cannot run (the weather maker, which needs past
+forecasts) is admitted on its declaration alone. The limits are the owner's
+decision of 2026-12-13: a $10,000 book, $1,000 a trial, at most 8 at once.
+
+For each admitted recipe, admission records the declaration and then opens
+the sleeve, so the declaration comes before the sleeve's first intent. The
+cycle runs the recipe in the sleeve from its next run. If the sleeve open is
+lost (a crash, or another writer saved the book first), the next admission
+finds the declaration without its sleeve and opens it.
+
+### The declaration
+
+| Field | Value |
+| --- | --- |
+| `id`, `sleeve_id` | `kft-<h>` and `trial-<h>`, where `<h>` is the first 16 hex digits of the recipe identity |
+| `venue` | `kalshi` |
+| `recipe_identity`, `recipe_label`, `recipe` | The identity, the label, and the whole recipe spec whose SHA-256 the identity is |
+| `series` | The markets in scope: the recipe's series |
+| `budget_micros` | $1,000, the sleeve's capital |
+| `policy`, `minimum_events`, `window_sessions`, `maximum_drawdown` | From the recipe's evaluation: `prospective-kalshi-event-v1`, at least 60 events, 126 sessions, 30% |
+| `history_check_id`, `history_check_sha256` | The passed check that made the recipe a lead; absent when the recipe cannot be checked |
+| `window_start` | When it was declared |
+| `window_end` | New York midnight after the 126th NYSE session that follows the declaration's New York date |
+| `outcome_deadline` | 14 days after the window ends, so markets that closed in the window can settle |
+
+The command prints the run as JSON: `venue`, `book_id`, `at`, `running`,
+`programme_total` (`K` after the run), every recipe's decision with its
+reason, and `reopened`, the trials whose sleeve it opened again.
+
 ## Commands
 
 ```sh
@@ -505,9 +562,11 @@ mantik trial-collect \
 | `--journal` | Absolute path of a private journal directory for the calendar read (admit) |
 | `--safety-config`, `--quotes-file` | Absolute paths of the trial supervisor's safety policy and its quotes file. Give both or neither (admit) |
 | `--order-fee` | Fee allowance per order written into the safety policy, in dollars (default `1`) |
+| `--venue` | `stock` (the default) or `kalshi`. With `kalshi`, admit takes only `--book`, a Kalshi paper book, and no Alpaca credentials, journal or safety files |
 
-`--action show` prints every trial, the last 30 runs and each lead's latest
-decision as JSON.
+`--action show` prints every stock trial, the last 30 runs, each lead's
+latest decision, every Kalshi trial (`kalshi_trials`) and the programme
+(`programme`: rule, total, stock and Kalshi counts) as JSON.
 
 `trial-collect`:
 
@@ -528,7 +587,9 @@ decision as JSON.
 `books`: for each trial book, every sleeve's record (cycles, orders, open
 orders, fills, holdings, last target and budget) and `standings`, each
 concluded trial sleeve's assessment, promotion and last review, read from the
-book's journal when asked.
+book's journal when asked. It also returns `kalshi_trials`, every Kalshi
+trial declaration with `"venue": "kalshi"`, oldest first, and `programme`:
+the rule and `total` (`K`), with the `stock` and `kalshi` counts.
 
 ## Storage
 
@@ -545,3 +606,10 @@ Migration `0140_forward_trial_outcomes.sql` adds
 `mantik_forward_trial_outcomes`: one immutable row per concluded trial,
 referencing its trial and its history check. The trial and its plan are each
 unique. Schema 140 needs this release or later.
+
+Migration `0147_kalshi_forward_trials.sql` (schema 147) adds
+`mantik_kalshi_forward_trials`: one immutable row per Kalshi trial
+declaration. The recipe identity and the book's sleeve are each unique, the
+book must exist, and a named history check must exist. Storage refuses a
+declaration whose sleeve is already open, and a history check that is not a
+passed check of the same recipe. Updates, deletes and truncation are refused.

@@ -224,6 +224,11 @@ func (r *RecipeRegistry) LookupLabel(label string) (Recipe, string, bool) {
 	return r.byIdentity[identity], identity, true
 }
 
+// Labels lists the registered recipes' labels, sorted.
+func (r *RecipeRegistry) Labels() []string {
+	return slices.Sorted(maps.Keys(r.byLabel))
+}
+
 // DefaultRecipeRegistry holds the recipes the cycle can run, each with its
 // default parameters: kalshi-weather-maker-v1 and kalshi-longshot-v1.
 func DefaultRecipeRegistry() (*RecipeRegistry, error) {

@@ -27,7 +27,8 @@ const AssessmentPolicyV2 = "prospective-daily-alpha-v2"
 const AssessmentPolicyForwardOnly = "prospective-forward-only-v1"
 
 // ProgrammeRule names which trials count toward a forward-only assessment's
-// family-wise level: every forward trial recorded, on any trial book, when the
+// family-wise level: every forward trial recorded, on any trial book and in
+// either venue (stock trials and Kalshi recipe trials, #410), when the
 // assessment is computed. Trial records are never deleted and an assessment
 // can only run after the trial's outcome deadline, so the count can only grow:
 // nothing done later can lower the bar an assessment had to clear.
