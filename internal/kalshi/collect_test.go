@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,11 +20,13 @@ import (
 )
 
 // collectFake serves two pages of open markets for each series, one event per
-// page, and a book for every market. It counts requests by path.
+// page, a book for every market and two pages of one trade print each for
+// every market. It counts requests by path.
 func collectFake(t *testing.T) (*httptest.Server, map[string]int, *sync.Mutex) {
 	t.Helper()
 	var mu sync.Mutex
 	asked := map[string]int{}
+	base := time.Now().Add(-time.Hour).Truncate(time.Second)
 	s := httptest.NewServer(loopbacktest.GoClientOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
 			t.Error("sent authorization")
@@ -33,6 +36,8 @@ func collectFake(t *testing.T) (*httptest.Server, map[string]int, *sync.Mutex) {
 		mu.Unlock()
 		path := r.URL.Path
 		switch {
+		case path == "/markets/trades":
+			fakeTrades(w, r, base)
 		case strings.HasPrefix(path, "/series/"):
 			series := strings.TrimPrefix(path, "/series/")
 			fmt.Fprintf(w, `{"series":{"ticker":%q,"settlement_sources":[{"name":"NWS","url":"https://weather.test"}]}}`, series)
@@ -59,6 +64,27 @@ func collectFake(t *testing.T) (*httptest.Server, map[string]int, *sync.Mutex) {
 	return s, asked, &mu
 }
 
+// fakeTrades serves two prints for any market ticker, ten seconds apart, the
+// newer first and one to a page. It honours min_ts.
+func fakeTrades(w http.ResponseWriter, r *http.Request, base time.Time) {
+	q := r.URL.Query()
+	ticker, minTS := q.Get("ticker"), q.Get("min_ts")
+	var prints []string
+	for i, at := range []time.Time{base.Add(10 * time.Second), base} {
+		if min, err := strconv.ParseInt(minTS, 10, 64); err == nil && at.Unix() < min {
+			continue
+		}
+		prints = append(prints, fmt.Sprintf(`{"trade_id":"%s-%d","ticker":%q,"created_time":%q,"yes_price_dollars":"0.4500","no_price_dollars":"0.5500","count_fp":"2.00","taker_side":"yes","taker_book_side":"ask","is_block_trade":false}`, ticker, 2-i, ticker, at.Format(time.RFC3339)))
+	}
+	page, next := prints, ""
+	if q.Get("cursor") == "" && len(prints) == 2 {
+		page, next = prints[:1], "older"
+	} else if q.Get("cursor") == "older" {
+		page = prints[1:]
+	}
+	fmt.Fprintf(w, `{"trades":[%s],"cursor":%q}`, strings.Join(page, ","), next)
+}
+
 func collectClient(t *testing.T, origin string) (*Client, string) {
 	t.Helper()
 	journal := filepath.Join(t.TempDir(), "journal")
@@ -81,7 +107,7 @@ func TestCollectSeriesReadsEveryPageEventAndBook(t *testing.T) {
 		if err != nil {
 			t.Fatal(series, err)
 		}
-		if got != (SeriesCollection{Pages: 2, Markets: 4, Events: 2, Books: 4}) {
+		if got != (SeriesCollection{Pages: 2, Markets: 4, Events: 2, Books: 4, Trades: 8}) {
 			t.Fatalf("%s: %+v", series, got)
 		}
 	}
@@ -97,7 +123,7 @@ func TestCollectSeriesReadsEveryPageEventAndBook(t *testing.T) {
 	for _, n := range asked {
 		requests += n
 	}
-	if requests != 2*(1+2+2+4) || len(entries) != requests {
+	if asked["/markets/trades"] != 16 || requests != 2*(1+2+2+4+8) || len(entries) != requests {
 		t.Fatal("journal", len(entries), "requests", requests)
 	}
 	at := time.Now().Add(time.Minute)

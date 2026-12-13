@@ -15,10 +15,11 @@ const collectPages = 20
 // or market ticker.
 func ValidTicker(value string) bool { return validTicker(value) }
 
-// CollectStore holds what a series collection writes: markets and books, and
-// event observations.
+// CollectStore holds what a series collection writes: markets and books,
+// event observations and trade prints.
 type CollectStore interface {
 	Store
+	TradeStore
 	RecordKalshiEvents(context.Context, []storage.KalshiEvent) (storage.KalshiEventReceipt, error)
 }
 
@@ -29,12 +30,14 @@ type SeriesCollection struct {
 	Markets   int `json:"markets"`
 	Events    int `json:"events"`
 	Books     int `json:"books"`
+	Trades    int `json:"trades"`
 	Unchanged int `json:"unchanged"`
 }
 
 // CollectSeries reads every page of a series' open markets and stores, for
 // each page, its markets, each new event's observation (fee terms and mutual
-// exclusivity) and each market's current book. Every response is kept in the
+// exclusivity) and each market's current book, and after the last page each
+// market's new trade prints (see collectSeriesTrades). Every response is kept in the
 // journal before it is read. It stops at the first error and keeps what it
 // already stored; it never retries a request.
 func (c *Client) CollectSeries(ctx context.Context, store CollectStore, series string) (SeriesCollection, error) {
@@ -50,6 +53,7 @@ func (c *Client) CollectSeries(ctx context.Context, store CollectStore, series s
 		return out, err
 	}
 	seen := map[string]bool{}
+	var open []string
 	cursor := ""
 	for {
 		if out.Pages == collectPages {
@@ -61,6 +65,7 @@ func (c *Client) CollectSeries(ctx context.Context, store CollectStore, series s
 		}
 		out.Pages++
 		for _, market := range page.Markets {
+			open = append(open, market.Ticker)
 			if seen[market.EventTicker] {
 				continue
 			}
@@ -91,7 +96,10 @@ func (c *Client) CollectSeries(ctx context.Context, store CollectStore, series s
 			return out, err
 		}
 		if page.Cursor == "" || page.Cursor == cursor || len(page.Markets) == 0 {
-			return out, nil
+			r, err := c.collectSeriesTrades(ctx, store, series, open)
+			out.Trades += r.Trades
+			out.Unchanged += r.Unchanged
+			return out, err
 		}
 		cursor = page.Cursor
 	}

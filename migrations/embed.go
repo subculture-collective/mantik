@@ -484,3 +484,8 @@ var ForwardTrialOutcomes string
 //
 //go:embed 0141_kalshi_events.sql
 var KalshiEvents string
+
+// KalshiTrades records Kalshi public trade prints, keyed by trade ID.
+//
+//go:embed 0142_kalshi_trades.sql
+var KalshiTrades string

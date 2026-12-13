@@ -77,6 +77,8 @@ Each run reads, for each series in order:
    overrides and `mutually_exclusive` flag. An event of another series stops
    the series.
 4. Each market's current book.
+5. Each market's new trade prints (#408), after the last page. See
+   [trade prints](#trade-prints).
 
 Every response is fsynced to the journal before it is parsed. A run sends
 each request once; nothing is retried inside a run, and the next try is the
@@ -91,9 +93,9 @@ second, well inside the public budget measured in the spike below.
   next one.
 - A run that takes longer than one interval is stopped.
 
-With the two weather series a run makes about 30 requests: 2 series reads,
-2 market pages, 4 event reads and 24 books. At the default interval that is
-about 2,300 book rows a day.
+With the two weather series a run makes about 55 requests: 2 series reads,
+2 market pages, 4 event reads, 24 books and at least 24 trade pages. At the
+default interval that is about 2,300 book rows and 11,000 trade rows a day.
 
 `mantik readiness --scope kalshi_collection`, `/v1/readiness/kalshi_collection`
 and `/readyz?scope=kalshi_collection` report the `kalshi_collection`
@@ -107,9 +109,49 @@ capability:
 | `degraded` | `kalshi_collection_stale` | No run has succeeded in the last two intervals |
 
 The evidence references name each series in scope, as `kalshi_series:<ticker>`.
-The worker uses the existing tables (schema 118 for markets and books, and
-the event observations table); it adds no migration. Official results and
-trade prints are not collected yet (#404, #408).
+The worker uses schema 118 for markets and books, the event observations
+table (0141) and the trade prints table (0142). Official results are not
+collected yet (#404).
+
+### Trade prints
+
+For each market in scope the worker reads `GET /markets/trades?ticker=<market>&limit=1000`,
+following `cursor` until the last page (at most 50 pages a market). A market
+is in scope if it is on this run's open list, or if it has left that list
+but has a stored print from the last six hours. The second rule makes the
+runs after a market closes pick up the prints made between the last run and
+the close.
+
+A market with stored prints is read with `min_ts` one second before its
+newest stored print, so a print in that second is not missed; the prints
+read again are counted as unchanged. A market with none is read from its
+first print. The live route serves every print of a market listed as open,
+since Kalshi moves only prints older than the historical cutoff (2026-10-14
+on 2026-12-13) to `/historical/trades`; the worker does not read that route.
+
+All pages of one market are read before any is stored, and they are stored
+in one write. If a page fails, nothing from that market is stored, and the
+next run starts from the same print. Kalshi charges a trades request 50
+rate-limit tokens (see the spike below), so the client waits two pace gaps
+(500 ms) before each one.
+
+Migration 0142 (schema 142) adds `mantik_kalshi_trades`, keyed by Kalshi's
+`trade_id`, with the market and series, `created_time`, `yes_price_dollars`,
+`no_price_dollars`, `count_fp` and `taker_side` as Kalshi sends them, the
+print's own JSON object from the response, the SHA-256 of the whole response
+(which the journal keeps) and the time it was read. Rows are append-only:
+updates, deletes and truncation are refused. A print read again with the
+same market, series, time, prices, count and taker side is counted as
+unchanged and keeps its first original; a print at a stored trade ID with any
+of those changed is refused, and nothing from its write is stored.
+
+`KalshiTrades(ticker, from, to)` returns a market's prints made at or after
+`from` and before `to`, ordered by time and trade ID, from the index on
+`(market_ticker, created_at, trade_id)`. `LatestKalshiTrade` returns a
+market's newest print, and `KalshiTradeMarkets(series, since)` lists the
+markets of a series with a print since a time. Trade time is Kalshi's
+`created_time`, not when Mantik read the print. Maker fills (#409) read the
+prints made after an order was placed.
 
 Provider contracts: [public market-data quick start](https://docs.kalshi.com/getting_started/quick_start_market_data)
 and [market order book](https://docs.kalshi.com/api-reference/market/get-market-orderbook).
