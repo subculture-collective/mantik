@@ -35,6 +35,9 @@ type BriefSource struct {
 	// ForwardTrials is a separately clocked read of every forward trial and
 	// its book's sleeve records. It grants nothing.
 	ForwardTrials *BriefForwardTrials `json:",omitempty"`
+	// Kalshi is a stored read of the Kalshi paper book, kept apart from the
+	// stock book. It is absent when the service runs no Kalshi cycle.
+	Kalshi *BriefKalshi `json:",omitempty"`
 }
 
 // BriefForwardTrials freezes the forward trials and their books' sleeve
@@ -170,6 +173,7 @@ type DailyBrief struct {
 	Halted                                                               bool
 	Trials                                                               []BriefTrial `json:",omitempty"`
 	TrialsUnavailable                                                    string       `json:",omitempty"`
+	Kalshi                                                               *BriefKalshi `json:",omitempty"`
 }
 
 func unavailable(reason string) BriefValue { return BriefValue{Unavailable: reason} }
@@ -586,6 +590,7 @@ func BuildDailyBrief(source BriefSource, benchmark *BriefBenchmark) (DailyBrief,
 	slices.Sort(out.Refusals)
 	slices.Sort(out.IdleCashReasons)
 	out.Trials, out.TrialsUnavailable = briefTrials(frozen.ForwardTrials, frozen.AsOf)
+	out.Kalshi = frozen.Kalshi
 	return out, nil
 }
 
@@ -646,6 +651,9 @@ func RenderDailyBrief(w io.Writer, b DailyBrief) error {
 				return e
 			}
 		}
+	}
+	if e = renderBriefKalshi(w, b.Kalshi); e != nil {
+		return e
 	}
 	if _, e = fmt.Fprintf(w, "Refusals (retained coverage only): %v\nIdle cash reasons: %v\nHealth: ", b.Refusals, b.IdleCashReasons); e != nil {
 		return e

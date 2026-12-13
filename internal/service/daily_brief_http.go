@@ -16,7 +16,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 )
 
-func dailyBriefRoutes(mux *http.ServeMux, store storage.Store, clock Clock, token string) {
+func dailyBriefRoutes(mux *http.ServeMux, store storage.Store, clock Clock, token, kalshiBook string) {
 	s, ok := store.(storage.BoundedCappedBookStore)
 	if !ok {
 		return
@@ -126,6 +126,9 @@ func dailyBriefRoutes(mux *http.ServeMux, store storage.Store, clock Clock, toke
 			} else {
 				source.ForwardTrials.Trials, source.ForwardTrials.Books = trials, ForwardTrialBooks(ctx, store, trials)
 			}
+		}
+		if ks, ok := store.(KalshiBriefStore); ok && kalshiBook != "" {
+			source.Kalshi = BuildBriefKalshi(ctx, ks, kalshiBook, in.AsOf)
 		}
 		// Bound both publication and downstream receipt size; fail closed at capacity.
 		if _, e := BuildDailyBrief(source, nil); e != nil {

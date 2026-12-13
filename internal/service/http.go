@@ -116,7 +116,11 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	forwardDeclarationRoutes(mux, store, clock)
 	forwardAssessmentRoutes(mux, store, clock, token)
 	strategyReviewRoutes(mux, store, clock, token)
-	dailyBriefRoutes(mux, store, clock, token)
+	kalshiBook := ""
+	if opts.KalshiCycle != nil {
+		kalshiBook = opts.KalshiCycle.book
+	}
+	dailyBriefRoutes(mux, store, clock, token, kalshiBook)
 	paperEvaluationEvidenceRoutes(mux, store, clock)
 	paperEvaluationEntryReplayRoutes(mux, store, clock)
 	paperEvaluationProtectiveReplayRoutes(mux, store, clock)

@@ -150,6 +150,27 @@ rather than stale. The section is empty without trials, so earlier receipts
 keep their hashes. Like the rest of the brief, it grants no trading
 authority.
 
+## Kalshi paper book
+
+When the service runs the [Kalshi cycle](kalshi-book.md#the-cycle), the brief
+source also carries a stored read of that cycle's paper book (`Kalshi`), and
+the brief adds a part for it. The part is apart from the stock book: it adds
+nothing to equity, cash, TWR or the SPY comparison, which are unchanged, and a
+service with no Kalshi cycle has no part and keeps its earlier receipts' hashes.
+
+Per sleeve it shows the label and its credit (a `rehearsal` sleeve earns none),
+capital, cash and fees, then for the New York day of the brief clock the
+fills, the markets settled, and the realized result after fees, then the open
+positions and the reserve held by resting quotes. After the sleeves come the
+weather calibration counts for each model version, never pooled: settled and
+pending markets, and the settled count in each tenth-wide bucket against the
+20 a bucket needs before the maker policy may quote.
+
+The part is read from stored records only and has no model narrative. A book
+that does not exist, cannot be replayed, or has a command after the brief
+clock shows one `unavailable` line with its reason. Everything is notional
+paper money: it implies no profit and grants no trading authority.
+
 ## Explicit notification and recovery
 
 A current-user mode-0600 `--notification-config` JSON file selects `URL` and an
