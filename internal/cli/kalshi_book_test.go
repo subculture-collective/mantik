@@ -123,10 +123,10 @@ func TestPostgresContractsKalshiBookCLI(t *testing.T) {
 	}
 	settledAt := at.Add(25 * time.Hour)
 	resultRaw, _ := json.Marshal(map[string]any{"market": map[string]any{"ticker": "KXTEST", "status": "finalized", "result": "yes", "close_time": at.Add(24 * time.Hour), "settlement_ts": settledAt}})
-	if err := store.RecordKalshiWeatherSettlement(ctx, storage.KalshiWeatherSettlement{MarketTicker: "KXTEST", Yes: true, SettledAt: settledAt, ObservedAt: settledAt, Original: string(resultRaw), SHA256: kalshiHash(string(resultRaw))}); err != nil {
-		t.Fatal(err)
-	}
-	if err := paper.Settle(ctx, store, "trial", "KXTEST", settledAt); err != nil {
+	// Recording an official result needs a stored forecast for the market;
+	// the result alone is enough to settle the book.
+	result := kalshiResults{{MarketTicker: "KXTEST", Yes: true, SettledAt: settledAt, ObservedAt: settledAt, Original: string(resultRaw), SHA256: kalshiHash(string(resultRaw))}}
+	if err := paper.Settle(ctx, result, "trial", "KXTEST", settledAt); err != nil {
 		t.Fatal(err)
 	}
 	stale, err := kalshi.OpenPaperBook(ctx, store, "weather")
@@ -165,4 +165,10 @@ func TestPostgresContractsKalshiBookCLI(t *testing.T) {
 	if shown.Version != 8 || !reflect.DeepEqual(shown.Sleeves[1].Report.Positions, want.Sleeves[1].Report.Positions) || shown.Sleeves[1].Report.CashMicros != want.Sleeves[1].Report.CashMicros || len(shown.Sleeves[1].Report.Fills) != 2 {
 		t.Fatal(shown)
 	}
+}
+
+type kalshiResults []storage.KalshiWeatherSettlement
+
+func (r kalshiResults) KalshiWeatherSettlements(context.Context, time.Time) ([]storage.KalshiWeatherSettlement, error) {
+	return r, nil
 }
