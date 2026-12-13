@@ -34,6 +34,7 @@ Commands:
   social-bluesky-resolve  Resolve a Bluesky handle or DID via the public API to pin a watch DID
   sec-cik-resolve  Resolve a ticker to its EDGAR CIK and company name via company_tickers.json
   kalshi-collect  Retain public weather markets and order books
+  kalshi-book  Create, show, pause or resume a Kalshi paper book, or open one of its sleeves
   kalshi-weather-predict  Store one pre-close next-day weather probability
   kalshi-weather-settle  Retain a final venue weather result
   kalshi-weather-calibration  Report Brier scores and probability buckets

@@ -495,3 +495,9 @@ var KalshiTrades string
 //
 //go:embed 0143_kalshi_results.sql
 var KalshiResults string
+
+// KalshiPaperBooks stores Kalshi paper books, their sleeves and the
+// append-only command log replayed through the notional book.
+//
+//go:embed 0144_kalshi_paper_books.sql
+var KalshiPaperBooks string

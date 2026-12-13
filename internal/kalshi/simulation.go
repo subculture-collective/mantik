@@ -138,6 +138,17 @@ type simLevel struct {
 // owned contracts. Consumed depth is shared across orders and repeated snapshots;
 // polling an unchanged book never manufactures replenished liquidity.
 func (b *NotionalBook) Execute(ctx context.Context, store SimulationStore, o SimOrder, at time.Time, event EventObservation) ([]SimFill, error) {
+	return b.execute(ctx, store, o, at, event, nil)
+}
+
+// orderEvidence names the source records one taker order read.
+type orderEvidence struct{ market, series, event, book string }
+
+func (e orderEvidence) hashes() []string { return []string{e.market, e.series, e.event, e.book} }
+
+// execute fills a new order, or returns a repeated order's fills. For a new
+// order it records the source records it read in evidence, when given.
+func (b *NotionalBook) execute(ctx context.Context, store SimulationStore, o SimOrder, at time.Time, event EventObservation, evidence *orderEvidence) ([]SimFill, error) {
 	if old, ok := b.orders[o.ID]; ok {
 		if old.order != o || !old.at.Equal(at) {
 			return nil, errors.New("conflicting simulated order identity")
@@ -336,7 +347,81 @@ func (b *NotionalBook) Execute(ctx context.Context, store SimulationStore, o Sim
 	}
 	b.last = at
 	b.orders[o.ID] = executed{o, at, slices.Clone(fills)}
+	if evidence != nil {
+		*evidence = orderEvidence{market.SHA256, market.SeriesSHA256, event.SHA256, book.SHA256}
+	}
 	return fills, nil
+}
+
+// replayOrder applies a recorded taker order and the fills it produced, with
+// the arithmetic Execute used. It needs no source records, so a stored book
+// reloads without them; the fills carry their own evidence hashes.
+func (b *NotionalBook) replayOrder(o SimOrder, at time.Time, fills []SimFill) error {
+	if _, ok := b.orders[o.ID]; ok {
+		return errors.New("order already in the book")
+	}
+	limit, e := micros(o.Limit)
+	if e != nil || o.ID == "" || len(o.ID) > 128 || o.MarketTicker == "" || !slices.Contains([]string{"yes", "no"}, o.Side) || !slices.Contains([]string{"buy", "sell"}, o.Action) || o.Contracts < 1 || o.Contracts > 1000000 || limit <= 0 || limit >= dollarMicros || o.At.IsZero() || !at.After(o.At) || at.Before(b.last) {
+		return errors.New("invalid or out-of-order recorded order")
+	}
+	if _, done := b.settlements[o.MarketTicker]; done {
+		return errors.New("market is already settled")
+	}
+	bookSide := o.Side
+	if o.Action == "buy" {
+		bookSide = map[string]string{"yes": "no", "no": "yes"}[o.Side]
+	}
+	delta, totalFees, totalQty := int64(0), int64(0), int64(0)
+	used := map[string]int64{}
+	for i, f := range fills {
+		if f.OrderID != o.ID || f.MarketTicker != o.MarketTicker || f.Side != o.Side || f.Action != o.Action || f.Contracts < 1 || f.PriceMicros <= 0 || f.PriceMicros >= dollarMicros || f.FeeMicros < 0 || !f.At.After(o.At) || f.At.After(at) || f.At.Before(b.eventAt) || !f.At.Equal(fills[0].At) || f.SourceSHA256 != fills[0].SourceSHA256 || i > 0 && f.PriceMicros == fills[i-1].PriceMicros {
+			return errors.New("recorded fill does not belong to its order")
+		}
+		if o.Action == "buy" && f.PriceMicros > limit || o.Action == "sell" && f.PriceMicros < limit {
+			return errors.New("recorded fill breaks its limit")
+		}
+		revenue := f.Contracts * f.PriceMicros
+		raw := f.PriceMicros
+		if o.Action == "buy" {
+			revenue = -revenue
+			raw = dollarMicros - f.PriceMicros
+		}
+		change := revenue - f.FeeMicros
+		if change%100 != 0 {
+			return errors.New("recorded fill is not aligned to $0.0001")
+		}
+		delta += change
+		totalFees += f.FeeMicros
+		totalQty += f.Contracts
+		used[fmt.Sprintf("%s/%s/%d", o.MarketTicker, bookSide, raw)] += f.Contracts
+	}
+	if totalQty > o.Contracts {
+		return errors.New("recorded fills exceed the order")
+	}
+	posKey := o.MarketTicker + "/" + o.Side
+	if o.Action == "sell" && b.positions[posKey] < o.Contracts {
+		return errors.New("cannot sell unowned contracts")
+	}
+	if b.cash+delta < b.pendingMakerMicros() || b.cash+delta > 1000000000000000 {
+		return errors.New("insufficient notional cash or balance bound")
+	}
+	b.cash += delta
+	b.fees += totalFees
+	if o.Action == "buy" {
+		b.positions[posKey] += totalQty
+	} else {
+		b.positions[posKey] -= totalQty
+	}
+	for key, n := range used {
+		b.consumed[key] += n
+	}
+	b.fills = append(b.fills, fills...)
+	if totalQty > 0 {
+		b.eventAt = fills[0].At
+	}
+	b.last = at
+	b.orders[o.ID] = executed{o, at, slices.Clone(fills)}
+	return nil
 }
 
 // SettlementReader supplies immutable official outcomes retained by the existing
@@ -378,13 +463,24 @@ func (b *NotionalBook) settle(r storage.KalshiWeatherSettlement, at time.Time) e
 	if err := validateOfficialSettlement(r); err != nil {
 		return err
 	}
+	return b.applySettlement(r.MarketTicker, r.Yes, at)
+}
 
-	if yes, done := b.settlements[r.MarketTicker]; done {
-		if yes != r.Yes {
+// applySettlement pays an official result already checked against its source.
+func (b *NotionalBook) applySettlement(ticker string, yes bool, at time.Time) error {
+	if at.IsZero() || at.Before(b.last) {
+		return errors.New("settlement clock moved backward")
+	}
+	if old, done := b.settlements[ticker]; done {
+		if old != yes {
 			return errors.New("conflicting official settlement")
 		}
 		return nil
 	}
+	r := struct {
+		MarketTicker string
+		Yes          bool
+	}{ticker, yes}
 	winner := "yes"
 	if !r.Yes {
 		winner = "no"

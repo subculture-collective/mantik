@@ -109,6 +109,10 @@ quotes and zero fees or slippage.
   quotes or forecast.
   [Calibrated maker decisions](docs/reference/kalshi-maker.md) place fee-aware,
   quarter-Kelly post-only intents within the separate notional book.
+  The [paper book](docs/reference/kalshi-book.md) keeps those books in
+  PostgreSQL as labelled sleeves of one paper balance, replayed from an
+  append-only command log; `mantik kalshi-book` creates, shows, pauses and
+  resumes one.
 - **Advisory research desk**: [bounded model tools](docs/reference/research-desk.md)
   compose inactive typed ideas, evolve and select variants using retained
   complexity/library-similarity penalties and count every proposal. Durable

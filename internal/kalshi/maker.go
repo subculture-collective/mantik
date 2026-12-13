@@ -87,6 +87,41 @@ func (b *NotionalBook) ExpireMakers(at time.Time) error {
 	return nil
 }
 
+// CancelMaker withdraws one active quote and releases its reserved cash.
+func (b *NotionalBook) CancelMaker(id string, at time.Time) error {
+	q, ok := b.makers[id]
+	if !ok || !q.Active {
+		return errors.New("no active maker quote")
+	}
+	if at.IsZero() || at.Before(b.last) {
+		return errors.New("maker cancel clock moved backward")
+	}
+	q.Active = false
+	b.makers[id] = q
+	b.last = at
+	return nil
+}
+
+// restoreMaker puts a recorded quote back with the effects PlaceWeatherMaker had.
+func (b *NotionalBook) restoreMaker(q MakerIntent) error {
+	at := q.Order.At
+	if _, ok := b.makers[q.Order.ID]; ok || q.Order.ID == "" || len(q.Order.ID) > 128 || !q.Active || !q.PostOnly || at.IsZero() || at.Before(b.last) || !q.ExpiresAt.After(at) || q.ReservedMicros <= 0 || len(b.makers) >= 512 {
+		return errors.New("invalid recorded maker quote")
+	}
+	if _, done := b.settlements[q.Order.MarketTicker]; done {
+		return errors.New("market is already settled")
+	}
+	if b.pendingMakerMicros()+q.ReservedMicros > b.cash {
+		return errors.New("recorded maker quote exceeds cash")
+	}
+	if b.makers == nil {
+		b.makers = map[string]MakerIntent{}
+	}
+	b.makers[q.Order.ID] = q
+	b.last = at
+	return nil
+}
+
 // PlaceWeatherMaker derives calibration from earlier retained outcomes for the
 // prediction's exact model version. A Beta(1,1)-smoothed empirical bucket rate
 // replaces the raw model probability. It selects the better fee-net YES/NO edge

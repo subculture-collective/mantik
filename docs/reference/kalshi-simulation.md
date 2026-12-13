@@ -108,3 +108,7 @@ simulation mechanics, not actual fills or strategy profitability.
 [Calibrated maker-first decisions](kalshi-maker.md) add separately pending
 post-only quotes and cash reservations. Depth execution remains taker-only;
 resting maker fills are never inferred from snapshots.
+
+The [Kalshi paper book](kalshi-book.md) keeps notional books in PostgreSQL as
+labelled sleeves of one paper balance, replayed from an append-only command
+log, with `mantik kalshi-book` to create, show, pause and resume a book.

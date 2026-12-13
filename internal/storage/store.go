@@ -64,6 +64,7 @@ type Memory struct {
 	cappedHistoryOrder         map[string][]string
 	optionData                 map[string]OptionRecord
 	kalshi                     kalshiStore
+	kalshiPaperBooks           map[string]*kalshiPaperBookState
 	dailyBars                  map[string]map[string][]DailyBar
 	marketScans                map[string]marketscan.Scan
 	theorySets                 map[string]theory.Set
