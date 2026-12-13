@@ -17,7 +17,7 @@ export const noScan = "No market scan yet. The service scans the market after ea
 
 const scanColumns: Column[] = [
   { id: "stock", title: "Stock", width: 7 },
-  { id: "list", title: "List", width: 9 },
+  { id: "lists", title: "Lists", width: 20 },
   { id: "move", title: "Move", width: 8, right: true },
   { id: "gap", title: "Gap", width: 8, right: true, optional: true },
   { id: "volume", title: "Volume", width: 7, right: true, optional: true },
@@ -25,10 +25,12 @@ const scanColumns: Column[] = [
   { id: "why", title: "Why", optional: true },
 ];
 
-/** scanFacts is scanRowLines in Go: one stock's scan figures, labelled. */
-function scanFacts(session: string, r: marketscan.Row): [string, string][] {
+/** scanFacts is scanRowLines in Go: one stock's scan figures, labelled.
+ * lists names the lists it is on. */
+function scanFacts(session: string, lists: string, r: marketscan.Row): [string, string][] {
   const facts: [string, string][] = [
     ["Session", session],
+    ["Lists", lists],
     ["Close", r.close],
     ["Previous close", r.previous_close],
     ["Open", r.open],
@@ -52,8 +54,8 @@ function scanFacts(session: string, r: marketscan.Row): [string, string][] {
   return facts;
 }
 
-/** scanPane lists the latest scan, one row per stock and list, picks first.
- * scan is null when the service has none yet (a 404). A row opens its stock's
+/** scanPane lists the latest scan, one row per stock, picks first, naming
+ * every list the stock is on. scan is null when the service has none yet (a 404). A row opens its stock's
  * page; the scan's own figures are its details. */
 export function scanPane(scan: marketscan.Scan | null, now: Date): Pane {
   const pane: Pane = { columns: scanColumns, rows: [], empty: noScan };
@@ -75,31 +77,40 @@ export function scanPane(scan: marketscan.Scan | null, now: Date): Pane {
     ["52w high", scan.new_highs],
     ["52w low", scan.new_lows],
   ];
+  // A stock that leads several lists is one row: the lists hold the same
+  // figures for it.
+  const stocks = new Map<string, { row: marketscan.Row; lists: string[] }>();
   for (const [name, rows] of lists) {
     for (const r of rows ?? []) {
-      const ratio = r.volume_ratio;
-      const close = decimal(r.close);
-      const closing = known(close) ? close : 0; // Go ignores a close it cannot read
-      pane.rows.push({
-        key: `${name} ${r.symbol}`,
-        cells: [
-          { text: plainText(r.symbol) },
-          { text: plainText(name), tone: "dim" },
-          moveCell(r.move_percent),
-          moveCell(r.gap_percent),
-          ratio == null ? { text: "—" } : { text: `${fixed(ratio, 1)}×`, num: ratio },
-          numCell(price(closing), closing),
-          { text: plainText(r.reason) },
-        ],
-        link: stockLink(r.symbol),
-        detail: {
-          title: `${r.symbol} in the market scan`,
-          stock: r.symbol,
-          question: `${r.reason} What explains that?`, // marketscan.Row.Question
-          parts: [{ lines: [{ kind: "text", text: plainText(r.reason) }] }, { facts: scanFacts(scan.session_date, r) }],
-        },
-      });
+      const seen = stocks.get(r.asset_id);
+      if (seen) seen.lists.push(name);
+      else stocks.set(r.asset_id, { row: r, lists: [name] });
     }
+  }
+  for (const { row: r, lists: on } of stocks.values()) {
+    const names = on.join(", ");
+    const ratio = r.volume_ratio;
+    const close = decimal(r.close);
+    const closing = known(close) ? close : 0; // Go ignores a close it cannot read
+    pane.rows.push({
+      key: r.asset_id,
+      cells: [
+        { text: plainText(r.symbol) },
+        { text: plainText(names), tone: "dim" },
+        moveCell(r.move_percent),
+        moveCell(r.gap_percent),
+        ratio == null ? { text: "—" } : { text: `${fixed(ratio, 1)}×`, num: ratio },
+        numCell(price(closing), closing),
+        { text: plainText(r.reason) },
+      ],
+      link: stockLink(r.symbol),
+      detail: {
+        title: `${r.symbol} in the market scan`,
+        stock: r.symbol,
+        question: `${r.reason} What explains that?`, // marketscan.Row.Question
+        parts: [{ lines: [{ kind: "text", text: plainText(r.reason) }] }, { facts: scanFacts(scan.session_date, names, r) }],
+      },
+    });
   }
   return pane;
 }

@@ -507,7 +507,11 @@ func TestTUIMarketScan(t *testing.T) {
 	m.height = 90
 	m.tab, m.current[1] = 1, 1
 	m.do(m.refresh(true))
-	wantOnScreen(t, m, "Market scan", "Session 2026-12-10", "5200 passed the liquidity screen", "30 stocks had a distribution", "pick", "mover", "volume", "+14.00%", "5.0×", "It rose 14.0%", "TEST in the market scan", "Usual volume", "2026-12-10 $0.25")
+	wantOnScreen(t, m, "Market scan", "Session 2026-12-10", "5200 passed the liquidity screen", "30 stocks had a distribution", "pick, mover, volume", "+14.00%", "5.0×", "It rose 14.0%", "TEST in the market scan", "Usual volume", "2026-12-10 $0.25")
+	// TEST is on three lists, and is one row that names them all.
+	if p := scanPane(nil, testScan(time.Now()), true); len(p.rows) != 1 || p.rows[0].cells[1].text != "pick, mover, volume" {
+		t.Errorf("rows = %+v, want one row on three lists", p.rows)
+	}
 	// Investigating a row asks the scan's question.
 	m.press("i")
 	wantOnScreen(t, m, "Investigate a stock", "What explains that?")

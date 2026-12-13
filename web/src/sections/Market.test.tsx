@@ -72,12 +72,12 @@ describe("Stocks › Market scan", () => {
     const fetch = vi.fn(async () => json(scan));
     vi.stubGlobal("fetch", fetch);
     renderAt("/stocks/scan");
-    expect(await screen.findAllByText("ACHR")).toHaveLength(2); // a pick and a 52-week high
+    expect(await screen.findAllByText("ACHR")).toHaveLength(1); // one row for a pick that is also a 52-week high
     expect(fetch).toHaveBeenCalledWith("/v1/market/scan", expect.anything());
-    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Stock", "List", "Move", "Gap", "Volume", "Close", "Why", "Actions"]); // the last is each row's menu, for the keys w and t
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Stock", "Lists", "Move", "Gap", "Volume", "Close", "Why", "Actions"]); // the last is each row's menu, for the keys w and t
     expect(screen.getByText(/^Session 2026-12-11, scanned 12 Dec 2025: 13243 listed stocks/)).toBeTruthy();
-    expect(screen.getByText("6 rows")).toBeTruthy();
-    expect(cells(drawn()[0])).toEqual(["ACHR", "pick", "+18.80%", "+8.00%", "3.5×", "8.91", "Up 18.80% on 3.5× its usual volume"]);
+    expect(screen.getByText("5 rows")).toBeTruthy();
+    expect(cells(drawn()[0])).toEqual(["ACHR", "pick, 52w high", "+18.80%", "+8.00%", "3.5×", "8.91", "Up 18.80% on 3.5× its usual volume"]);
     expect(drawn()[0].querySelectorAll("td")[2].className).toContain("text-tone-good");
     expect(drawn()[1].querySelectorAll("td")[2].className).toContain("text-tone-dim");
   });

@@ -220,14 +220,14 @@
     ],
     "rows": [
       {
-        "key": "pick ACHR",
+        "key": "a-1",
         "cells": [
           {
             "text": "ACHR",
             "tone": "none"
           },
           {
-            "text": "pick",
+            "text": "pick, 52w high",
             "tone": "dim"
           },
           {
@@ -257,7 +257,7 @@
         ]
       },
       {
-        "key": "pick QQQ",
+        "key": "a-2",
         "cells": [
           {
             "text": "QQQ",
@@ -293,7 +293,7 @@
         ]
       },
       {
-        "key": "mover BRK.B",
+        "key": "a-3",
         "cells": [
           {
             "text": "BRK.B",
@@ -330,7 +330,7 @@
         ]
       },
       {
-        "key": "volume FUND",
+        "key": "a-4",
         "cells": [
           {
             "text": "FUND",
@@ -366,7 +366,7 @@
         ]
       },
       {
-        "key": "volume TWO",
+        "key": "a-5",
         "cells": [
           {
             "text": "TWO",
@@ -397,42 +397,6 @@
           },
           {
             "text": "Distributions",
-            "tone": "none"
-          }
-        ]
-      },
-      {
-        "key": "52w high ACHR",
-        "cells": [
-          {
-            "text": "ACHR",
-            "tone": "none"
-          },
-          {
-            "text": "52w high",
-            "tone": "dim"
-          },
-          {
-            "text": "+18.80%",
-            "tone": "good",
-            "num": 18.8
-          },
-          {
-            "text": "+8.00%",
-            "tone": "good",
-            "num": 8
-          },
-          {
-            "text": "—",
-            "tone": "none"
-          },
-          {
-            "text": "8.91",
-            "tone": "none",
-            "num": 8.91
-          },
-          {
-            "text": "New 52-week high",
             "tone": "none"
           }
         ]

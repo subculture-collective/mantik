@@ -158,7 +158,7 @@ describe("the key i", () => {
   });
 
   it("asks a market scan row's own question about its stock", async () => {
-    renderAt("/stocks/scan?row=pick%20ACHR");
+    renderAt("/stocks/scan?row=a-1");
     await screen.findByRole("region", { name: /ACHR/ });
     press("i");
     const form = await screen.findByRole("dialog", { name: "Investigate a stock" });

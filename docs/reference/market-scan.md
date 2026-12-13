@@ -274,8 +274,9 @@ sets how many picks it considers (default 10, 0 to 25). A pick with a note
 from the last 20 hours is skipped, as other stocks are.
 
 The terminal app shows the latest scan under Stocks › Market scan: the counts,
-then every row of every list. A row opens to its figures, including the
-distributions it accounted for, and then the stock.
+then one row for each stock on any list, naming every list it is on. A row
+opens to its figures, including the distributions it accounted for, and then
+the stock.
 `i` investigates the stock with the scan's question filled in, and `w` adds it
 to the watchlist. Records › All records lists the past scans. Once the scan has
 filled the bar store, the Stocks list no longer adds every stock with stored

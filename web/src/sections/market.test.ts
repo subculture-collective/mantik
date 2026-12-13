@@ -26,7 +26,18 @@ describe("scanPane", () => {
   });
 
   it("lists picks first, then each list in the terminal app's order", () => {
-    expect(scanPane(latest, now).rows.map((r) => r.key)).toEqual(["pick ACHR", "pick QQQ", "mover BRK.B", "volume FUND", "volume TWO", "52w high ACHR"]);
+    expect(scanPane(latest, now).rows.map((r) => r.key)).toEqual(["a-1", "a-2", "a-3", "a-4", "a-5"]);
+  });
+
+  it("gives a stock on several lists one row that names them all", () => {
+    const pane = scanPane(latest, now);
+    expect(pane.rows.map((r) => [r.cells[0].text, r.cells[1].text])).toEqual([
+      ["ACHR", "pick, 52w high"],
+      ["QQQ", "pick"],
+      ["BRK.B", "mover"],
+      ["FUND", "volume"],
+      ["TWO", "volume"],
+    ]);
   });
 
   it("says there is no scan yet, with the terminal app's columns", () => {
@@ -34,7 +45,7 @@ describe("scanPane", () => {
     expect(rows(pane)).toEqual(expected["no-scan"].rows);
     expect(head(pane)).toEqual(expected["no-scan"].headLines);
     expect(pane.empty).toBe(noScan);
-    expect(pane.columns.map((c) => c.title)).toEqual(["Stock", "List", "Move", "Gap", "Volume", "Close", "Why"]);
+    expect(pane.columns.map((c) => c.title)).toEqual(["Stock", "Lists", "Move", "Gap", "Volume", "Close", "Why"]);
   });
 
   it("reads a scan whose lists are null", () => {
@@ -44,10 +55,10 @@ describe("scanPane", () => {
   it("opens each row to its stock, and keeps the scan's figures as its details", () => {
     const pane = scanPane(latest, now);
     expect(pane.rows.map((r) => r.link)).toEqual(pane.rows.map((r) => stockLink(r.detail?.stock ?? "")));
-    expect(pane.rows.map((r) => r.detail?.stock)).toEqual(["ACHR", "QQQ", "BRK.B", "FUND", "TWO", "ACHR"]);
+    expect(pane.rows.map((r) => r.detail?.stock)).toEqual(["ACHR", "QQQ", "BRK.B", "FUND", "TWO"]);
     const facts = (i: number) => Object.fromEntries(pane.rows[i].detail?.parts.flatMap((p) => ("facts" in p ? p.facts : [])) ?? []);
     expect(pane.rows[0].detail?.title).toBe("ACHR in the market scan");
-    expect(facts(0)).toMatchObject({ Session: "2026-12-11", Close: "8.9100", Move: "+18.80%", Volume: "41.2M", "Usual volume": "1.2M", "52-week high": "9.5", "52-week low": "2.1" });
+    expect(facts(0)).toMatchObject({ Session: "2026-12-11", Lists: "pick, 52w high", Close: "8.9100", Move: "+18.80%", Volume: "41.2M", "Usual volume": "1.2M", "52-week high": "9.5", "52-week low": "2.1" });
     expect(facts(1)["52-week high"]).toBeUndefined();
     expect(facts(2)["Split or similar"]).toBe("2026-11-02; figures across it are left out");
   });

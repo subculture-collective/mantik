@@ -440,18 +440,19 @@ terminal app does. The line above the table gives the session, when it was
 scanned and how the market narrowed: listed, traded, passed the liquidity
 screen, ranked, and how many stocks had a split or a distribution in the window.
 
-One row for each stock and list, in the terminal app's order: picks, movers,
-volume, gaps, 52-week highs, then 52-week lows. The columns are Stock, List,
-Move, Gap, Volume (the ratio to the usual volume, such as `3.5×`), Close and
-Why. Move and Gap are green, red or grey; Gap, Volume, Close and Why are hidden
-on a narrow screen. A stock can appear in more than one list, and the row key is
-the list and the symbol.
+One row for each stock, in the terminal app's order: picks, movers, volume,
+gaps, 52-week highs, then 52-week lows, each stock where it first appears. The
+columns are Stock, Lists, Move, Gap, Volume (the ratio to the usual volume, such
+as `3.5×`), Close and Why. Lists names every list the stock is on, such as
+`pick, mover, gap`; the lists hold the same figures for a stock. Move and Gap
+are green, red or grey; Gap, Volume, Close and Why are hidden on a narrow
+screen. The row key is the stock's asset ID.
 
 Pressing a row, or Enter on it, opens the stock's page. The terminal app opens
 the scan's figures and the live view; here the page is the live view, and the
-scan's figures (session, close, previous close, open, move, gap, volume, usual
-volume, 52-week range, splits and distributions) are the row's details, which
-`?row=<list> <symbol>` shows. `w` and `t` work on its rows (see Stocks › Stocks
+scan's figures (session, lists, close, previous close, open, move, gap, volume,
+usual volume, 52-week range, splits and distributions) are the row's details,
+which `?row=<asset ID>` shows. `w` and `t` work on its rows (see Stocks › Stocks
 and [The stock key `t`](#the-stock-key-t)); `i` investigates the stock and asks the
 scan's own question (see [Starting an investigation](#starting-an-investigation)).
 
