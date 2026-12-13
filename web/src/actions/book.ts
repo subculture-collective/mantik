@@ -9,6 +9,7 @@
 // with the terms to confirm (startJob's 409), and runs them on yes only if the
 // book has not changed.
 import { ServiceError, readService } from "@/lib/api";
+import { shownBook } from "@/lib/book";
 import type { BookChoice } from "@/jobs/api";
 import type { Action, ActionContext } from "./types";
 
@@ -47,7 +48,7 @@ const ownerView = (book: string) => `/v1/capped-books/${encodeURIComponent(book)
 const utcNow = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 
 async function bookAction(ctx: ActionContext, action: string) {
-  const book = ctx.view?.book ?? (await books())[0];
+  const book = shownBook(ctx.view?.book) ?? (await books())[0];
   if (!book) {
     ctx.say("there is no paper book yet", "warn");
     return;
@@ -110,7 +111,7 @@ export const bookActions: Action[] = [
         say("There is only one paper book.");
         return;
       }
-      const at = ids.indexOf(view?.book ?? ids[0]);
+      const at = ids.indexOf(shownBook(view?.book) ?? ids[0]);
       go({ tab: "portfolio", section: "book", search: { book: ids[(at + 1) % ids.length] } });
     },
   },

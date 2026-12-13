@@ -131,25 +131,33 @@ func forwardTrialsPane(e *tuiEnv, r service.ForwardTrialListing, now time.Time) 
 				if err != nil {
 					return nil, err
 				}
-				next := "may buy or sell toward its rule"
-				switch {
-				case standing.Promotion == "promoted":
-					next = "trades toward its rule as a qualified sleeve, sized from the qualified share"
-				case standing.Promotion != "":
-					next = "sells everything it holds; a review withdrew its promotion"
-				case v.ExitDue || v.HoldExpired:
-					next = "sells everything it holds"
-				case !v.EntryEligible && v.OutcomeOpen:
-					next = "buys nothing new; keeps what it holds until its exit"
-				case !v.EntryEligible:
-					next = "takes no part"
-				}
 				return func(width int) []string {
-					return append(headed("Next cycle", factLines([][2]string{{"Plan", next}, {"When", "the trial collector's next weekday run, 20 minutes after the open"}}, width)), append([]string{""}, base(width)...)...)
+					return append(headed("Next cycle", factLines(trialNextCycle(standing, v), width)), append([]string{""}, base(width)...)...)
 				}, nil
 			}})
 	}
 	return pane
+}
+
+// trialNextCycle says what a trial's next cycle does, from its standing and
+// what its window's declaration allows now. The web app's trialNextCycle
+// (web/src/sections/forwardTrials.ts) copies it, and
+// TestWebForwardTrialsFixture keeps the two the same.
+func trialNextCycle(standing service.TrialStanding, v forward.Eligibility) [][2]string {
+	next := "may buy or sell toward its rule"
+	switch {
+	case standing.Promotion == "promoted":
+		next = "trades toward its rule as a qualified sleeve, sized from the qualified share"
+	case standing.Promotion != "":
+		next = "sells everything it holds; a review withdrew its promotion"
+	case v.ExitDue || v.HoldExpired:
+		next = "sells everything it holds"
+	case !v.EntryEligible && v.OutcomeOpen:
+		next = "buys nothing new; keeps what it holds until its exit"
+	case !v.EntryEligible:
+		next = "takes no part"
+	}
+	return [][2]string{{"Plan", next}, {"When", "the trial collector's next weekday run, 20 minutes after the open"}}
 }
 
 // trialStandingFacts describes a trial's concluded assessment and what came

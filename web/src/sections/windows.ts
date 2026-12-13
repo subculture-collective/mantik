@@ -1,11 +1,11 @@
-// Trading › Windows, copied from windowsPane in internal/cli/tui_sections.go
-// and overview.WindowState. TestWebTradingFixture writes Go's rows for
-// testdata/trading-input.json to testdata/trading.json, and windows.test.ts
-// expects the same rows here.
+// Trading › Windows, copied from windowsPane and windowEligibilityFacts in
+// internal/cli/tui_sections.go and overview.WindowState. TestWebTradingFixture
+// writes Go's rows for testdata/trading-input.json to testdata/trading.json,
+// and trading.test.ts expects the same rows here.
 import type { forward, storage } from "@/api/types.gen";
 import { until } from "@/lib/format";
 import { plainText, plural } from "@/lib/money";
-import { timeCell, type Pane, type Row, type Tone } from "@/table/pane";
+import { lazy, timeCell, type Pane, type Part, type Row, type Tone } from "@/table/pane";
 import { dateTime, textCell } from "./trading-words";
 
 const ms = (iso: string) => Date.parse(iso);
@@ -41,6 +41,20 @@ export function holdingText(d: forward.Declaration): string {
 
 const when = (ms: number) => dateTime(new Date(ms).toISOString());
 
+const yesNo = (b: boolean | undefined) => (b ? "yes" : "no");
+
+/** eligibilityFacts says what the service allows a window now. */
+export function eligibilityFacts(v: forward.Eligibility): [string, string][] {
+  return [
+    ["May buy now", yesNo(v.entry_eligible)],
+    ["Results are open", yesNo(v.outcome_open)],
+    ["Must sell now", yesNo(v.exit_due || v.hold_expired)],
+  ];
+}
+
+/** eligibilityPath is the service's answer to whether a window may buy now. */
+export const eligibilityPath = (declaration: string) => `/v1/forward-declarations/${encodeURIComponent(declaration)}/eligibility`;
+
 export function windowsPane(records: storage.TradingRecords, now: Date): Pane {
   const all = records.windows ?? [];
   const rows: Row[] = all.map((w) => {
@@ -70,7 +84,9 @@ export function windowsPane(records: storage.TradingRecords, now: Date): Pane {
     return {
       key: d.id,
       cells: [textCell(d.id), { text: plainText(state), tone }, timeCell(d.window_end, now), textCell(d.spec.name), timeCell(d.window_start, now), textCell(kind)],
-      detail: { title: plainText(d.id), parts },
+      // As in the terminal app, an opened window first asks the service what
+      // it allows now.
+      detail: { title: plainText(d.id), parts: [], read: lazy(eligibilityPath(d.id), (v: forward.Eligibility): Part[] => [{ facts: eligibilityFacts(v) }]), after: parts },
     };
   });
   return {

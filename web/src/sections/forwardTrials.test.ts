@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { service } from "@/api/types.gen";
+import type { forward, service } from "@/api/types.gen";
 import { fixed, plainText, trimDecimal, usd } from "@/lib/money";
-import { forwardTrialsPane, holdingsText, scoreText, trialAdmissionsPane, trialStandingFacts } from "./forwardTrials";
+import { forwardTrialsPane, holdingsText, scoreText, trialAdmissionsPane, trialNextCycle, trialStandingFacts } from "./forwardTrials";
 import { dateTime } from "./trading-words";
 import expected from "./testdata/forward-trials-rows.json";
 import listingJson from "./testdata/forward-trials.json";
@@ -34,8 +34,8 @@ describe("forwardTrialsPane", () => {
     const pane = forwardTrialsPane(listing, now);
     const run = pane.rows.find((r) => r.key === "t-run")!.detail!;
     expect(run.title).toBe("Dip buyer on AAPL, MSFT");
-    expect(run.parts.map((p) => p.heading)).toEqual([undefined, "Forward record", "Records", undefined]);
-    expect(run.parts[0].value).toMatchObject({
+    expect(run.after!.map((p) => p.heading)).toEqual([undefined, "Forward record", "Records", undefined]);
+    expect(run.after![0].value).toMatchObject({
       State: "running",
       Theory: "set-t-run #2, proposed from AAPL",
       "History score": "0.062", // exactly halfway: Go rounds to even where toFixed rounds up
@@ -43,7 +43,7 @@ describe("forwardTrialsPane", () => {
       Sleeve: "s-run",
       Strategy: "strat-t-run",
     });
-    expect(run.parts[1].value).toEqual({
+    expect(run.after![1].value).toEqual({
       Holds: "3.5 AAPL, 1 MSFT",
       "Last target": "AAPL 0.5, MSFT 0.5",
       Cycles: "4",
@@ -52,37 +52,55 @@ describe("forwardTrialsPane", () => {
       "First cycle": expect.stringMatching(/^\d+ \w{3} \d{4} \d\d:\d\d$/),
       "Last cycle": expect.stringMatching(/^\d+ \w{3} \d{4} \d\d:\d\d$/),
     });
-    expect(run.parts[2].value).toEqual({ Gate: "gate-t-run", Window: "decl-t-run", "Assessment plan": "plan-t-run", "Admission run": "ftr-2026-12-13-aaaaaaaaaaaa" });
-    expect(run.parts[3].value).toEqual({ note: expect.stringContaining("at most 1% of the trial account") });
+    expect(run.after![2].value).toEqual({ Gate: "gate-t-run", Window: "decl-t-run", "Assessment plan": "plan-t-run", "Admission run": "ftr-2026-12-13-aaaaaaaaaaaa" });
+    expect(run.after![3].value).toEqual({ note: expect.stringContaining("at most 1% of the trial account") });
+  });
+
+  it("first reads the trial's window for its next cycle, as the terminal app does", () => {
+    const run = forwardTrialsPane(listing, now).rows.find((r) => r.key === "t-run")!.detail!;
+    expect(run.parts).toEqual([]);
+    expect(run.read?.path).toBe("/v1/forward-declarations/decl-t-run/eligibility");
+    const open = expected.next[0].eligibility as forward.Eligibility;
+    expect(run.read?.toParts(open)).toEqual([{ heading: "Next cycle", facts: [["Plan", "may buy or sell toward its rule"], ["When", "the trial collector's next weekday run, 20 minutes after the open"]] }]);
+    const promoted = forwardTrialsPane(listing, now).rows.find((r) => r.key === "t-qual")!.detail!;
+    expect(promoted.read?.toParts(open)).toEqual([{ heading: "Next cycle", facts: [["Plan", "trades toward its rule as a qualified sleeve, sized from the qualified share"], expect.anything()] }]);
+  });
+
+  it("says what the next cycle does for each standing and eligibility, as Go does", () => {
+    for (const c of expected.next) {
+      const standing = c.promotion === "" ? undefined : ({ promotion: c.promotion } as service.TrialStanding);
+      expect(trialNextCycle(standing, c.eligibility as forward.Eligibility), `${c.promotion} ${c.eligibility.declaration_id}`).toEqual(c.facts);
+    }
+    expect(expected.next).toHaveLength(18);
   });
 
   it("adds the assessment of a trial that concluded, and the promoted note", () => {
     const pane = forwardTrialsPane(listing, now);
     const failed = pane.rows.find((r) => r.key === "t-fin")!.detail!;
-    expect(failed.parts.map((p) => p.heading)).toContain("Assessment");
-    expect(failed.parts.find((p) => p.heading === "Assessment")?.value).toMatchObject({
+    expect(failed.after!.map((p) => p.heading)).toContain("Assessment");
+    expect(failed.after!.find((p) => p.heading === "Assessment")?.value).toMatchObject({
       Result: "failed (forward t below the level)",
       "Forward t": "0.8, needed 2.9 with 5 trials in the programme",
       Promotion: "not promoted",
     });
     const promoted = pane.rows.find((r) => r.key === "t-qual")!.detail!;
-    expect(promoted.parts.find((p) => p.heading === "Assessment")?.value).toMatchObject({ Promotion: "promoted to a qualified sleeve on the trial book" });
-    expect(promoted.parts.at(-1)?.value).toEqual({ note: expect.stringContaining("up to 20% of the trial account") });
-    expect(promoted.parts[0].value).toMatchObject({ "History score": "3.142", Strategy: "strat-t-qual" });
+    expect(promoted.after!.find((p) => p.heading === "Assessment")?.value).toMatchObject({ Promotion: "promoted to a qualified sleeve on the trial book" });
+    expect(promoted.after!.at(-1)?.value).toEqual({ note: expect.stringContaining("up to 20% of the trial account") });
+    expect(promoted.after![0].value).toMatchObject({ "History score": "3.142", Strategy: "strat-t-qual" });
     const waiting = pane.rows.find((r) => r.key === "t-wait")!.detail!;
-    expect(waiting.parts[0].value).toMatchObject({ "History score": "no score" });
-    expect(waiting.parts[1].value).toMatchObject({ "Last target": "no cycle yet", Orders: "0, 0 still open, 0 fills" });
-    expect(waiting.parts[1].value).not.toHaveProperty("First cycle");
+    expect(waiting.after![0].value).toMatchObject({ "History score": "no score" });
+    expect(waiting.after![1].value).toMatchObject({ "Last target": "no cycle yet", Orders: "0, 0 still open, 0 fills" });
+    expect(waiting.after![1].value).not.toHaveProperty("First cycle");
   });
 
   it("says a book it could not read is unavailable", () => {
     const unknown = forwardTrialsPane(listing, now).rows.find((r) => r.key === "t-unknown")!.detail!;
-    expect(unknown.parts[1]).toEqual({ heading: "Forward record", value: { Book: "unavailable (book_unreadable)" } });
+    expect(unknown.after![1]).toEqual({ heading: "Forward record", value: { Book: "unavailable (book_unreadable)" } });
   });
 
   it("words what the last cycle aimed for", () => {
     const targets = forwardTrialsPane(listing, now);
-    const target = (key: string) => (targets.rows.find((r) => r.key === key)!.detail!.parts[1].value as Record<string, string>)["Last target"];
+    const target = (key: string) => (targets.rows.find((r) => r.key === key)!.detail!.after![1].value as Record<string, string>)["Last target"];
     expect(target("t-close")).toBe("keep what it holds");
     expect(target("t-open-orders")).toBe("hold nothing");
     expect(target("t-qual")).toBe("SPY 1, keep other positions");

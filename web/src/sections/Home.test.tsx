@@ -4,6 +4,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { overview } from "@/api/types.gen";
 import { App } from "@/App";
+import { forgetBook } from "@/lib/book";
 import { makeRouter } from "@/router";
 import fixture from "./testdata/home.json";
 
@@ -13,8 +14,8 @@ const overviewOf = (name: string) => cases.find((c) => c.name === name)!.overvie
 const ok = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
 const unreachable = () => new Response(JSON.stringify({ error: "cannot reach the Mantik service", code: "service_unreachable" }), { status: 502 });
 
-function renderHome() {
-  const router = makeRouter(createMemoryHistory({ initialEntries: ["/"] }));
+function renderHome(url = "/") {
+  const router = makeRouter(createMemoryHistory({ initialEntries: [url] }));
   const client = new QueryClient();
   render(<App router={router} queryClient={client} />);
   return { router, client };
@@ -29,6 +30,7 @@ describe("Home", () => {
   });
   afterEach(() => {
     cleanup();
+    forgetBook();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -40,6 +42,33 @@ describe("Home", () => {
     expect(router.state.location.href).toBe("/home/home");
     expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/home");
     expect(status().textContent).toMatch(/^Read at \d\d:\d\d:\d\d, just now\.$/);
+  });
+
+  it("reads the paper book its URL names", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ok(overviewOf("open"))));
+    renderHome("/home/home?book=trial-book");
+    await screen.findByRole("region", { name: "Alpaca paper account" });
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/home?book=trial-book");
+  });
+
+  it("shows the book last chosen in Portfolio, as the terminal app's Home follows its n key", async () => {
+    const view = overviewOf("open").book!.view;
+    const book = (id: string) => ({ ...view, Config: { ...view.Config, ID: id } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (path === "/v1/trading-records") return ok({ books: [{ ID: "book-1" }, { ID: "trial-book" }] });
+        const m = /^\/v1\/capped-books\/([^/]+)\/owner-view$/.exec(path);
+        if (m) return ok(book(m[1]));
+        return ok(overviewOf("open"));
+      }),
+    );
+    const { router } = renderHome("/portfolio/book?book=trial-book");
+    await screen.findByRole("article", { name: "Paper book trial-book" });
+    await router.navigate({ to: "/$tab/$section", params: { tab: "home", section: "home" } });
+    await screen.findByRole("region", { name: "Alpaca paper account" });
+    const homeReads = vi.mocked(fetch).mock.calls.map(([path]) => path).filter((path) => String(path).startsWith("/api/home"));
+    expect(homeReads).toEqual(["/api/home?book=trial-book"]);
   });
 
   it("says it is reading before the first answer", async () => {

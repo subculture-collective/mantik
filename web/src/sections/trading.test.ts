@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { storage } from "@/api/types.gen";
+import type { forward, storage } from "@/api/types.gen";
 import { until } from "@/lib/format";
 import { compact, plainText, plural, wordTone } from "@/lib/money";
 import type { Pane } from "@/table/pane";
@@ -9,7 +9,7 @@ import { type IdeasAnswer, ideasPane } from "./ideas";
 import expected from "./testdata/trading.json";
 import input from "./testdata/trading-input.json";
 import { jsonPath } from "./trading-words";
-import { entryEnd, windowsPane, windowState } from "./windows";
+import { eligibilityFacts, entryEnd, windowsPane, windowState } from "./windows";
 
 const now = new Date(input.now);
 const records = input.records as unknown as storage.TradingRecords;
@@ -57,14 +57,29 @@ describe("windowsPane", () => {
     const pane = windowsPane(records, now);
     const open = pane.rows.find((r) => r.key === "window-open");
     expect(open?.detail?.title).toBe("window-open");
-    const facts = open?.detail?.parts[0].value as Record<string, string>;
+    expect(open?.detail?.parts).toEqual([]);
+    const facts = open?.detail?.after?.[0].value as Record<string, string>;
     expect(Object.keys(facts)).toEqual(["State", "Kind", "Strategy", "Paper book", "Compared with", "Opens", "Buys until", "Ends", "All sold by", "Holds each for", "Needs", "Must beat by", "Largest fall"]);
     expect(facts).toMatchObject({ State: "open", Kind: "qualifying", Strategy: "tom-spy v2", "Paper book": "book-1", "Compared with": "buy-and-hold-spy", "Holds each for": "at most 5 days", Needs: "30 sessions and 1.5K decisions", "Must beat by": "0.01", "Largest fall": "0.2" });
     expect(facts.Opens).toMatch(/^\d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d$/);
-    expect(open?.detail?.parts.map((p) => p.heading)).toEqual([undefined, "Assessment plan", "Full record"]);
-    const rehearsal = pane.rows.find((r) => r.key === "rehearsal-window-3")?.detail?.parts[0].value as Record<string, string>;
+    expect(open?.detail?.after?.map((p) => p.heading)).toEqual([undefined, "Assessment plan", "Full record"]);
+    const rehearsal = pane.rows.find((r) => r.key === "rehearsal-window-3")?.detail?.after?.[0].value as Record<string, string>;
     expect(rehearsal["Holds each for"]).toBe("as long as its rule says, until the window ends");
-    expect(pane.rows.find((r) => r.key === "window-finished")?.detail?.parts.map((p) => p.heading)).toEqual([undefined, "Full record"]);
+    expect(pane.rows.find((r) => r.key === "window-finished")?.detail?.after?.map((p) => p.heading)).toEqual([undefined, "Full record"]);
+  });
+
+  it("first asks the service whether an opened window may buy now, as the terminal app does", () => {
+    const open = windowsPane(records, now).rows.find((r) => r.key === "window-open")?.detail;
+    expect(open?.read?.path).toBe("/v1/forward-declarations/window-open/eligibility");
+    const v = expected.eligibility[0].eligibility as forward.Eligibility;
+    expect(open?.read?.toParts(v)).toEqual([{ facts: [["May buy now", "yes"], ["Results are open", "yes"], ["Must sell now", "no"]] }]);
+  });
+
+  it("words each eligibility as Go does", () => {
+    for (const c of expected.eligibility) {
+      expect(eligibilityFacts(c.eligibility as forward.Eligibility), c.eligibility.declaration_id).toEqual(c.facts);
+    }
+    expect(expected.eligibility).toHaveLength(6);
   });
 
   it("reads no windows", () => {

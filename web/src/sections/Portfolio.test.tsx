@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/App";
+import { forgetBook } from "@/lib/book";
 import type { TableView } from "@/layout/search";
 import { makeRouter } from "@/router";
 import { BookSection, DepositsSection, FillsSection, HoldingsSection, OrdersSection } from "./Portfolio";
@@ -43,6 +44,7 @@ function renderSection(View: (p: SectionProps) => React.ReactNode, view: TableVi
 describe("Portfolio sections", () => {
   afterEach(() => {
     cleanup();
+    forgetBook();
     vi.unstubAllGlobals();
   });
 

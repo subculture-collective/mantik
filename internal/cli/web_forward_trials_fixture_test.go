@@ -10,6 +10,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
+	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 )
@@ -95,6 +96,7 @@ func TestWebForwardTrialsFixture(t *testing.T) {
 		"now":        now,
 		"trials":     rows(forwardTrialsPane(nil, listing, now), 5),
 		"admissions": rows(trialAdmissionsPane(listing), 0),
+		"next":       nextCycleFixture(),
 	}
 
 	for name, value := range map[string]any{"forward-trials.json": listing, "forward-trials-rows.json": expected} {
@@ -118,4 +120,19 @@ func TestWebForwardTrialsFixture(t *testing.T) {
 			t.Errorf("web/src/sections/testdata/%s is out of date; run UPDATE_WEB_FIXTURES=1 go test -run TestWebForwardTrialsFixture ./internal/cli", name)
 		}
 	}
+}
+
+// nextCycleFixture is what an opened trial's "Next cycle" says for each
+// standing and eligibility.
+func nextCycleFixture() []map[string]any {
+	out := []map[string]any{}
+	for _, promotion := range []string{"", "promoted", "demoted"} {
+		for _, c := range eligibilityFixture(func(v forward.Eligibility) any {
+			return trialNextCycle(service.TrialStanding{Promotion: promotion}, v)
+		}) {
+			c["promotion"] = promotion
+			out = append(out, c)
+		}
+	}
+	return out
 }

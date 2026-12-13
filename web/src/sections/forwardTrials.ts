@@ -1,13 +1,14 @@
 // Trading › Forward trials and Trial admissions, copied from
-// forwardTrialsPane, trialAdmissionsPane and trialStandingFacts in
+// forwardTrialsPane, trialNextCycle, trialAdmissionsPane and trialStandingFacts in
 // internal/cli/tui_forward_trials.go. TestWebForwardTrialsFixture writes Go's
 // rows for testdata/forward-trials.json to testdata/forward-trials-rows.json,
 // and forwardTrials.test.ts expects the same rows here.
-import type { account, forwardtrial, service } from "@/api/types.gen";
+import type { account, forward, forwardtrial, service } from "@/api/types.gen";
 import { fixed, plainText, plural, trimDecimal, usd } from "@/lib/money";
 import { compareTimes } from "@/lib/time";
-import { compareText, timeCell, type Cell, type Detail, type Pane, type Row, type Tone } from "@/table/pane";
+import { compareText, lazy, timeCell, type Cell, type Detail, type Pane, type Part, type Row, type Tone } from "@/table/pane";
 import { dateTime } from "./trading-words";
+import { eligibilityPath } from "./windows";
 
 /** holdingsText lists what a sleeve holds, by stock. */
 export function holdingsText(h: { [key: string]: string } | null | undefined): string {
@@ -80,14 +81,30 @@ export function trialStandingFacts(s: service.TrialStanding): [string, string][]
   return out;
 }
 
+/** trialNextCycle says what a trial's next cycle does, from its standing and
+ * what its window's declaration allows now. */
+export function trialNextCycle(standing: service.TrialStanding | undefined, v: forward.Eligibility): [string, string][] {
+  const promotion = standing?.promotion ?? "";
+  let next = "may buy or sell toward its rule";
+  if (promotion === "promoted") next = "trades toward its rule as a qualified sleeve, sized from the qualified share";
+  else if (promotion !== "") next = "sells everything it holds; a review withdrew its promotion";
+  else if (v.exit_due || v.hold_expired) next = "sells everything it holds";
+  else if (!v.entry_eligible && v.outcome_open) next = "buys nothing new; keeps what it holds until its exit";
+  else if (!v.entry_eligible) next = "takes no part";
+  return [
+    ["Plan", next],
+    ["When", "the trial collector's next weekday run, 20 minutes after the open"],
+  ];
+}
+
 const facts = (pairs: [string, string][]) => Object.fromEntries(pairs);
 
 const trialNote = "A trial trades paper money with at most 1% of the trial account. Its record is evidence for a later assessment, not proof that the rule works.";
 const promotedNote = "A promoted trial trades paper money from the qualified share, up to 20% of the trial account. Its pass is forward evidence on paper, not proof that the rule makes money.";
 
-/** forwardTrialsPane lists the trials, newest admission first. The terminal
- * app's detail also reads the trial's declaration for a "Next cycle" part;
- * that read is not made here. */
+/** forwardTrialsPane lists the trials, newest admission first. An opened
+ * trial first reads its window's declaration for a "Next cycle" part, as the
+ * terminal app's does. */
 export function forwardTrialsPane(r: service.ForwardTrialListing, now: Date): Pane {
   const rows: Row[] = [];
   const trials = [...(r.trials ?? [])].sort((a, b) => compareTimes(b.admitted_at, a.admitted_at));
@@ -110,7 +127,9 @@ export function forwardTrialsPane(r: service.ForwardTrialListing, now: Date): Pa
     const title = `${plainText(t.name)} on ${symbols.join(", ")}`;
     const detail: Detail = {
       title,
-      parts: [
+      parts: [],
+      read: lazy(eligibilityPath(t.declaration_id), (v: forward.Eligibility): Part[] => [{ heading: "Next cycle", facts: trialNextCycle(standing, v) }]),
+      after: [
         {
           value: facts([
             ["State", state],

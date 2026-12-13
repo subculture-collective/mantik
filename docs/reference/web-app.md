@@ -117,7 +117,7 @@ device shows the same view:
 | `q` | The filter. As with `/` in the terminal app, every word must appear somewhere in the row (its key or any cell), ignoring case. |
 | `sort`, `desc` | The column id the rows are sorted by, and `desc=1` for largest first. Without `sort` the rows keep the order the section gives them, as the terminal app does before `s`. |
 | `row` | The opened row's key. |
-| `book` | The paper book that Portfolio's Paper book, Fills and Deposits show (see Portfolio). Without it they show the first book the service lists. |
+| `book` | The paper book that Home and Portfolio's Paper book, Fills and Deposits show (see Portfolio). Without it they show the book last named, else the first book the service lists. |
 | `path` | Only on Records › Opened: the service path it shows, such as `path=%2Fv1%2Fcases`. |
 
 Values are plain text, not JSON. Typing a filter or sorting replaces the
@@ -312,6 +312,11 @@ Times are written in the browser's time zone, not the host's, and an empty
 Investigations card says "None yet. Press i to investigate a stock.", as in the
 terminal app.
 
+The paper book card shows the book Portfolio shows: the one named in Home's
+URL (`/home/home?book=<id>`), else the book last chosen in Portfolio, else the
+first. The terminal app's Home likewise shows the book given with `--book`, or
+the one Portfolio's `n` moved to.
+
 A part the overview could not read is left out of the cards, and its reason is
 an item in red under Needs your attention ("Cannot read the paper account. ...");
 the other cards stay. A read of `/api/home` that fails keeps the last overview
@@ -483,9 +488,12 @@ book, Fills and Deposits read one of Mantik's own paper books (`GET
 Deposits every 60). Paper book has the terminal app's keys for changing the
 book; the other four only read.
 
-**Which book.** The terminal app takes the first book in `GET
-/v1/trading-records` and `n` moves to the next. The web app shows the first
-book too and keeps the choice in the URL as `?book=<id>`. Paper book lists the
+**Which book.** The terminal app takes the book given with `--book`, else the
+first book in `GET /v1/trading-records`, and `n` moves to the next. The web app
+keeps the choice in the URL as `?book=<id>`, and remembers the book a URL last
+named until the page is loaded again. A Portfolio or Home page whose URL names
+no book shows that one, else the first. The book's keys act on the book the
+page shows. Paper book lists the
 service's books as buttons above the page when there are two or more; pressing
 one changes `book` and adds a history entry, so Back returns to the earlier
 book. The Portfolio section links carry `book`, so Paper book, Fills and
@@ -663,9 +671,11 @@ later window for the same book, strategy and share of the book replaces an
 earlier one. A row opens to the window's state, kind, strategy, paper book,
 benchmark, when it opens, until when it buys, when it ends and when everything
 must be sold, how long it holds each position, what it needs to qualify, then
-its assessment plan, if it has one, and its full record. The terminal app also
-asks the service whether a window may buy now when you open it; the web app
-does not yet.
+its assessment plan, if it has one, and its full record. As in the terminal
+app, an opened window first asks the service what it allows now (`GET
+/v1/forward-declarations/{id}/eligibility`): May buy now, Results are open and
+Must sell now, each yes or no. If the service cannot say, the reason is shown
+in red and the rest of the window still shows.
 
 ### Trading › Forward trials
 
@@ -677,10 +687,12 @@ Opens, with the newest admission first. State is `waiting`, `running`,
 phone. A row opens to the trial's theory and history score, its window (opens,
 ends, all sold by), its forward record (holdings, last target, cycles, orders,
 fills and budget), its assessment once concluded, and the records that
-declared it (gate, window, assessment plan and admission run). The terminal
-app's detail also shows a "Next cycle" part, which it reads from the trial's
-declaration; the web app does not show it yet. Read-only: trials are admitted
-and collected by timers.
+declared it (gate, window, assessment plan and admission run). Above these,
+as in the terminal app, Next cycle says what the trial's next cycle does, read
+from its window's eligibility when the row opens: it may buy or sell toward its
+rule, buys nothing new, sells everything, takes no part, or, once promoted,
+trades as a qualified sleeve. When is the trial collector's next weekday run.
+Read-only: trials are admitted and collected by timers.
 
 ### Trading › Trial admissions
 
@@ -1257,7 +1269,7 @@ What the terminal app's Home page shows, as data. Both apps get it from
 | `attention` | What needs a look, bad first and then by text: `{"tone", "text", "where"}`. `tone` is `good`, `warn`, `bad` or `dim`. `where` is `{"tab", "section"}` of the terminal app's page that says more, and is left out when there is none. |
 | `failed` | Parts that could not be read: `{"parts", "reason"}`. Parts that fail for one reason are one entry; each entry also raises a `bad` item in `attention`. |
 | `account` | The Alpaca paper account: `configured`, `failure` (why it could not be read) and `status`, which has the shape of `GET /v1/broker-account`. |
-| `book_id`, `books`, `book` | The paper book shown (the first one), every book's ID, and the shown book's `state`, `tone` and `view`. `view` is `GET /v1/capped-books/{id}/owner-view` as the service sends it. |
+| `book_id`, `books`, `book` | The paper book shown (`?book=<id>`, else the first one), every book's ID, and the shown book's `state`, `tone` and `view`. `view` is `GET /v1/capped-books/{id}/owner-view` as the service sends it. |
 | `windows` | Trading windows that are open, open later or are closing their holdings; finished and replaced ones are left out. Each has `id`, `rehearsal`, `strategy`, `state`, `tone`, `start` and `entry_end`. |
 | `safety`, `last_run` | The supervisor's safety check (`current`, and `text` when it is not) and the collector's newest run. |
 | `markets` | `quotes` (the indexes, stocks held and watched) and `movers` (every collected stock with a known move, best first). A quote's `move` is a percent and is left out when unknown. |
@@ -1267,8 +1279,11 @@ What the terminal app's Home page shows, as data. Both apps get it from
 | `services` | Mantik's background services on this machine. |
 
 A part that could not be read is empty (or left out) and named in `failed`; the
-answer is still `200`. A list with nothing in it is `[]`, not `null`. The route
-shows the first paper book; picking another is not yet possible.
+answer is still `200`. A list with nothing in it is `[]`, not `null`. With
+`?book=<id>` the route shows that paper book, as the terminal app's `--book`
+does; a book the service does not have is named in `failed`. An ID that is not
+a paper book's (letters, digits, `_` and `-`, at most 64) is refused with
+`400` and code `bad_book`, before the service is asked.
 
 ### `GET /api/services`
 
@@ -1742,15 +1757,3 @@ a fixture no longer matches Go's encoding; rewrite them with
 service (`scripts/systemd/mantik-web.service`) and publishes it over HTTPS with
 `tailscale serve`, with rollback steps. Tailscale accepts tailnet traffic
 before the host firewall sees it, so the sign-in is what limits access.
-
-## Not yet
-
-The web app has every section and key the terminal app has. These parts of
-them are missing:
-
-- Trading › Windows does not ask the service whether a window may buy now, as
-  the terminal app does when a window is opened.
-- Trading › Forward trials does not show a trial's "Next cycle".
-- Home (`GET /api/home`) shows the first paper book only.
-
-[#441](https://github.com/subculture-collective/mantik/issues/441) tracks these.

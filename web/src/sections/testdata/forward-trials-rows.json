@@ -69,6 +69,407 @@
       ]
     }
   ],
+  "next": [
+    {
+      "eligibility": {
+        "declaration_id": "open",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": true,
+        "outcome_open": true,
+        "hold_expired": false,
+        "qualification_credit": true
+      },
+      "facts": [
+        [
+          "Plan",
+          "may buy or sell toward its rule"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": ""
+    },
+    {
+      "eligibility": {
+        "declaration_id": "holding",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": false,
+        "outcome_open": true,
+        "hold_expired": false,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "buys nothing new; keeps what it holds until its exit"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": ""
+    },
+    {
+      "eligibility": {
+        "declaration_id": "over",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": false,
+        "outcome_open": false,
+        "hold_expired": false,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "takes no part"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": ""
+    },
+    {
+      "eligibility": {
+        "declaration_id": "exit-due",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": true,
+        "outcome_open": true,
+        "hold_expired": false,
+        "exit_due": true,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "sells everything it holds"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": ""
+    },
+    {
+      "eligibility": {
+        "declaration_id": "hold-expired",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": false,
+        "outcome_open": true,
+        "hold_expired": true,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "sells everything it holds"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": ""
+    },
+    {
+      "eligibility": {
+        "declaration_id": "entry-only",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": true,
+        "outcome_open": false,
+        "hold_expired": false,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "may buy or sell toward its rule"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": ""
+    },
+    {
+      "eligibility": {
+        "declaration_id": "open",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": true,
+        "outcome_open": true,
+        "hold_expired": false,
+        "qualification_credit": true
+      },
+      "facts": [
+        [
+          "Plan",
+          "trades toward its rule as a qualified sleeve, sized from the qualified share"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": "promoted"
+    },
+    {
+      "eligibility": {
+        "declaration_id": "holding",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": false,
+        "outcome_open": true,
+        "hold_expired": false,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "trades toward its rule as a qualified sleeve, sized from the qualified share"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": "promoted"
+    },
+    {
+      "eligibility": {
+        "declaration_id": "over",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": false,
+        "outcome_open": false,
+        "hold_expired": false,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "trades toward its rule as a qualified sleeve, sized from the qualified share"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": "promoted"
+    },
+    {
+      "eligibility": {
+        "declaration_id": "exit-due",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": true,
+        "outcome_open": true,
+        "hold_expired": false,
+        "exit_due": true,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "trades toward its rule as a qualified sleeve, sized from the qualified share"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": "promoted"
+    },
+    {
+      "eligibility": {
+        "declaration_id": "hold-expired",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": false,
+        "outcome_open": true,
+        "hold_expired": true,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "trades toward its rule as a qualified sleeve, sized from the qualified share"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": "promoted"
+    },
+    {
+      "eligibility": {
+        "declaration_id": "entry-only",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": true,
+        "outcome_open": false,
+        "hold_expired": false,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "trades toward its rule as a qualified sleeve, sized from the qualified share"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": "promoted"
+    },
+    {
+      "eligibility": {
+        "declaration_id": "open",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": true,
+        "outcome_open": true,
+        "hold_expired": false,
+        "qualification_credit": true
+      },
+      "facts": [
+        [
+          "Plan",
+          "sells everything it holds; a review withdrew its promotion"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": "demoted"
+    },
+    {
+      "eligibility": {
+        "declaration_id": "holding",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": false,
+        "outcome_open": true,
+        "hold_expired": false,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "sells everything it holds; a review withdrew its promotion"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": "demoted"
+    },
+    {
+      "eligibility": {
+        "declaration_id": "over",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": false,
+        "outcome_open": false,
+        "hold_expired": false,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "sells everything it holds; a review withdrew its promotion"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": "demoted"
+    },
+    {
+      "eligibility": {
+        "declaration_id": "exit-due",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": true,
+        "outcome_open": true,
+        "hold_expired": false,
+        "exit_due": true,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "sells everything it holds; a review withdrew its promotion"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": "demoted"
+    },
+    {
+      "eligibility": {
+        "declaration_id": "hold-expired",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": false,
+        "outcome_open": true,
+        "hold_expired": true,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "sells everything it holds; a review withdrew its promotion"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": "demoted"
+    },
+    {
+      "eligibility": {
+        "declaration_id": "entry-only",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": true,
+        "outcome_open": false,
+        "hold_expired": false,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "Plan",
+          "sells everything it holds; a review withdrew its promotion"
+        ],
+        [
+          "When",
+          "the trial collector's next weekday run, 20 minutes after the open"
+        ]
+      ],
+      "promotion": "demoted"
+    }
+  ],
   "now": "2026-12-14T15:00:00Z",
   "trials": [
     {

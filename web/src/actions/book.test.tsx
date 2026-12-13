@@ -5,6 +5,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/App";
+import { forgetBook } from "@/lib/book";
 import { makeRouter } from "@/router";
 import input from "@/sections/testdata/portfolio-input.json";
 import type { BookActions } from "./book";
@@ -101,6 +102,7 @@ describe("Portfolio › Paper book's keys", () => {
   });
   afterEach(() => {
     cleanup();
+    forgetBook();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -153,6 +155,20 @@ describe("Portfolio › Paper book's keys", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Go" }));
     expect(await within(form).findByRole("alert")).toHaveProperty("textContent", "Write the time like 2026-12-11T15:04:05Z.");
     expect(posts()).toEqual([{ kind: "book", book: "book-1", version: 7, action: "deposit", received_at: "yesterday", receipt: "bank 1" }]);
+  });
+
+  it("acts on the book last chosen when the URL names none, the book the page shows", async () => {
+    serve([]);
+    const router = renderAt("/portfolio/book?book=book-2");
+    await screen.findByRole("heading", { name: "Paper book book-2" });
+    await router.navigate({ to: "/$tab/$section", params: { tab: "portfolio", section: "book" } });
+    expect(router.state.location.search).toEqual({});
+    await screen.findByRole("heading", { name: "Paper book book-2" });
+    press("p");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).toContain("/api/book-actions?book=book-2"));
+    expect(reads("/api/book-actions?book=book-1")).toBe(0);
+    press("n");
+    await waitFor(() => expect(router.state.location.search).toEqual({ book: "book-1" }));
   });
 
   it("moves to the next book on n, and says when there is only one", async () => {

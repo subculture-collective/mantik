@@ -163,6 +163,47 @@ func TestWebHomeServesTheOverview(t *testing.T) {
 	}
 }
 
+// Home shows the paper book the browser names, as the terminal app shows the
+// book it was given, and the first one without a name.
+func TestWebHomeShowsTheNamedBook(t *testing.T) {
+	answers := homeAnswers()
+	answers["/v1/trading-records"] = storage.TradingRecords{Books: []account.CappedConfig{{ID: "book-1"}, {ID: "book-2"}}}
+	answers["/v1/capped-books/book-2/owner-view"] = account.OwnerBookView{Config: account.CappedConfig{ID: "book-2"}, Equity: "3000"}
+	h, svc := newHomeHarness(t, answers)
+	cookie := h.session()
+	for query, want := range map[string]string{"": "book-1", "?book=": "book-1", "?book=book-2": "book-2"} {
+		w := h.do("GET", "/api/home"+query, nil, map[string]string{"Cookie": cookie})
+		var got overview.Overview
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+			t.Fatalf("%q: %d %s", query, w.Code, w.Body)
+		}
+		if got.BookID != want || got.Book == nil || got.Book.View.Config.ID != want || len(got.Books) != 2 {
+			t.Errorf("%q showed %q, not %q: %s", query, got.BookID, want, w.Body)
+		}
+	}
+	// A book the service does not have is named as a part that failed.
+	w := h.do("GET", "/api/home?book=gone", nil, map[string]string{"Cookie": cookie})
+	var got overview.Overview
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.BookID != "gone" || got.Book != nil {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if !strings.Contains(w.Body.String(), "the paper book gone") {
+		t.Errorf("the missing book is not named: %s", w.Body)
+	}
+	// A name that is not a book's is refused before the service is asked.
+	before := len(svc.seen())
+	for _, bad := range []string{"..%2Fbroker-account", "a%2Fb", "-x", "a%20b", strings.Repeat("x", 65)} {
+		w := h.do("GET", "/api/home?book="+bad, nil, map[string]string{"Cookie": cookie})
+		var body map[string]string
+		if w.Code != http.StatusBadRequest || json.Unmarshal(w.Body.Bytes(), &body) != nil || body["code"] != "bad_book" {
+			t.Errorf("%q: %d %s", bad, w.Code, w.Body)
+		}
+	}
+	if n := len(svc.seen()); n != before {
+		t.Errorf("the service saw %d reads for refused names", n-before)
+	}
+}
+
 func TestWebHomeReadsOnly(t *testing.T) {
 	h, svc := newHomeHarness(t, homeAnswers())
 	cookie := h.session()

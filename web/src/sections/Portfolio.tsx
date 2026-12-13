@@ -1,11 +1,12 @@
 // The Portfolio tab: Holdings and Orders read the paper account, and Paper
 // book, Fills and Deposits read one paper book. The book is chosen in the URL
-// (?book=<id>); without it the first book the service lists is shown, as in the
-// terminal app (tuiEnv.trading).
+// (?book=<id>); without it the book last chosen, which Home also shows, else
+// the first book the service lists, as in the terminal app (tuiEnv.trading).
 import type { ReactNode } from "react";
 import type { account, alpaca, storage } from "@/api/types.gen";
 import { Button } from "@/components/ui/button";
 import { ServiceError, useServiceRead } from "@/lib/api";
+import { shownBook } from "@/lib/book";
 import { plainText } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Facts } from "@/table/Facts";
@@ -53,10 +54,11 @@ type BookChoice =
   | { kind: "missing"; id: string; ids: string[] }
   | { kind: "ready"; id: string; ids: string[] };
 
-/** useBookChoice picks the book to show: the one in the URL, else the first
- * the service lists. A book in the URL is read at once; the list is only
- * needed to say when it is not there. */
-function useBookChoice(wanted: string | undefined): BookChoice & { ids: string[] } {
+/** useBookChoice picks the book to show: the one in the URL, else the one
+ * last named (see shownBook), else the first the service lists. A named book
+ * is read at once; the list is only needed to say when it is not there. */
+function useBookChoice(inURL: string | undefined): BookChoice & { ids: string[] } {
+  const wanted = shownBook(inURL);
   const list = useServiceRead<BookList>("/v1/trading-records", 60, { recover: recoverNoRecords });
   const ids = (list.data?.books ?? []).map((b) => b.ID);
   if (wanted !== undefined) {

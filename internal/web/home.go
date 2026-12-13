@@ -14,9 +14,11 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/words"
 )
 
-// home serves GET /api/home: the overview the terminal app's Home shows,
-// gathered by internal/overview. It reads the service itself with the token
-// and the host through Config.Host, so the browser needs neither.
+// home serves GET /api/home[?book=<id>]: the overview the terminal app's Home
+// shows, gathered by internal/overview, with the paper book named, or the
+// first one, as the terminal app shows the book it was given. It reads the
+// service itself with the token and the host through Config.Host, so the
+// browser needs neither.
 func (s *Server) home() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -24,7 +26,12 @@ func (s *Server) home() http.Handler {
 			writeJSON(w, http.StatusMethodNotAllowed, "this route only reads", "method_not_allowed")
 			return
 		}
-		o := overview.Gather(r.Context(), serviceReader{s, s.cfg.Host}, overview.Options{Now: s.cfg.Now})
+		book := r.URL.Query().Get("book")
+		if book != "" && !bookID.MatchString(book) {
+			writeJSON(w, http.StatusBadRequest, "name a paper book", "bad_book")
+			return
+		}
+		o := overview.Gather(r.Context(), serviceReader{s, s.cfg.Host}, overview.Options{Book: book, Now: s.cfg.Now})
 		raw, err := json.Marshal(o)
 		if err != nil {
 			s.cfg.Log.Warn("overview cannot be encoded", "error", err)

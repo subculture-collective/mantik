@@ -619,11 +619,18 @@ func windowsPane(r storage.TradingRecords, now time.Time, e *tuiEnv) tuiPane {
 				return nil, err
 			}
 			return func(width int) []string {
-				return append(factLines([][2]string{{"May buy now", yesNo(v.EntryEligible)}, {"Results are open", yesNo(v.OutcomeOpen)}, {"Must sell now", yesNo(v.ExitDue || v.HoldExpired)}}, width), append([]string{""}, base(width)...)...)
+				return append(factLines(windowEligibilityFacts(v), width), append([]string{""}, base(width)...)...)
 			}, nil
 		}})
 	}
 	return pane
+}
+
+// windowEligibilityFacts says what the service allows a window now. The web
+// app's eligibilityFacts (web/src/sections/windows.ts) copies it, and
+// TestWebTradingFixture keeps the two the same.
+func windowEligibilityFacts(v forward.Eligibility) [][2]string {
+	return [][2]string{{"May buy now", yesNo(v.EntryEligible)}, {"Results are open", yesNo(v.OutcomeOpen)}, {"Must sell now", yesNo(v.ExitDue || v.HoldExpired)}}
 }
 
 // cycleState says what came of one collector run and why.

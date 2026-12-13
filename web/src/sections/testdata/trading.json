@@ -367,6 +367,159 @@
       "rows": []
     }
   },
+  "eligibility": [
+    {
+      "eligibility": {
+        "declaration_id": "open",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": true,
+        "outcome_open": true,
+        "hold_expired": false,
+        "qualification_credit": true
+      },
+      "facts": [
+        [
+          "May buy now",
+          "yes"
+        ],
+        [
+          "Results are open",
+          "yes"
+        ],
+        [
+          "Must sell now",
+          "no"
+        ]
+      ]
+    },
+    {
+      "eligibility": {
+        "declaration_id": "holding",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": false,
+        "outcome_open": true,
+        "hold_expired": false,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "May buy now",
+          "no"
+        ],
+        [
+          "Results are open",
+          "yes"
+        ],
+        [
+          "Must sell now",
+          "no"
+        ]
+      ]
+    },
+    {
+      "eligibility": {
+        "declaration_id": "over",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": false,
+        "outcome_open": false,
+        "hold_expired": false,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "May buy now",
+          "no"
+        ],
+        [
+          "Results are open",
+          "no"
+        ],
+        [
+          "Must sell now",
+          "no"
+        ]
+      ]
+    },
+    {
+      "eligibility": {
+        "declaration_id": "exit-due",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": true,
+        "outcome_open": true,
+        "hold_expired": false,
+        "exit_due": true,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "May buy now",
+          "yes"
+        ],
+        [
+          "Results are open",
+          "yes"
+        ],
+        [
+          "Must sell now",
+          "yes"
+        ]
+      ]
+    },
+    {
+      "eligibility": {
+        "declaration_id": "hold-expired",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": false,
+        "outcome_open": true,
+        "hold_expired": true,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "May buy now",
+          "no"
+        ],
+        [
+          "Results are open",
+          "yes"
+        ],
+        [
+          "Must sell now",
+          "yes"
+        ]
+      ]
+    },
+    {
+      "eligibility": {
+        "declaration_id": "entry-only",
+        "at": "0001-01-01T00:00:00Z",
+        "search_total": 0,
+        "entry_eligible": true,
+        "outcome_open": false,
+        "hold_expired": false,
+        "qualification_credit": false
+      },
+      "facts": [
+        [
+          "May buy now",
+          "yes"
+        ],
+        [
+          "Results are open",
+          "no"
+        ],
+        [
+          "Must sell now",
+          "no"
+        ]
+      ]
+    }
+  ],
   "gates": {
     "columns": [
       {

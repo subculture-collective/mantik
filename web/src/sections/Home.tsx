@@ -6,20 +6,24 @@ import { Link } from "@tanstack/react-router";
 import type { overview } from "@/api/types.gen";
 import { Button } from "@/components/ui/button";
 import { useServiceRead } from "@/lib/api";
+import { shownBook } from "@/lib/book";
 import { stockLink } from "@/lib/stock";
 import { cn } from "@/lib/utils";
 import { homeModel, placeLink, topLine, type HomeFact, type HomeModel, type HomeQuote, type Tone } from "./home";
 import { ReadStatus } from "./ReadStatus";
 import type { SectionProps } from "./types";
 
-/** homePath is mantik web's own route for the overview (internal/web/home.go). */
-const homePath = "/api/home";
+/** homePath is mantik web's own route for the overview (internal/web/home.go),
+ * with the paper book to show; without one it shows the first. */
+const homePath = (book: string | undefined) => (book ? `/api/home?book=${encodeURIComponent(book)}` : "/api/home");
 
 const toneClass: Record<Tone, string> = { good: "text-tone-good", warn: "text-tone-warn", bad: "text-tone-bad", dim: "text-tone-dim", "": "" };
 const tone = (t: Tone | string | undefined) => toneClass[(t ?? "") as Tone] ?? "";
 
-export function HomeSection({ everySeconds }: SectionProps) {
-  const query = useServiceRead<overview.Overview>(homePath, everySeconds);
+export function HomeSection({ everySeconds, view }: SectionProps) {
+  // The book Portfolio shows, as the terminal app's Home shows the book its
+  // Portfolio's n key picked.
+  const query = useServiceRead<overview.Overview>(homePath(shownBook(view.book)), everySeconds);
   const readAt = query.dataUpdatedAt;
   const shown = useMemo(() => {
     if (query.data === undefined) return undefined;

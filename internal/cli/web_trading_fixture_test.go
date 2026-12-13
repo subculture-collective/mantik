@@ -193,10 +193,11 @@ func TestWebTradingFixture(t *testing.T) {
 	}
 	input := map[string]any{"now": now, "records": records, "ideas": ideas, "decisions": rawDecisions}
 	expected := map[string]any{
-		"windows":   paneOf(windowsPane(records, now, nil), 2, 4),
-		"gates":     paneOf(gatesPane(records), 3),
-		"ideas":     paneOf(ideasPane(registries, runs)),
-		"decisions": decisions,
+		"windows":     paneOf(windowsPane(records, now, nil), 2, 4),
+		"eligibility": eligibilityFixture(func(v forward.Eligibility) any { return windowEligibilityFacts(v) }),
+		"gates":       paneOf(gatesPane(records), 3),
+		"ideas":       paneOf(ideasPane(registries, runs)),
+		"decisions":   decisions,
 	}
 
 	for name, value := range map[string]any{"trading-input.json": input, "trading.json": expected} {
@@ -220,4 +221,26 @@ func TestWebTradingFixture(t *testing.T) {
 			t.Errorf("web/src/sections/testdata/%s is out of date; run UPDATE_WEB_FIXTURES=1 go test -run TestWebTradingFixture ./internal/cli", name)
 		}
 	}
+}
+
+// eligibilityCases are answers from /v1/forward-declarations/{id}/eligibility
+// that an opened window or trial reads.
+func eligibilityCases() []forward.Eligibility {
+	return []forward.Eligibility{
+		{DeclarationID: "open", EntryEligible: true, OutcomeOpen: true, QualificationCredit: true},
+		{DeclarationID: "holding", OutcomeOpen: true},
+		{DeclarationID: "over"},
+		{DeclarationID: "exit-due", EntryEligible: true, OutcomeOpen: true, ExitDue: true},
+		{DeclarationID: "hold-expired", OutcomeOpen: true, HoldExpired: true},
+		{DeclarationID: "entry-only", EntryEligible: true},
+	}
+}
+
+// eligibilityFixture pairs each case with what of reads from it.
+func eligibilityFixture(of func(forward.Eligibility) any) []map[string]any {
+	out := []map[string]any{}
+	for _, v := range eligibilityCases() {
+		out = append(out, map[string]any{"eligibility": v, "facts": of(v)})
+	}
+	return out
 }
