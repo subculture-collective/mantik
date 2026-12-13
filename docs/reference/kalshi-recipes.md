@@ -137,6 +137,82 @@ they are checked:
 Each intent counts against the caps and cash of the markets after it. Intent
 identifiers derive from the recipe identity, market, book and clock.
 
+## `kalshi-weather-two-sided-v1`
+
+The two-sided weather maker, in `internal/kalshi/two_sided.go`
+([#415](https://github.com/subculture-collective/mantik/issues/415)). It
+rests post-only bids on both YES and NO of a weather market around the
+calibrated forecast, to earn the spread when both fill. It has no history
+check: candlesticks cannot show whether a resting bid would have filled, so
+trial admission takes it on its declaration, as it does the weather maker.
+
+Parameters (`TwoSidedParameters`, all part of the identity):
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `model_version` | `daily-high-normal-v1` | The forecast model whose newest open forecast is quoted. |
+| `minimum_bucket_settled` | 20 | Settled outcomes the forecast's calibration bucket needs, the maker policy's rule. Fewer than 20 is refused. |
+| `minimum_probability` | 0.1 | No quote when the calibrated probability is below this or above 1 less it. |
+| `half_spread_micros` | 30000 (3 cents) | Taken from each side's fair value. |
+| `skew_micros_per_contract` | 2000 (0.2 cents) | How far each contract of net position moves the fair value. |
+| `max_contracts` | 10 | Contracts per bid. |
+| `max_inventory_contracts` | 20 | The most net contracts the sleeve may hold in one market, counting a bid as filled. |
+| `maximum_age_ns` | 15 minutes | Oldest forecast, market and book used; at most the declared stale-data limits. |
+| `lifetime_ns` | 5 minutes | Bid lifetime, cut to the market's close. |
+
+`DefaultTwoSidedRecipe` uses these defaults over `KXHIGHCHI` and `KXHIGHNY`,
+$40 per market (20 contracts held and a full bid on each side), $50 per event
+and per sleeve (5% of a $1,000 trial sleeve), 15-minute market, book and
+forecast limits, a $25 daily loss brake and `prospective-kalshi-event-v1`.
+`DefaultRecipeRegistry` holds it, so the cycle runs it and Kalshi trial
+admission considers it.
+
+Quoting rule, for each market in scope with an open forecast of the model:
+
+1. Calibrate the forecast as the [maker policy](kalshi-maker.md) does: the
+   observed frequency of its tenth-wide bucket, smoothed as (YES + 1) /
+   (settled + 2), from at least `minimum_bucket_settled` outcomes. The same
+   checks of the forecast, market, fee terms and book apply, with the same
+   abstention reasons (`calibration_unavailable`,
+   `fresh_depth_unavailable` and so on).
+2. Net position = YES held less NO held in the market. Skewed fair value =
+   calibrated probability × $1 less net × `skew_micros_per_contract`.
+3. YES target = skewed fair value less the half-spread; NO target = $1 less
+   the skewed fair value, less the half-spread. Neither target may exceed
+   that side's unskewed fair value, so the skew can make the bid that
+   reduces inventory less cautious but never pay more than the forecast says
+   the side is worth.
+4. Each bid is the highest whole cent whose price plus the taker-fee bound
+   for one contract (rounded up to $0.0001, as the other recipes bound it)
+   is at or below its target, and below the side's best ask ($1 less the
+   opposite side's best bid), so it never crosses the book.
+5. YES bids `min(max_contracts, max_inventory_contracts − net)` and NO bids
+   `min(max_contracts, max_inventory_contracts + net)`. A side with no room
+   stops (`inventory_cap`); the other side still bids.
+6. Sizes are trimmed to the declared market, event and sleeve caps (counting
+   $1 a contract on each side, as the cycle does) and then to free cash,
+   taking contracts first from the side that adds to inventory, or the
+   larger bid when flat.
+
+A market the sleeve has settled is skipped (`market_settled`); a side that
+already has a resting bid is left alone (`intent_resting`), and a market
+with both sides resting is skipped (`quotes_resting`). A decision's reason
+names both sides, such as `yes:quoted;no:quoted` or
+`yes:inventory_cap;no:quoted`; other side reasons are `no_price_after_fees`,
+`exposure_cap` and `insufficient_cash`. Both bids are one decision, so the
+cycle places them together or refuses both on a cap. Each bid carries maker
+provenance: the forecast, calibration hash and samples, the side's
+calibrated probability, and the market, event and book hashes. Intent
+identifiers derive from the recipe identity, market, side, forecast and
+clock.
+
+Fills come from the cycle's [maker fill pass](kalshi-simulation.md). When
+both sides fill, the pairs net at $1 each, so the sleeve keeps $1 less the two
+prices and any maker fees per pair. When one side fills, the next cycle's
+bids lean against the new position. The cycle counts both bids at $1 a
+contract against its caps, though a filled YES and NO pair pays $1 whatever
+the result; that overstates the risk, which keeps the caps conservative.
+
 ## `kalshi-bucket-arb-v1`
 
 Bucket arbitrage (#417). In an event where at most one market can resolve YES,

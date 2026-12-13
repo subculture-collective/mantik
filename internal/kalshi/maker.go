@@ -203,40 +203,58 @@ type makerInputs struct {
 	cash, pending, inventory int64
 }
 
-// decideWeatherMaker is the maker policy as a pure function of its inputs. It
-// books nothing; PlaceWeatherMaker and kalshi-weather-maker-v1 both call it.
-func decideWeatherMaker(in makerInputs, id, ticker, predictionID string, at time.Time, policy MakerPolicy) (MakerDecision, error) {
-	abstain := func(reason string) (MakerDecision, error) { return MakerDecision{Reason: reason}, nil }
+// weatherQuote is what a calibrated weather quote reads, checked: the
+// forecast, its calibrated probability and bucket, the market, fee terms and
+// the newest book with its best whole-contract bids. YES and NO are zero
+// when a side shows no bid.
+type weatherQuote struct {
+	prediction        storage.KalshiWeatherPrediction
+	probability       float64
+	samples           int
+	calibrationSHA256 string
+	market            storage.KalshiMarket
+	event             EventObservation
+	multiplier        *big.Rat
+	book              storage.KalshiOrderBook
+	yes, no           int64
+}
+
+// prepareWeatherQuote checks one forecast and its market, fee terms and
+// book as the maker policy does, and calibrates the forecast: its bucket
+// needs minimumBucket settled outcomes. It returns an abstention reason, or
+// an error when the inputs are inconsistent.
+func prepareWeatherQuote(in makerInputs, ticker, predictionID string, at time.Time, maximumAge time.Duration, minimumBucket int) (weatherQuote, string, error) {
+	abstain := func(reason string) (weatherQuote, string, error) { return weatherQuote{}, reason, nil }
 	event := in.event
 	predictions := in.predictions
 	var prediction *storage.KalshiWeatherPrediction
 	for i := range predictions {
 		p := &predictions[i]
 		if p.RecordedAt.After(at) || p.AsOf.After(at) {
-			return MakerDecision{}, errors.New("future prediction leaked")
+			return weatherQuote{}, "", errors.New("future prediction leaked")
 		}
 		if p.ID == predictionID {
 			if prediction != nil {
-				return MakerDecision{}, errors.New("duplicate prediction")
+				return weatherQuote{}, "", errors.New("duplicate prediction")
 			}
 			prediction = p
 		}
 	}
-	if prediction == nil || prediction.MarketTicker != ticker || prediction.RecordedAt.IsZero() || prediction.AsOf.After(prediction.RecordedAt) || !prediction.CloseTime.After(at) || at.Sub(prediction.AsOf) > policy.MaximumAge || simHash(string(prediction.Payload)) != prediction.ID {
+	if prediction == nil || prediction.MarketTicker != ticker || prediction.RecordedAt.IsZero() || prediction.AsOf.After(prediction.RecordedAt) || !prediction.CloseTime.After(at) || at.Sub(prediction.AsOf) > maximumAge || simHash(string(prediction.Payload)) != prediction.ID {
 		return abstain("known_prediction_unavailable")
 	}
 	var payload WeatherPrediction
 	if json.Unmarshal(prediction.Payload, &payload) != nil || payload.ModelVersion != prediction.ModelVersion || payload.MarketTicker != ticker || payload.Probability != prediction.Probability || !payload.AsOf.Equal(prediction.AsOf) || !payload.CloseTime.Equal(prediction.CloseTime) || len(payload.Evidence) == 0 || !finite(payload.Probability) || payload.Probability < 0 || payload.Probability > 1 {
-		return MakerDecision{}, errors.New("prediction payload differs from admitted metadata")
+		return weatherQuote{}, "", errors.New("prediction payload differs from admitted metadata")
 	}
 	for _, v := range payload.Evidence {
 		if simHash(v.Original) != v.SHA256 || v.ObservedAt.IsZero() || v.ObservedAt.After(payload.AsOf) {
-			return MakerDecision{}, errors.New("prediction evidence invalid")
+			return weatherQuote{}, "", errors.New("prediction evidence invalid")
 		}
 	}
 	settlements := in.settlements
 	if len(predictions) > 20000 || len(settlements) > 20000 {
-		return MakerDecision{}, errors.New("calibration history exceeds bound")
+		return weatherQuote{}, "", errors.New("calibration history exceeds bound")
 	}
 	selected := []storage.KalshiWeatherPrediction{}
 	tickers := map[string]bool{}
@@ -245,7 +263,7 @@ func decideWeatherMaker(in makerInputs, id, ticker, predictionID string, at time
 			continue
 		}
 		if _, err := verifiedPrediction(p); err != nil {
-			return MakerDecision{}, err
+			return weatherQuote{}, "", err
 		}
 		selected = append(selected, p)
 		tickers[p.MarketTicker] = true
@@ -257,10 +275,10 @@ func decideWeatherMaker(in makerInputs, id, ticker, predictionID string, at time
 			continue
 		}
 		if r.ObservedAt.After(at) || seenResults[r.MarketTicker] {
-			return MakerDecision{}, errors.New("future or duplicate calibration result")
+			return weatherQuote{}, "", errors.New("future or duplicate calibration result")
 		}
 		if err := validateOfficialSettlement(r); err != nil {
-			return MakerDecision{}, err
+			return weatherQuote{}, "", err
 		}
 		seenResults[r.MarketTicker] = true
 		outcomes = append(outcomes, r)
@@ -268,14 +286,14 @@ func decideWeatherMaker(in makerInputs, id, ticker, predictionID string, at time
 	history := weatherSnapshot{selected, outcomes}
 	calibrationRaw, e := json.Marshal(history)
 	if e != nil {
-		return MakerDecision{}, e
+		return weatherQuote{}, "", e
 	}
 	calibration, e := CalibrateWeather(context.Background(), history, prediction.ModelVersion, at)
 	if e != nil {
-		return MakerDecision{}, e
+		return weatherQuote{}, "", e
 	}
 	bucket := calibration.Buckets[min(int(payload.Probability*10), 9)]
-	if bucket.Count < policy.MinimumBucketSettled || bucket.ObservedFrequency == nil {
+	if bucket.Count < minimumBucket || bucket.ObservedFrequency == nil {
 		return abstain("calibration_unavailable")
 	}
 	probability := (*bucket.ObservedFrequency*float64(bucket.Count) + 1) / float64(bucket.Count+2)
@@ -284,52 +302,52 @@ func decideWeatherMaker(in makerInputs, id, ticker, predictionID string, at time
 	for i := range markets {
 		m := &markets[i]
 		if m.ObservedAt.After(at) {
-			return MakerDecision{}, errors.New("future market leaked")
+			return weatherQuote{}, "", errors.New("future market leaked")
 		}
 		if m.Ticker == ticker {
 			if market != nil {
-				return MakerDecision{}, errors.New("duplicate market")
+				return weatherQuote{}, "", errors.New("duplicate market")
 			}
 			market = m
 		}
 	}
-	if market == nil || market.ObservedAt.IsZero() || at.Sub(market.ObservedAt) > policy.MaximumAge || simHash(market.Original) != market.SHA256 || simHash(market.SeriesOriginal) != market.SeriesSHA256 || !slices.Contains([]string{"open", "active"}, market.Status) {
+	if market == nil || market.ObservedAt.IsZero() || at.Sub(market.ObservedAt) > maximumAge || simHash(market.Original) != market.SHA256 || simHash(market.SeriesOriginal) != market.SeriesSHA256 || !slices.Contains([]string{"open", "active"}, market.Status) {
 		return abstain("known_open_market_unavailable")
 	}
 	var page struct {
 		Markets []Market `json:"markets"`
 	}
 	if json.Unmarshal([]byte(market.Original), &page) != nil {
-		return MakerDecision{}, errors.New("invalid market source")
+		return weatherQuote{}, "", errors.New("invalid market source")
 	}
 	count := 0
 	for _, m := range page.Markets {
 		if m.Ticker == ticker {
 			if m.EventTicker != market.EventTicker || m.Status != market.Status || m.CloseTime != market.CloseTime {
-				return MakerDecision{}, errors.New("market metadata differs from source")
+				return weatherQuote{}, "", errors.New("market metadata differs from source")
 			}
 			count++
 		}
 	}
 	if count != 1 {
-		return MakerDecision{}, errors.New("market must occur once in source")
+		return weatherQuote{}, "", errors.New("market must occur once in source")
 	}
 	multiplier, e := simulationFee(*market, event, at)
 	if e != nil {
-		return MakerDecision{}, e
+		return weatherQuote{}, "", e
 	}
 	books := in.books
 	var book *storage.KalshiOrderBook
 	for i := range books {
 		v := &books[i]
 		if v.MarketTicker != ticker || v.ObservedAt.After(at) {
-			return MakerDecision{}, errors.New("future or unrelated book")
+			return weatherQuote{}, "", errors.New("future or unrelated book")
 		}
 		if book == nil || v.ObservedAt.After(book.ObservedAt) {
 			book = v
 		}
 	}
-	if book == nil || book.ObservedAt.IsZero() || at.Sub(book.ObservedAt) > policy.MaximumAge || simHash(book.Original) != book.SHA256 {
+	if book == nil || book.ObservedAt.IsZero() || at.Sub(book.ObservedAt) > maximumAge || simHash(book.Original) != book.SHA256 {
 		return abstain("fresh_depth_unavailable")
 	}
 	if market.ObservedAt.After(book.ObservedAt) || event.ObservedAt.After(book.ObservedAt) {
@@ -344,7 +362,7 @@ func decideWeatherMaker(in makerInputs, id, ticker, predictionID string, at time
 		No  [][]string `json:"no_dollars"`
 	}
 	if json.Unmarshal(book.Book, &levels) != nil || json.Unmarshal([]byte(book.Original), &raw) != nil {
-		return MakerDecision{}, errors.New("invalid depth")
+		return weatherQuote{}, "", errors.New("invalid depth")
 	}
 	a, _ := json.Marshal(levels)
 	var originalLevels struct {
@@ -352,11 +370,11 @@ func decideWeatherMaker(in makerInputs, id, ticker, predictionID string, at time
 		No  [][]string `json:"no_dollars"`
 	}
 	if json.Unmarshal(raw.Book, &originalLevels) != nil {
-		return MakerDecision{}, errors.New("invalid original depth")
+		return weatherQuote{}, "", errors.New("invalid original depth")
 	}
 	z, _ := json.Marshal(originalLevels)
 	if string(a) != string(z) {
-		return MakerDecision{}, errors.New("depth differs from source")
+		return weatherQuote{}, "", errors.New("depth differs from source")
 	}
 	best := func(rows [][]string) (int64, error) {
 		bid := int64(0)
@@ -382,12 +400,24 @@ func decideWeatherMaker(in makerInputs, id, ticker, predictionID string, at time
 	}
 	yes, e := best(levels.Yes)
 	if e != nil {
-		return MakerDecision{}, e
+		return weatherQuote{}, "", e
 	}
 	no, e := best(levels.No)
 	if e != nil {
-		return MakerDecision{}, e
+		return weatherQuote{}, "", e
 	}
+	return weatherQuote{prediction: *prediction, probability: probability, samples: bucket.Count, calibrationSHA256: simHash(string(calibrationRaw)), market: *market, event: event, multiplier: multiplier, book: *book, yes: yes, no: no}, "", nil
+}
+
+// decideWeatherMaker is the maker policy as a pure function of its inputs. It
+// books nothing; PlaceWeatherMaker and kalshi-weather-maker-v1 both call it.
+func decideWeatherMaker(in makerInputs, id, ticker, predictionID string, at time.Time, policy MakerPolicy) (MakerDecision, error) {
+	abstain := func(reason string) (MakerDecision, error) { return MakerDecision{Reason: reason}, nil }
+	w, reason, err := prepareWeatherQuote(in, ticker, predictionID, at, policy.MaximumAge, policy.MinimumBucketSettled)
+	if err != nil || reason != "" {
+		return MakerDecision{Reason: reason}, err
+	}
+	prediction, probability, market, event, multiplier, book, yes, no := &w.prediction, w.probability, &w.market, w.event, w.multiplier, &w.book, w.yes, w.no
 	if yes == 0 || no == 0 || yes+no >= dollarMicros || dollarMicros-yes-no > policy.MaximumSpreadMicros {
 		return abstain("spread_or_liquidity")
 	}
@@ -430,7 +460,7 @@ func decideWeatherMaker(in makerInputs, id, ticker, predictionID string, at time
 		if contracts < 1 {
 			continue
 		}
-		quote := MakerIntent{Order: SimOrder{ID: id, MarketTicker: ticker, Side: side, Action: "buy", Limit: big.NewRat(price, dollarMicros).FloatString(6), Contracts: contracts, At: at}, PostOnly: true, Active: true, ExpiresAt: at.Add(policy.Lifetime), PredictionID: predictionID, ModelVersion: prediction.ModelVersion, BookSHA256: book.SHA256, FeeSourceSHA256: market.SeriesSHA256 + "/" + event.SHA256, MarketSHA256: market.SHA256, EventSHA256: event.SHA256, CalibrationAt: at, CalibrationSamples: bucket.Count, CalibratedProbability: p, QuarterKelly: kelly, ReservedMicros: contracts * cost, FeeBoundMicros: contracts * fee, Policy: policy, CalibrationSHA256: simHash(string(calibrationRaw))}
+		quote := MakerIntent{Order: SimOrder{ID: id, MarketTicker: ticker, Side: side, Action: "buy", Limit: big.NewRat(price, dollarMicros).FloatString(6), Contracts: contracts, At: at}, PostOnly: true, Active: true, ExpiresAt: at.Add(policy.Lifetime), PredictionID: predictionID, ModelVersion: prediction.ModelVersion, BookSHA256: book.SHA256, FeeSourceSHA256: market.SeriesSHA256 + "/" + event.SHA256, MarketSHA256: market.SHA256, EventSHA256: event.SHA256, CalibrationAt: at, CalibrationSamples: w.samples, CalibratedProbability: p, QuarterKelly: kelly, ReservedMicros: contracts * cost, FeeBoundMicros: contracts * fee, Policy: policy, CalibrationSHA256: w.calibrationSHA256}
 		if !quote.ExpiresAt.Before(prediction.CloseTime) {
 			quote.ExpiresAt = prediction.CloseTime
 		}

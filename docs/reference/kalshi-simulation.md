@@ -114,7 +114,9 @@ The rule, for a buy at limit P, oldest print first:
   clock do not count.
 
 The sleeve's other quotes at the same price are not counted ahead of an
-order; recipes keep at most one resting intent per market.
+order; recipes keep at most one resting intent per market and side.
+`kalshi-weather-two-sided-v1` bids YES and NO in one market, but a YES bid
+and a NO bid wait in different queues, so neither is ahead of the other.
 
 Every maker fill is at P and names the prints that supplied its contracts
 (trade ID, time, price, count, taker side, whether it was a through-print

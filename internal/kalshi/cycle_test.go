@@ -250,7 +250,7 @@ func TestDefaultRecipeRegistryFindsRecipesByLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, label := range []string{"kalshi-weather-maker-v1", "kalshi-longshot-v1"} {
+	for _, label := range []string{"kalshi-weather-maker-v1", "kalshi-longshot-v1", "kalshi-weather-two-sided-v1"} {
 		recipe, identity, ok := registry.LookupLabel(label)
 		if !ok || recipe.Spec().Label() != label || len(identity) != 64 {
 			t.Fatal(label, ok, identity)

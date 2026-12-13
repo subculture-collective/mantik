@@ -24,11 +24,38 @@ func kalshiTrialStore(t *testing.T, balance int64) (*storage.Memory, *kalshi.Rec
 	if _, err := m.CreateKalshiBook(context.Background(), storage.KalshiBook{ID: "kalshi-book", InitialMicros: balance * 1_000_000}); err != nil {
 		t.Fatal(err)
 	}
+	// The admission rules are tested on one recipe the history check can run
+	// and one it cannot; the default registry holds more of the second kind.
+	registry := kalshi.NewRecipeRegistry()
+	maker, err := kalshi.DefaultWeatherMakerRecipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	longshot, err := kalshi.DefaultLongshotRecipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []kalshi.Recipe{maker, longshot} {
+		if _, err := registry.Register(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m, registry
+}
+
+func TestAdmitKalshiForwardTrialsAdmitsTheTwoSidedMakerOnItsDeclaration(t *testing.T) {
+	m, _ := kalshiTrialStore(t, 10000)
 	registry, err := kalshi.DefaultRecipeRegistry()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return m, registry
+	run, err := AdmitKalshiForwardTrials(context.Background(), m, "kalshi-book", registry, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := decisionFor(t, run, "kalshi-weather-two-sided-v1"); d.Status != forwardtrial.Admitted || d.Reason != forwardtrial.ReasonKalshiAdmitted || d.HistoryCheckID != "" {
+		t.Fatal(d)
+	}
 }
 
 // recordKalshiCheck records a finished history check of identity.

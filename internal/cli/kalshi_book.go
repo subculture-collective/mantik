@@ -46,7 +46,7 @@ func runKalshiBook(ctx context.Context, args []string, out, errOut io.Writer) er
 		}
 		_, identity, ok := registry.LookupLabel(*recipeLabel)
 		if !ok {
-			return fmt.Errorf("kalshi-book needs a known recipe, such as kalshi-weather-maker-v1 or kalshi-longshot-v1; got %q", *recipeLabel)
+			return fmt.Errorf("kalshi-book needs a known recipe, such as kalshi-weather-maker-v1, kalshi-longshot-v1 or kalshi-weather-two-sided-v1; got %q", *recipeLabel)
 		}
 		recipe = identity
 	}

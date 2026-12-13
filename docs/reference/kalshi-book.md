@@ -197,8 +197,8 @@ absent. Balances and capital are dollar amounts such as `250` or `12.50`.
 Forward-trial sleeves are opened by
 [`forward-trials --action admit --venue kalshi`](forward-trials.md#kalshi-trials),
 which records each trial's declaration first. `add-rehearsal` opens a no-credit rehearsal sleeve that runs the named
-recipe (`kalshi-weather-maker-v1` or `kalshi-longshot-v1`, with their default
-parameters) on the cycle; its sleeve ID defaults to `rehearsal-<recipe>` and
+recipe (`kalshi-weather-maker-v1`, `kalshi-longshot-v1` or
+`kalshi-weather-two-sided-v1`, with their default parameters) on the cycle; its sleeve ID defaults to `rehearsal-<recipe>` and
 its capital to $1,000. `open` takes `--recipe` too.
 Every action prints the book's report as JSON: kind `kalshi_paper_book`, the
 version, whether it is paused, the paper balance and unallocated balance, and

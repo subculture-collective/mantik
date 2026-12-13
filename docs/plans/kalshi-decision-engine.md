@@ -144,7 +144,7 @@ Recipes in this plan:
 | Recipe | Rule |
 | --- | --- |
 | `kalshi-weather-maker-v1` | Today's maker policy, moved into the recipe form |
-| `kalshi-weather-two-sided-v1` | Bids on YES and NO around the calibrated probability, less a half-spread, skewed against held inventory |
+| `kalshi-weather-two-sided-v1` | Bids on YES and NO around the calibrated probability, less a half-spread, skewed against held inventory ([reference](../reference/kalshi-recipes.md#kalshi-weather-two-sided-v1)) |
 | `kalshi-longshot-v1` | Near close, buys the favourite's side of contracts priced at or below a longshot threshold, after fees |
 | `kalshi-bucket-arb-v1` | In a mutually exclusive event, buys every leg when the total after fees is below the payout by a margin, from one snapshot; every opportunity seen is logged ([reference](../reference/kalshi-recipes.md#kalshi-bucket-arb-v1)) |
 

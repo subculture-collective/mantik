@@ -492,7 +492,8 @@ not built yet.
 
 `mantik forward-trials --action admit --venue kalshi --book <paper book>`
 considers every recipe the [cycle](kalshi-book.md#the-cycle) can run
-(`kalshi-longshot-v1` and `kalshi-weather-maker-v1` today), in label order,
+(`kalshi-longshot-v1`, `kalshi-weather-maker-v1` and
+`kalshi-weather-two-sided-v1` today), in label order,
 and skips, with the reason:
 
 - a recipe version that already has a trial. A recipe identity gets one

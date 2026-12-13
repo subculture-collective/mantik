@@ -230,7 +230,8 @@ func (r *RecipeRegistry) Labels() []string {
 }
 
 // DefaultRecipeRegistry holds the recipes the cycle can run, each with its
-// default parameters: kalshi-weather-maker-v1 and kalshi-longshot-v1.
+// default parameters: kalshi-weather-maker-v1, kalshi-longshot-v1 and
+// kalshi-weather-two-sided-v1.
 func DefaultRecipeRegistry() (*RecipeRegistry, error) {
 	registry := NewRecipeRegistry()
 	maker, err := DefaultWeatherMakerRecipe()
@@ -241,7 +242,11 @@ func DefaultRecipeRegistry() (*RecipeRegistry, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, recipe := range []Recipe{maker, longshot} {
+	twoSided, err := DefaultTwoSidedRecipe()
+	if err != nil {
+		return nil, err
+	}
+	for _, recipe := range []Recipe{maker, longshot, twoSided} {
 		if _, err := registry.Register(recipe); err != nil {
 			return nil, err
 		}
