@@ -225,8 +225,8 @@ mantik help           # full command list with flags
 
 `mantik web` serves the [browser app](docs/reference/web-app.md) on
 `http://127.0.0.1:40881` behind a sign-in; `mantik web link` prints a one-time
-sign-in link. It has the terminal app's tabs; so far only System › Health
-shows data. `make build` builds the React app in `web/` into the binary; it
+sign-in link. It has the terminal app's tabs, sections and keys, and starts
+the same runs. `make build` builds the React app in `web/` into the binary; it
 is only a placeholder page in a binary built without it.
 
 ### Checks

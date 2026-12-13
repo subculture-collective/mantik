@@ -1745,8 +1745,12 @@ before the host firewall sees it, so the sign-in is what limits access.
 
 ## Not yet
 
-- Every section but Home, the Portfolio, Social, System and Records tabs, every
-  Trading section but Collector, and Research › Investigations and Daily
-  briefs, and every action.
-- Local routes for jobs, and for private files other than investigations and
-  daily briefs.
+The web app has every section and key the terminal app has. These parts of
+them are missing:
+
+- Trading › Windows does not ask the service whether a window may buy now, as
+  the terminal app does when a window is opened.
+- Trading › Forward trials does not show a trial's "Next cycle".
+- Home (`GET /api/home`) shows the first paper book only.
+
+[#441](https://github.com/subculture-collective/mantik/issues/441) tracks these.
