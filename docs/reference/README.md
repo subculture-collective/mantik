@@ -127,6 +127,7 @@ Keep exploratory notes in `docs/research/` until they become stable references.
 - [Kalshi public data](kalshi-data.md) — weather markets, resolution rules and point-in-time order books without credentials.
 - [Kalshi paper book](kalshi-book.md) — paper balance split into rehearsal, trial and promoted sleeves, kept as an append-only command log and replayed through the notional book; `mantik kalshi-book`.
 - [Kalshi paper settlement check](kalshi-paper-check.md) — original forecast, separate notional fill, official outcome and canonical calibration.
+- [Kalshi history check](kalshi-history-check.md) — replays the longshot recipe over settled markets from candlesticks, with taker fees; a filter that earns no credit.
 - [Frozen-snapshot minimum capital](strategy-minimum-capital.md) — full fractional recipe baskets, original failed gates and account/risk cent boundaries.
 - [Subscription model calls](subscription-models.md) — bounded host-login research calls, daily budget, backoff and hash-only call records.
 - [Adjusted daily bars](adjusted-bars.md) — split and dividend adjustment applied on read with only the actions known at the clock, and a total-return series paid on dividend pay dates.

@@ -97,6 +97,9 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) > 0 && args[0] == "kalshi-book" {
 		return runKalshiBook(ctx, args[1:], out, errOut)
 	}
+	if len(args) > 0 && args[0] == "kalshi-history-check" {
+		return runKalshiHistoryCheck(ctx, args[1:], out, errOut)
+	}
 	if len(args) > 0 && args[0] == "kalshi-collect" {
 		return runKalshiCollect(ctx, args[1:], out, errOut)
 	}

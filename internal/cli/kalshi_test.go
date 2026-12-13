@@ -36,3 +36,23 @@ func TestWeatherCLIValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestKalshiHistoryCheckCLIValidation(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if err := Run(context.Background(), []string{"kalshi-history-check", "--help"}, &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"kalshi-history-check", "--database-url=postgres://invalid", "--journal=/nonexistent/journal"}
+	for _, args := range [][]string{
+		{"kalshi-history-check", "--database-url="},
+		base,
+		append(base, "--recipe=kalshi-longshot-v1", "--pace=10ms"),
+		append(base, "--recipe=kalshi-longshot-v1", "--cash=0"),
+		append(base, "--recipe=kalshi-longshot-v1", "--since=yesterday"),
+		append(base, "--recipe=kalshi-weather-maker-v1"),
+	} {
+		if err := Run(context.Background(), args, &out, &errOut); err == nil {
+			t.Fatal("invalid arguments admitted", args)
+		}
+	}
+}

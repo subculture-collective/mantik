@@ -166,13 +166,14 @@ The cycle needs no model and keeps running when models are down.
 
 ### History check
 
-Only the longshot recipe can be checked on history, if Kalshi's public API
-gives settled markets with prices before close. The check is a filter, as the
+Only the longshot recipe can be checked on history: Kalshi's public API
+gives settled markets with candlestick prices before close. The check is a filter, as the
 stock [history check](../reference/theory-check.md) is: it ranks and drops,
 and earns no credit. Weather and maker recipes cannot be checked on history:
 past forecast inputs cannot be rebuilt, and maker fills need trade prints and
 books Mantik did not record. They go straight to forward trials, which are the
 only evidence anyway (owner decision, 2026-12-11).
+`mantik kalshi-history-check` runs it ([reference](../reference/kalshi-history-check.md)).
 
 ### Forward trials and assessment
 

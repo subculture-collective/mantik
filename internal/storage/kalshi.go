@@ -35,6 +35,9 @@ type kalshiStore struct {
 	trades  map[string]KalshiTrade
 	results map[string]KalshiResult
 	watches []KalshiResultWatch
+
+	historyRuns   []KalshiHistoryCheckRun
+	historyChecks []KalshiHistoryCheck
 }
 
 func validKalshiTime(t time.Time) bool { return !t.IsZero() }

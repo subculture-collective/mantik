@@ -501,3 +501,9 @@ var KalshiResults string
 //
 //go:embed 0144_kalshi_paper_books.sql
 var KalshiPaperBooks string
+
+// KalshiHistoryChecks counts Kalshi history-check runs and keeps their
+// records, append-only.
+//
+//go:embed 0145_kalshi_history_checks.sql
+var KalshiHistoryChecks string

@@ -108,8 +108,8 @@ limits, a zero forecast age, a $25 daily loss brake and
 Prices come from the newest order book in the snapshot: the YES ask is $1 less
 the best NO bid, and the reverse. The recipe never reads a market's
 `last_price_dollars`, which on a settled market is the last trade, not a price
-before close. A history check must likewise rebuild pre-close prices from
-trades or candlesticks ([data reference](kalshi-data.md)). The fee bound is
+before close. The [history check](kalshi-history-check.md) likewise rebuilds
+pre-close prices from candlesticks. The fee bound is
 the taker fee at the order's price for one contract, rounded up to $0.0001,
 even for a maker bid; Kalshi charges no maker fee on a `quadratic` series.
 

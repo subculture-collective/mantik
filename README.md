@@ -113,6 +113,8 @@ quotes and zero fees or slippage.
   PostgreSQL as labelled sleeves of one paper balance, replayed from an
   append-only command log; `mantik kalshi-book` creates, shows, pauses and
   resumes one.
+  `mantik kalshi-history-check` replays the longshot recipe over settled
+  markets as a [filter that earns no credit](docs/reference/kalshi-history-check.md).
 - **Advisory research desk**: [bounded model tools](docs/reference/research-desk.md)
   compose inactive typed ideas, evolve and select variants using retained
   complexity/library-similarity penalties and count every proposal. Durable

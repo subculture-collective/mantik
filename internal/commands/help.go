@@ -38,6 +38,7 @@ Commands:
   kalshi-weather-predict  Store one pre-close next-day weather probability
   kalshi-weather-settle  Retain a final venue weather result
   kalshi-weather-calibration  Report Brier scores and probability buckets
+  kalshi-history-check  Replay the longshot recipe on settled Kalshi markets (a filter, no credit)
   subscription-model  Run a bounded subscription research prompt
   converse  Route operator messages through bounded model-selected supervision tools
   paper-decision-draft-reconcile  Inspect the original retained review without model or review submission
