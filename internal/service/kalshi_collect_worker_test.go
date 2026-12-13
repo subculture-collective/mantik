@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -15,11 +17,42 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
-// collectSource answers each series from a table of errors and records the
-// series it was asked for.
+// collectSource answers each series and market from a table of errors and
+// records what it was asked for. A market with no error is stored as results
+// says, defaulting to a yes.
 type collectSource struct {
-	errs  map[string]error
-	asked []string
+	errs    map[string]error
+	asked   []string
+	results map[string]string
+	read    []string
+}
+
+func (s *collectSource) RecordResult(ctx context.Context, store kalshi.ResultStore, ticker string) (storage.KalshiResult, bool, error) {
+	s.read = append(s.read, ticker)
+	if err := s.errs[ticker]; err != nil {
+		return storage.KalshiResult{}, false, err
+	}
+	outcome := s.results[ticker]
+	if outcome == "" {
+		outcome = "yes"
+	}
+	r := testResult(ticker, outcome)
+	stored, err := store.RecordKalshiResult(ctx, r)
+	return r, stored, err
+}
+
+func testResult(ticker, result string) storage.KalshiResult {
+	market := map[string]any{"ticker": ticker, "status": "finalized", "market_type": "binary", "result": result, "close_time": "2026-12-12T06:00:00Z", "settlement_ts": "2026-12-12T15:00:00Z"}
+	if result == "void" {
+		market["result"] = ""
+	}
+	raw, _ := json.Marshal(map[string]any{"market": market})
+	sum := sha256.Sum256(raw)
+	r, err := storage.NewKalshiResult(string(raw), hex.EncodeToString(sum[:]), storage.KalshiResultSourceMarkets, time.Date(2026, 12, 12, 16, 0, 0, 0, time.UTC))
+	if err != nil {
+		panic(err)
+	}
+	return r
 }
 
 func (s *collectSource) CollectSeries(_ context.Context, _ kalshi.CollectStore, series string) (kalshi.SeriesCollection, error) {
@@ -62,13 +95,63 @@ func TestKalshiCollectCycleStopsOnlyForSharedFailures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		run, err := w.Cycle(context.Background(), store)
+		run, err := w.Cycle(context.Background(), store, time.Date(2026, 12, 13, 15, 0, 0, 0, time.UTC))
 		if (err == nil) != (len(tc.failed) == 0) || !slices.Equal(source.asked, tc.asked) || !slices.Equal(run.Failed, tc.failed) {
 			t.Fatal(tc.name, source.asked, run.Failed, err)
 		}
 		if run.Series["KXA"].Pages == 0 {
 			t.Fatal(tc.name, "lost the counts", run.Series)
 		}
+	}
+}
+
+func TestKalshiCollectCycleRecordsResultsOfWatchedMarkets(t *testing.T) {
+	ctx := context.Background()
+	store := storage.NewMemory()
+	now := time.Date(2026, 12, 13, 15, 0, 0, 0, time.UTC)
+	closed := now.Add(-9 * time.Hour)
+	if _, err := store.WatchKalshiResults(ctx, []storage.KalshiResultWatch{
+		{MarketTicker: "KXA-1", Reason: "position", CloseTime: closed},
+		{MarketTicker: "KXA-2", Reason: "intent", CloseTime: closed.Add(time.Minute)},
+		{MarketTicker: "KXA-3", Reason: "forecast", CloseTime: closed.Add(2 * time.Minute)},
+		{MarketTicker: "KXA-4", Reason: "position", CloseTime: closed.Add(3 * time.Minute)},
+		{MarketTicker: "KXA-OPEN", Reason: "position", CloseTime: now.Add(time.Hour)},
+		{MarketTicker: "KXA-OLD", Reason: "position", CloseTime: now.AddDate(0, 0, -31)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	source := &collectSource{
+		errs:    map[string]error{"KXA-3": kalshi.ErrNoResult, "KXA-4": errors.New("HTTP 500")},
+		results: map[string]string{"KXA-2": "void"},
+	}
+	w, err := NewKalshiCollectWorker(source, []string{"KXA"}, DefaultKalshiCollectInterval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := w.Cycle(ctx, store, now)
+	if err == nil || !slices.Equal(source.read, []string{"KXA-1", "KXA-2", "KXA-3", "KXA-4"}) {
+		t.Fatal("open, old or settled markets were polled, or the failure was lost", source.read, err)
+	}
+	if got := run.Results; got.Scored != 1 || got.Unscored != 1 || got.Waiting != 1 || !slices.Equal(got.Failed, []string{"KXA-4"}) {
+		t.Fatalf("%+v", got)
+	}
+	// Stored results are not asked for again; the waiting and failed are.
+	source.errs, source.read = nil, nil
+	if _, err := w.Cycle(ctx, store, now); err != nil || !slices.Equal(source.read, []string{"KXA-3", "KXA-4"}) {
+		t.Fatal(source.read, err)
+	}
+	// A rate limit stops the result pass.
+	if _, err := store.WatchKalshiResults(ctx, []storage.KalshiResultWatch{{MarketTicker: "KXA-5", Reason: "position", CloseTime: closed}, {MarketTicker: "KXA-6", Reason: "position", CloseTime: closed}}); err != nil {
+		t.Fatal(err)
+	}
+	source.errs, source.read = map[string]error{"KXA-5": kalshi.ErrRateLimited}, nil
+	if _, err := w.Cycle(ctx, store, now); !errors.Is(err, kalshi.ErrRateLimited) || !slices.Equal(source.read, []string{"KXA-5"}) {
+		t.Fatal(source.read, err)
+	}
+	// A series that stops the run skips the result pass.
+	source.errs, source.read = map[string]error{"KXA": kalshi.ErrCapture}, nil
+	if _, err := w.Cycle(ctx, store, now); !errors.Is(err, kalshi.ErrCapture) || len(source.read) != 0 {
+		t.Fatal(source.read, err)
 	}
 }
 

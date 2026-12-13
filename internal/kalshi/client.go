@@ -282,6 +282,9 @@ func (c *Client) fetchURL(ctx context.Context, target string) ([]byte, time.Time
 	if res.StatusCode == http.StatusTooManyRequests {
 		return nil, time.Time{}, ErrRateLimited
 	}
+	if res.StatusCode == http.StatusNotFound {
+		return nil, time.Time{}, errNotFound
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, time.Time{}, fmt.Errorf("Kalshi public read failed (HTTP %d)", res.StatusCode)
 	}

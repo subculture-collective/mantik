@@ -91,6 +91,13 @@ and pays $1 for winning YES or NO contracts and $0 for losing contracts.
 It clears both sides exactly once. Forecast probabilities cannot settle a
 position. Nonbinary/scalar settlement products are unsupported.
 
+`SettleResult(ctx, reader, ticker, cutoff)` settles the same way from the
+general table of [official results](kalshi-data.md#official-results), which
+holds any market Mantik holds, quotes or forecast, not only weather markets.
+It reads `KalshiResultAsOf`, so a result recorded after the cutoff is not
+visible. An unscored result (voided, canceled, scalar or any settlement value
+other than $1 or $0) settles nothing and returns `ErrUnscoredResult`.
+
 `go test ./internal/kalshi` covers depth/limit matching, fractional-depth floors,
 shared complementary liquidity, repeated snapshots, order replay, cash and
 inventory bounds, source/fee evidence, event overrides, future-data refusal,

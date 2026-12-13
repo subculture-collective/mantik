@@ -80,6 +80,8 @@ Each run reads, for each series in order:
 5. Each market's new trade prints (#408), after the last page. See
    [trade prints](#trade-prints).
 
+Then, once per run, it asks for [official results](#official-results).
+
 Every response is fsynced to the journal before it is parsed. A run sends
 each request once; nothing is retried inside a run, and the next try is the
 next interval. Requests are spaced at least 250 ms apart, about four a
@@ -94,7 +96,8 @@ second, well inside the public budget measured in the spike below.
 - A run that takes longer than one interval is stopped.
 
 With the two weather series a run makes about 55 requests: 2 series reads,
-2 market pages, 4 event reads, 24 books and at least 24 trade pages. At the
+2 market pages, 4 event reads, 24 books and at least 24 trade pages, plus one or two for each market
+still waiting for its result. At the
 default interval that is about 2,300 book rows and 11,000 trade rows a day.
 
 `mantik readiness --scope kalshi_collection`, `/v1/readiness/kalshi_collection`
@@ -110,8 +113,7 @@ capability:
 
 The evidence references name each series in scope, as `kalshi_series:<ticker>`.
 The worker uses schema 118 for markets and books, the event observations
-table (0141) and the trade prints table (0142). Official results are not
-collected yet (#404).
+table (0141), the trade prints table (0142) and the results tables (0143).
 
 ### Trade prints
 
@@ -152,6 +154,52 @@ market's newest print, and `KalshiTradeMarkets(series, since)` lists the
 markets of a series with a print since a time. Trade time is Kalshi's
 `created_time`, not when Mantik read the print. Maker fills (#409) read the
 prints made after an order was placed.
+
+## Official results
+
+Migration 0143 (schema 143) adds `mantik_kalshi_results` and
+`mantik_kalshi_result_watches`. Each collection run asks Kalshi for the official result of every market
+Mantik waits for (#404): a market that closed in the last 30 days, has no
+stored result, and either has a weather forecast or is watched. A watch
+(`mantik_kalshi_result_watches`) names a market, why Mantik waits for it
+(`position`, `intent` or `forecast`) and its close time. Whatever holds a
+position, places an intent or makes a forecast outside the weather tables
+records a watch with `WatchKalshiResults`; a watch is append-only and an
+identical one is a no-op. A run reads at most 100 markets, earliest close
+first, so a backlog clears over several runs.
+
+For each market the worker reads `GET /markets/{ticker}`. When that answers
+404, the market settled before Kalshi's historical cutoff, and the worker
+reads `GET /historical/markets/{ticker}` instead. Both responses go to the
+journal before they are read, and the stored row names which route answered
+(`markets` or `historical`).
+
+A market that is not `finalized` yet is asked for again next run. A finalized
+market is stored once, in `mantik_kalshi_results`, with its outcome, its
+settlement time (`settlement_ts`), when it was observed, the route and the
+whole response with its SHA-256:
+
+| Outcome | When |
+| --- | --- |
+| `yes` or `no` | A binary market (or one that states no type) whose result is `yes` or `no`, settled at or after its close, with a settlement value of $1 for yes and $0 for no when the response states one |
+| `unscored` | Any other finalized market: voided or canceled (an empty result), scalar, a settlement value of neither $1 nor $0, no settlement time, or a settlement before close. `reason` says which |
+
+An unscored result settles nothing: `NotionalBook.SettleResult` returns
+`ErrUnscoredResult` and leaves the positions as they were. The stored fields
+are checked against the response when they are written. A later observation
+with the same outcome and settlement time stores nothing; one that disagrees
+is refused. Updates, deletes and truncation are refused on both tables.
+
+`KalshiResultAsOf` returns a result only once it was observed and recorded
+by the cutoff, so a replay cannot see a result early. The weather worker
+still writes its own settlement table, which calibration reads; the two
+tables are separate and a weather market may be in both.
+
+The run's log line counts results by `scored`, `unscored`, `waiting` and
+`failed`. A failed request is reported and the next market is still read; a
+failed capture or HTTP 429 stops the run, as for series. Rollback needs a
+binary that knows schema 143 or an isolated restored database; the two new
+tables travel with the rest of the Kalshi tables in backups.
 
 Provider contracts: [public market-data quick start](https://docs.kalshi.com/getting_started/quick_start_market_data)
 and [market order book](https://docs.kalshi.com/api-reference/market/get-market-orderbook).

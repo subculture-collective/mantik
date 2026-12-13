@@ -105,7 +105,8 @@ quotes and zero fees or slippage.
   next-day forecasts and report Brier scores and buckets after final settlement;
   `serve --kalshi-weather` forecasts and settles them on a schedule, and
   `serve --kalshi-collect` stores markets, events, books and trade prints
-  every 15 minutes.
+  every 15 minutes, and the official result of every market Mantik holds,
+  quotes or forecast.
   [Calibrated maker decisions](docs/reference/kalshi-maker.md) place fee-aware,
   quarter-Kelly post-only intents within the separate notional book.
 - **Advisory research desk**: [bounded model tools](docs/reference/research-desk.md)

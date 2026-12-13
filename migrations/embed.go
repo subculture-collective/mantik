@@ -489,3 +489,9 @@ var KalshiEvents string
 //
 //go:embed 0142_kalshi_trades.sql
 var KalshiTrades string
+
+// KalshiResults records the official result of any Kalshi market and the
+// markets whose result Mantik waits for.
+//
+//go:embed 0143_kalshi_results.sql
+var KalshiResults string
