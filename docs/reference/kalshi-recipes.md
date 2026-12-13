@@ -79,3 +79,58 @@ same code. A market the sleeve already quotes is left alone (`quote_resting`),
 and each new quote's reserve counts against the next market. Intent
 identifiers derive from the recipe identity, market, forecast and clock, so a
 repeated run asks for the same order.
+
+## `kalshi-longshot-v1`
+
+The longshot fade, in `internal/kalshi/longshot.go`
+([#412](https://github.com/subculture-collective/mantik/issues/412)). Bettors
+overpay for longshots, so near close the recipe buys the other side, the
+favourite, when the favourite still pays after fees. It reads no forecasts.
+
+Parameters (`LongshotParameters`, all part of the identity):
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `threshold_micros` | 100000 (10 cents) | A side is the longshot when its ask is at or below this. |
+| `close_window_ns` | 24 hours | Act only when the market closes within this time. |
+| `minimum_margin_micros` | 20000 (2 cents) | $1 less the favourite's price and fee bound must leave at least this. |
+| `execution` | `maker` | `maker` bids one cent above the favourite's best bid without crossing its ask (post-only); `taker` takes the favourite's best ask, up to the depth shown there. |
+| `max_contracts` | 10 | Contracts per market. |
+| `max_markets_per_event` | 1 | Markets of one event the sleeve may hold or quote, so it cannot buy every bucket of an event. |
+| `lifetime_ns` | 15 minutes | Intent lifetime, cut to the market's close. |
+| `categories` | Climate and Weather, Economics, Financials | Series categories in scope (the series' `category` or `categories`). |
+
+`DefaultLongshotRecipe` uses these defaults over `KXHIGHCHI` and `KXHIGHNY`,
+$10 caps per market and per event, a $50 sleeve cap, 15-minute market and book
+limits, a zero forecast age, a $25 daily loss brake and
+`prospective-kalshi-event-v1`. A non-zero forecast age is refused.
+
+Prices come from the newest order book in the snapshot: the YES ask is $1 less
+the best NO bid, and the reverse. The recipe never reads a market's
+`last_price_dollars`, which on a settled market is the last trade, not a price
+before close. A history check must likewise rebuild pre-close prices from
+trades or candlesticks ([data reference](kalshi-data.md)). The fee bound is
+the taker fee at the order's price for one contract, rounded up to $0.0001,
+even for a maker bid; Kalshi charges no maker fee on a `quadratic` series.
+
+Every market in scope gets a decision, sorted by ticker. An intent's reason is
+`longshot_faded_maker` or `longshot_faded_taker`. Abstentions, in the order
+they are checked:
+
+| Reason | When |
+| --- | --- |
+| `market_settled`, `position_held`, `intent_resting` | The sleeve has already settled, holds or quotes the market. |
+| `market_source_invalid`, `market_not_open`, `stale_market` | The market's retained source fails its hash, it is not open, or it is older than the market limit. |
+| `category_out_of_scope` | The series lists no category in scope. |
+| `settled_by_judgement` | The series names no settlement source, or a source or the market's resolution URL is not an `https` address outside kalshi.com. |
+| `market_closed`, `outside_close_window` | The market has closed, or closes later than the window. |
+| `fee_evidence_unavailable` | No event in the snapshot, or its fee schedule is missing or unsupported. |
+| `fresh_book_unavailable`, `book_invalid`, `one_sided_book` | No book within the book limit, an unreadable book, or no bid on one side. |
+| `no_longshot` | Neither side's ask is at or below the threshold. |
+| `no_maker_price` | A maker bid would cross the favourite's ask. |
+| `margin_after_fees` | The favourite's price and fee bound leave less than the margin. |
+| `event_market_cap` | The event already has `max_markets_per_event` markets held, quoted or bought this run. |
+| `exposure_cap`, `insufficient_cash` | The market, event or sleeve cap, counted as pending reserves plus $1 per contract held, or the sleeve's free cash, leaves room for no contract. |
+
+Each intent counts against the caps and cash of the markets after it. Intent
+identifiers derive from the recipe identity, market, book and clock.
