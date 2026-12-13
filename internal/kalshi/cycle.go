@@ -54,6 +54,19 @@ type CycleOptions struct {
 	BookRiskFraction      float64
 	BookLossBrakeFraction float64
 	MakerFills            MakerFillPass
+	// Controls are the trial and overseer controls by sleeve ID (#413).
+	Controls map[string]SleeveControl
+}
+
+// SleeveControl limits one sleeve from outside its recipe. Stop, when set,
+// is why the sleeve places no new intents: its resting intents are
+// withdrawn with that reason and what it holds still settles. A trial
+// sleeve stops when its window ends; a promoted sleeve when a review
+// demotes or retires it. Scale, when in (0, 1), multiplies the recipe's
+// market, event and sleeve caps: a review's cut.
+type SleeveControl struct {
+	Stop  string  `json:"stop,omitempty"`
+	Scale float64 `json:"scale,omitempty"`
 }
 
 // CycleCancel is one resting intent the cycle withdrew, and why.
@@ -199,6 +212,14 @@ func RunCycle(ctx context.Context, store CycleStore, book *PaperBook, opts Cycle
 		}
 		spec := recipe.Spec()
 		out.RecipeLabel = spec.Label()
+		control := opts.Controls[s.ID]
+		if control.Stop != "" {
+			out.Stopped = control.Stop
+			if err := cancelResting(book, s.ID, control.Stop, now, out); err != nil {
+				problems = append(problems, fmt.Errorf("sleeve %s: %w", s.ID, err))
+			}
+			continue
+		}
 		if stale := snap.stale(spec, now); stale != "" {
 			out.Stopped = stale
 			if err := cancelResting(book, s.ID, stale, now, out); err != nil {
@@ -217,7 +238,7 @@ func RunCycle(ctx context.Context, store CycleStore, book *PaperBook, opts Cycle
 			out.Stopped = "book_loss_brake"
 			continue
 		}
-		if err := runSleeveRecipe(book, s.ID, recipe, snap, exposure, bookCap, now, out); err != nil {
+		if err := runSleeveRecipe(book, s.ID, recipe, control.Scale, snap, exposure, bookCap, now, out); err != nil {
 			problems = append(problems, fmt.Errorf("sleeve %s: %w", s.ID, err))
 		}
 	}
@@ -517,15 +538,7 @@ func newCycleExposure(all map[string]storage.KalshiMarket) *cycleExposure {
 	return &cycleExposure{all: all, market: map[string]map[string]int64{}, event: map[string]map[string]int64{}, sleeve: map[string]int64{}}
 }
 
-func (x *cycleExposure) eventOf(ticker string) string {
-	if m, ok := x.all[ticker]; ok && m.EventTicker != "" {
-		return m.EventTicker
-	}
-	if i := strings.LastIndex(ticker, "-"); i > 0 {
-		return ticker[:i]
-	}
-	return ticker
-}
+func (x *cycleExposure) eventOf(ticker string) string { return eventOf(x.all, ticker) }
 
 func (x *cycleExposure) add(sleeve, ticker string, micros int64) {
 	if x.market[sleeve] == nil {
@@ -588,8 +601,9 @@ func (x *cycleExposure) refuse(sleeve string, safety SafetyConditions, bookCap i
 }
 
 // runSleeveRecipe asks a sleeve's recipe for intents on the shared snapshot
-// and writes each decision whose intents all fit the caps.
-func runSleeveRecipe(book *PaperBook, sleeve string, recipe Recipe, snap *cycleSnapshot, exposure *cycleExposure, bookCap int64, now time.Time, out *SleeveCycle) error {
+// and writes each decision whose intents all fit the caps, scaled by a
+// review's cut when scale is in (0, 1).
+func runSleeveRecipe(book *PaperBook, sleeve string, recipe Recipe, scale float64, snap *cycleSnapshot, exposure *cycleExposure, bookCap int64, now time.Time, out *SleeveCycle) error {
 	state, err := book.SleeveState(sleeve)
 	if err != nil {
 		return err
@@ -602,6 +616,11 @@ func runSleeveRecipe(book *PaperBook, sleeve string, recipe Recipe, snap *cycleS
 		return err
 	}
 	safety := recipe.Spec().Safety
+	if scale > 0 && scale < 1 {
+		safety.MaxMarketMicros = int64(float64(safety.MaxMarketMicros) * scale)
+		safety.MaxEventMicros = int64(float64(safety.MaxEventMicros) * scale)
+		safety.MaxSleeveMicros = int64(float64(safety.MaxSleeveMicros) * scale)
+	}
 	var problems []error
 	for _, d := range decisions {
 		if len(d.Intents) == 0 {

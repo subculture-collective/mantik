@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { forward, service } from "@/api/types.gen";
 import { fixed, plainText, trimDecimal, usd } from "@/lib/money";
-import { forwardTrialsPane, holdingsText, scoreText, trialAdmissionsPane, trialNextCycle, trialStandingFacts } from "./forwardTrials";
+import { forwardTrialsPane, holdingsText, kalshiDollars, scoreText, trialAdmissionsPane, trialNextCycle, trialStandingFacts } from "./forwardTrials";
 import { dateTime } from "./trading-words";
 import expected from "./testdata/forward-trials-rows.json";
 import listingJson from "./testdata/forward-trials.json";
@@ -107,7 +107,7 @@ describe("forwardTrialsPane", () => {
   });
 
   it("reads a listing without trials or books", () => {
-    const empty: service.ForwardTrialListing = { trials: null, runs: null, decisions: null, books: null, kalshi_trials: null, programme: { rule: "", total: 0, stock: 0, kalshi: 0 } };
+    const empty: service.ForwardTrialListing = { trials: null, runs: null, decisions: null, books: null, kalshi_trials: null, kalshi_standings: null, programme: { rule: "", total: 0, stock: 0, kalshi: 0 } };
     expect(forwardTrialsPane(empty, now).rows).toEqual([]);
     expect(forwardTrialsPane(empty, now).empty).toMatch(/^No forward trial is admitted\./);
   });
@@ -210,5 +210,33 @@ describe("text helpers", () => {
     expect(facts.Promotion).toBe("demoted by a daily review");
     expect(facts["Last review"]).toMatch(/^cut, /);
     expect(facts).not.toHaveProperty("Forward t");
+  });
+});
+
+describe("Kalshi trials in Forward trials", () => {
+  it("opens a concluded Kalshi trial to its assessment and promotion", () => {
+    const detail = forwardTrialsPane(listing, now).rows.find((r) => r.key === "kft-cccccccccccccccc")!.detail!;
+    expect(detail.title).toBe("kalshi-bucket-arb-v1 on Kalshi");
+    expect(detail.after!.map((p) => p.heading)).toEqual([undefined, "Assessment", undefined]);
+    expect(detail.after![0].value).toMatchObject({ State: "qualified", Venue: "Kalshi", Series: "KXINX", Budget: "$1000.00", Sleeve: "trial-cccccccccccccccc" });
+    expect(detail.after![1].value).toMatchObject({
+      Result: "passed (passed)",
+      Events: "0 settled with a fill, at least 60 needed; 1 unsettled",
+      "Mean return": "4.2% of what was at risk, per event",
+      "Event t": "2.500, needed 2.326 with 5 trials in the programme",
+      Drawdown: "12.5%, at most 30.0%",
+      "Net after fees": "$81.50, fees $12.34",
+      "Cycled sessions": "124 of 126",
+      "Brier (diagnostic)": "market 0.210 over 70 markets; forecast 0.180 against the market's 0.210 over 40 markets",
+      Promotion: "promoted to promoted-cccccccccccccccc in the qualified share",
+      "Last review": "hold: no_threshold_crossed, 2026-12-14",
+    });
+    expect(detail.after![2].value).toEqual({ note: expect.stringContaining("qualified share") });
+  });
+
+  it("writes microdollars as the terminal app does", () => {
+    expect(kalshiDollars(1_000_000_000)).toBe("$1000.00");
+    expect(kalshiDollars(-12_345)).toBe("-$0.012345");
+    expect(kalshiDollars(0)).toBe("$0.00");
   });
 });

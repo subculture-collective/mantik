@@ -1,6 +1,7 @@
 // Trading › Forward trials and Trial admissions, copied from
 // forwardTrialsPane, trialNextCycle, trialAdmissionsPane and trialStandingFacts in
-// internal/cli/tui_forward_trials.go. TestWebForwardTrialsFixture writes Go's
+// internal/cli/tui_forward_trials.go, and the Kalshi trial rows from
+// internal/cli/tui_kalshi_trials.go. TestWebForwardTrialsFixture writes Go's
 // rows for testdata/forward-trials.json to testdata/forward-trials-rows.json,
 // and forwardTrials.test.ts expects the same rows here.
 import type { account, forward, forwardtrial, service } from "@/api/types.gen";
@@ -163,6 +164,7 @@ export function forwardTrialsPane(r: service.ForwardTrialListing, now: Date): Pa
       detail,
     });
   }
+  rows.push(...kalshiTrialRows(r, now));
   return {
     columns: [
       { id: "trial", title: "Trial" },
@@ -175,6 +177,109 @@ export function forwardTrialsPane(r: service.ForwardTrialListing, now: Date): Pa
     rows,
     empty: "No forward trial is admitted. Admission takes history-check leads onto a trial book; see docs/reference/forward-trials.md.",
   };
+}
+
+/** kalshiDollars is the terminal app's kalshiMoney: microdollars as dollars,
+ * with at least two decimals and no grouping. */
+export function kalshiDollars(micros: number): string {
+  const sign = micros < 0 ? "-" : "";
+  const m = Math.abs(micros);
+  let text = `${Math.floor(m / 1e6)}.${String(m % 1e6).padStart(6, "0")}`.replace(/0+$/, "");
+  const decimals = text.length - text.indexOf(".") - 1;
+  if (decimals < 2) text += "0".repeat(2 - decimals);
+  return `${sign}$${text}`;
+}
+
+/** kalshiTrialState is where a Kalshi trial is in its life. */
+export function kalshiTrialState(t: forwardtrial.KalshiTrial, s: forwardtrial.KalshiStanding | undefined, at: Date): string {
+  if (s?.promotion === "promoted") return "qualified";
+  const ms = at.getTime();
+  if (ms < Date.parse(t.window_start)) return "waiting";
+  if (ms < Date.parse(t.window_end)) return "running";
+  if (!s?.outcome) return "closing";
+  return "finished";
+}
+
+/** kalshiStandingFacts describes a Kalshi trial's assessment and what came of it. */
+export function kalshiStandingFacts(s: forwardtrial.KalshiStanding): [string, string][] {
+  const o = s.outcome!;
+  const a = o.assessment;
+  const f = (v: number) => fixed(v, 3);
+  const pct = (v: number) => `${fixed(v * 100, 1)}%`;
+  const out: [string, string][] = [
+    ["Result", `${plainText(o.status)} (${plainText(o.reason)})`],
+    ["Assessed", dateTime(o.at)],
+    ["Events", `${a.events} settled with a fill, at least ${a.minimum_events} needed; ${a.unsettled_events} unsettled`],
+    ["Mean return", `${pct(a.mean)} of what was at risk, per event`],
+    ["Event t", `${f(a.t)}, needed ${f(a.critical_t)} with ${plural(a.programme_total, "trial")} in the programme`],
+    ["Drawdown", `${pct(a.maximum_drawdown)}, at most ${pct(a.drawdown_ceiling)}`],
+    ["Net after fees", `${kalshiDollars(a.net_micros)}, fees ${kalshiDollars(a.fee_micros)}`],
+    ["Cycled sessions", `${a.cycled_sessions} of ${a.window_sessions}`],
+  ];
+  const b = a.brier;
+  if (b.market !== undefined && b.market !== null) {
+    let brier = `market ${f(b.market)} over ${plural(b.markets, "market")}`;
+    if (b.forecast !== undefined && b.forecast !== null && b.market_on_forecast !== undefined && b.market_on_forecast !== null) {
+      brier += `; forecast ${f(b.forecast)} against the market's ${f(b.market_on_forecast)} over ${plural(b.forecast_markets, "market")}`;
+    }
+    out.push(["Brier (diagnostic)", brier]);
+  }
+  let promotion = "not promoted";
+  if (s.promotion === "promoted") promotion = `promoted to ${plainText(s.promoted_sleeve)} in the qualified share`;
+  else if (s.promotion === "waiting") promotion = `passed; ${plainText(s.promoted_sleeve)} waits for $1,000 unallocated in the book`;
+  else if (s.promotion === "demoted" || s.promotion === "retired") promotion = `${s.promotion} by a daily review`;
+  out.push(["Promotion", promotion]);
+  if (s.review) out.push(["Last review", `${plainText(s.review.action)}: ${plainText((s.review.reasons ?? []).join(", "))}, ${s.review.day}`]);
+  return out;
+}
+
+const kalshiTrialNote = "A Kalshi trial trades paper money from its own $1,000 sleeve. Its record is evidence for its assessment, not proof that the recipe works.";
+const kalshiPromotedNote =
+  "A promoted Kalshi recipe trades paper money from the qualified share, up to 20% of the Kalshi book. Its pass is forward evidence on paper, not proof that it makes money.";
+
+/** kalshiTrialRows lists the Kalshi trials, newest declaration first, after
+ * the stock trials. */
+export function kalshiTrialRows(r: service.ForwardTrialListing, now: Date): Row[] {
+  const trials = [...(r.kalshi_trials ?? [])].sort((a, b) => compareTimes(b.declared_at, a.declared_at));
+  return trials.map((t) => {
+    const standing = r.kalshi_standings?.[t.id];
+    const state = kalshiTrialState(t, standing, now);
+    const series = t.series ?? [];
+    const detail: Detail = {
+      title: `${plainText(t.recipe_label)} on Kalshi`,
+      parts: [],
+      after: [
+        {
+          value: facts([
+            ["State", state],
+            ["Venue", "Kalshi"],
+            ["Series", series.join(", ")],
+            ["Paper book", plainText(t.book_id)],
+            ["Sleeve", plainText(t.sleeve_id)],
+            ["Budget", kalshiDollars(t.budget_micros)],
+            ["Policy", `${t.policy}, at least ${plural(t.minimum_events, "settled event")}`],
+            ["Declared", dateTime(t.declared_at)],
+            ["Ends", dateTime(t.window_end)],
+            ["Assessed after", dateTime(t.outcome_deadline)],
+          ]),
+        },
+        ...(standing?.outcome ? [{ heading: "Assessment", value: facts(kalshiStandingFacts(standing)) }] : []),
+        { value: { note: standing?.promotion === "promoted" ? kalshiPromotedNote : kalshiTrialNote } },
+      ],
+    };
+    return {
+      key: t.id,
+      cells: [
+        { text: plainText(t.recipe_label) },
+        { text: state, tone: trialStateTone(state) },
+        { text: plainText(series.join(" ")) },
+        { text: "Kalshi" },
+        { text: "" },
+        timeCell(t.window_start, now),
+      ],
+      detail,
+    };
+  });
 }
 
 /** decisionLine is one admission decision, as the terminal app words it. */

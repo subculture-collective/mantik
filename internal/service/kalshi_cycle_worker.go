@@ -26,6 +26,7 @@ const (
 type KalshiCycleStore interface {
 	kalshi.CycleStore
 	kalshi.PaperBookStore
+	KalshiOversightStore
 }
 
 // KalshiCycleWorker runs every sleeve of one Kalshi paper book on a fixed
@@ -58,21 +59,36 @@ func NewKalshiCycleWorker(book string, interval time.Duration, recipes *kalshi.R
 	return &KalshiCycleWorker{book: book, interval: interval, options: kalshi.CycleOptions{Recipes: recipes, MakerFills: kalshi.FillMakersFromPrints}}, nil
 }
 
-// Cycle loads the paper book, runs one cycle at now and saves it at the
-// version it read. When another writer saved first, it reloads and runs once
-// more. A cycle that failed in one sleeve still saves what the others did.
+// Cycle loads the paper book, oversees its trials and promoted sleeves
+// (OverseeKalshiBook), runs one cycle at now under the resulting controls
+// and saves it at the version it read. When another writer saved first, it
+// reloads and runs once more. A cycle that failed in one sleeve still saves
+// what the others did. Once the book is saved, the New York date is marked
+// as cycled, which a trial's assessment counts.
 func (w *KalshiCycleWorker) Cycle(ctx context.Context, store KalshiCycleStore, now time.Time) (kalshi.CycleReport, error) {
 	for attempt := 0; ; attempt++ {
 		book, err := kalshi.OpenPaperBook(ctx, store, w.book)
 		if err != nil {
 			return kalshi.CycleReport{}, err
 		}
-		report, runErr := kalshi.RunCycle(ctx, store, book, w.options, now)
+		oversight, overseeErr := OverseeKalshiBook(ctx, store, book, now)
+		for _, o := range oversight.Concluded {
+			slog.Info("Kalshi trial assessed", "book", w.book, "outcome", o.String())
+		}
+		for _, id := range oversight.Promoted {
+			slog.Info("Kalshi trial promoted", "book", w.book, "sleeve", id)
+		}
+		options := w.options
+		options.Controls = oversight.Controls
+		report, runErr := kalshi.RunCycle(ctx, store, book, options, now)
 		err = book.Save(ctx, store)
 		if errors.Is(err, kalshi.ErrPaperBookStale) && attempt == 0 {
 			continue
 		}
-		return report, errors.Join(runErr, err)
+		if err == nil {
+			err = store.MarkKalshiCycleDay(ctx, w.book, NewYorkDay(now), now)
+		}
+		return report, errors.Join(overseeErr, runErr, err)
 	}
 }
 

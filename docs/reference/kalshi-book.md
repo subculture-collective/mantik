@@ -64,6 +64,10 @@ for weather recipes, forecasts (`--kalshi-weather`) must run too. It calls
 no model and places no real order, so it keeps running when every model is
 unavailable. Each run, at one clock:
 
+0. **Oversight** of the book's [Kalshi trials](forward-trials.md#kalshi-assessment-and-promotion):
+   a trial past its outcome deadline is assessed once, a pass opens its
+   promoted sleeve, and each promoted sleeve is reviewed on the first run of
+   each New York day. The result is a control per sleeve, applied in step 6.
 1. **Fills.** Each resting taker intent executes as a taker order against
    the newest book recorded after it was placed and before it expired, at
    that book's clock (oldest book first). Without such a book it keeps
@@ -95,6 +99,11 @@ unavailable. Each run, at one clock:
      than the recipe's stale-data limit, every resting intent in the sleeve
      is cancelled with reason `no_fresh_market`, `no_fresh_book` or
      `no_fresh_forecast`, and the sleeve asks for nothing;
+   - a sleeve control from oversight: a trial sleeve whose window ended
+     (`trial_window_ended`), or a promoted sleeve a review demoted
+     (`demoted`) or retired (`retired`), cancels its resting intents with
+     that reason and asks for nothing. A review's cut halves the recipe's
+     market, event and sleeve caps in the sleeve (step 7);
    - the owner's pause (`mantik kalshi-book --action pause`) stops new
      intents;
    - the daily loss brake: when the sleeve's realized result since
@@ -115,7 +124,9 @@ unavailable. Each run, at one clock:
    `WatchKalshiResults`, so the collection worker asks Kalshi for its
    result after close.
 
-The worker then saves the book at the version it read. If another writer
+The worker then saves the book at the version it read and records the New
+York date in `mantik_kalshi_cycle_days`, which a trial's assessment counts.
+If another writer
 saved first, such as `kalshi-book --action pause`, it reloads the book and
 runs once more. Because intents and fills are saved only with the version
 check, a restart resumes from the stored book: a resting intent makes its
@@ -179,6 +190,10 @@ Migration `0144_kalshi_paper_books.sql` (schema 144) adds three append-only tabl
 Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on all three. Checks refuse
 an unknown kind or label, a malformed hash, an order, fill or settlement
 without evidence, and a command for a sleeve that was never opened.
+
+Migration `0148_kalshi_trial_outcomes.sql` (schema 148) adds the Kalshi
+trial outcomes, the daily reviews of promoted sleeves and the cycled dates;
+see [forward trials](forward-trials.md#storage).
 
 ## Command
 

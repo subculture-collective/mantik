@@ -518,3 +518,9 @@ var KalshiOpportunities string
 //
 //go:embed 0147_kalshi_forward_trials.sql
 var KalshiForwardTrials string
+
+// KalshiTrialOutcomes records Kalshi trial outcomes, the daily reviews of
+// promoted Kalshi sleeves and the dates the cycle ran, append-only.
+//
+//go:embed 0148_kalshi_trial_outcomes.sql
+var KalshiTrialOutcomes string

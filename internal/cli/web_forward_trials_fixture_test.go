@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,6 +54,16 @@ func TestWebForwardTrialsFixture(t *testing.T) {
 				"s-qual": {Status: "passed", Reason: "forward t above the level", At: day(-1), AlphaT: "3.5", CriticalT: "2.9", ProgrammeTotal: 5, Promotion: "promoted"},
 			}},
 			"gone-book": {Unavailable: "book_unreadable"},
+		},
+		KalshiTrials: []forwardtrial.KalshiTrial{
+			kalshiFixtureTrial(strings.Repeat("a", 64), "kalshi-weather-maker-v1", []string{"KXHIGHCHI", "KXHIGHNY"}, day(-10)),
+			kalshiFixtureTrial(strings.Repeat("b", 64), "kalshi-longshot-v1", []string{"KXHIGHNY"}, day(-220)),
+			kalshiFixtureTrial(strings.Repeat("c", 64), "kalshi-bucket-arb-v1", []string{"KXINX"}, day(-200)),
+			kalshiFixtureTrial(strings.Repeat("d", 64), "kalshi-two-sided-v1", []string{"KXHIGHNY"}, day(-185)),
+		},
+		KalshiStandings: map[string]forwardtrial.KalshiStanding{
+			"kft-bbbbbbbbbbbbbbbb": kalshiFixtureStanding(strings.Repeat("b", 64), "failed", "too_few_forward_trades", "", day(-5), nil),
+			"kft-cccccccccccccccc": kalshiFixtureStanding(strings.Repeat("c", 64), "passed", "passed", "promoted", day(-2), &forwardtrial.KalshiReview{Day: "2026-12-14", Action: "hold", Reasons: []string{"no_threshold_crossed"}}),
 		},
 		Runs: []forwardtrial.Run{
 			{Schema: "mantik-forward-trial-run-v1", ID: "ftr-2026-12-13-aaaaaaaaaaaa", BookID: "trial-book", At: day(-1), WindowStart: day(1), Leads: 3, Running: 2, Symbols: []string{"AAPL", "MSFT", "NVDA"}, Decisions: []forwardtrial.Decision{
@@ -120,6 +131,31 @@ func TestWebForwardTrialsFixture(t *testing.T) {
 			t.Errorf("web/src/sections/testdata/%s is out of date; run UPDATE_WEB_FIXTURES=1 go test -run TestWebForwardTrialsFixture ./internal/cli", name)
 		}
 	}
+}
+
+// kalshiFixtureTrial is a Kalshi trial of identity declared at at.
+func kalshiFixtureTrial(identity, label string, series []string, at time.Time) forwardtrial.KalshiTrial {
+	id, sleeve := forwardtrial.KalshiIDs(identity)
+	end, deadline := forwardtrial.KalshiWindow(at, forwardtrial.KalshiWindowSessions)
+	return forwardtrial.KalshiTrial{Schema: forwardtrial.KalshiTrialSchema, ID: id, Venue: forwardtrial.VenueKalshi, BookID: "kalshi-book", SleeveID: sleeve, RecipeIdentity: identity,
+		RecipeLabel: label, Recipe: json.RawMessage(`{"kind":"fixture"}`), Series: series, BudgetMicros: forwardtrial.KalshiBudgetMicros, Policy: forwardtrial.KalshiEventPolicy,
+		MinimumEvents: 60, WindowSessions: 126, MaximumDrawdown: .3, WindowStart: at, WindowEnd: end, OutcomeDeadline: deadline, DeclaredAt: at}
+}
+
+// kalshiFixtureStanding is a concluded Kalshi trial's standing.
+func kalshiFixtureStanding(identity, status, reason, promotion string, at time.Time, review *forwardtrial.KalshiReview) forwardtrial.KalshiStanding {
+	id, sleeve := forwardtrial.KalshiIDs(identity)
+	market, forecast := 0.21, 0.18
+	o := forwardtrial.KalshiOutcome{Schema: forwardtrial.KalshiOutcomeSchema, TrialID: id, Venue: forwardtrial.VenueKalshi, BookID: "kalshi-book", SleeveID: sleeve, RecipeIdentity: identity,
+		RecipeLabel: "fixture", Status: status, Reason: reason, At: at, Assessment: forwardtrial.KalshiAssessment{Policy: forwardtrial.KalshiEventPolicy, Events: 0, MinimumEvents: 60,
+			UnsettledEvents: 1, Mean: 0.0425, SD: 0.2, T: 2.5, CriticalT: 2.326, Level: 0.01, ProgrammeRule: forward.ProgrammeRule, Programme: []string{id}, ProgrammeTotal: 5,
+			MaximumDrawdown: 0.125, DrawdownCeiling: 0.3, NetMicros: 81_500_000, FeeMicros: 12_340_000, WindowSessions: 126, CycledSessions: 124,
+			Brier: forwardtrial.KalshiBrier{Markets: 70, Market: &market, ForecastMarkets: 40, Forecast: &forecast, MarketOnForecast: &market}, Returns: []forwardtrial.KalshiEventReturn{}}}
+	s := forwardtrial.KalshiStanding{Outcome: &o, Promotion: promotion, Review: review}
+	if status == "passed" {
+		s.PromotedSleeve = forwardtrial.KalshiPromotedSleeveID(identity)
+	}
+	return s
 }
 
 // nextCycleFixture is what an opened trial's "Next cycle" says for each

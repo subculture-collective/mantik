@@ -470,6 +470,12 @@ because it does not read the trial's declaration.
   budget), its assessment once concluded (result, forward t and the t needed,
   the programme count, promotion and last review), its records, and what its
   next cycle may do.
+- After the stock trials, Forward trials lists each Kalshi trial with its
+  recipe, state (`running`, `closing` until assessed, `finished`, or
+  `qualified` while promoted) and series. Its detail shows the declaration
+  and, once assessed, the result, events, mean return, event t and the t
+  needed, drawdown, net result and fees, cycled sessions, the Brier
+  diagnostics, the promotion and the last daily review.
 - **Trial admissions** lists admission runs, with every admission and skip
   and its reason.
 
@@ -485,10 +491,9 @@ before its clock says they are unavailable.
 Kalshi recipe versions join the same programme
 ([#410](https://github.com/subculture-collective/mantik/issues/410)). A
 Kalshi trial is a `trial` sleeve in a [Kalshi paper book](kalshi-book.md),
-not a sleeve of the stock trial book, and uses no Alpaca account. Assessment
-and promotion under `prospective-kalshi-event-v1` are
-[#413](https://github.com/subculture-collective/mantik/issues/413) and are
-not built yet.
+not a sleeve of the stock trial book, and uses no Alpaca account. Its
+assessment and promotion are described in
+[Kalshi assessment and promotion](#kalshi-assessment-and-promotion).
 
 `mantik forward-trials --action admit --venue kalshi --book <paper book>`
 considers every recipe the [cycle](kalshi-book.md#the-cycle) can run
@@ -534,6 +539,85 @@ The command prints the run as JSON: `venue`, `book_id`, `at`, `running`,
 `programme_total` (`K` after the run), every recipe's decision with its
 reason, and `reopened`, the trials whose sleeve it opened again.
 
+### Kalshi assessment and promotion
+
+[#413](https://github.com/subculture-collective/mantik/issues/413). The
+[Kalshi cycle worker](kalshi-book.md#the-cycle) does this before each cycle
+of its paper book, so it needs no timer or command of its own. It reads the
+book and stored records and calls no model.
+
+- **Window end.** Once a trial's window ends, its sleeve places no new
+  intents: the cycle reports it stopped with `trial_window_ended` and
+  withdraws what rests. What it holds settles during the 14 days before the
+  outcome deadline.
+- **Cycled dates.** Each cycle that saves the book records its New York date
+  in `mantik_kalshi_cycle_days`.
+- **Assessment.** The first cycle after a trial's outcome deadline assesses
+  it once under `prospective-kalshi-event-v1` and records the outcome.
+- **Promotion.** A pass opens a `promoted` sleeve, `promoted-<h>`, running
+  the same recipe in the same book. It is funded with the qualified share:
+  20% of the book's paper balance, or what is unallocated when that is less.
+  If less than a trial's $1,000 is unallocated, the promotion waits
+  (`"promotion": "waiting"`) and the next cycle tries again.
+- **Daily review.** The first cycle of each New York day reviews every
+  promoted sleeve (rule `kalshi-promoted-review-v1`).
+
+#### The assessment
+
+The unit is a settled Kalshi event in which the trial sleeve's first fill
+came inside the window. Its return is the net result (payouts, $1 pairs
+returned by netting and sale proceeds, less purchase costs and fees) divided
+by the most the sleeve had at risk in that event: the running peak of
+purchase costs and fees less sale proceeds, in fill order. An event with a
+filled market still unsettled at assessment is left out and counted as
+`unsettled_events`.
+
+The rules, in order:
+
+| Result | Reason | When |
+| --- | --- | --- |
+| `aborted_operational` | `too_few_cycled_sessions` | More than 6 of the window's 126 NYSE sessions (5%) had no cycle that saved the book |
+| `aborted_operational` | `trial_sleeve_missing` | The trial sleeve is not in its book |
+| `failed` | `too_few_forward_trades` | Fewer settled events than the declared minimum (60) |
+| `failed` | `mean_not_positive` | The mean event return is not above zero |
+| `failed` | `t_below_critical` | The one-sided t of the event returns is below the critical value at 5% / `K` |
+| `failed` | `drawdown_over_ceiling` | The sleeve's balance fell from its peak by more than the declared 30%, applying each event's net result when it settled |
+| `passed` | `passed` | Otherwise |
+
+`K` is the [programme](#the-programme): every stock and Kalshi trial
+recorded when the assessment runs. With no spread in the returns there is no
+t (0). The outcome records the events, mean, standard deviation, t, critical
+t, level, the programme's trial IDs, drawdown, net result and fees, cycled
+sessions and every event's return.
+
+Brier scores are diagnostics and decide nothing: the market's implied YES
+probability at the sleeve's first fill in each settled market, and, where
+the fill came from an intent with a calibrated forecast (the weather maker),
+the sleeve's own forecast beside the market's score on the same markets.
+
+A Kalshi recipe is not a theory, so its outcome does not appear in the
+theory records that [step 6](#what-step-6-reads) reads. It counts in `K` as
+a trial from the moment it is declared.
+
+#### The daily review
+
+The review reads the promoted sleeve's events settled since it opened. Its
+drawdown is the fall of the sleeve's balance from its peak, as a fraction of
+the peak; the loss budget is 15%.
+
+| Action | Reason | When | Effect |
+| --- | --- | --- | --- |
+| `retire` | `retirement_is_terminal` | A previous review retired it | Stops new intents |
+| `retire` | `drawdown_twice_budget` | Drawdown at least 30% | Stops new intents |
+| `demote` | `demotion_is_terminal` | A previous review demoted it | Stops new intents |
+| `demote` | `drawdown_quarantine` | Drawdown at least 22.5% | Stops new intents |
+| `demote` | `negative_mean_since_promotion` | At least 20 settled events with a mean below zero | Stops new intents |
+| `cut` | `drawdown_budget` | Drawdown at least 15% | Halves the recipe's market, event and sleeve caps in the sleeve |
+| `hold` | `no_threshold_crossed` | Otherwise | Keeps the current scale |
+
+A cut never grows back, and only a new trial of a new recipe version can
+promote a recipe again. A stopped sleeve keeps what it holds until it settles.
+
 ## Commands
 
 ```sh
@@ -565,8 +649,9 @@ mantik trial-collect \
 | `--venue` | `stock` (the default) or `kalshi`. With `kalshi`, admit takes only `--book`, a Kalshi paper book, and no Alpaca credentials, journal or safety files |
 
 `--action show` prints every stock trial, the last 30 runs, each lead's
-latest decision, every Kalshi trial (`kalshi_trials`) and the programme
-(`programme`: rule, total, stock and Kalshi counts) as JSON.
+latest decision, every Kalshi trial (`kalshi_trials`), each concluded Kalshi
+trial's standing (`kalshi_standings`) and the programme (`programme`: rule,
+total, stock and Kalshi counts) as JSON.
 
 `trial-collect`:
 
@@ -588,7 +673,10 @@ latest decision, every Kalshi trial (`kalshi_trials`) and the programme
 orders, fills, holdings, last target and budget) and `standings`, each
 concluded trial sleeve's assessment, promotion and last review, read from the
 book's journal when asked. It also returns `kalshi_trials`, every Kalshi
-trial declaration with `"venue": "kalshi"`, oldest first, and `programme`:
+trial declaration with `"venue": "kalshi"`, oldest first; `kalshi_standings`,
+by Kalshi trial ID, each concluded trial's `outcome`, its `promoted_sleeve`,
+its `promotion` (`promoted`, `waiting`, `demoted`, `retired`, or absent when
+it did not pass) and the promoted sleeve's latest `review`; and `programme`:
 the rule and `total` (`K`), with the `stock` and `kalshi` counts.
 
 ## Storage
@@ -613,3 +701,16 @@ declaration. The recipe identity and the book's sleeve are each unique, the
 book must exist, and a named history check must exist. Storage refuses a
 declaration whose sleeve is already open, and a history check that is not a
 passed check of the same recipe. Updates, deletes and truncation are refused.
+
+Migration `0148_kalshi_trial_outcomes.sql` (schema 148) adds three immutable
+tables:
+
+- `mantik_kalshi_forward_trial_outcomes`: one row per concluded Kalshi
+  trial, referencing its trial. Storage refuses an outcome before the trial's
+  outcome deadline; the first outcome recorded stands.
+- `mantik_kalshi_sleeve_reviews`: one row per promoted sleeve and New York
+  date. A review needs a passed outcome whose promoted sleeve it names.
+- `mantik_kalshi_cycle_days`: the New York dates on which a book's cycle
+  saved it.
+
+Updates, deletes and truncation are refused on all three.

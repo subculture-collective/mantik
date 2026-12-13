@@ -719,6 +719,126 @@
           "num": 1763564400
         }
       ]
+    },
+    {
+      "key": "kft-aaaaaaaaaaaaaaaa",
+      "cells": [
+        {
+          "text": "kalshi-weather-maker-v1",
+          "tone": "none"
+        },
+        {
+          "text": "running",
+          "tone": "good"
+        },
+        {
+          "text": "KXHIGHCHI KXHIGHNY",
+          "tone": "none"
+        },
+        {
+          "text": "Kalshi",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1796396400
+        }
+      ]
+    },
+    {
+      "key": "kft-dddddddddddddddd",
+      "cells": [
+        {
+          "text": "kalshi-two-sided-v1",
+          "tone": "none"
+        },
+        {
+          "text": "closing",
+          "tone": "warn"
+        },
+        {
+          "text": "KXHIGHNY",
+          "tone": "none"
+        },
+        {
+          "text": "Kalshi",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1781276400
+        }
+      ]
+    },
+    {
+      "key": "kft-cccccccccccccccc",
+      "cells": [
+        {
+          "text": "kalshi-bucket-arb-v1",
+          "tone": "none"
+        },
+        {
+          "text": "qualified",
+          "tone": "good"
+        },
+        {
+          "text": "KXINX",
+          "tone": "none"
+        },
+        {
+          "text": "Kalshi",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1779980400
+        }
+      ]
+    },
+    {
+      "key": "kft-bbbbbbbbbbbbbbbb",
+      "cells": [
+        {
+          "text": "kalshi-longshot-v1",
+          "tone": "none"
+        },
+        {
+          "text": "finished",
+          "tone": "dim"
+        },
+        {
+          "text": "KXHIGHNY",
+          "tone": "none"
+        },
+        {
+          "text": "Kalshi",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "none"
+        },
+        {
+          "text": "",
+          "tone": "dim",
+          "num": 1778252400
+        }
+      ]
     }
   ]
 }

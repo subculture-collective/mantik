@@ -217,8 +217,13 @@ func forwardTrialRoutes(mux *http.ServeMux, store storage.Store) {
 				return
 			}
 		}
+		standings, err := KalshiTrialStandings(ctx, store, kalshiTrials)
+		if err != nil {
+			failed(w, err)
+			return
+		}
 		programme := ForwardProgramme{Rule: forward.ProgrammeRule, Stock: len(trials), Kalshi: len(kalshiTrials), Total: len(trials) + len(kalshiTrials)}
-		write(w, 200, ForwardTrialListing{Trials: trials, Runs: runs, Decisions: decisions, Books: ForwardTrialBooks(ctx, store, trials), KalshiTrials: kalshiTrials, Programme: programme})
+		write(w, 200, ForwardTrialListing{Trials: trials, Runs: runs, Decisions: decisions, Books: ForwardTrialBooks(ctx, store, trials), KalshiTrials: kalshiTrials, KalshiStandings: standings, Programme: programme})
 	})
 }
 
@@ -231,7 +236,48 @@ type ForwardTrialListing struct {
 	Decisions    []forwardtrial.Decision     `json:"decisions"`
 	Books        map[string]ForwardTrialBook `json:"books"`
 	KalshiTrials []forwardtrial.KalshiTrial  `json:"kalshi_trials"`
-	Programme    ForwardProgramme            `json:"programme"`
+	// KalshiStandings holds each concluded Kalshi trial's outcome, its
+	// promotion and its promoted sleeve's latest review, by trial ID.
+	KalshiStandings map[string]forwardtrial.KalshiStanding `json:"kalshi_standings"`
+	Programme       ForwardProgramme                       `json:"programme"`
+}
+
+// KalshiTrialStandings reads the Kalshi trials' outcomes, their promoted
+// sleeves and the sleeves' latest reviews. A store without Kalshi outcomes
+// has none.
+func KalshiTrialStandings(ctx context.Context, store any, trials []forwardtrial.KalshiTrial) (map[string]forwardtrial.KalshiStanding, error) {
+	k, ok := store.(storage.KalshiTrialOutcomeStore)
+	books, hasBooks := store.(storage.KalshiPaperBookStore)
+	if !ok || !hasBooks || len(trials) == 0 {
+		return map[string]forwardtrial.KalshiStanding{}, nil
+	}
+	outcomes, err := k.KalshiTrialOutcomes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reviews, err := k.KalshiSleeveReviews(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	// Only a book with a passed trial needs its sleeves read.
+	open := map[string]bool{}
+	for _, o := range outcomes {
+		if o.Status != forwardtrial.KalshiStatusPassed {
+			continue
+		}
+		if _, read := open[o.BookID]; read {
+			continue
+		}
+		open[o.BookID] = true
+		log, err := books.KalshiBookLog(ctx, o.BookID)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range log.Sleeves {
+			open[o.BookID+"/"+s.ID] = true
+		}
+	}
+	return forwardtrial.KalshiStandings(trials, outcomes, reviews, func(book, sleeve string) bool { return open[book+"/"+sleeve] }), nil
 }
 
 // ForwardProgramme is the forward programme now: K counts the stock and

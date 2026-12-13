@@ -415,7 +415,217 @@
       "observed_at": "2026-12-14T15:00:00Z"
     }
   },
-  "kalshi_trials": null,
+  "kalshi_trials": [
+    {
+      "schema": "mantik-kalshi-forward-trial-v1",
+      "id": "kft-aaaaaaaaaaaaaaaa",
+      "venue": "kalshi",
+      "book_id": "kalshi-book",
+      "sleeve_id": "trial-aaaaaaaaaaaaaaaa",
+      "recipe_identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "recipe_label": "kalshi-weather-maker-v1",
+      "recipe": {
+        "kind": "fixture"
+      },
+      "series": [
+        "KXHIGHCHI",
+        "KXHIGHNY"
+      ],
+      "budget_micros": 1000000000,
+      "policy": "prospective-kalshi-event-v1",
+      "minimum_events": 60,
+      "window_sessions": 126,
+      "maximum_drawdown": 0.3,
+      "window_start": "2026-12-04T15:00:00Z",
+      "window_end": "2027-06-09T04:00:00Z",
+      "outcome_deadline": "2027-06-23T04:00:00Z",
+      "declared_at": "2026-12-04T15:00:00Z"
+    },
+    {
+      "schema": "mantik-kalshi-forward-trial-v1",
+      "id": "kft-bbbbbbbbbbbbbbbb",
+      "venue": "kalshi",
+      "book_id": "kalshi-book",
+      "sleeve_id": "trial-bbbbbbbbbbbbbbbb",
+      "recipe_identity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "recipe_label": "kalshi-longshot-v1",
+      "recipe": {
+        "kind": "fixture"
+      },
+      "series": [
+        "KXHIGHNY"
+      ],
+      "budget_micros": 1000000000,
+      "policy": "prospective-kalshi-event-v1",
+      "minimum_events": 60,
+      "window_sessions": 126,
+      "maximum_drawdown": 0.3,
+      "window_start": "2026-05-08T15:00:00Z",
+      "window_end": "2026-11-07T05:00:00Z",
+      "outcome_deadline": "2026-11-21T05:00:00Z",
+      "declared_at": "2026-05-08T15:00:00Z"
+    },
+    {
+      "schema": "mantik-kalshi-forward-trial-v1",
+      "id": "kft-cccccccccccccccc",
+      "venue": "kalshi",
+      "book_id": "kalshi-book",
+      "sleeve_id": "trial-cccccccccccccccc",
+      "recipe_identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "recipe_label": "kalshi-bucket-arb-v1",
+      "recipe": {
+        "kind": "fixture"
+      },
+      "series": [
+        "KXINX"
+      ],
+      "budget_micros": 1000000000,
+      "policy": "prospective-kalshi-event-v1",
+      "minimum_events": 60,
+      "window_sessions": 126,
+      "maximum_drawdown": 0.3,
+      "window_start": "2026-05-28T15:00:00Z",
+      "window_end": "2026-11-26T05:00:00Z",
+      "outcome_deadline": "2026-12-10T05:00:00Z",
+      "declared_at": "2026-05-28T15:00:00Z"
+    },
+    {
+      "schema": "mantik-kalshi-forward-trial-v1",
+      "id": "kft-dddddddddddddddd",
+      "venue": "kalshi",
+      "book_id": "kalshi-book",
+      "sleeve_id": "trial-dddddddddddddddd",
+      "recipe_identity": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "recipe_label": "kalshi-two-sided-v1",
+      "recipe": {
+        "kind": "fixture"
+      },
+      "series": [
+        "KXHIGHNY"
+      ],
+      "budget_micros": 1000000000,
+      "policy": "prospective-kalshi-event-v1",
+      "minimum_events": 60,
+      "window_sessions": 126,
+      "maximum_drawdown": 0.3,
+      "window_start": "2026-06-12T15:00:00Z",
+      "window_end": "2026-12-12T05:00:00Z",
+      "outcome_deadline": "2026-12-26T05:00:00Z",
+      "declared_at": "2026-06-12T15:00:00Z"
+    }
+  ],
+  "kalshi_standings": {
+    "kft-bbbbbbbbbbbbbbbb": {
+      "outcome": {
+        "schema": "mantik-kalshi-forward-outcome-v1",
+        "trial_id": "kft-bbbbbbbbbbbbbbbb",
+        "venue": "kalshi",
+        "book_id": "kalshi-book",
+        "sleeve_id": "trial-bbbbbbbbbbbbbbbb",
+        "recipe_identity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "recipe_label": "fixture",
+        "status": "failed",
+        "reason": "too_few_forward_trades",
+        "at": "2026-12-09T15:00:00Z",
+        "assessment": {
+          "policy": "prospective-kalshi-event-v1",
+          "events": 0,
+          "minimum_events": 60,
+          "unsettled_events": 1,
+          "mean": 0.0425,
+          "sd": 0.2,
+          "t": 2.5,
+          "critical_t": 2.326,
+          "level": 0.01,
+          "programme_rule": "forward-trials-recorded-at-assessment-v1",
+          "programme": [
+            "kft-bbbbbbbbbbbbbbbb"
+          ],
+          "programme_total": 5,
+          "maximum_drawdown": 0.125,
+          "drawdown_ceiling": 0.3,
+          "net_micros": 81500000,
+          "fee_micros": 12340000,
+          "window_sessions": 126,
+          "cycled_sessions": 124,
+          "brier": {
+            "markets": 70,
+            "market": 0.21,
+            "forecast_markets": 40,
+            "forecast": 0.18,
+            "market_on_forecast": 0.21
+          },
+          "returns": []
+        }
+      }
+    },
+    "kft-cccccccccccccccc": {
+      "outcome": {
+        "schema": "mantik-kalshi-forward-outcome-v1",
+        "trial_id": "kft-cccccccccccccccc",
+        "venue": "kalshi",
+        "book_id": "kalshi-book",
+        "sleeve_id": "trial-cccccccccccccccc",
+        "recipe_identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "recipe_label": "fixture",
+        "status": "passed",
+        "reason": "passed",
+        "at": "2026-12-12T15:00:00Z",
+        "assessment": {
+          "policy": "prospective-kalshi-event-v1",
+          "events": 0,
+          "minimum_events": 60,
+          "unsettled_events": 1,
+          "mean": 0.0425,
+          "sd": 0.2,
+          "t": 2.5,
+          "critical_t": 2.326,
+          "level": 0.01,
+          "programme_rule": "forward-trials-recorded-at-assessment-v1",
+          "programme": [
+            "kft-cccccccccccccccc"
+          ],
+          "programme_total": 5,
+          "maximum_drawdown": 0.125,
+          "drawdown_ceiling": 0.3,
+          "net_micros": 81500000,
+          "fee_micros": 12340000,
+          "window_sessions": 126,
+          "cycled_sessions": 124,
+          "brier": {
+            "markets": 70,
+            "market": 0.21,
+            "forecast_markets": 40,
+            "forecast": 0.18,
+            "market_on_forecast": 0.21
+          },
+          "returns": []
+        }
+      },
+      "promoted_sleeve": "promoted-cccccccccccccccc",
+      "promotion": "promoted",
+      "review": {
+        "schema": "",
+        "id": "",
+        "rule": "",
+        "book_id": "",
+        "sleeve_id": "",
+        "trial_id": "",
+        "day": "2026-12-14",
+        "at": "0001-01-01T00:00:00Z",
+        "action": "hold",
+        "scale": 0,
+        "reasons": [
+          "no_threshold_crossed"
+        ],
+        "capital_micros": 0,
+        "events": 0,
+        "net_micros": 0,
+        "mean": 0,
+        "drawdown": 0
+      }
+    }
+  },
   "programme": {
     "rule": "",
     "total": 0,

@@ -78,7 +78,8 @@ func loadForwardTrials(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	return forwardTrialsPane(e, r, time.Now()), nil
 }
 
-// forwardTrialsPane lists the trials, newest admission first. e is used only
+// forwardTrialsPane lists the stock trials, newest admission first, then
+// the Kalshi trials (kalshiTrialRows). e is used only
 // when a row's next-cycle detail loads. The web app's Trading › Forward trials
 // (web/src/sections/forwardTrials.ts) copies it; TestWebForwardTrialsFixture
 // keeps the two the same.
@@ -136,6 +137,7 @@ func forwardTrialsPane(e *tuiEnv, r service.ForwardTrialListing, now time.Time) 
 				}, nil
 			}})
 	}
+	pane.rows = append(pane.rows, kalshiTrialRows(r, now)...)
 	return pane
 }
 

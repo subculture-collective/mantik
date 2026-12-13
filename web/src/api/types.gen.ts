@@ -1329,6 +1329,122 @@ export namespace forwardtrial {
     outcome_deadline: string;
     declared_at: string;
   }
+  /**
+   * KalshiEventReturn is one settled Kalshi event in which the sleeve had a
+   * fill: its net result after fees over the most the sleeve had at risk in it.
+   */
+  export interface KalshiEventReturn {
+    event: string;
+    settled_at: string;
+    markets: number /* int */;
+    fills: number /* int */;
+    net_micros: number /* int64 */;
+    fee_micros: number /* int64 */;
+    at_risk_micros: number /* int64 */;
+    return: number /* float64 */;
+  }
+  /**
+   * KalshiBrier holds the diagnostics: Brier scores of the market's implied
+   * probability at the sleeve's first fill in each settled market, and of the
+   * sleeve's own forecast where its intent carried one. They are reported
+   * beside the result and decide nothing.
+   */
+  export interface KalshiBrier {
+    markets: number /* int */;
+    market?: number /* float64 */;
+    forecast_markets: number /* int */;
+    forecast?: number /* float64 */;
+    /**
+     * MarketOnForecast is the market's score on the forecast markets only,
+     * so the two can be compared.
+     */
+    market_on_forecast?: number /* float64 */;
+  }
+  /**
+   * KalshiAssessment is the evidence of one Kalshi trial's assessment.
+   */
+  export interface KalshiAssessment {
+    policy: string;
+    events: number /* int */;
+    minimum_events: number /* int */;
+    unsettled_events: number /* int */;
+    mean: number /* float64 */;
+    sd: number /* float64 */;
+    t: number /* float64 */;
+    critical_t: number /* float64 */;
+    level: number /* float64 */;
+    programme_rule: string;
+    /**
+     * Programme lists every trial ID, stock and Kalshi, counted in K.
+     */
+    programme: string[] | null;
+    programme_total: number /* int */;
+    maximum_drawdown: number /* float64 */;
+    drawdown_ceiling: number /* float64 */;
+    net_micros: number /* int64 */;
+    fee_micros: number /* int64 */;
+    window_sessions: number /* int */;
+    cycled_sessions: number /* int */;
+    brier: KalshiBrier;
+    returns: KalshiEventReturn[] | null;
+  }
+  /**
+   * KalshiOutcome is a Kalshi trial's concluded assessment: passed, failed or
+   * aborted_operational, with the reason and the whole evidence. It is written
+   * once and never changes. A pass is forward evidence on paper, not proof
+   * that the recipe makes money.
+   */
+  export interface KalshiOutcome {
+    schema: string;
+    trial_id: string;
+    venue: string;
+    book_id: string;
+    sleeve_id: string;
+    recipe_identity: string;
+    recipe_label: string;
+    status: string;
+    reason: string;
+    at: string;
+    assessment: KalshiAssessment;
+  }
+  /**
+   * KalshiReview is one daily overseer review of a promoted Kalshi sleeve. It
+   * is written once a New York day and never changes.
+   */
+  export interface KalshiReview {
+    schema: string;
+    id: string;
+    rule: string;
+    book_id: string;
+    sleeve_id: string;
+    trial_id: string;
+    day: string;
+    at: string;
+    action: string;
+    /**
+     * Scale multiplies the recipe's caps in the sleeve: 1 until a cut, 0.5
+     * after one, 0 once demoted or retired. It never rises.
+     */
+    scale: number /* float64 */;
+    reasons: string[] | null;
+    capital_micros: number /* int64 */;
+    events: number /* int */;
+    net_micros: number /* int64 */;
+    mean: number /* float64 */;
+    drawdown: number /* float64 */;
+  }
+  /**
+   * KalshiStanding is a Kalshi trial's outcome and what came of it.
+   * Promotion is "promoted" while a pass stands, "waiting" while the book has
+   * no unallocated balance for the promoted sleeve, "demoted" or "retired"
+   * once a review withdrew it, and empty when the trial did not pass.
+   */
+  export interface KalshiStanding {
+    outcome?: KalshiOutcome;
+    promoted_sleeve?: string;
+    promotion?: string;
+    review?: KalshiReview;
+  }
 }
 
 export namespace hostinfo {
@@ -1798,6 +1914,11 @@ export namespace service {
     decisions: forwardtrial.Decision[] | null;
     books: { [key: string]: ForwardTrialBook} | null;
     kalshi_trials: forwardtrial.KalshiTrial[] | null;
+    /**
+     * KalshiStandings holds each concluded Kalshi trial's outcome, its
+     * promotion and its promoted sleeve's latest review, by trial ID.
+     */
+    kalshi_standings: { [key: string]: forwardtrial.KalshiStanding} | null;
     programme: ForwardProgramme;
   }
   /**

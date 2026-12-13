@@ -73,6 +73,9 @@ type Memory struct {
 	forwardTrials              map[string]forwardtrial.Trial
 	forwardTrialOutcomes       map[string]forwardtrial.Outcome
 	kalshiForwardTrials        map[string]forwardtrial.KalshiTrial
+	kalshiTrialOutcomes        map[string]forwardtrial.KalshiOutcome
+	kalshiSleeveReviews        map[string]forwardtrial.KalshiReview
+	kalshiCycleDays            map[string]map[string]bool
 	cashRates                  map[string]map[string][]CashRate
 	cashRateResponses          map[string]CashRateResponse
 	tiingoDaily                map[string]map[string][]TiingoDaily
