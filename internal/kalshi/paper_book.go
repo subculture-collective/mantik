@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -45,6 +46,7 @@ type PaperBook struct {
 
 type paperSleeve struct {
 	label   string
+	recipe  string
 	capital int64
 	book    *NotionalBook
 }
@@ -53,6 +55,7 @@ type paperSleeve struct {
 type PaperSleeveReport struct {
 	ID            string         `json:"id"`
 	Label         string         `json:"label"`
+	Recipe        string         `json:"recipe,omitempty"`
 	CapitalMicros int64          `json:"capital_micros"`
 	EarnsCredit   bool           `json:"earns_credit"`
 	Credit        string         `json:"credit"`
@@ -87,6 +90,7 @@ type paperFill struct {
 type paperCancel struct {
 	OrderID string    `json:"order_id"`
 	At      time.Time `json:"at"`
+	Reason  string    `json:"reason,omitempty"`
 }
 
 type paperClock struct {
@@ -155,7 +159,7 @@ func (p *PaperBook) replay(c storage.KalshiBookCommand, rest []storage.KalshiBoo
 		if err := decodePayload(c.Payload, &v); err != nil {
 			return 0, err
 		}
-		return 0, p.applyOpen(c.Sleeve, v.Label, v.CapitalMicros, c.At)
+		return 0, p.applyOpen(c.Sleeve, v.Label, v.Recipe, v.CapitalMicros, c.At)
 	}
 	s, ok := p.sleeves[c.Sleeve]
 	if !ok {
@@ -175,6 +179,14 @@ func (p *PaperBook) replay(c storage.KalshiBookCommand, rest []storage.KalshiBoo
 		}
 		if v.Fills < 0 || v.Fills > len(rest) || len(c.Evidence) != 4 {
 			return 0, errors.New("order is missing its fills or evidence")
+		}
+		if q, ok := s.book.makers[v.Order.ID]; ok && q.Active && !q.PostOnly {
+			// A resting taker intent executed by the fill pass.
+			if q.Order != v.Order {
+				return 0, errors.New("executed order differs from its resting intent")
+			}
+			q.Active = false
+			s.book.makers[q.Order.ID] = q
 		}
 		fills := make([]SimFill, 0, v.Fills)
 		for _, f := range rest[:v.Fills] {
@@ -238,7 +250,7 @@ func (p *PaperBook) unallocated() int64 {
 	return p.initial - sum
 }
 
-func (p *PaperBook) applyOpen(id, label string, capital int64, at time.Time) error {
+func (p *PaperBook) applyOpen(id, label, recipe string, capital int64, at time.Time) error {
 	if _, ok := p.sleeves[id]; ok || id == "" {
 		return errors.New("sleeve is already open")
 	}
@@ -255,13 +267,21 @@ func (p *PaperBook) applyOpen(id, label string, capital int64, at time.Time) err
 	if err != nil {
 		return err
 	}
-	p.sleeves[id] = &paperSleeve{label: label, capital: capital, book: book}
+	p.sleeves[id] = &paperSleeve{label: label, recipe: recipe, capital: capital, book: book}
 	p.order = append(p.order, id)
 	return nil
 }
 
+// makerEvidence names an intent's source records. An intent placed by a
+// recipe without forecasts has no calibration or prediction to name.
 func makerEvidence(q MakerIntent) []string {
-	return []string{q.MarketSHA256, q.EventSHA256, q.BookSHA256, q.CalibrationSHA256, q.PredictionID}
+	out := []string{}
+	for _, h := range []string{q.MarketSHA256, q.EventSHA256, q.BookSHA256, q.CalibrationSHA256, q.PredictionID} {
+		if h != "" {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 func fillEvidence(f SimFill) []string {
@@ -313,16 +333,26 @@ func (p *PaperBook) Version() int64 { return p.version }
 // Paused reports the owner's pause.
 func (p *PaperBook) Paused() bool { return p.paused }
 
-// OpenSleeve funds a labelled sleeve from the unallocated paper balance.
+// OpenSleeve funds a labelled sleeve from the unallocated paper balance. The
+// cycle runs no recipe in it.
 func (p *PaperBook) OpenSleeve(id, label string, capitalMicros int64, at time.Time) error {
+	return p.OpenRecipeSleeve(id, label, "", capitalMicros, at)
+}
+
+// OpenRecipeSleeve funds a labelled sleeve that runs the recipe with the
+// given identity on the cycle. An empty identity runs no recipe.
+func (p *PaperBook) OpenRecipeSleeve(id, label, recipe string, capitalMicros int64, at time.Time) error {
 	if err := p.writable(); err != nil {
 		return err
 	}
-	c, err := command(storage.KalshiBookOpen, id, at, nil, storage.KalshiSleeveOpen{Label: label, CapitalMicros: capitalMicros})
+	if recipe != "" && (len(recipe) != 64 || strings.Trim(recipe, "0123456789abcdef") != "") {
+		return errors.New("sleeve recipe must be a recipe identity")
+	}
+	c, err := command(storage.KalshiBookOpen, id, at, nil, storage.KalshiSleeveOpen{Label: label, CapitalMicros: capitalMicros, Recipe: recipe})
 	if err != nil {
 		return err
 	}
-	if err := p.applyOpen(id, label, capitalMicros, at); err != nil {
+	if err := p.applyOpen(id, label, recipe, capitalMicros, at); err != nil {
 		return err
 	}
 	p.pending = append(p.pending, c)
@@ -417,6 +447,12 @@ func (p *PaperBook) PlaceWeatherMaker(ctx context.Context, store WeatherTradingS
 
 // CancelMaker withdraws one active quote in a sleeve.
 func (p *PaperBook) CancelMaker(sleeve, id string, at time.Time) error {
+	return p.CancelIntent(sleeve, id, "", at)
+}
+
+// CancelIntent withdraws one resting intent in a sleeve, maker or taker, and
+// records why.
+func (p *PaperBook) CancelIntent(sleeve, id, reason string, at time.Time) error {
 	s, err := p.sleeve(sleeve)
 	if err != nil {
 		return err
@@ -425,7 +461,7 @@ func (p *PaperBook) CancelMaker(sleeve, id string, at time.Time) error {
 	if !ok {
 		return errors.New("no active maker quote")
 	}
-	c, err := command(storage.KalshiBookCancel, sleeve, at, makerEvidence(q), paperCancel{id, at})
+	c, err := command(storage.KalshiBookCancel, sleeve, at, makerEvidence(q), paperCancel{id, at, reason})
 	if err != nil {
 		return err
 	}
@@ -480,6 +516,153 @@ func (p *PaperBook) Settle(ctx context.Context, store SettlementReader, sleeve, 
 	return errors.New("settled market has no retained result")
 }
 
+// SettleResult pays a sleeve's position in one market from the general table
+// of official results, as Settle does from the weather table. Settling an
+// already settled market records nothing; an unscored result settles
+// nothing and returns ErrUnscoredResult.
+func (p *PaperBook) SettleResult(ctx context.Context, store ResultReader, sleeve, ticker string, at time.Time) error {
+	s, err := p.sleeve(sleeve)
+	if err != nil {
+		return err
+	}
+	_, done := s.book.settlements[ticker]
+	var r storage.KalshiResult
+	if err := s.book.SettleResult(ctx, resultCapture{store, &r}, ticker, at); err != nil || done {
+		return err
+	}
+	c, err := command(storage.KalshiBookSettlement, sleeve, at, []string{r.SHA256}, paperSettlement{r.MarketTicker, r.Outcome == storage.KalshiOutcomeYes, r.SettledAt, r.ObservedAt, r.SHA256, at})
+	if err != nil {
+		p.stale = true
+		return err
+	}
+	p.pending = append(p.pending, c)
+	return nil
+}
+
+// resultCapture keeps the result SettleResult read, to record it.
+type resultCapture struct {
+	ResultReader
+	row *storage.KalshiResult
+}
+
+func (c resultCapture) KalshiResultAsOf(ctx context.Context, ticker string, at time.Time) (storage.KalshiResult, bool, error) {
+	r, ok, err := c.ResultReader.KalshiResultAsOf(ctx, ticker, at)
+	*c.row = r
+	return r, ok, err
+}
+
+// PlaceIntent records a recipe's intent in a sleeve as a resting intent and
+// reserves its cash. A post-only intent is a maker quote that stays pending
+// until it is cancelled, expires or its market settles. Any other intent is
+// a taker intent: FillTaker executes it against the next recorded book. An
+// intent without the maker policy's provenance records the market, event
+// and book hashes it was decided from. Repeating a placed intent records
+// nothing.
+func (p *PaperBook) PlaceIntent(sleeve string, in RecipeIntent, marketSHA256, eventSHA256, bookSHA256 string) error {
+	s, err := p.sleeve(sleeve)
+	if err != nil {
+		return err
+	}
+	q := MakerIntent{MarketSHA256: marketSHA256, EventSHA256: eventSHA256, BookSHA256: bookSHA256, Order: in.Order, PostOnly: in.PostOnly, Active: true, ExpiresAt: in.ExpiresAt, ReservedMicros: in.ReservedMicros, FeeBoundMicros: in.FeeBoundMicros}
+	if in.Maker != nil {
+		q = *in.Maker
+		if q.Order != in.Order || q.PostOnly != in.PostOnly || !q.ExpiresAt.Equal(in.ExpiresAt) || q.ReservedMicros != in.ReservedMicros || !q.Active {
+			return errors.New("intent differs from its maker provenance")
+		}
+	}
+	if old, ok := s.book.makers[q.Order.ID]; ok {
+		if old.Order != q.Order {
+			return errors.New("intent identity conflicts")
+		}
+		return nil
+	}
+	if _, ok := s.book.orders[q.Order.ID]; ok {
+		return errors.New("intent identity conflicts")
+	}
+	if p.paused {
+		return ErrPaperBookPaused
+	}
+	for _, h := range []string{q.MarketSHA256, q.EventSHA256, q.BookSHA256} {
+		if len(h) != 64 {
+			return errors.New("intent needs its market, event and book hashes")
+		}
+	}
+	c, err := command(storage.KalshiBookOrder, sleeve, q.Order.At, makerEvidence(q), paperOrder{Order: q.Order, At: q.Order.At, Maker: &q})
+	if err != nil {
+		return err
+	}
+	if err := s.book.restoreMaker(q); err != nil {
+		return err
+	}
+	p.pending = append(p.pending, c)
+	return nil
+}
+
+// FillTaker executes a resting taker intent as a taker order at the clock
+// at, against the newest book recorded by then, and records the order and
+// its fills as Execute does. The intent's reserve is released first; what
+// does not fill is not kept. A failed execution leaves the intent resting.
+func (p *PaperBook) FillTaker(ctx context.Context, store SimulationStore, sleeve, id string, at time.Time, event EventObservation) ([]SimFill, error) {
+	s, err := p.sleeve(sleeve)
+	if err != nil {
+		return nil, err
+	}
+	q, ok := s.book.makers[id]
+	if !ok || !q.Active || q.PostOnly {
+		return nil, errors.New("no resting taker intent")
+	}
+	if p.paused {
+		return nil, ErrPaperBookPaused
+	}
+	q.Active = false
+	s.book.makers[id] = q
+	fills, err := p.Execute(ctx, store, sleeve, q.Order, at, event)
+	if err != nil && !p.stale {
+		q.Active = true
+		s.book.makers[id] = q
+	}
+	return fills, err
+}
+
+// PaperSleeve names one sleeve and the recipe it runs.
+type PaperSleeve struct {
+	ID, Label, Recipe string
+	CapitalMicros     int64
+}
+
+// Sleeves lists the book's sleeves in the order they were opened.
+func (p *PaperBook) Sleeves() []PaperSleeve {
+	out := make([]PaperSleeve, 0, len(p.order))
+	for _, id := range p.order {
+		s := p.sleeves[id]
+		out = append(out, PaperSleeve{id, s.label, s.recipe, s.capital})
+	}
+	return out
+}
+
+// SleeveState copies one sleeve's cash, positions, resting intents and
+// settled markets, as a recipe snapshot holds them.
+func (p *PaperBook) SleeveState(sleeve string) (SleeveState, error) {
+	s, ok := p.sleeves[sleeve]
+	if !ok {
+		return SleeveState{}, errors.New("sleeve is not open")
+	}
+	return s.book.SleeveState(), nil
+}
+
+// SleeveRealized is a sleeve's realized result in the markets settled at or
+// after since: payouts and sale proceeds less purchase costs and fees.
+func (p *PaperBook) SleeveRealized(sleeve string, since time.Time) (int64, error) {
+	s, ok := p.sleeves[sleeve]
+	if !ok {
+		return 0, errors.New("sleeve is not open")
+	}
+	return s.book.realizedSince(since), nil
+}
+
+// InitialMicros is the book's paper balance.
+func (p *PaperBook) InitialMicros() int64 { return p.initial }
+
 // settlementCapture keeps the rows Settle read, to record the one it used.
 type settlementCapture struct {
 	SettlementReader
@@ -523,7 +706,7 @@ func (p *PaperBook) Report() PaperBookReport {
 	r := PaperBookReport{Kind: PaperBookKind, BookID: p.id, Version: p.version, Paused: p.paused, SimulationVersion: SimulationVersion, InitialMicros: p.initial, UnallocatedMicros: p.unallocated(), Sleeves: []PaperSleeveReport{}}
 	for _, id := range p.order {
 		s := p.sleeves[id]
-		sr := PaperSleeveReport{ID: id, Label: s.label, CapitalMicros: s.capital, EarnsCredit: s.label != storage.KalshiSleeveRehearsal, Report: s.book.Report()}
+		sr := PaperSleeveReport{ID: id, Label: s.label, Recipe: s.recipe, CapitalMicros: s.capital, EarnsCredit: s.label != storage.KalshiSleeveRehearsal, Report: s.book.Report()}
 		switch s.label {
 		case storage.KalshiSleeveRehearsal:
 			sr.Credit = "none: a rehearsal sleeve earns no credit"

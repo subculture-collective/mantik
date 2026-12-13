@@ -112,7 +112,9 @@ quotes and zero fees or slippage.
   The [paper book](docs/reference/kalshi-book.md) keeps those books in
   PostgreSQL as labelled sleeves of one paper balance, replayed from an
   append-only command log; `mantik kalshi-book` creates, shows, pauses and
-  resumes one.
+  resumes one, and adds a rehearsal sleeve that runs a recipe.
+  `serve --kalshi-cycle` runs each sleeve's recipe every 15 minutes under its
+  safety checks, with taker fills, expiry and settlement, and no model.
   `mantik kalshi-history-check` replays the longshot recipe over settled
   markets as a [filter that earns no credit](docs/reference/kalshi-history-check.md).
 - **Advisory research desk**: [bounded model tools](docs/reference/research-desk.md)
@@ -290,6 +292,7 @@ The background workers are off by default. Each is a `mantik serve` flag:
 | `--theory-check` + `--market-scan-credentials-file` + `--theory-check-journal` | Runs each kept theory through the engine on about five years of daily bars and records it as a lead or dropped; a filter for research, not evidence, with no trading authority. Shares the market scan's credentials file, which it may use without `--market-scan`; `--theory-check-cash` sets each run's opening cash (default 1000) ([reference](docs/reference/theory-check.md)) |
 | `--kalshi-weather` + `--kalshi-weather-journal` | Forecasts each supported next-day Kalshi weather market once, from 10:00 New York time, and records Kalshi's result after the market settles, so the weather model's calibration grows by itself; reads public data without credentials and has no trading authority ([reference](docs/reference/kalshi-weather.md#the-weather-worker)) |
 | `--kalshi-collect` + `--kalshi-journal` | Collects every page of open Kalshi markets, each market's event (fee terms, mutual exclusivity) and its current book for each series in `--kalshi-series` (default `KXHIGHCHI,KXHIGHNY`) every `--kalshi-collect-interval` (default 15m); reads public data without credentials and has no trading authority ([reference](docs/reference/kalshi-data.md#the-collection-worker)) |
+| `--kalshi-cycle` + `--kalshi-cycle-book` | Runs every sleeve of the named Kalshi paper book every `--kalshi-cycle-interval` (default 15m): taker fills against the next recorded book, expiry, settlement from official results, then each sleeve's recipe under its caps, stale-data limits, daily loss brakes and the owner's pause; reads stored records only, calls no model and places no real order ([reference](docs/reference/kalshi-book.md#the-cycle)) |
 | `--paper-account-credentials-file` + `--paper-account-id` | Shows the Alpaca paper account and stock prices in the terminal app, read-only ([reference](docs/reference/alpaca-paper.md#account-view)) |
 | `--automatic-paper-retention` | Archives and retires sealed decisions and outcomes, rotates feed sources and moves old social posts, finished social research and finished insider-filing cases to an archive, at half of each working limit ([reference](docs/reference/paper-record-archives.md#automatic-retention)) |
 

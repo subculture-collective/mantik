@@ -72,6 +72,8 @@ type NotionalBook struct {
 	consumed           map[string]int64
 	orders             map[string]executed
 	settlements        map[string]bool
+	settledAt          map[string]time.Time
+	payouts            map[string]int64
 	fills              []SimFill
 }
 
@@ -495,6 +497,10 @@ func (b *NotionalBook) applySettlement(ticker string, yes bool, at time.Time) er
 	delete(b.positions, r.MarketTicker+"/yes")
 	delete(b.positions, r.MarketTicker+"/no")
 	b.settlements[r.MarketTicker] = r.Yes
+	if b.settledAt == nil {
+		b.settledAt, b.payouts = map[string]time.Time{}, map[string]int64{}
+	}
+	b.settledAt[r.MarketTicker], b.payouts[r.MarketTicker] = at, payout
 	for id, q := range b.makers {
 		if q.Order.MarketTicker == r.MarketTicker {
 			q.Active = false
@@ -504,6 +510,30 @@ func (b *NotionalBook) applySettlement(ticker string, yes bool, at time.Time) er
 	b.eventAt = at
 	b.last = at
 	return nil
+}
+
+// realizedSince is the net cash of the markets settled at or after since:
+// payouts and sale proceeds less purchase costs and fees. A negative value is
+// a realized loss. Positions in markets not yet settled count nothing.
+func (b *NotionalBook) realizedSince(since time.Time) int64 {
+	sum := int64(0)
+	for ticker, at := range b.settledAt {
+		if !at.Before(since) {
+			sum += b.payouts[ticker]
+		}
+	}
+	for _, f := range b.fills {
+		at, ok := b.settledAt[f.MarketTicker]
+		if !ok || at.Before(since) {
+			continue
+		}
+		value := f.Contracts * f.PriceMicros
+		if f.Action == "buy" {
+			value = -value
+		}
+		sum += value - f.FeeMicros
+	}
+	return sum
 }
 
 // Report copies the separate simulation book. It is excluded from SPY by type

@@ -66,10 +66,12 @@ type KalshiBookSleeve struct {
 	OpenedSeq     int64  `json:"opened_seq"`
 }
 
-// KalshiSleeveOpen is the payload of an open command.
+// KalshiSleeveOpen is the payload of an open command. Recipe, when set, is
+// the identity (SHA-256) of the Kalshi recipe the cycle runs in the sleeve.
 type KalshiSleeveOpen struct {
 	Label         string `json:"label"`
 	CapitalMicros int64  `json:"capital_micros"`
+	Recipe        string `json:"recipe,omitempty"`
 }
 
 // KalshiBookCommand is one append-only log entry. Seq is assigned by the
@@ -181,6 +183,9 @@ func validateKalshiBookBatch(book KalshiBook, sleeves []KalshiBookSleeve, versio
 		var o KalshiSleeveOpen
 		if json.Unmarshal(c.Payload, &o) != nil || !slices.Contains([]string{KalshiSleeveRehearsal, KalshiSleeveTrial, KalshiSleevePromoted}, o.Label) || o.CapitalMicros <= 0 || o.CapitalMicros > book.InitialMicros-allocated {
 			return nil, nil, fmt.Errorf("%w: open needs a label and capital within the unallocated balance", ErrInvalidKalshiRecord)
+		}
+		if o.Recipe != "" && !kalshiEvidenceHash.MatchString(o.Recipe) {
+			return nil, nil, fmt.Errorf("%w: open names a recipe that is not a SHA-256 identity", ErrInvalidKalshiRecord)
 		}
 		if open[c.Sleeve] {
 			return nil, nil, fmt.Errorf("%w: sleeve %q is already open", ErrInvalidKalshiRecord, c.Sleeve)

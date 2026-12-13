@@ -31,6 +31,10 @@ func TestKalshiBookCLIArguments(t *testing.T) {
 		{"kalshi-book", "--database-url", "postgres://unused", "--action", "open", "--book", "b", "--capital", "5"},
 		{"kalshi-book", "--database-url", "postgres://unused", "--action", "close", "--book", "b"},
 		{"kalshi-book", "--database-url", "postgres://unused", "--action", "show"},
+		{"kalshi-book", "--database-url", "postgres://unused", "--action", "add-rehearsal", "--book", "b"},
+		{"kalshi-book", "--database-url", "postgres://unused", "--action", "add-rehearsal", "--book", "b", "--recipe", "kalshi-unknown-v1"},
+		{"kalshi-book", "--database-url", "postgres://unused", "--action", "add-rehearsal", "--book", "b", "--recipe", "kalshi-longshot-v1", "--label", "trial"},
+		{"kalshi-book", "--database-url", "postgres://unused", "--action", "show", "--book", "b", "--recipe", "kalshi-longshot-v1"},
 	} {
 		if err := Run(context.Background(), args, &out, &errOut); err == nil {
 			t.Fatal("accepted", args)
@@ -161,8 +165,17 @@ func TestPostgresContractsKalshiBookCLI(t *testing.T) {
 	if r := run("--action", "resume"); r.Paused || r.Version != 8 {
 		t.Fatal(r)
 	}
+	registry, err := kalshi.DefaultRecipeRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, identity, _ := registry.LookupLabel("kalshi-weather-maker-v1")
+	added := run("--action", "add-rehearsal", "--recipe", "kalshi-weather-maker-v1", "--capital", "100")
+	if s := added.Sleeves[2]; added.Version != 9 || s.ID != "rehearsal-kalshi-weather-maker-v1" || s.Label != storage.KalshiSleeveRehearsal || s.Recipe != identity || s.EarnsCredit || s.CapitalMicros != 100000000 {
+		t.Fatal(added)
+	}
 	shown := run("--action", "show")
-	if shown.Version != 8 || !reflect.DeepEqual(shown.Sleeves[1].Report.Positions, want.Sleeves[1].Report.Positions) || shown.Sleeves[1].Report.CashMicros != want.Sleeves[1].Report.CashMicros || len(shown.Sleeves[1].Report.Fills) != 2 {
+	if shown.Version != 9 || shown.Sleeves[2].Recipe != identity || !reflect.DeepEqual(shown.Sleeves[1].Report.Positions, want.Sleeves[1].Report.Positions) || shown.Sleeves[1].Report.CashMicros != want.Sleeves[1].Report.CashMicros || len(shown.Sleeves[1].Report.Fills) != 2 {
 		t.Fatal(shown)
 	}
 }

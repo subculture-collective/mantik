@@ -119,6 +119,7 @@ func kalshiPaperBookContracts(t *testing.T, s KalshiPaperBookStore) {
 		"unknown kind":    {paperCommand("transfer", "alpha", nil, `{}`)},
 		"unopened sleeve": {paperCommand(KalshiBookExpiry, "alpha", nil, `{}`)},
 		"bad label":       {open("alpha", "live", "1")},
+		"bad recipe":      {paperCommand(KalshiBookOpen, "alpha", nil, `{"label":"trial","capital_micros":1,"recipe":"kalshi-longshot-v1"}`)},
 		"over balance":    {open("alpha", "trial", "100000001")},
 		"two opens":       {open("alpha", "trial", "1"), open("alpha", "trial", "1")},
 		"order no hash":   {open("alpha", "trial", "1"), paperCommand(KalshiBookOrder, "alpha", nil, `{}`)},
@@ -132,7 +133,7 @@ func kalshiPaperBookContracts(t *testing.T, s KalshiPaperBookStore) {
 		}
 	}
 	version, err := s.AppendKalshiBookCommands(ctx, "paper", 0, []KalshiBookCommand{
-		open("alpha", KalshiSleeveRehearsal, "40000000"),
+		paperCommand(KalshiBookOpen, "alpha", nil, `{"label":"rehearsal","capital_micros":40000000,"recipe":"`+hash+`"}`),
 		paperCommand(KalshiBookOrder, "alpha", []string{hash, hash, hash, hash}, `{"fills":1}`),
 		paperCommand(KalshiBookFill, "alpha", []string{hash, hash, hash}, `{"fill":{}}`),
 	})
@@ -160,6 +161,9 @@ func kalshiPaperBookContracts(t *testing.T, s KalshiPaperBookStore) {
 		if c.Seq != int64(i+1) || !c.At.Equal(time.Date(2026, 1, 2, 3, 4, 5, 123456000, time.UTC)) || c.Evidence == nil {
 			t.Fatal(i, c)
 		}
+	}
+	if !strings.Contains(string(log.Commands[0].Payload), hash) {
+		t.Fatal("the sleeve's recipe was not kept", string(log.Commands[0].Payload))
 	}
 	if log.Commands[4].Sleeve != "" || log.Commands[4].Kind != KalshiBookPause || len(log.Commands[1].Evidence) != 4 {
 		t.Fatal(log.Commands)

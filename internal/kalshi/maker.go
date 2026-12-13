@@ -61,6 +61,17 @@ type WeatherTradingStore interface {
 	WeatherHistory
 }
 
+// activeMakers counts resting intents; a sleeve holds at most 512 at once.
+func (b *NotionalBook) activeMakers() int {
+	n := 0
+	for _, q := range b.makers {
+		if q.Active {
+			n++
+		}
+	}
+	return n
+}
+
 func (b *NotionalBook) pendingMakerMicros() int64 {
 	sum := int64(0)
 	for _, q := range b.makers {
@@ -102,10 +113,12 @@ func (b *NotionalBook) CancelMaker(id string, at time.Time) error {
 	return nil
 }
 
-// restoreMaker puts a recorded quote back with the effects PlaceWeatherMaker had.
+// restoreMaker puts a recorded intent back with the effects PlaceWeatherMaker
+// had. A post-only intent is a maker quote; any other is a taker intent that
+// rests until the cycle's fill pass executes it against a later book.
 func (b *NotionalBook) restoreMaker(q MakerIntent) error {
 	at := q.Order.At
-	if _, ok := b.makers[q.Order.ID]; ok || q.Order.ID == "" || len(q.Order.ID) > 128 || !q.Active || !q.PostOnly || at.IsZero() || at.Before(b.last) || !q.ExpiresAt.After(at) || q.ReservedMicros <= 0 || len(b.makers) >= 512 {
+	if _, ok := b.makers[q.Order.ID]; ok || q.Order.ID == "" || len(q.Order.ID) > 128 || !q.Active || at.IsZero() || at.Before(b.last) || !q.ExpiresAt.After(at) || q.ReservedMicros <= 0 || b.activeMakers() >= 512 {
 		return errors.New("invalid recorded maker quote")
 	}
 	if _, done := b.settlements[q.Order.MarketTicker]; done {
@@ -136,7 +149,7 @@ func (b *NotionalBook) PlaceWeatherMaker(ctx context.Context, store WeatherTradi
 		copy := old
 		return MakerDecision{Intent: &copy}, nil
 	}
-	if store == nil || id == "" || len(id) > 128 || at.IsZero() || at.Before(b.last) || !policy.valid() || len(b.makers) >= 512 {
+	if store == nil || id == "" || len(id) > 128 || at.IsZero() || at.Before(b.last) || !policy.valid() || b.activeMakers() >= 512 {
 		return MakerDecision{}, errors.New("invalid maker decision")
 	}
 	if _, done := b.settlements[ticker]; done {

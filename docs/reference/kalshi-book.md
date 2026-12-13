@@ -20,6 +20,12 @@ keeps its own cash, positions, quotes and fills. Its label is fixed:
 
 The sum of the sleeves' capital cannot exceed the book's paper balance.
 
+A sleeve can name the [recipe](kalshi-recipes.md) the cycle runs in it. The
+`open` command stores the recipe's identity, the SHA-256 of its declaration,
+so a sleeve keeps running the same version: a changed recipe is a new
+identity and needs a new sleeve. A sleeve with no recipe is never asked for
+intents, but the cycle still fills, expires and settles what it holds.
+
 ## Command log
 
 The book is an append-only log of commands. Loading a book replays the log
@@ -28,11 +34,11 @@ that wrote it. Commands:
 
 | Kind | What it records | Evidence hashes |
 | --- | --- | --- |
-| `open` | A sleeve, its label and capital | none |
-| `order` | A taker order and its cutoff, with the number of fills that follow; or a maker quote | taker: market, series, event, book; maker: market, event, book, calibration, prediction |
+| `open` | A sleeve, its label and capital, and the recipe it runs, if any | none |
+| `order` | A taker order and its cutoff, with the number of fills that follow; or a resting intent: a maker quote, or a taker intent waiting for the next book | taker order: market, series, event, book; resting intent: market, event, book, and the calibration and prediction when a forecast was used |
 | `fill` | One taker fill, right after its order | book, series, event |
-| `cancel` | A maker quote withdrawn | the quote's hashes |
-| `expiry` | Elapsed maker quotes ended at a clock | none |
+| `cancel` | A resting intent withdrawn, with the reason when the cycle withdrew it | the intent's hashes |
+| `expiry` | Elapsed resting intents ended at a clock | none |
 | `settlement` | Kalshi's official result for one market | the retained result |
 | `pause`, `resume` | The owner's pause, for the whole book | none |
 
@@ -44,8 +50,79 @@ checked against its sources later.
 
 A paused book refuses new orders and maker quotes. Cancels, expiry and
 settlement still apply, so a pause never strands risk. Maker quotes never
-fill yet (maker fills are later work), and no worker runs the book on a
-schedule yet.
+fill yet: maker fills from trade prints are
+[#409](https://github.com/subculture-collective/mantik/issues/409).
+
+## The cycle
+
+`mantik serve --kalshi-cycle --kalshi-cycle-book <book>` runs every sleeve
+of one paper book every `--kalshi-cycle-interval` (default 15 minutes). The
+worker reads stored records only, so collection (`--kalshi-collect`) and,
+for weather recipes, forecasts (`--kalshi-weather`) must run too. It calls
+no model and places no real order, so it keeps running when every model is
+unavailable. Each run, at one clock:
+
+1. **Fills.** Each resting taker intent executes as a taker order against
+   the newest book recorded after it was placed and before it expired, at
+   that book's clock (oldest book first). Without such a book it keeps
+   resting. Whatever does not fill is dropped, as with any taker order. An
+   intent whose market closed, or whose fee evidence is missing, is
+   cancelled with reason `fill_refused` or `fill_evidence_unavailable`.
+2. **Maker fills.** Not yet: the `kalshi.CycleOptions.MakerFills` hook is
+   where #409 fills post-only intents from trade prints, before expiry.
+3. **Expiry** of every intent past its expiry time.
+4. **Settlement** of each market the sleeve holds or quotes, from the
+   general table of official results (`PaperBook.SettleResult`). An
+   unscored result (a voided market) settles nothing and is reported.
+5. **Snapshot.** One as-of read for all sleeves: the open markets in any
+   sleeve's recipe scope, each one's newest book and event terms, and the
+   weather forecasts and outcomes when a recipe reads forecasts.
+6. **Safety checks**, per sleeve with a known recipe, in this order:
+   - no fresh data: if the newest open market, the newest book or (for a
+     recipe that reads forecasts) the newest forecast in its scope is older
+     than the recipe's stale-data limit, every resting intent in the sleeve
+     is cancelled with reason `no_fresh_market`, `no_fresh_book` or
+     `no_fresh_forecast`, and the sleeve asks for nothing;
+   - the owner's pause (`mantik kalshi-book --action pause`) stops new
+     intents;
+   - the daily loss brake: when the sleeve's realized result since
+     midnight New York time is a loss at or above the recipe's brake, or
+     the whole book's is at or above 2.5% of its balance, the sleeve asks
+     for nothing. The realized result counts the markets settled that day:
+     payouts and sale proceeds less purchase costs and fees.
+7. **Recipe.** The recipe gets the snapshot and the sleeve's own state
+   (`kalshi.RunRecipe`). Each decision's intents are checked together
+   against the caps: exposure is resting reserves plus $1 a contract held,
+   and a buy counts $1 a contract. The caps are the recipe's per market,
+   per event and per sleeve, and the book's: 5% of its balance across all
+   sleeves (the maker policy's risk cap; the code refuses more than 20%).
+   A decision that would break a cap is refused with the cap's name. The
+   rest are written as resting intents: post-only intents as maker quotes,
+   others as taker intents for the next run's fill pass.
+8. **Watches.** Each market a sleeve holds or quotes is recorded with
+   `WatchKalshiResults`, so the collection worker asks Kalshi for its
+   result after close.
+
+The worker then saves the book at the version it read. If another writer
+saved first, such as `kalshi-book --action pause`, it reloads the book and
+runs once more. Because intents and fills are saved only with the version
+check, a restart resumes from the stored book: a resting intent makes its
+recipe abstain, an executed order is not executed again and a settled
+market is not paid again.
+
+`mantik readiness --scope kalshi_cycle`, `/v1/readiness/kalshi_cycle` and
+`/readyz?scope=kalshi_cycle` report the `kalshi_cycle` capability:
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| `not_configured` | `kalshi_cycle_not_configured` | The service runs without `--kalshi-cycle` |
+| `ready` | `kalshi_cycle_running` | A cycle in which every sleeve succeeded finished in the last two intervals |
+| `degraded` | `kalshi_cycle_not_started` | No cycle has succeeded yet, and the worker started less than two intervals ago |
+| `degraded` | `kalshi_cycle_stale` | No cycle has succeeded in the last two intervals |
+
+Each run is logged with what it did in every sleeve: fills, expired and
+cancelled intents with reasons, settlements, placed intents, refusals by
+cap, abstentions by reason, and why a sleeve placed nothing (`stopped`).
 
 ## Versions
 
@@ -74,6 +151,7 @@ without evidence, and a command for a sleeve that was never opened.
 ```sh
 mantik kalshi-book --action init --book weather --balance 1000
 mantik kalshi-book --action open --book weather --sleeve rehearsal --label rehearsal --capital 100
+mantik kalshi-book --action add-rehearsal --book weather --recipe kalshi-weather-maker-v1
 mantik kalshi-book --action show --book weather
 mantik kalshi-book --action pause --book weather
 mantik kalshi-book --action resume --book weather
@@ -82,7 +160,12 @@ mantik kalshi-book --action resume --book weather
 The command reads `--database-url`, or `DATABASE_URL` when the flag is
 absent. Balances and capital are dollar amounts such as `250` or `12.50`.
 `init` is repeatable with the same balance and refused with another one.
+`add-rehearsal` opens a no-credit rehearsal sleeve that runs the named
+recipe (`kalshi-weather-maker-v1` or `kalshi-longshot-v1`, with their default
+parameters) on the cycle; its sleeve ID defaults to `rehearsal-<recipe>` and
+its capital to $1,000. `open` takes `--recipe` too.
 Every action prints the book's report as JSON: kind `kalshi_paper_book`, the
 version, whether it is paused, the paper balance and unallocated balance, and
-one entry per sleeve with its label, credit and notional report. Like the
+one entry per sleeve with its label, recipe identity, credit and notional
+report. Like the
 notional report it has no return field and is never compared with SPY.

@@ -65,6 +65,10 @@ type ServiceOptions struct {
 	// interval. Its readiness is reported under kalshi_collection; when nil
 	// the capability is not_configured.
 	KalshiCollect *KalshiCollectWorker
+	// KalshiCycle runs the sleeves of a Kalshi paper book on an interval.
+	// Its readiness is reported under kalshi_cycle; when nil the capability
+	// reports not_configured.
+	KalshiCycle *KalshiCycleWorker
 }
 
 func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy) http.Handler {
@@ -75,7 +79,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	policy, acquisitions, references, bars, bluesky, secCopy := opts.Policy, opts.Acquisitions, opts.References, opts.Daily, opts.Bluesky, opts.SecCopy
 	paperBroker := opts.PaperBroker
 	followExit := opts.FollowExit
-	workers := readinessWorkers{bars: bars, bluesky: bluesky, secCopy: secCopy, secMarket: opts.SecMarket, followExit: followExit, marketScan: opts.MarketScan, theoryCheck: opts.TheoryCheck, kalshiWeather: opts.KalshiWeather, kalshiCollect: opts.KalshiCollect}
+	workers := readinessWorkers{bars: bars, bluesky: bluesky, secCopy: secCopy, secMarket: opts.SecMarket, followExit: followExit, marketScan: opts.MarketScan, theoryCheck: opts.TheoryCheck, kalshiWeather: opts.KalshiWeather, kalshiCollect: opts.KalshiCollect, kalshiCycle: opts.KalshiCycle}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/feed-readiness-policy", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, struct {

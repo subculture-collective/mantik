@@ -214,6 +214,36 @@ func (r *RecipeRegistry) Lookup(identity string) (Recipe, bool) {
 	return recipe, ok
 }
 
+// LookupLabel returns the recipe registered under a label, such as
+// kalshi-weather-maker-v1, and its identity.
+func (r *RecipeRegistry) LookupLabel(label string) (Recipe, string, bool) {
+	identity, ok := r.byLabel[label]
+	if !ok {
+		return nil, "", false
+	}
+	return r.byIdentity[identity], identity, true
+}
+
+// DefaultRecipeRegistry holds the recipes the cycle can run, each with its
+// default parameters: kalshi-weather-maker-v1 and kalshi-longshot-v1.
+func DefaultRecipeRegistry() (*RecipeRegistry, error) {
+	registry := NewRecipeRegistry()
+	maker, err := DefaultWeatherMakerRecipe()
+	if err != nil {
+		return nil, err
+	}
+	longshot, err := DefaultLongshotRecipe()
+	if err != nil {
+		return nil, err
+	}
+	for _, recipe := range []Recipe{maker, longshot} {
+		if _, err := registry.Register(recipe); err != nil {
+			return nil, err
+		}
+	}
+	return registry, nil
+}
+
 // RecipeSnapshot is one as-of view of the retained public record and the
 // sleeve's own state. It is a plain value: nothing in it reads more data.
 // Calibration is derived inside the snapshot from Forecasts and Outcomes, so

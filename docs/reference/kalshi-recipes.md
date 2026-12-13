@@ -29,9 +29,11 @@ the identity; changing any value does.
 | `max_market_age_ns`, `max_book_age_ns`, `max_forecast_age_ns` | Stale-data limits, each at most a day. A forecast age of 0 declares that the recipe reads no forecasts. |
 | `daily_loss_brake_micros` | The sleeve's daily loss brake, at most its cap. |
 
-The recipe declares these conditions and its identity includes them. The cycle
-([#406](https://github.com/subculture-collective/mantik/issues/406)) enforces
-them; recipes do not run on a schedule yet.
+The recipe declares these conditions and its identity includes them. The
+[cycle](kalshi-book.md#the-cycle) enforces them in each sleeve that runs the
+recipe, together with the paper book's own cap and loss brake.
+`DefaultRecipeRegistry` holds the recipes the cycle can run, by identity and
+by label.
 
 ## Evaluation
 
