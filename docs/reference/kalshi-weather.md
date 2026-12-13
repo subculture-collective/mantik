@@ -1,8 +1,9 @@
 # Weather probabilities and outcome calibration
 
 Issue #87 adds an opt-in research path for Kalshi daily-high temperature
-markets. It does not place orders, size positions, simulate fills or enable a
-worker. Forecasts are real provider inputs when collected; the fixed model is
+markets. It does not place orders, size positions or simulate fills. Since
+#403 a service worker forecasts and settles these markets on a schedule
+([below](#the-weather-worker)). Forecasts are real provider inputs when collected; the fixed model is
 an **unqualified baseline**. Brier scores and buckets measure its calibration
 after settlement. They do not establish profitability or forecast accuracy in
 advance, and they do not automatically refit the model.
@@ -107,8 +108,8 @@ Their full help is available through:
 Run `kalshi-weather-predict` with a supported next-day ticker obtained from
 `kalshi-collect`. After the venue finalizes that same ticker, run
 `kalshi-weather-settle`. Run `kalshi-weather-calibration` to report retained
-outcomes without any network request. There is no automatic forecast or
-settlement scheduler in this slice.
+outcomes without any network request. The weather worker below runs the first
+two on a schedule.
 
 Calibration accepts `--model-version` (defaults to `daily-high-normal-v1`)
 and an optional RFC3339 `--as-of` cutoff. Only predictions stored by the cutoff
@@ -123,6 +124,60 @@ The report includes prediction, settled and pending counts, mean Brier score
 and mean Brier score. Empty buckets and an aggregate with no settled outcomes
 have null metrics. Versions are not pooled. Reports do not mutate predictions
 or fetch newer provider data.
+
+## The weather worker
+
+`mantik serve --kalshi-weather --kalshi-weather-journal=<dir>` runs the
+forecasts and settlements without anyone running commands (#403). The
+journal is a dedicated absolute private directory (mode 0700) that keeps
+every Kalshi, NOAA and Open-Meteo response before it is read. The worker
+uses no credentials and has no trading authority.
+
+The worker runs a cycle every hour, and at 10:00 New York time:
+
+1. **Forecast**, from 10:00 New York time until midnight. It lists every open
+   market of each supported series from Kalshi, all pages, and forecasts each
+   open next-day market that has no stored prediction under the current model
+   version. Each market is forecast once: calibration scores only the earliest
+   prediction per market, so forecasting more often would not speed it up.
+   Other open markets are skipped with the refusal a forecast would give
+   (`weather baseline requires an open next-day market` for today's markets,
+   `unsupported daily-high market or station rules` for others); the cycle's
+   log counts them by reason. A market that fails, for example during a NOAA
+   outage, is tried again in the next cycle while it is still open.
+2. **Settle**. For every forecast market that closed in the last 30 days and
+   has no stored result, it reads the market from Kalshi and records the
+   final result. A market Kalshi has not finalized waits for the next cycle;
+   a canceled or voided one is never scored and is no longer read after 30
+   days.
+
+After a failed cycle the worker tries again in 15 minutes, then 30, then
+every hour. A failed market or provider never stops the worker or the other
+markets.
+
+`GET /v1/kalshi/calibration` returns the same report as
+`kalshi-weather-calibration` for `daily-high-normal-v1` at the current time.
+It reads no provider, works with the worker off, and refuses query
+parameters.
+
+`mantik readiness --scope kalshi_weather`, `/v1/readiness/kalshi_weather`
+and `/readyz?scope=kalshi_weather` report the `kalshi_weather` capability:
+
+| Status | Code | When |
+| --- | --- | --- |
+| `not_configured` | `kalshi_weather_not_configured` | The service runs without `--kalshi-weather` |
+| `ready` | `kalshi_weather_running` | The last cycle ran in the last 3 hours, and at most one cycle in a row failed |
+| `degraded` | `kalshi_weather_not_started` | No cycle has finished since the start |
+| `degraded` | `kalshi_weather_failing` | Its last 2 cycles failed: a Kalshi, NOAA, Open-Meteo or storage outage |
+| `degraded` | `kalshi_weather_stalled` | No cycle finished in the last 3 hours |
+
+The evidence reference names the last market forecast or settled, as
+`kalshi_market:<ticker>`.
+
+With two cities and about six markets each, the worker makes about 12
+forecasts a day, each reading six responses. The weather maker needs 20
+settled markets in a calibration bucket, so it can quote after about one to
+two months of forecasts.
 
 Keep both new tables and the existing source tables together in backups.
 Migration is additive; an older binary refuses schema 119. Rollback needs a

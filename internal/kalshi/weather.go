@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +39,99 @@ type weatherSite struct{ station, climate, zone string }
 var weatherSites = map[string]weatherSite{
 	"KXHIGHCHI": {"KMDW", "CLIMDW", "America/Chicago"},
 	"KXHIGHNY":  {"KNYC", "CLINYC", "America/New_York"},
+}
+
+var (
+	// ErrNoSettlement is a market Kalshi has not finalized with a yes or no
+	// result: not yet, or never (canceled or voided).
+	ErrNoSettlement       = errors.New("weather market has no final binary settlement")
+	errUnsupportedWeather = errors.New("unsupported daily-high market or station rules")
+	errNotNextDay         = errors.New("weather baseline requires an open next-day market")
+)
+
+// weatherSchedule checks that a market belongs to a supported daily-high
+// series under that station's rules, and returns the station and the
+// market's civil day in the station's city.
+func weatherSchedule(ticker, eventTicker, rules string) (weatherSite, time.Time, error) {
+	series, datePart, ok := strings.Cut(eventTicker, "-")
+	site, supported := weatherSites[series]
+	lower := strings.ToLower(rules)
+	if !ok || !supported || !strings.HasPrefix(ticker, eventTicker+"-") || !strings.Contains(rules, site.climate) || !strings.Contains(lower, "maximum temperature") || !strings.Contains(lower, "fahrenheit") {
+		return weatherSite{}, time.Time{}, errUnsupportedWeather
+	}
+	loc, err := time.LoadLocation(site.zone)
+	if err != nil {
+		return weatherSite{}, time.Time{}, err
+	}
+	day, err := time.ParseInLocation("06Jan02", datePart, loc)
+	if err != nil || strings.ToUpper(day.Format("06Jan02")) != datePart {
+		return weatherSite{}, time.Time{}, errors.New("invalid weather event date")
+	}
+	return site, day, nil
+}
+
+// nextDayOpen refuses a market that is not open for the day after now in
+// the station's city, including 23- and 25-hour DST days. The baseline
+// forecasts only the next day; it does not reconstruct past inputs.
+func nextDayOpen(day, now, closeTime time.Time, status, result string) error {
+	if day.Format("2006-01-02") != now.In(day.Location()).AddDate(0, 0, 1).Format("2006-01-02") || !now.Before(closeTime) || (status != "active" && status != "open") || result != "" {
+		return errNotNextDay
+	}
+	return nil
+}
+
+// WeatherCandidate is one open market of a supported weather series. Skip is
+// the refusal that keeps it from being forecast now, or empty when it is an
+// open next-day market.
+type WeatherCandidate struct {
+	Ticker string `json:"ticker"`
+	Skip   string `json:"skip,omitempty"`
+}
+
+// weatherPages bounds how many market pages one series may take.
+const weatherPages = 20
+
+// OpenWeatherMarkets lists every open market of each supported weather
+// series, every page, and marks each one that is not an open next-day market
+// at now with the refusal a forecast would give. Each response is kept in
+// the journal before it is read.
+func (c *Client) OpenWeatherMarkets(ctx context.Context, now time.Time) ([]WeatherCandidate, error) {
+	if c.journal == nil {
+		return nil, errors.New("weather market listing requires a raw capture journal")
+	}
+	out := []WeatherCandidate{}
+	for _, s := range slices.Sorted(maps.Keys(weatherSites)) {
+		cursor := ""
+		for page := 0; ; page++ {
+			if page == weatherPages {
+				return out, fmt.Errorf("%s has more than %d pages of open markets", s, weatherPages)
+			}
+			res, err := c.FetchOpenMarkets(ctx, s, cursor)
+			if err != nil {
+				return out, err
+			}
+			for _, m := range res.Markets {
+				out = append(out, WeatherCandidate{Ticker: m.Ticker, Skip: weatherSkip(m, now)})
+			}
+			if res.Cursor == "" || res.Cursor == cursor || len(res.Markets) == 0 {
+				break
+			}
+			cursor = res.Cursor
+		}
+	}
+	return out, nil
+}
+
+func weatherSkip(m Market, now time.Time) string {
+	_, day, err := weatherSchedule(m.Ticker, m.EventTicker, m.RulesPrimary)
+	if err == nil {
+		closeTime, _ := time.Parse(time.RFC3339, m.CloseTime) // checked when the page was read
+		err = nextDayOpen(day, now, closeTime, m.Status, "")
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // WeatherStore provides durable pre-close admission and append-only settlement.
@@ -112,24 +207,12 @@ func (c *Client) forecastWeather(ctx context.Context, ticker string) (WeatherPre
 	if err != nil {
 		return fail(err)
 	}
-	series, datePart, ok := strings.Cut(m.EventTicker, "-")
-	site, supported := weatherSites[series]
-	if !ok || !supported || !strings.HasPrefix(ticker, m.EventTicker+"-") || !strings.Contains(m.Rules, site.climate) || !strings.Contains(strings.ToLower(m.Rules), "maximum temperature") || !strings.Contains(strings.ToLower(m.Rules), "fahrenheit") {
-		return fail(errors.New("unsupported daily-high market or station rules"))
-	}
-	loc, err := time.LoadLocation(site.zone)
+	site, day, err := weatherSchedule(ticker, m.EventTicker, m.Rules)
 	if err != nil {
 		return fail(err)
 	}
-	day, err := time.ParseInLocation("06Jan02", datePart, loc)
-	if err != nil || strings.ToUpper(day.Format("06Jan02")) != datePart {
-		return fail(errors.New("invalid weather event date"))
-	}
-	// Use the station city's civil date, including 23/25-hour DST days.
-	// Restrict the baseline to the next day; do not reconstruct past inputs.
-	now := time.Now().UTC()
-	if day.Format("2006-01-02") != now.In(loc).AddDate(0, 0, 1).Format("2006-01-02") || !now.Before(m.CloseTime) || (m.Status != "active" && m.Status != "open") || m.Result != "" {
-		return fail(errors.New("weather baseline requires an open next-day market"))
+	if err := nextDayOpen(day, time.Now().UTC(), m.CloseTime, m.Status, m.Result); err != nil {
+		return fail(err)
 	}
 	p := WeatherPrediction{ModelVersion: WeatherModelVersion, MarketTicker: ticker, Station: site.station, Date: day.Format("2006-01-02"), TimeZone: site.zone, CloseTime: m.CloseTime, Evidence: []WeatherEvidence{evidence}}
 	var station struct {
@@ -329,7 +412,7 @@ func (c *Client) FetchWeatherSettlement(ctx context.Context, ticker string) (sto
 		return storage.KalshiWeatherSettlement{}, err
 	}
 	if m.Status != "finalized" || (m.Result != "yes" && m.Result != "no") || m.SettlementTime.IsZero() || m.SettlementTime.Before(m.CloseTime) || m.SettlementTime.After(e.ObservedAt) {
-		return storage.KalshiWeatherSettlement{}, errors.New("weather market has no final binary settlement")
+		return storage.KalshiWeatherSettlement{}, ErrNoSettlement
 	}
 	return storage.KalshiWeatherSettlement{MarketTicker: ticker, Yes: m.Result == "yes", SettledAt: m.SettlementTime, ObservedAt: e.ObservedAt, Original: e.Original, SHA256: e.SHA256}, nil
 }

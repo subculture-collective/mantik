@@ -402,6 +402,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	var paperAccount paperAccountFlags
 	var scan marketScanFlags
 	var check theoryCheckFlags
+	var weather kalshiWeatherFlags
 	var exportDataset, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool
 	switch args[0] {
 	case "serve":
@@ -416,6 +417,8 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		fs.BoolVar(&check.enabled, "theory-check", false, "run each kept theory through the engine on five years of stored daily bars and record it as a lead or dropped; a filter, not evidence; no trading authority (uses market-scan-credentials-file)")
 		fs.StringVar(&check.journal, "theory-check-journal", "", "dedicated absolute private journal for the history check's provider responses")
 		fs.StringVar(&check.cash, "theory-check-cash", "", "opening cash of each history-check run in dollars (default 1000)")
+		fs.BoolVar(&weather.enabled, "kalshi-weather", false, "forecast each supported next-day Kalshi weather market from 10:00 New York time and record Kalshi's result after it settles; research only, no trading authority")
+		fs.StringVar(&weather.journal, "kalshi-weather-journal", "", "dedicated absolute private journal for the weather worker's Kalshi, NOAA and Open-Meteo responses")
 		fs.StringVar(&socialBluesky.journal, "social-bluesky-journal", "", "dedicated absolute private Bluesky acquisition journal; enables live public Bluesky intake")
 		fs.StringVar(&socialBluesky.origin, "social-bluesky-origin", "", "optional Bluesky AppView HTTP origin override (defaults to public.api.bsky.app)")
 		fs.StringVar(&secCopy.journal, "sec-copy-journal", "", "dedicated absolute private SEC acquisition journal; enables live EDGAR copy intake")
@@ -468,7 +471,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return errors.New("unexpected positional arguments")
 	}
 	if args[0] == "serve" {
-		return serve(ctx, listen, feedPolicyPath, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention, corporateJournalPath, corporateJournalID, references, daily, socialBluesky, secCopy, followPaper, followExit, paperAccount, scan, check)
+		return serve(ctx, listen, feedPolicyPath, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention, corporateJournalPath, corporateJournalID, references, daily, socialBluesky, secCopy, followPaper, followExit, paperAccount, scan, check, weather)
 	}
 	if args[0] == "replay" {
 		if exportDataset {
@@ -592,7 +595,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 
 type referenceJournals struct{ polygonPath, polygonID, issuerPath, issuerID string }
 
-func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool, corporateJournalPath, corporateJournalID string, references referenceJournals, daily dailyBarFlags, socialBluesky socialBlueskyFlags, secCopyFlags secCopyFlags, followPaper followPaperFlags, followExit followExitFlags, paperAccount paperAccountFlags, scan marketScanFlags, check theoryCheckFlags) error {
+func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool, corporateJournalPath, corporateJournalID string, references referenceJournals, daily dailyBarFlags, socialBluesky socialBlueskyFlags, secCopyFlags secCopyFlags, followPaper followPaperFlags, followExit followExitFlags, paperAccount paperAccountFlags, scan marketScanFlags, check theoryCheckFlags, weather kalshiWeatherFlags) error {
 	bars, dailyJournal, err := openDailyBars(daily)
 	if err != nil {
 		return err
@@ -614,6 +617,13 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	}
 	if checkJournal != nil {
 		defer func() { _ = checkJournal.Close() }()
+	}
+	weatherWorker, weatherClient, err := openKalshiWeather(weather)
+	if err != nil {
+		return err
+	}
+	if weatherClient != nil {
+		defer func() { _ = weatherClient.Close() }()
 	}
 	accountReader, market, err := openPaperAccount(paperAccount)
 	if err != nil {
@@ -741,17 +751,18 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 		return errors.New("MANTIK_PAPER_EXECUTION must be empty or on")
 	}
 	options := service.ServiceOptions{
-		Policy:       policy,
-		Acquisitions: acquisitions,
-		References:   referenceReader,
-		Daily:        bars,
-		Bluesky:      blueskyWorker,
-		SecCopy:      secWorker,
-		SecMarket:    secMarket,
-		PaperBroker:  followBroker,
-		FollowExit:   followExitWorker,
-		MarketScan:   scanWorker,
-		TheoryCheck:  checkWorker,
+		Policy:        policy,
+		Acquisitions:  acquisitions,
+		References:    referenceReader,
+		Daily:         bars,
+		Bluesky:       blueskyWorker,
+		SecCopy:       secWorker,
+		SecMarket:     secMarket,
+		PaperBroker:   followBroker,
+		FollowExit:    followExitWorker,
+		MarketScan:    scanWorker,
+		TheoryCheck:   checkWorker,
+		KalshiWeather: weatherWorker,
 	}
 	if accountReader != nil { // a nil pointer in the interface would not be nil
 		options.PaperAccount = accountReader
@@ -839,6 +850,12 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	} else {
 		close(checkDone)
 	}
+	weatherDone := make(chan struct{})
+	if weatherWorker != nil {
+		go func() { defer close(weatherDone); weatherWorker.Run(workerCtx, store, service.WallClock{}) }()
+	} else {
+		close(weatherDone)
+	}
 	blueskyDone := make(chan struct{})
 	if blueskyWorker != nil {
 		go func() { defer close(blueskyDone); blueskyWorker.Run(workerCtx, store, service.WallClock{}) }()
@@ -881,6 +898,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 		<-dailyDone
 		<-scanDone
 		<-checkDone
+		<-weatherDone
 		<-retentionDone
 		<-workerDone
 		<-actionDone

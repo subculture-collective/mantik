@@ -105,6 +105,15 @@ func TestPostgresContractsKalshiWeather(t *testing.T) {
 	if err != nil || len(visible) != 1 || string(visible[0].Payload) != string(prediction.Payload) {
 		t.Fatal(visible, err)
 	}
+	if open, err := p.KalshiWeatherForecastTickers(ctx, prediction.ModelVersion, time.Now().UTC()); err != nil || len(open) != 1 || open[0] != prediction.MarketTicker {
+		t.Fatal("forecast market before close", open, err)
+	}
+	if other, err := p.KalshiWeatherForecastTickers(ctx, "other-model", time.Now().UTC()); err != nil || len(other) != 0 {
+		t.Fatal("another version's forecast", other, err)
+	}
+	if early, err := p.KalshiWeatherUnsettled(ctx, deadline.Add(-time.Hour), time.Now().UTC()); err != nil || len(early) != 0 {
+		t.Fatal("open market listed as unsettled", early, err)
+	}
 	// Future-as-of backdating and a fake recorded_at cannot defeat the DB clock.
 	future := weatherStorageFixture(t, time.Now().Add(2*time.Hour).UTC().Truncate(time.Microsecond))
 	future.AsOf = time.Now().Add(time.Hour).UTC()
@@ -120,6 +129,18 @@ func TestPostgresContractsKalshiWeather(t *testing.T) {
 	}
 	if retry, err := p.RecordKalshiWeatherPrediction(ctx, prediction); err != nil || !retry.RecordedAt.Equal(stored.RecordedAt) {
 		t.Fatal("post-close exact retry", retry, err)
+	}
+	if open, err := p.KalshiWeatherForecastTickers(ctx, prediction.ModelVersion, time.Now().UTC()); err != nil || len(open) != 0 {
+		t.Fatal("closed market listed as open", open, err)
+	}
+	if waiting, err := p.KalshiWeatherUnsettled(ctx, deadline.Add(-time.Hour), time.Now().UTC()); err != nil || len(waiting) != 1 || waiting[0] != prediction.MarketTicker {
+		t.Fatal("closed market not waiting for its result", waiting, err)
+	}
+	if old, err := p.KalshiWeatherUnsettled(ctx, deadline, time.Now().UTC()); err != nil || len(old) != 0 {
+		t.Fatal("market closed before the window", old, err)
+	}
+	if _, err := p.KalshiWeatherUnsettled(ctx, time.Now(), time.Now().Add(-time.Hour)); err == nil {
+		t.Fatal("reversed window accepted")
 	}
 	outcomeAt := time.Now().UTC().Truncate(time.Microsecond)
 	source, err := json.Marshal(map[string]any{"market": map[string]any{"ticker": prediction.MarketTicker, "status": "finalized", "result": "yes", "close_time": deadline, "settlement_ts": outcomeAt}})
@@ -142,6 +163,9 @@ func TestPostgresContractsKalshiWeather(t *testing.T) {
 	unknown.MarketTicker = "UNKNOWN"
 	if err := p.RecordKalshiWeatherSettlement(ctx, unknown); err == nil {
 		t.Fatal("unknown outcome admitted")
+	}
+	if waiting, err := p.KalshiWeatherUnsettled(ctx, deadline.Add(-time.Hour), time.Now().UTC()); err != nil || len(waiting) != 0 {
+		t.Fatal("settled market still waiting", waiting, err)
 	}
 	outcomes, err := p.KalshiWeatherSettlements(ctx, outcomeAt.Add(-time.Microsecond))
 	if err != nil || len(outcomes) != 0 {

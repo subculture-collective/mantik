@@ -187,3 +187,34 @@ func (p *Postgres) KalshiWeatherSettlements(ctx context.Context, at time.Time) (
 	}
 	return out, rows.Err()
 }
+
+// KalshiWeatherForecastTickers lists the markets with a stored prediction of
+// the model version that close after at, so a market is forecast once.
+func (p *Postgres) KalshiWeatherForecastTickers(ctx context.Context, version string, at time.Time) ([]string, error) {
+	if version == "" || at.IsZero() {
+		return nil, ErrInvalidKalshiRecord
+	}
+	return p.kalshiTickers(ctx, `SELECT DISTINCT market_ticker FROM mantik_kalshi_weather_predictions WHERE model_version=$1 AND close_time>$2 ORDER BY market_ticker`, version, at)
+}
+
+// KalshiWeatherUnsettled lists the markets with a stored prediction that
+// closed after from and by to and have no stored settlement, earliest close
+// first.
+func (p *Postgres) KalshiWeatherUnsettled(ctx context.Context, from, to time.Time) ([]string, error) {
+	if from.IsZero() || !from.Before(to) {
+		return nil, ErrInvalidKalshiRecord
+	}
+	return p.kalshiTickers(ctx, `SELECT market_ticker FROM mantik_kalshi_weather_predictions w WHERE close_time>$1 AND close_time<=$2 AND NOT EXISTS (SELECT 1 FROM mantik_kalshi_weather_settlements s WHERE s.market_ticker=w.market_ticker) GROUP BY market_ticker ORDER BY min(close_time),market_ticker`, from, to)
+}
+
+func (p *Postgres) kalshiTickers(ctx context.Context, sql string, args ...any) ([]string, error) {
+	rows, err := p.pool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if out == nil {
+		out = []string{}
+	}
+	return out, err
+}

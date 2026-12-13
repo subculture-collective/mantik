@@ -15,13 +15,14 @@ import (
 // readinessWorkers are the optional workers that report their own readiness.
 // A nil worker reports not_configured.
 type readinessWorkers struct {
-	bars        *DailyBarWorker
-	bluesky     *SocialBlueskyWorker
-	secCopy     *SecCopyWorker
-	secMarket   *SecMarketWorker
-	followExit  *FollowExitWorker
-	marketScan  *MarketScanWorker
-	theoryCheck *TheoryCheckWorker
+	bars          *DailyBarWorker
+	bluesky       *SocialBlueskyWorker
+	secCopy       *SecCopyWorker
+	secMarket     *SecMarketWorker
+	followExit    *FollowExitWorker
+	marketScan    *MarketScanWorker
+	theoryCheck   *TheoryCheckWorker
+	kalshiWeather *KalshiWeatherWorker
 }
 
 func (k readinessWorkers) apply(at time.Time, storageOK bool, report *domain.ReadinessReport) {
@@ -32,6 +33,7 @@ func (k readinessWorkers) apply(at time.Time, storageOK bool, report *domain.Rea
 	applyFollowExitReadiness(k.followExit, at, storageOK, report)
 	applyCapability("market_scan", k.marketScan.Readiness(at), storageOK, report)
 	applyCapability(TheoryCheckCapability, k.theoryCheck.Readiness(at), storageOK, report)
+	applyCapability(KalshiWeatherCapability, k.kalshiWeather.Readiness(at), storageOK, report)
 }
 
 func readinessResponse(w http.ResponseWriter, r *http.Request, store storage.Store, clock Clock, policy *FeedReadinessPolicy, workers readinessWorkers, scope string, enforce bool) {

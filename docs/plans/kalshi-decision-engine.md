@@ -100,8 +100,9 @@ as today. Readiness reports `kalshi_collection`.
 
 ### Forecasts
 
-A worker (`serve --kalshi-weather`) forecasts each supported next-day weather
-market and settles it after Kalshi finalizes it. Calibration is the existing
+A worker (`serve --kalshi-weather`, #403) forecasts each supported next-day
+weather market and settles it after Kalshi finalizes it. It lists the open
+markets itself, so it does not wait for the collection worker. Calibration is the existing
 earliest-prediction-per-market rule. The weather maker cannot quote until a
 bucket holds 20 settled markets: with two cities that takes about one to two
 months of daily forecasts, so this worker ships first. More stations shorten

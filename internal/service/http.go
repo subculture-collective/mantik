@@ -57,6 +57,10 @@ type ServiceOptions struct {
 	// is reported under theory_check; when nil the capability is
 	// not_configured. Recorded checks stay readable either way.
 	TheoryCheck *TheoryCheckWorker
+	// KalshiWeather forecasts and settles Kalshi weather markets. Its
+	// readiness is reported under kalshi_weather; when nil the capability
+	// is not_configured. The calibration report stays readable either way.
+	KalshiWeather *KalshiWeatherWorker
 }
 
 func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy) http.Handler {
@@ -67,7 +71,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	policy, acquisitions, references, bars, bluesky, secCopy := opts.Policy, opts.Acquisitions, opts.References, opts.Daily, opts.Bluesky, opts.SecCopy
 	paperBroker := opts.PaperBroker
 	followExit := opts.FollowExit
-	workers := readinessWorkers{bars: bars, bluesky: bluesky, secCopy: secCopy, secMarket: opts.SecMarket, followExit: followExit, marketScan: opts.MarketScan, theoryCheck: opts.TheoryCheck}
+	workers := readinessWorkers{bars: bars, bluesky: bluesky, secCopy: secCopy, secMarket: opts.SecMarket, followExit: followExit, marketScan: opts.MarketScan, theoryCheck: opts.TheoryCheck, kalshiWeather: opts.KalshiWeather}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/feed-readiness-policy", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, struct {
@@ -86,6 +90,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	marketCloseRoutes(mux, store, clock)
 	theoryRoutes(mux, store, clock)
 	theoryCheckRoutes(mux, store)
+	kalshiWeatherRoutes(mux, store, clock)
 	theoryRecordRoutes(mux, store, clock)
 	forwardTrialRoutes(mux, store)
 	tradingRecordRoutes(mux, store)
