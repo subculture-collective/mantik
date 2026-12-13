@@ -1,7 +1,7 @@
 # Kalshi in the decision engine
 
-Status: proposed 2026-12-12. The settings marked "owner decision" below have
-recommended defaults and are not yet approved. This plan works inside the
+Status: approved 2026-12-13. The owner took every recommended default in
+[Owner decisions](#owner-decisions) (#407). This plan works inside the
 [trading system design](trading-system.md) and keeps its anti-goals: code
 makes every money decision, nothing trades without passing the gates, and
 paper results must not flatter.
@@ -19,11 +19,28 @@ on a schedule and with no one running commands:
 1. collect markets, books, trade prints and results;
 2. decide in code from versioned recipes;
 3. simulate fills against the recorded Kalshi books and trades;
-4. keep every order, fill and settlement in a durable notional book;
+4. keep every order, fill and settlement in a durable paper book;
 5. admit recipes to forward trials, assess them and promote or drop them.
 
 Kalshi results stay in their own book. They never enter the stock portfolio,
 the SPY comparison or the 1.0 exit.
+
+### Paper first, live only after proven profit
+
+Kalshi has no paper account like Alpaca's. Its demo exchange runs on mock
+money, but only other demo users trade there, so a fill on it says nothing
+about the real market. Mantik therefore builds its own Kalshi paper trading:
+the paper book fills simulated orders against the real Kalshi books and trade
+prints it records, charges Kalshi's fees and settles on Kalshi's official
+results.
+
+Live trading is the goal for both stocks and Kalshi, and it starts only after
+paper results prove a strategy profitable (owner, 2026-12-13). For stocks that
+is the roadmap's 2.0 bar. For Kalshi, at least a promoted sleeve must have
+passed its forward trial and stayed profitable after fees; the exact measure is
+set in a separate live-trading plan before any real order. Nothing in this
+plan places a real Kalshi order: the client reads public data only and holds no
+credentials.
 
 ## What exists today
 
@@ -31,7 +48,7 @@ the SPY comparison or the 1.0 exit.
 | --- | --- | --- |
 | Collection (`kalshi-collect`) | One page of open markets and their books for one series, stored append-only ([reference](../reference/kalshi-data.md)) | No worker. Event observations (fees) go only to the journal, not to SQL. No trade prints. |
 | Weather forecasts (`kalshi-weather-predict`, `-settle`, `-calibration`) | `daily-high-normal-v1` for Chicago and New York next-day highs; official settlement; Brier score and buckets ([reference](../reference/kalshi-weather.md)) | No schedule, so calibration has one settled market. |
-| Notional book (`internal/kalshi.NotionalBook`) | Taker fills from recorded depth with Kalshi's quadratic fee; official settlement ([reference](../reference/kalshi-simulation.md)) | In memory only. Settles weather markets only. |
+| Paper book (`internal/kalshi.NotionalBook`) | Taker fills from recorded depth with Kalshi's quadratic fee; official settlement ([reference](../reference/kalshi-simulation.md)) | In memory only. Settles weather markets only. |
 | Maker policy (`PlaceWeatherMaker`) | Fee-aware, quarter-Kelly, post-only intents once a calibration bucket has 20 settled markets ([reference](../reference/kalshi-maker.md)) | Maker intents never fill: nothing models a resting order being hit. |
 | Paper check (`scripts/kalshicheck`) | The one diagnostic trade that closed #56 ([reference](../reference/kalshi-paper-check.md)) | Not a strategy and earns no credit. |
 
@@ -60,7 +77,7 @@ week.
 | Arbitrage in mutually exclusive outcomes: all YES under $1, or all NO under n − 1 dollars | **Bucket arbitrage** (`kalshi-bucket-arb-v1`), plus a log of every opportunity seen | Fees may remove most of it; the log shows how often it exists |
 | React faster to news (a Fed announcement) | Out | Latency-sensitive trading is a 1.0 non-goal, and the video's own experts say firms with faster connections win it |
 | Insider information | Out | Illegal; the video's largest case was charged as commodities fraud |
-| Risk large sums | Not applicable | The book is notional |
+| Risk large sums | Not applicable | The book is paper money |
 
 The video also notes that Kalshi's market makers include Susquehanna and a
 Kalshi subsidiary. The default expectation is that each recipe fails its
@@ -68,7 +85,7 @@ forward trial. The point is to learn that on paper, cheaply and honestly.
 
 ## Design
 
-### The notional book
+### The paper book
 
 - One durable book in PostgreSQL: an append-only log of commands (open, order,
   cancel, fill, expiry, settlement) replayed through the existing
@@ -181,17 +198,18 @@ stock portfolio's totals or the SPY comparison.
 
 ## Owner decisions
 
-Recommended defaults. Work that does not depend on them starts now; trials do
-not start until they are recorded ([#407](https://github.com/subculture-collective/mantik/issues/407)).
+On 2026-12-13 the owner approved every recommended default
+([#407](https://github.com/subculture-collective/mantik/issues/407)). The
+economic source is still chosen by the spike in Epic PE.
 
-| # | Question | Recommended default |
+| # | Question | Decision (2026-12-13) |
 | --- | --- | --- |
-| 1 | Cycle frequency | Every 15 minutes while a market in scope is open. The 1.0 non-goal on intraday trading exists because the free stock feed is IEX-only; Kalshi's own book is complete and free, and the cycle does not race news. Hourly is the cautious alternative. |
+| 1 | Cycle frequency | Every 15 minutes while a market in scope is open. The 1.0 non-goal on intraday trading exists because the free stock feed is IEX-only; Kalshi's own book is complete and free, and the cycle does not race news. |
 | 2 | Markets in scope | Weather, economics and financial index ranges. No sports, politics, entertainment or markets settled by judgement. |
-| 3 | Notional size | $10,000 book; $1,000 per trial; at most 8 trials at once; a promoted sleeve at most 20% of the book. |
+| 3 | Paper size | $10,000 book; $1,000 per trial; at most 8 trials at once; a promoted sleeve at most 20% of the book. |
 | 4 | Assessment | `prospective-kalshi-event-v1` as above: 60 events, t at α / K, drawdown within 30%, 126-session window. |
 | 5 | Shared programme | Kalshi trials count in the same `K` as stock trials. |
-| 6 | Economic source | Chosen by the spike in Epic PE. |
+| 6 | Economic source | Not yet decided: the spike in Epic PE proposes one and the owner approves it. |
 
 ## Build order
 
@@ -200,13 +218,13 @@ The work is tracked in [roadmap #392](https://github.com/subculture-collective/m
 - **[PA #393](https://github.com/subculture-collective/mantik/issues/393), collect Kalshi data and forecasts on a schedule.** API spike, event
   storage, the collection worker, official results, trade prints, the weather
   worker, and a rollout on Kvant so calibration starts accumulating.
-- **[PB #394](https://github.com/subculture-collective/mantik/issues/394), trade Kalshi sleeves in a durable notional book.** The durable book,
+- **[PB #394](https://github.com/subculture-collective/mantik/issues/394), trade Kalshi sleeves in a durable paper book.** The durable book,
   recipes, the cycle with a rehearsal sleeve, maker fills, the API and
   terminal views, the web app, the brief, and a rollout.
 - **[PC #395](https://github.com/subculture-collective/mantik/issues/395), strategies from the video.** Two-sided maker, longshot fade and its
   history check, and bucket arbitrage.
-- **[PD #396](https://github.com/subculture-collective/mantik/issues/396), forward trials and promotion.** The owner's settings, trial
-  admission, assessment and promotion, and a rollout.
+- **[PD #396](https://github.com/subculture-collective/mantik/issues/396), forward trials and promotion.** The owner's settings (recorded
+  2026-12-13), trial admission, assessment and promotion, and a rollout.
 - **[PE #397](https://github.com/subculture-collective/mantik/issues/397), forecast more markets.** More weather stations, the economic-source
   spike and one economic-release forecast.
 

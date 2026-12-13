@@ -15,7 +15,8 @@ The approved design is [the trading system design](plans/trading-system.md).
 The [research loop plan](plans/research-loop.md) (2026-12-11) joins its parts into
 one daily loop: scan, theory, history check, forward trial, plan and feedback.
 [Kalshi in the decision engine](plans/kalshi-decision-engine.md) (2026-12-12)
-puts Kalshi strategies through the same lifecycle in their own notional book.
+puts Kalshi strategies through the same lifecycle in their own paper book;
+Kalshi, like stocks, goes live only after its paper results prove profitable.
 The work is tracked in
 [roadmap #47](https://github.com/subculture-collective/mantik/issues/47).
 
