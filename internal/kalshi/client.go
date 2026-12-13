@@ -14,6 +14,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
@@ -26,6 +27,49 @@ type Client struct {
 	origin  string
 	http    *http.Client
 	journal *os.Root
+
+	// gap is the least time between two requests; zero sends them at once.
+	paceMu sync.Mutex
+	gap    time.Duration
+	next   time.Time
+}
+
+// ErrRateLimited is returned when Kalshi answers HTTP 429. The response is
+// still kept in the journal; the caller decides when to try again.
+var ErrRateLimited = errors.New("Kalshi rate limit (HTTP 429)")
+
+// ErrCapture is returned when a response cannot be kept in the journal.
+// Nothing read after it may be trusted, so a collection stops.
+var ErrCapture = errors.New("Kalshi capture failed")
+
+// Pace makes the client wait at least gap between the starts of two
+// requests, so a long collection stays within Kalshi's public rate limit.
+func (c *Client) Pace(gap time.Duration) {
+	c.paceMu.Lock()
+	c.gap = max(gap, 0)
+	c.paceMu.Unlock()
+}
+
+// wait holds a request until the pace allows it.
+func (c *Client) wait(ctx context.Context) error {
+	c.paceMu.Lock()
+	now := time.Now()
+	at := c.next
+	if at.Before(now) {
+		at = now
+	}
+	c.next = at.Add(c.gap)
+	c.paceMu.Unlock()
+	if d := time.Until(at); d > 0 {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+	return nil
 }
 
 func NewClient() *Client {
@@ -145,28 +189,35 @@ func (c *Client) Collect(ctx context.Context, store Store, series, cursor string
 	if err != nil {
 		return storage.KalshiReceipt{}, "", err
 	}
-	// Commit the page's markets first; a later book failure cannot discard them.
+	receipt, err := c.recordPage(ctx, store, series, sources, markets)
+	return receipt, markets.Cursor, err
+}
+
+// recordPage stores one page's markets, then reads and stores each market's
+// current book. The markets are committed first, so a later book failure
+// cannot discard them.
+func (c *Client) recordPage(ctx context.Context, store Store, series string, sources SeriesResponse, markets MarketsResponse) (storage.KalshiReceipt, error) {
 	storedMarkets := make([]storage.KalshiMarket, 0, len(markets.Markets))
 	for _, market := range markets.Markets {
 		storedMarkets = append(storedMarkets, storage.KalshiMarket{Ticker: market.Ticker, EventTicker: market.EventTicker, SeriesTicker: series, SeriesOriginal: sources.Original, SeriesSHA256: sources.SHA256, ResolutionSource: sources.Sources[0].Name, ResolutionURL: sources.Sources[0].URL, Title: market.Title, Status: market.Status, CloseTime: market.CloseTime, ExpirationTime: market.ExpirationTime, RulesPrimary: market.RulesPrimary, Original: markets.Original, SHA256: markets.SHA256, ObservedAt: markets.ObservedAt})
 	}
 	receipt, err := store.RecordKalshiData(ctx, storedMarkets, nil)
 	if err != nil {
-		return receipt, markets.Cursor, err
+		return receipt, err
 	}
 	for _, market := range markets.Markets {
 		book, err := c.FetchOrderBook(ctx, market.Ticker)
 		if err != nil {
-			return receipt, markets.Cursor, err
+			return receipt, err
 		}
 		r, err := store.RecordKalshiData(ctx, nil, []storage.KalshiOrderBook{{MarketTicker: book.MarketTicker, Original: book.Original, SHA256: book.SHA256, Book: book.Book, ObservedAt: book.ObservedAt}})
 		if err != nil {
-			return receipt, markets.Cursor, err
+			return receipt, err
 		}
 		receipt.Books += r.Books
 		receipt.Unchanged += r.Unchanged
 	}
-	return receipt, markets.Cursor, nil
+	return receipt, nil
 }
 
 func (c *Client) fetchMarkets(ctx context.Context, target string) (MarketsResponse, error) {
@@ -202,6 +253,9 @@ func (c *Client) fetchURL(ctx context.Context, target string) ([]byte, time.Time
 	if err := ctx.Err(); err != nil {
 		return nil, time.Time{}, err
 	}
+	if err := c.wait(ctx); err != nil {
+		return nil, time.Time{}, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -220,10 +274,13 @@ func (c *Client) fetchURL(ctx context.Context, target string) ([]byte, time.Time
 		raw = raw[:1<<20]
 	}
 	if captureErr := c.capture(target, res.StatusCode, raw, at, partial); captureErr != nil {
-		return nil, time.Time{}, captureErr
+		return nil, time.Time{}, fmt.Errorf("%w: %w", ErrCapture, captureErr)
 	}
 	if partial {
 		return nil, time.Time{}, errors.New("Kalshi response exceeds 1 MiB or cannot be read")
+	}
+	if res.StatusCode == http.StatusTooManyRequests {
+		return nil, time.Time{}, ErrRateLimited
 	}
 	if res.StatusCode != http.StatusOK {
 		return nil, time.Time{}, fmt.Errorf("Kalshi public read failed (HTTP %d)", res.StatusCode)

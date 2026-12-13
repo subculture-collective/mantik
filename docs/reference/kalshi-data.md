@@ -9,8 +9,8 @@ are `/series/{ticker}`, `/markets?status=open&series_ticker=...` and
 The command requires `--series-ticker`, `--journal` (an absolute private
 mode-0700 directory) and an isolated Mantik `--database-url`. It returns a
 cursor when more market pages exist; supply it with `--cursor` for the next
-page. Run the command periodically to collect new book observations. The
-command is finite and opt-in; no automatic collection worker is enabled.
+page. The command is finite and opt-in; for collection on a schedule, use
+[the collection worker](#the-collection-worker).
 
 The client fsyncs bounded original HTTP responses, including malformed, error
 and partial bodies, to the private journal before parsing. Captures retain
@@ -57,6 +57,59 @@ with loopback fakes and disposable PostgreSQL.
 [Weather probability and calibration](kalshi-weather.md) is a separate opt-in
 research path. Trading authority and a separate notional fill simulator remain
 later work.
+
+## The collection worker
+
+`mantik serve --kalshi-collect --kalshi-journal=<dir>` collects every series
+in scope without anyone running commands (#402). The journal is a dedicated
+absolute private directory (mode 0700). `--kalshi-series` lists the series,
+comma-separated (default `KXHIGHCHI,KXHIGHNY`), and `--kalshi-collect-interval`
+sets how often it runs (default `15m`, at least `1m`). The worker sends no
+credentials and has no trading authority.
+
+Each run reads, for each series in order:
+
+1. The series, for its settlement sources.
+2. Every page of its open markets, up to 20 pages, and stores each page's
+   markets.
+3. For each event named on a page and not yet read in this run, the event
+   (`/events/{ticker}`), stored as an event observation with its fee
+   overrides and `mutually_exclusive` flag. An event of another series stops
+   the series.
+4. Each market's current book.
+
+Every response is fsynced to the journal before it is parsed. A run sends
+each request once; nothing is retried inside a run, and the next try is the
+next interval. Requests are spaced at least 250 ms apart, about four a
+second, well inside the public budget measured in the spike below.
+
+- A provider or storage error stops that series and is logged; the run goes
+  on to the next series. What the series stored before the error stays.
+- A failed capture stops the whole run, because nothing read after it could
+  be kept.
+- HTTP 429 also stops the run, and the worker waits two intervals before the
+  next one.
+- A run that takes longer than one interval is stopped.
+
+With the two weather series a run makes about 30 requests: 2 series reads,
+2 market pages, 4 event reads and 24 books. At the default interval that is
+about 2,300 book rows a day.
+
+`mantik readiness --scope kalshi_collection`, `/v1/readiness/kalshi_collection`
+and `/readyz?scope=kalshi_collection` report the `kalshi_collection`
+capability:
+
+| Status | Code | When |
+| --- | --- | --- |
+| `not_configured` | `kalshi_collection_not_configured` | The service runs without `--kalshi-collect` |
+| `ready` | `kalshi_collection_running` | A run in which every series succeeded finished in the last two intervals |
+| `degraded` | `kalshi_collection_not_started` | No run has succeeded yet, and the worker started less than two intervals ago |
+| `degraded` | `kalshi_collection_stale` | No run has succeeded in the last two intervals |
+
+The evidence references name each series in scope, as `kalshi_series:<ticker>`.
+The worker uses the existing tables (schema 118 for markets and books, and
+the event observations table); it adds no migration. Official results and
+trade prints are not collected yet (#404, #408).
 
 Provider contracts: [public market-data quick start](https://docs.kalshi.com/getting_started/quick_start_market_data)
 and [market order book](https://docs.kalshi.com/api-reference/market/get-market-orderbook).

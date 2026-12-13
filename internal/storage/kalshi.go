@@ -107,8 +107,9 @@ func (m *Memory) RecordKalshiData(ctx context.Context, markets []KalshiMarket, b
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// Keep any event observations already recorded.
 	if m.kalshi.markets == nil {
-		m.kalshi = kalshiStore{markets: map[string][]KalshiMarket{}, books: map[string][]KalshiOrderBook{}}
+		m.kalshi.markets, m.kalshi.books = map[string][]KalshiMarket{}, map[string][]KalshiOrderBook{}
 	}
 	// Check all retained identities before committing any part of the batch.
 	for _, v := range markets {

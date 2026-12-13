@@ -46,7 +46,7 @@ credentials.
 
 | Part | What it does | What is missing |
 | --- | --- | --- |
-| Collection (`kalshi-collect`) | One page of open markets and their books for one series, stored append-only ([reference](../reference/kalshi-data.md)) | No worker. Event observations (fees) go only to the journal, not to SQL. No trade prints. |
+| Collection (`kalshi-collect`, `serve --kalshi-collect`) | One page of open markets and their books for one series, stored append-only; the worker collects every page, event observation and book for each series in scope every 15 minutes ([reference](../reference/kalshi-data.md#the-collection-worker)) | No trade prints. No official results outside the weather tables. |
 | Weather forecasts (`kalshi-weather-predict`, `-settle`, `-calibration`) | `daily-high-normal-v1` for Chicago and New York next-day highs; official settlement; Brier score and buckets ([reference](../reference/kalshi-weather.md)) | No schedule, so calibration has one settled market. |
 | Paper book (`internal/kalshi.NotionalBook`) | Taker fills from recorded depth with Kalshi's quadratic fee; official settlement ([reference](../reference/kalshi-simulation.md)) | In memory only. Settles weather markets only. |
 | Maker policy (`PlaceWeatherMaker`) | Fee-aware, quarter-Kelly, post-only intents once a calibration bucket has 20 settled markets ([reference](../reference/kalshi-maker.md)) | Maker intents never fill: nothing models a resting order being hit. |

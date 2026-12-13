@@ -61,6 +61,10 @@ type ServiceOptions struct {
 	// readiness is reported under kalshi_weather; when nil the capability
 	// is not_configured. The calibration report stays readable either way.
 	KalshiWeather *KalshiWeatherWorker
+	// KalshiCollect collects Kalshi markets, events and books on an
+	// interval. Its readiness is reported under kalshi_collection; when nil
+	// the capability is not_configured.
+	KalshiCollect *KalshiCollectWorker
 }
 
 func handlerWithPolicy(store storage.Store, token string, clock Clock, policy *FeedReadinessPolicy) http.Handler {
@@ -71,7 +75,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	policy, acquisitions, references, bars, bluesky, secCopy := opts.Policy, opts.Acquisitions, opts.References, opts.Daily, opts.Bluesky, opts.SecCopy
 	paperBroker := opts.PaperBroker
 	followExit := opts.FollowExit
-	workers := readinessWorkers{bars: bars, bluesky: bluesky, secCopy: secCopy, secMarket: opts.SecMarket, followExit: followExit, marketScan: opts.MarketScan, theoryCheck: opts.TheoryCheck, kalshiWeather: opts.KalshiWeather}
+	workers := readinessWorkers{bars: bars, bluesky: bluesky, secCopy: secCopy, secMarket: opts.SecMarket, followExit: followExit, marketScan: opts.MarketScan, theoryCheck: opts.TheoryCheck, kalshiWeather: opts.KalshiWeather, kalshiCollect: opts.KalshiCollect}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/feed-readiness-policy", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, struct {
