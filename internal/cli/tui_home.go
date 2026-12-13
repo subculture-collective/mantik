@@ -228,6 +228,17 @@ func accountFacts(a brokerAccount, width int) []string {
 	if a.Failure != "" {
 		return paragraph(toneBad, a.Failure, width)
 	}
+	facts, move := accountFactList(a, time.Now())
+	out := factLines(facts, width)
+	out[1] = strings.Replace(out[1], facts[1][1], paint(moveTone(move), facts[1][1]), 1)
+	return out
+}
+
+// accountFactList is the account's labelled facts for a readable account, and
+// the day's move that colours the second. The web app's Portfolio › Holdings
+// (web/src/sections/portfolio.ts) copies it; TestWebPortfolioFixture keeps the
+// two the same.
+func accountFactList(a brokerAccount, now time.Time) ([][2]string, float64) {
 	s := a.Status
 	dollars, move := dayMove(s)
 	status := strings.ToLower(s.Status)
@@ -238,9 +249,7 @@ func accountFacts(a brokerAccount, width int) []string {
 	if known(move) {
 		today = signedDollars(dollars) + " (" + percent(move) + ")"
 	}
-	out := factLines([][2]string{{"Equity", usd(s.Equity)}, {"Last move", today}, {"Cash", usd(s.Cash)}, {"Buying power", usd(s.BuyingPower)}, {"Holdings", compact(float64(len(s.Positions)))}, {"Market", a.marketState(time.Now())}, {"Status", status}}, width)
-	out[1] = strings.Replace(out[1], today, paint(moveTone(move), today), 1)
-	return out
+	return [][2]string{{"Equity", usd(s.Equity)}, {"Last move", today}, {"Cash", usd(s.Cash)}, {"Buying power", usd(s.BuyingPower)}, {"Holdings", compact(float64(len(s.Positions)))}, {"Market", a.marketState(now)}, {"Status", status}}, move
 }
 
 func signedDollars(v float64) string {

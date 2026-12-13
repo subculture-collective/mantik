@@ -105,7 +105,7 @@ The URL holds what a section shows, so a reload or a link opened on another
 device shows the same view:
 
 ```text
-/<tab>/<section>?q=<filter>&sort=<column>&desc=1&row=<row key>
+/<tab>/<section>?q=<filter>&sort=<column>&desc=1&row=<row key>&book=<book id>
 /system/health?q=bluesky&sort=last&desc=1&row=social_bluesky_intake
 ```
 
@@ -115,6 +115,7 @@ device shows the same view:
 | `q` | The filter. As with `/` in the terminal app, every word must appear somewhere in the row (its key or any cell), ignoring case. |
 | `sort`, `desc` | The column id the rows are sorted by, and `desc=1` for largest first. Without `sort` the rows keep the order the section gives them, as the terminal app does before `s`. |
 | `row` | The opened row's key. |
+| `book` | The paper book that Portfolio's Paper book, Fills and Deposits show (see Portfolio). Without it they show the first book the service lists. |
 
 Values are plain text, not JSON. Typing a filter or sorting replaces the
 browser's history entry; opening a row adds one, so Back closes it.
@@ -157,6 +158,73 @@ The theme follows the system's light or dark setting. The button beside
 **Sign out** switches to light, then dark, then back to the system setting;
 the choice is kept in that browser's local storage.
 
+### Portfolio
+
+Five sections, as in the terminal app's Portfolio tab. Holdings and Orders read
+the Alpaca paper account (`GET /v1/broker-account`, every 15 seconds). Paper
+book, Fills and Deposits read one of Mantik's own paper books (`GET
+/v1/capped-books/{id}/owner-view`; Paper book every 15 seconds, Fills and
+Deposits every 60). All five are read-only: pausing or retiring a strategy,
+clearing a halt and recording a deposit are not in the web app yet.
+
+**Which book.** The terminal app takes the first book in `GET
+/v1/trading-records` and `n` moves to the next. The web app shows the first
+book too and keeps the choice in the URL as `?book=<id>`. Paper book lists the
+service's books as buttons above the page when there are two or more; pressing
+one changes `book` and adds a history entry, so Back returns to the earlier
+book. The Portfolio section links carry `book`, so Paper book, Fills and
+Deposits agree, as they do in the terminal app. A `book` the service does not
+list is said so, with the books it has, and a service with no book says "there
+is no paper book yet", as the terminal app does. The list is read every 60
+seconds. A book in the URL is read at once, without waiting for the list.
+
+**Stock pages.** A Holdings or Orders row opens to its record. When the symbol
+is a stock (`A` to `Z` first, then up to 15 capitals, digits or dots, as
+`hostinfo.StockSymbol`), the details start with an **Open SPY** link to
+`/stocks/SPY`. An order that spans several stocks, and a holding such as
+`BTC/USD`, have no link. The stock page is not built yet (#344): until it is,
+the link shows "The web app has no such page".
+
+### Portfolio › Holdings
+
+The account's facts (equity, last move in green or red, cash, buying power,
+holdings, the market's state, status) above a table of its positions: Stock,
+Shares, Price, Worth, Gain or loss and Share (of the equity; hidden below 768
+px). Rows keep the order the service sends. The market's state is worked out
+when the account was read, in the browser's zone. Without a paper account the
+section says "The service was started without an Alpaca paper account." If
+Alpaca refuses the read, the section says "Mantik HTTP 502: ..." with Alpaca's
+reason and offers **Try again**.
+
+### Portfolio › Orders
+
+The account's recent orders, newest first: Sent, Order, Stock, Shares, Filled,
+At and Status. A status is green when filled, red when rejected and uncoloured
+for the rest (for example `canceled`). An order with no single stock reads
+"several". Without a paper account it says so, as Holdings does.
+
+### Portfolio › Paper book
+
+The book as one page, in the terminal app's order: its state (green when ready,
+amber when paused or only allowed to reduce its holdings, red when halted or
+stopped by its kill switch), then equity, cash, settled cash, what it opened
+with, its deposits, account type, **Changes recorded** (the book's version) and
+**As of**, the time of its figures; **Trading so far** (bought, sold, fees, fills), **Holdings**,
+**Strategies** and **Safety brakes**. Each strategy shows its strategy, stage,
+status (active, paused or retired), gate, last budget and last review.
+
+### Portfolio › Fills
+
+The book's fills, newest first: When, Order, Stock, Shares, Price, Total, Fee
+and Strategy (the last two hidden below 768 px). A row opens to the fill and
+the allocation it belongs to.
+
+### Portfolio › Deposits
+
+The book's deposits, newest first: Received, Amount, Deposit and Where it came
+from ("the book's own schedule", or the source the owner recorded). A row opens
+to the deposit's record.
+
 ### System › Health
 
 The same table as the terminal app's System › Health, from `GET
@@ -190,7 +258,10 @@ Three files keep the web app in step with the terminal app:
   `web/src/sections/testdata/`; `TestWebPhaseFixture` in
   `internal/exchangecalendar` writes `PhaseAt` for 276 instants around
   holidays, closures, weekends and clock changes to
-  `web/src/lib/testdata/market-phases.json`. Rewrite both with
+  `web/src/lib/testdata/market-phases.json`; `TestWebPortfolioFixture` writes a
+  paper account, four paper-book views and the Portfolio panes and page Go makes
+  of them, with Go's text for dollars, shares and percentages
+  (`portfolio-input.json`, `portfolio.json`). Rewrite all three with
   `UPDATE_WEB_FIXTURES=1 go test -run TestWeb ./internal/cli ./internal/exchangecalendar`.
 
 A table section is a `TableSection` (`web/src/sections/TableSection.tsx`) with

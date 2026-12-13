@@ -1,0 +1,256 @@
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "@/App";
+import type { TableView } from "@/layout/search";
+import { makeRouter } from "@/router";
+import { BookSection, DepositsSection, FillsSection, HoldingsSection, OrdersSection } from "./Portfolio";
+import input from "./testdata/portfolio-input.json";
+import type { SectionProps } from "./types";
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const records = (...ids: string[]) => ({ books: ids.map((ID) => ({ ID })) });
+const views: Record<string, unknown> = {
+  "evidence25-book-2": input.views.ready,
+  "trial-book": { ...input.views.paused, Config: { ...input.views.paused.Config, ID: "trial-book" } },
+};
+
+/** serve answers the service's routes; a route that is missing fails the test. */
+function serve(routes: Record<string, () => Response>) {
+  const fetch = vi.fn(async (path: string) => {
+    const route = routes[path];
+    if (!route) throw new Error(`unexpected request ${path}`);
+    return route();
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+const bookRoutes = (ids = ["evidence25-book-2", "trial-book"]) => ({
+  "/v1/trading-records": () => json(records(...ids)),
+  ...Object.fromEntries(ids.map((id) => [`/v1/capped-books/${id}/owner-view`, () => json(views[id])])),
+});
+
+function renderSection(View: (p: SectionProps) => React.ReactNode, view: TableView = {}, setView: SectionProps["setView"] = () => {}) {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <View everySeconds={15} view={view} setView={setView} />
+    </QueryClientProvider>,
+  );
+}
+
+describe("Portfolio sections", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  describe("Holdings and Orders", () => {
+    it("Holdings reads the paper account and shows its facts above the positions", async () => {
+      const fetch = serve({ "/v1/broker-account": () => json(input.account.status) });
+      renderSection(HoldingsSection);
+      expect(await screen.findByText("BTC/USD")).toBeTruthy();
+      expect(fetch.mock.calls[0][0]).toBe("/v1/broker-account");
+      const facts = screen.getByText("Buying power").closest("dl") as HTMLElement;
+      expect(within(facts).getByText("$184,000.20")).toBeTruthy();
+      expect(within(facts).getByText("-$65.50 (-0.07%)").className).toContain("text-tone-bad");
+      expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Stock", "Shares", "Price", "Worth", "Gain or loss", "Share"]);
+      expect(screen.getByText("4 rows")).toBeTruthy();
+    });
+
+    it("Holdings says when the account holds nothing", async () => {
+      serve({ "/v1/broker-account": () => json({ ...input.accountClosed.status }) });
+      renderSection(HoldingsSection);
+      expect(await screen.findByText("The account holds nothing.")).toBeTruthy();
+      expect(screen.getByText("trading blocked", { exact: false })).toBeTruthy();
+    });
+
+    it("Holdings and Orders say so when the service has no paper account", async () => {
+      serve({ "/v1/broker-account": () => json({}, 404) });
+      renderSection(HoldingsSection);
+      expect(await screen.findByText("The service was started without an Alpaca paper account.")).toBeTruthy();
+      cleanup();
+      renderSection(OrdersSection);
+      expect(await screen.findByText("The service was started without an Alpaca paper account.")).toBeTruthy();
+    });
+
+    it("Orders lists the recent orders with the terminal app's columns", async () => {
+      serve({ "/v1/broker-account": () => json(input.account.status) });
+      renderSection(OrdersSection);
+      expect(await screen.findByText("several")).toBeTruthy();
+      expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Sent", "Order", "Stock", "Shares", "Filled", "At", "Status"]);
+      expect(screen.getByText("partially filled").className).not.toMatch(/text-tone-(good|bad|warn|dim)/);
+      expect(screen.getByText("filled").className).toContain("text-tone-good");
+      expect(screen.getByText("rejected").className).toContain("text-tone-bad");
+    });
+
+    it("says why the account could not be read, as the terminal app does", async () => {
+      serve({ "/v1/broker-account": () => json({ error: "alpaca refused the key" }, 502) });
+      renderSection(HoldingsSection);
+      expect(await screen.findByText("Mantik HTTP 502: alpaca refused the key")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    });
+
+    it("does not mistake an unreachable service for a failed account", async () => {
+      serve({ "/v1/broker-account": () => json({ error: "cannot reach the Mantik service", code: "service_unreachable" }, 502) });
+      renderSection(HoldingsSection);
+      expect(await screen.findByText("The Mantik service cannot be reached.")).toBeTruthy();
+    });
+  });
+
+  describe("the paper book", () => {
+    it("shows the first book, its strategies with their state and the book's version", async () => {
+      const fetch = serve(bookRoutes());
+      renderSection(BookSection);
+      const page = await screen.findByRole("article", { name: "Paper book evidence25-book-2" });
+      expect(fetch.mock.calls.map((c) => c[0])).toEqual(["/v1/trading-records", "/v1/capped-books/evidence25-book-2/owner-view"]);
+      expect(within(page).getByText("ready").className).toContain("text-tone-good");
+      expect(within(page).getByText("1.2K")).toBeTruthy(); // changes recorded
+      const strategies = within(page).getByRole("region", { name: "Strategies" });
+      expect(within(strategies).getAllByText("Status").map((label) => label.nextElementSibling?.textContent)).toEqual(["active", "paused", "retired"]);
+      expect(within(strategies).getByText("$1,200.00 allocated within cap")).toBeTruthy();
+      expect(within(page).getByRole("region", { name: "Safety brakes" })).toBeTruthy();
+    });
+
+    it("shows the book in the URL without waiting for the list, and a book that is not halted or paused as ready", async () => {
+      const fetch = serve(bookRoutes());
+      renderSection(BookSection, { book: "trial-book" });
+      expect(await screen.findByRole("article", { name: "Paper book trial-book" })).toBeTruthy();
+      expect(fetch.mock.calls.map((c) => c[0])).toContain("/v1/capped-books/trial-book/owner-view");
+      expect(fetch.mock.calls.map((c) => c[0])).not.toContain("/v1/capped-books/evidence25-book-2/owner-view");
+    });
+
+    it("lets the reader switch between books, keeping the choice in the URL", async () => {
+      serve(bookRoutes());
+      const setView = vi.fn();
+      renderSection(BookSection, { row: "x" }, setView);
+      const picker = await screen.findByRole("group", { name: "Paper book" });
+      expect(within(picker).getByRole("button", { name: "evidence25-book-2" }).getAttribute("aria-pressed")).toBe("true");
+      within(picker).getByRole("button", { name: "trial-book" }).click();
+      expect(setView).toHaveBeenCalledWith({ book: "trial-book", row: undefined }, true);
+    });
+
+    it("offers no choice when there is only one book", async () => {
+      serve(bookRoutes(["evidence25-book-2"]));
+      renderSection(BookSection);
+      await screen.findByRole("article", { name: "Paper book evidence25-book-2" });
+      expect(screen.queryByRole("group", { name: "Paper book" })).toBeNull();
+    });
+
+    it("says there is no paper book yet, as the terminal app does", async () => {
+      serve({ "/v1/trading-records": () => json(records()) });
+      renderSection(BookSection);
+      expect(await screen.findByText("there is no paper book yet")).toBeTruthy();
+      cleanup();
+      serve({ "/v1/trading-records": () => json({}, 404) });
+      renderSection(FillsSection);
+      expect(await screen.findByText("there is no paper book yet")).toBeTruthy();
+    });
+
+    it("says when the book in the URL is not one the service has, and still offers the others", async () => {
+      serve(bookRoutes());
+      renderSection(BookSection, { book: "gone" });
+      expect(await screen.findByText(/The service has no paper book “gone”\. It has: evidence25-book-2, trial-book\./)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "trial-book" })).toBeTruthy();
+    });
+
+    it("says when the list of books cannot be read, and tries again", async () => {
+      const answers = [() => json({ error: "no" }, 500), () => json(records("evidence25-book-2"))];
+      serve({ "/v1/trading-records": () => answers.shift()!(), "/v1/capped-books/evidence25-book-2/owner-view": () => json(views["evidence25-book-2"]) });
+      renderSection(BookSection);
+      expect(await screen.findByText("The Mantik service said: no")).toBeTruthy();
+      screen.getByRole("button", { name: "Try again" }).click();
+      expect(await screen.findByRole("article", { name: "Paper book evidence25-book-2" })).toBeTruthy();
+    });
+
+    it("Fills lists the book's fills, newest first", async () => {
+      const fetch = serve(bookRoutes());
+      renderSection(FillsSection);
+      expect(await screen.findByText("QQQ")).toBeTruthy();
+      expect(fetch.mock.calls.map((c) => c[0])).toContain("/v1/capped-books/evidence25-book-2/owner-view");
+      expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["When", "Order", "Stock", "Shares", "Price", "Total", "Fee", "Strategy"]);
+      const rows = screen.getAllByRole("row").slice(1);
+      expect(rows.map((r) => r.getAttribute("data-key"))).toEqual(["fill-3", "fill-2", "fill-1"]);
+    });
+
+    it("Fills and Deposits follow the book in the URL", async () => {
+      const fetch = serve(bookRoutes());
+      renderSection(DepositsSection, { book: "evidence25-book-2" });
+      expect(await screen.findByText("deposit-2")).toBeTruthy();
+      expect(screen.getByText("bank receipt 123")).toBeTruthy();
+      expect(screen.getByText("the book's own schedule")).toBeTruthy();
+      cleanup();
+      fetch.mockClear();
+      renderSection(DepositsSection, { book: "trial-book" });
+      expect(await screen.findByText("The paper book has received no deposits.")).toBeTruthy();
+      expect(fetch.mock.calls.map((c) => c[0])).toContain("/v1/capped-books/trial-book/owner-view");
+    });
+
+    it("says when the book has traded nothing", async () => {
+      serve(bookRoutes());
+      renderSection(FillsSection, { book: "trial-book" });
+      expect(await screen.findByText("The paper book has traded nothing yet.")).toBeTruthy();
+    });
+  });
+});
+
+describe("Portfolio in the app", () => {
+  beforeEach(() => {
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function renderAt(url: string) {
+    const router = makeRouter(createMemoryHistory({ initialEntries: [url] }));
+    render(<App router={router} queryClient={new QueryClient()} />);
+    return router;
+  }
+
+  it("opens a holding to its position and a link to the stock's page", async () => {
+    serve({ "/v1/broker-account": () => json(input.account.status) });
+    const router = renderAt("/portfolio/account?row=SPY");
+    const opened = await screen.findByRole("region", { name: "SPY" });
+    const link = within(opened).getByRole("link", { name: "Open SPY" });
+    expect(link.getAttribute("href")).toBe("/stocks/SPY");
+    expect(within(opened).getByText("current price")).toBeTruthy();
+    expect(router.state.location.href).toBe("/portfolio/account?row=SPY");
+  });
+
+  it("links an order to its stock, and an order for several stocks to none", async () => {
+    serve({ "/v1/broker-account": () => json(input.account.status) });
+    renderAt("/portfolio/orders");
+    const rows = await screen.findAllByRole("row");
+    const key = (text: string) => rows.find((r) => r.textContent?.includes(text))!;
+    expect(key("several").getAttribute("data-key")).toMatch(/^\d+ 1$/);
+    key("AAPL").click();
+    expect(await screen.findByRole("link", { name: "Open AAPL" })).toBeTruthy();
+    key("several").click();
+    await screen.findByRole("region", { name: "Order" });
+    expect(screen.queryByRole("link", { name: /^Open / })).toBeNull();
+  });
+
+  it("carries the chosen book to the other Portfolio sections, and only there", async () => {
+    serve(bookRoutes());
+    const router = renderAt("/portfolio/book");
+    const picker = await screen.findByRole("group", { name: "Paper book" });
+    within(picker).getByRole("button", { name: "trial-book" }).click();
+    await waitFor(() => expect(router.state.location.href).toBe("/portfolio/book?book=trial-book"));
+    await screen.findByRole("article", { name: "Paper book trial-book" });
+    const sections = screen.getByRole("navigation", { name: "Portfolio sections" });
+    expect(within(sections).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+      "/portfolio/account?book=trial-book",
+      "/portfolio/orders?book=trial-book",
+      "/portfolio/book?book=trial-book",
+      "/portfolio/fills?book=trial-book",
+      "/portfolio/deposits?book=trial-book",
+    ]);
+    within(sections).getByRole("link", { name: "Fills" }).click();
+    expect(await screen.findByText("The paper book has traded nothing yet.")).toBeTruthy();
+    expect(router.state.location.href).toBe("/portfolio/fills?book=trial-book");
+  });
+});

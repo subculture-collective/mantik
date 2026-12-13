@@ -1,0 +1,1653 @@
+{
+  "book": {
+    "halted": {
+      "facts": [
+        [
+          "Equity",
+          "unknown (no quote) (from Mantik's own records)"
+        ],
+        [
+          "Cash",
+          "$1,900.50"
+        ],
+        [
+          "Settled cash",
+          "$1,800.00"
+        ],
+        [
+          "Opened with",
+          "$2,000.00 on 1 Mar 2024"
+        ],
+        [
+          "Deposits",
+          "$500.00 every 1 week"
+        ],
+        [
+          "Account type",
+          "margin"
+        ],
+        [
+          "Changes recorded",
+          "7"
+        ],
+        [
+          "As of",
+          ""
+        ]
+      ],
+      "id": "evidence25-book-2",
+      "sections": [
+        {
+          "heading": "Trading so far",
+          "groups": [
+            [
+              [
+                "Bought",
+                "$6,000.00"
+              ],
+              [
+                "Sold",
+                "$100.50"
+              ],
+              [
+                "Fees",
+                "$0.04"
+              ],
+              [
+                "Fills",
+                "3"
+              ]
+            ]
+          ]
+        },
+        {
+          "heading": "Holdings",
+          "groups": [
+            [
+              [
+                "Nothing",
+                ""
+              ]
+            ]
+          ]
+        },
+        {
+          "heading": "Strategies",
+          "groups": [
+            [
+              [
+                "Strategy",
+                "spy-hold"
+              ],
+              [
+                "Stage",
+                "forward trial"
+              ],
+              [
+                "Status",
+                "active"
+              ],
+              [
+                "Gate",
+                "gate-1"
+              ],
+              [
+                "Last budget",
+                "$1,200.00 allocated within cap"
+              ],
+              [
+                "Last review",
+                "continue on 2 Mar 2024"
+              ]
+            ],
+            [
+              [
+                "Strategy",
+                "dip buy"
+              ],
+              [
+                "Stage",
+                "history_check"
+              ],
+              [
+                "Status",
+                "paused"
+              ],
+              [
+                "Gate",
+                "gate-2"
+              ]
+            ],
+            [
+              [
+                "Strategy",
+                "old"
+              ],
+              [
+                "Stage",
+                "retired"
+              ],
+              [
+                "Status",
+                "retired"
+              ],
+              [
+                "Gate",
+                "gate-3"
+              ]
+            ]
+          ],
+          "spaced": true
+        },
+        {
+          "heading": "Safety brakes",
+          "groups": [
+            [
+              [
+                "Halted",
+                "yes"
+              ],
+              [
+                "Paused",
+                "no"
+              ],
+              [
+                "Kill switch",
+                "yes"
+              ],
+              [
+                "Reduce only",
+                "no"
+              ],
+              [
+                "Highest value",
+                "-"
+              ]
+            ]
+          ]
+        }
+      ],
+      "state": "halted",
+      "tone": "bad"
+    },
+    "paused": {
+      "facts": [
+        [
+          "Equity",
+          "$2,012.75 (from Mantik's own records)"
+        ],
+        [
+          "Cash",
+          "$1,900.50"
+        ],
+        [
+          "Settled cash",
+          "$1,800.00"
+        ],
+        [
+          "Opened with",
+          "$2,000.00 on 1 Mar 2024"
+        ],
+        [
+          "Deposits",
+          "$500.00 every 2 weeks"
+        ],
+        [
+          "Account type",
+          "cash"
+        ],
+        [
+          "Changes recorded",
+          "1.2K"
+        ],
+        [
+          "As of",
+          ""
+        ]
+      ],
+      "id": "evidence25-book-2",
+      "sections": [
+        {
+          "heading": "Holdings",
+          "groups": [
+            [
+              [
+                "QQQ",
+                "0.2 shares"
+              ],
+              [
+                "SPY",
+                "10.5 shares"
+              ]
+            ]
+          ]
+        },
+        {
+          "heading": "Strategies",
+          "note": "No strategy runs in this book yet. The first collector run adds it.",
+          "spaced": true
+        },
+        {
+          "heading": "Safety brakes",
+          "groups": [
+            [
+              [
+                "Halted",
+                "no"
+              ],
+              [
+                "Paused",
+                "yes"
+              ],
+              [
+                "Kill switch",
+                "no"
+              ],
+              [
+                "Reduce only",
+                "no"
+              ],
+              [
+                "Highest value",
+                "$2,100.00"
+              ]
+            ]
+          ]
+        }
+      ],
+      "state": "paused (daily loss limit)",
+      "tone": "warn"
+    },
+    "ready": {
+      "facts": [
+        [
+          "Equity",
+          "$2,012.75 (from Mantik's own records)"
+        ],
+        [
+          "Cash",
+          "$1,900.50"
+        ],
+        [
+          "Settled cash",
+          "$1,800.00"
+        ],
+        [
+          "Opened with",
+          "$2,000.00 on 1 Mar 2024"
+        ],
+        [
+          "Deposits",
+          "$500.00 every 2 weeks"
+        ],
+        [
+          "Account type",
+          "cash"
+        ],
+        [
+          "Changes recorded",
+          "1.2K"
+        ],
+        [
+          "As of",
+          ""
+        ]
+      ],
+      "id": "evidence25-book-2",
+      "sections": [
+        {
+          "heading": "Trading so far",
+          "groups": [
+            [
+              [
+                "Bought",
+                "$6,000.00"
+              ],
+              [
+                "Sold",
+                "$100.50"
+              ],
+              [
+                "Fees",
+                "$0.04"
+              ],
+              [
+                "Fills",
+                "3"
+              ]
+            ]
+          ]
+        },
+        {
+          "heading": "Holdings",
+          "groups": [
+            [
+              [
+                "QQQ",
+                "0.2 shares"
+              ],
+              [
+                "SPY",
+                "10.5 shares"
+              ]
+            ]
+          ]
+        },
+        {
+          "heading": "Strategies",
+          "groups": [
+            [
+              [
+                "Strategy",
+                "spy-hold"
+              ],
+              [
+                "Stage",
+                "forward trial"
+              ],
+              [
+                "Status",
+                "active"
+              ],
+              [
+                "Gate",
+                "gate-1"
+              ],
+              [
+                "Last budget",
+                "$1,200.00 allocated within cap"
+              ],
+              [
+                "Last review",
+                "continue on 2 Mar 2024"
+              ]
+            ],
+            [
+              [
+                "Strategy",
+                "dip buy"
+              ],
+              [
+                "Stage",
+                "history_check"
+              ],
+              [
+                "Status",
+                "paused"
+              ],
+              [
+                "Gate",
+                "gate-2"
+              ]
+            ],
+            [
+              [
+                "Strategy",
+                "old"
+              ],
+              [
+                "Stage",
+                "retired"
+              ],
+              [
+                "Status",
+                "retired"
+              ],
+              [
+                "Gate",
+                "gate-3"
+              ]
+            ]
+          ],
+          "spaced": true
+        },
+        {
+          "heading": "Safety brakes",
+          "groups": [
+            [
+              [
+                "Halted",
+                "no"
+              ],
+              [
+                "Paused",
+                "no"
+              ],
+              [
+                "Kill switch",
+                "no"
+              ],
+              [
+                "Reduce only",
+                "no"
+              ],
+              [
+                "Highest value",
+                "$2,050.30"
+              ]
+            ]
+          ]
+        }
+      ],
+      "state": "ready",
+      "tone": "good"
+    },
+    "reduceOnly": {
+      "facts": [
+        [
+          "Equity",
+          "$2,012.75 (from Mantik's own records)"
+        ],
+        [
+          "Cash",
+          "$1,900.50"
+        ],
+        [
+          "Settled cash",
+          "$1,800.00"
+        ],
+        [
+          "Opened with",
+          "$2,000.00 on 1 Mar 2024"
+        ],
+        [
+          "Deposits",
+          "$500.00 every 2 weeks"
+        ],
+        [
+          "Account type",
+          "cash"
+        ],
+        [
+          "Changes recorded",
+          "1.2K"
+        ],
+        [
+          "As of",
+          ""
+        ]
+      ],
+      "id": "evidence25-book-2",
+      "sections": [
+        {
+          "heading": "Trading so far",
+          "groups": [
+            [
+              [
+                "Bought",
+                "$6,000.00"
+              ],
+              [
+                "Sold",
+                "$100.50"
+              ],
+              [
+                "Fees",
+                "$0.04"
+              ],
+              [
+                "Fills",
+                "3"
+              ]
+            ]
+          ]
+        },
+        {
+          "heading": "Holdings",
+          "groups": [
+            [
+              [
+                "QQQ",
+                "0.2 shares"
+              ],
+              [
+                "SPY",
+                "10.5 shares"
+              ]
+            ]
+          ]
+        },
+        {
+          "heading": "Strategies",
+          "groups": [
+            [
+              [
+                "Strategy",
+                "spy-hold"
+              ],
+              [
+                "Stage",
+                "forward trial"
+              ],
+              [
+                "Status",
+                "active"
+              ],
+              [
+                "Gate",
+                "gate-1"
+              ],
+              [
+                "Last budget",
+                "$1,200.00 allocated within cap"
+              ],
+              [
+                "Last review",
+                "continue on 2 Mar 2024"
+              ]
+            ],
+            [
+              [
+                "Strategy",
+                "dip buy"
+              ],
+              [
+                "Stage",
+                "history_check"
+              ],
+              [
+                "Status",
+                "paused"
+              ],
+              [
+                "Gate",
+                "gate-2"
+              ]
+            ],
+            [
+              [
+                "Strategy",
+                "old"
+              ],
+              [
+                "Stage",
+                "retired"
+              ],
+              [
+                "Status",
+                "retired"
+              ],
+              [
+                "Gate",
+                "gate-3"
+              ]
+            ]
+          ],
+          "spaced": true
+        },
+        {
+          "heading": "Safety brakes",
+          "groups": [
+            [
+              [
+                "Halted",
+                "no"
+              ],
+              [
+                "Paused",
+                "no"
+              ],
+              [
+                "Kill switch",
+                "no"
+              ],
+              [
+                "Reduce only",
+                "yes"
+              ],
+              [
+                "Highest value",
+                "-"
+              ]
+            ]
+          ]
+        }
+      ],
+      "state": "only allowed to reduce its holdings",
+      "tone": "warn"
+    }
+  },
+  "deposits": {
+    "columns": [
+      {
+        "title": "Received",
+        "width": 13
+      },
+      {
+        "title": "Amount",
+        "width": 12,
+        "right": true
+      },
+      {
+        "title": "Deposit",
+        "width": 22
+      },
+      {
+        "title": "Where it came from"
+      }
+    ],
+    "empty": "The paper book has received no deposits.",
+    "rows": [
+      {
+        "key": "deposit-2",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1709985600
+          },
+          {
+            "text": "$500.01",
+            "tone": "none",
+            "num": 500.005
+          },
+          {
+            "text": "deposit-2",
+            "tone": "none"
+          },
+          {
+            "text": "bank receipt 123",
+            "tone": "none"
+          }
+        ]
+      },
+      {
+        "key": "deposit-1",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1709899200
+          },
+          {
+            "text": "$500.00",
+            "tone": "none",
+            "num": 500
+          },
+          {
+            "text": "deposit-1",
+            "tone": "none"
+          },
+          {
+            "text": "the book's own schedule",
+            "tone": "none"
+          }
+        ]
+      }
+    ]
+  },
+  "depositsNone": {
+    "columns": [
+      {
+        "title": "Received",
+        "width": 13
+      },
+      {
+        "title": "Amount",
+        "width": 12,
+        "right": true
+      },
+      {
+        "title": "Deposit",
+        "width": 22
+      },
+      {
+        "title": "Where it came from"
+      }
+    ],
+    "empty": "The paper book has received no deposits.",
+    "rows": []
+  },
+  "fills": {
+    "columns": [
+      {
+        "title": "When",
+        "width": 13
+      },
+      {
+        "title": "Order",
+        "width": 6
+      },
+      {
+        "title": "Stock",
+        "width": 8
+      },
+      {
+        "title": "Shares",
+        "width": 13,
+        "right": true
+      },
+      {
+        "title": "Price",
+        "width": 11,
+        "right": true
+      },
+      {
+        "title": "Total",
+        "width": 12,
+        "right": true
+      },
+      {
+        "title": "Fee",
+        "width": 8,
+        "right": true,
+        "optional": true
+      },
+      {
+        "title": "Strategy",
+        "optional": true
+      }
+    ],
+    "empty": "The paper book has traded nothing yet.",
+    "rows": [
+      {
+        "key": "fill-3",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1709812800
+          },
+          {
+            "text": "sell",
+            "tone": "none"
+          },
+          {
+            "text": "QQQ",
+            "tone": "none"
+          },
+          {
+            "text": "0.2",
+            "tone": "none",
+            "num": 0.2
+          },
+          {
+            "text": "$502.50",
+            "tone": "none",
+            "num": 502.5
+          },
+          {
+            "text": "$100.50",
+            "tone": "none",
+            "num": 100.5
+          },
+          {
+            "text": "-",
+            "tone": "none"
+          },
+          {
+            "text": "",
+            "tone": "none"
+          }
+        ]
+      },
+      {
+        "key": "fill-2",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1709726400
+          },
+          {
+            "text": "buy",
+            "tone": "none"
+          },
+          {
+            "text": "SPY",
+            "tone": "none"
+          },
+          {
+            "text": "5",
+            "tone": "none",
+            "num": 5
+          },
+          {
+            "text": "$612.34",
+            "tone": "none",
+            "num": 612.34
+          },
+          {
+            "text": "$3,061.70",
+            "tone": "none",
+            "num": 3061.7
+          },
+          {
+            "text": "$0.02",
+            "tone": "none",
+            "num": 0.02
+          },
+          {
+            "text": "spy-hold",
+            "tone": "none"
+          }
+        ]
+      },
+      {
+        "key": "fill-1",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1709640000
+          },
+          {
+            "text": "buy",
+            "tone": "none"
+          },
+          {
+            "text": "SPY",
+            "tone": "none"
+          },
+          {
+            "text": "5.5",
+            "tone": "none",
+            "num": 5.5
+          },
+          {
+            "text": "$600.00",
+            "tone": "none",
+            "num": 600
+          },
+          {
+            "text": "$3,300.00",
+            "tone": "none",
+            "num": 3300
+          },
+          {
+            "text": "$0.02",
+            "tone": "none",
+            "num": 0.02
+          },
+          {
+            "text": "spy-hold",
+            "tone": "none"
+          }
+        ]
+      }
+    ]
+  },
+  "fillsNone": {
+    "columns": [
+      {
+        "title": "When",
+        "width": 13
+      },
+      {
+        "title": "Order",
+        "width": 6
+      },
+      {
+        "title": "Stock",
+        "width": 8
+      },
+      {
+        "title": "Shares",
+        "width": 13,
+        "right": true
+      },
+      {
+        "title": "Price",
+        "width": 11,
+        "right": true
+      },
+      {
+        "title": "Total",
+        "width": 12,
+        "right": true
+      },
+      {
+        "title": "Fee",
+        "width": 8,
+        "right": true,
+        "optional": true
+      },
+      {
+        "title": "Strategy",
+        "optional": true
+      }
+    ],
+    "empty": "The paper book has traded nothing yet.",
+    "rows": []
+  },
+  "holdings": {
+    "columns": [
+      {
+        "title": "Stock",
+        "width": 8
+      },
+      {
+        "title": "Shares",
+        "width": 12,
+        "right": true
+      },
+      {
+        "title": "Price",
+        "width": 11,
+        "right": true
+      },
+      {
+        "title": "Worth",
+        "width": 13,
+        "right": true
+      },
+      {
+        "title": "Gain or loss",
+        "width": 13,
+        "right": true
+      },
+      {
+        "title": "Share",
+        "width": 7,
+        "right": true,
+        "optional": true
+      }
+    ],
+    "head": [
+      [
+        "Equity",
+        "$100,234.50",
+        "none"
+      ],
+      [
+        "Last move",
+        "-$65.50 (-0.07%)",
+        "bad"
+      ],
+      [
+        "Cash",
+        "$92,000.10",
+        "none"
+      ],
+      [
+        "Buying power",
+        "$184,000.20",
+        "none"
+      ],
+      [
+        "Holdings",
+        "4",
+        "none"
+      ],
+      [
+        "Market",
+        "",
+        "none"
+      ],
+      [
+        "Status",
+        "active",
+        "none"
+      ]
+    ],
+    "empty": "The account holds nothing.",
+    "rows": [
+      {
+        "key": "SPY",
+        "cells": [
+          {
+            "text": "SPY",
+            "tone": "none"
+          },
+          {
+            "text": "10.5",
+            "tone": "none",
+            "num": 10.5
+          },
+          {
+            "text": "$612.34",
+            "tone": "none",
+            "num": 612.34
+          },
+          {
+            "text": "$6,429.57",
+            "tone": "none",
+            "num": 6429.57
+          },
+          {
+            "text": "-$65.50",
+            "tone": "bad",
+            "num": -65.5
+          },
+          {
+            "text": "6.4%",
+            "tone": "none",
+            "num": 0.06414527931999461
+          }
+        ]
+      },
+      {
+        "key": "AAPL",
+        "cells": [
+          {
+            "text": "AAPL",
+            "tone": "none"
+          },
+          {
+            "text": "3",
+            "tone": "none",
+            "num": 3
+          },
+          {
+            "text": "$0.50",
+            "tone": "none",
+            "num": 0.5
+          },
+          {
+            "text": "$1.50",
+            "tone": "none",
+            "num": 1.5
+          },
+          {
+            "text": "+$0.00",
+            "tone": "dim",
+            "num": 0.004
+          },
+          {
+            "text": "0.0%",
+            "tone": "none",
+            "num": 0.000014964907292399323
+          }
+        ]
+      },
+      {
+        "key": "BTC/USD",
+        "cells": [
+          {
+            "text": "BTC/USD",
+            "tone": "none"
+          },
+          {
+            "text": "0.25",
+            "tone": "none",
+            "num": 0.25
+          },
+          {
+            "text": "$100,000.00",
+            "tone": "none",
+            "num": 99999.995
+          },
+          {
+            "text": "$25,000.00",
+            "tone": "none",
+            "num": 25000
+          },
+          {
+            "text": "+$1,234,567.89",
+            "tone": "good",
+            "num": 1234567.891
+          },
+          {
+            "text": "24.9%",
+            "tone": "none",
+            "num": 0.24941512153998874
+          }
+        ]
+      },
+      {
+        "key": "ODD",
+        "cells": [
+          {
+            "text": "ODD",
+            "tone": "none"
+          },
+          {
+            "text": "",
+            "tone": "none"
+          },
+          {
+            "text": "-",
+            "tone": "none"
+          },
+          {
+            "text": "-",
+            "tone": "none"
+          },
+          {
+            "text": "—",
+            "tone": "dim"
+          },
+          {
+            "text": "NaN%",
+            "tone": "none"
+          }
+        ]
+      }
+    ]
+  },
+  "holdingsClosed": {
+    "columns": [
+      {
+        "title": "Stock",
+        "width": 8
+      },
+      {
+        "title": "Shares",
+        "width": 12,
+        "right": true
+      },
+      {
+        "title": "Price",
+        "width": 11,
+        "right": true
+      },
+      {
+        "title": "Worth",
+        "width": 13,
+        "right": true
+      },
+      {
+        "title": "Gain or loss",
+        "width": 13,
+        "right": true
+      },
+      {
+        "title": "Share",
+        "width": 7,
+        "right": true,
+        "optional": true
+      }
+    ],
+    "head": [
+      [
+        "Equity",
+        "$100,234.50",
+        "none"
+      ],
+      [
+        "Last move",
+        "-$65.50 (-0.07%)",
+        "bad"
+      ],
+      [
+        "Cash",
+        "$92,000.10",
+        "none"
+      ],
+      [
+        "Buying power",
+        "$184,000.20",
+        "none"
+      ],
+      [
+        "Holdings",
+        "0",
+        "none"
+      ],
+      [
+        "Market",
+        "",
+        "none"
+      ],
+      [
+        "Status",
+        "active, trading blocked",
+        "none"
+      ]
+    ],
+    "empty": "The account holds nothing.",
+    "rows": []
+  },
+  "holdingsOff": {
+    "columns": [
+      {
+        "title": "Stock",
+        "width": 8
+      },
+      {
+        "title": "Shares",
+        "width": 12,
+        "right": true
+      },
+      {
+        "title": "Price",
+        "width": 11,
+        "right": true
+      },
+      {
+        "title": "Worth",
+        "width": 13,
+        "right": true
+      },
+      {
+        "title": "Gain or loss",
+        "width": 13,
+        "right": true
+      },
+      {
+        "title": "Share",
+        "width": 7,
+        "right": true,
+        "optional": true
+      }
+    ],
+    "empty": "The service was started without an Alpaca paper account.",
+    "rows": []
+  },
+  "money": {
+    "compact": [
+      [
+        0,
+        "0"
+      ],
+      [
+        7,
+        "7"
+      ],
+      [
+        999,
+        "999"
+      ],
+      [
+        1000,
+        "1.0K"
+      ],
+      [
+        1250,
+        "1.2K"
+      ],
+      [
+        1350,
+        "1.4K"
+      ],
+      [
+        12345,
+        "12.3K"
+      ],
+      [
+        2500000,
+        "2.5M"
+      ],
+      [
+        1000000000,
+        "1.0B"
+      ],
+      [
+        null,
+        "—"
+      ]
+    ],
+    "share": [
+      [
+        0.0642,
+        "6.4%"
+      ],
+      [
+        0.0005,
+        "0.1%"
+      ],
+      [
+        0.0025,
+        "0.2%"
+      ],
+      [
+        0.0075,
+        "0.8%"
+      ],
+      [
+        0.1225,
+        "12.2%"
+      ],
+      [
+        0.125,
+        "12.5%"
+      ],
+      [
+        1,
+        "100.0%"
+      ],
+      [
+        12,
+        "1200.0%"
+      ],
+      [
+        null,
+        "NaN%"
+      ]
+    ],
+    "signedDollars": [
+      [
+        0,
+        "+$0.00"
+      ],
+      [
+        1.005,
+        "+$1.00"
+      ],
+      [
+        -65.5,
+        "-$65.50"
+      ],
+      [
+        1234567.891,
+        "+$1,234,567.89"
+      ],
+      [
+        -0.004,
+        "$0.00"
+      ],
+      [
+        null,
+        "—"
+      ],
+      [
+        0.125,
+        "+$0.12"
+      ],
+      [
+        2.675,
+        "+$2.67"
+      ]
+    ],
+    "trimDecimal": [
+      [
+        "10.50000",
+        "10.5"
+      ],
+      [
+        "3",
+        "3"
+      ],
+      [
+        "0.0",
+        "0"
+      ],
+      [
+        "100",
+        "100"
+      ],
+      [
+        "1.10",
+        "1.1"
+      ],
+      [
+        "",
+        ""
+      ],
+      [
+        "a\tb  c",
+        "a b c"
+      ]
+    ],
+    "usd": [
+      [
+        "0",
+        "$0.00"
+      ],
+      [
+        "1",
+        "$1.00"
+      ],
+      [
+        "-1",
+        "-$1.00"
+      ],
+      [
+        "0.5",
+        "$0.50"
+      ],
+      [
+        "1234.5",
+        "$1,234.50"
+      ],
+      [
+        "1234567.891",
+        "$1,234,567.89"
+      ],
+      [
+        "-0.001",
+        "-$0.00"
+      ],
+      [
+        "-0",
+        "$0.00"
+      ],
+      [
+        "0.005",
+        "$0.01"
+      ],
+      [
+        "0.015",
+        "$0.02"
+      ],
+      [
+        "99999.995",
+        "$100,000.00"
+      ],
+      [
+        "abc",
+        "-"
+      ],
+      [
+        "",
+        "-"
+      ],
+      [
+        "1e3",
+        "$1,000.00"
+      ],
+      [
+        "12345678901234567890.129",
+        "$12,345,678,901,234,567,890.13"
+      ]
+    ]
+  },
+  "orders": {
+    "columns": [
+      {
+        "title": "Sent",
+        "width": 13
+      },
+      {
+        "title": "Order",
+        "width": 6
+      },
+      {
+        "title": "Stock",
+        "width": 8
+      },
+      {
+        "title": "Shares",
+        "width": 11,
+        "right": true
+      },
+      {
+        "title": "Filled",
+        "width": 11,
+        "right": true
+      },
+      {
+        "title": "At",
+        "width": 11,
+        "right": true
+      },
+      {
+        "title": "Status"
+      }
+    ],
+    "empty": "The account has no recent orders.",
+    "rows": [
+      {
+        "key": "1710244800000000000 0",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1710244800
+          },
+          {
+            "text": "buy",
+            "tone": "none"
+          },
+          {
+            "text": "SPY",
+            "tone": "none"
+          },
+          {
+            "text": "1",
+            "tone": "none",
+            "num": 1
+          },
+          {
+            "text": "1",
+            "tone": "none",
+            "num": 1
+          },
+          {
+            "text": "$612.34",
+            "tone": "none",
+            "num": 612.34
+          },
+          {
+            "text": "filled",
+            "tone": "good"
+          }
+        ]
+      },
+      {
+        "key": "1710248400123456789 1",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1710248400
+          },
+          {
+            "text": "sell",
+            "tone": "none"
+          },
+          {
+            "text": "several",
+            "tone": "none"
+          },
+          {
+            "text": "2.5",
+            "tone": "none",
+            "num": 2.5
+          },
+          {
+            "text": "0",
+            "tone": "none",
+            "num": 0
+          },
+          {
+            "text": "-",
+            "tone": "none"
+          },
+          {
+            "text": "partially filled",
+            "tone": "none"
+          }
+        ]
+      },
+      {
+        "key": "1710158400000000000 2",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1710158400
+          },
+          {
+            "text": "buy",
+            "tone": "none"
+          },
+          {
+            "text": "AAPL",
+            "tone": "none"
+          },
+          {
+            "text": "5",
+            "tone": "none",
+            "num": 5
+          },
+          {
+            "text": "0",
+            "tone": "none",
+            "num": 0
+          },
+          {
+            "text": "-",
+            "tone": "none"
+          },
+          {
+            "text": "canceled",
+            "tone": "none"
+          }
+        ]
+      },
+      {
+        "key": "1710158400000000000 3",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1710158400
+          },
+          {
+            "text": "buy",
+            "tone": "none"
+          },
+          {
+            "text": "QQQ",
+            "tone": "none"
+          },
+          {
+            "text": "1",
+            "tone": "none",
+            "num": 1
+          },
+          {
+            "text": "0",
+            "tone": "none",
+            "num": 0
+          },
+          {
+            "text": "-",
+            "tone": "none"
+          },
+          {
+            "text": "rejected",
+            "tone": "bad"
+          }
+        ]
+      }
+    ]
+  },
+  "ordersOff": {
+    "columns": [
+      {
+        "title": "Sent",
+        "width": 13
+      },
+      {
+        "title": "Order",
+        "width": 6
+      },
+      {
+        "title": "Stock",
+        "width": 8
+      },
+      {
+        "title": "Shares",
+        "width": 11,
+        "right": true
+      },
+      {
+        "title": "Filled",
+        "width": 11,
+        "right": true
+      },
+      {
+        "title": "At",
+        "width": 11,
+        "right": true
+      },
+      {
+        "title": "Status"
+      }
+    ],
+    "empty": "The service was started without an Alpaca paper account.",
+    "rows": []
+  }
+}

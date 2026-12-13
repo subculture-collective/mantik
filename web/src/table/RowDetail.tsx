@@ -1,5 +1,7 @@
+import { Link } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { stockLink } from "@/lib/stock";
 import { FieldView } from "./FieldView";
 import type { Detail } from "./pane";
 
@@ -11,6 +13,13 @@ export function RowDetail({ detail, onClose }: { detail: Detail; onClose: () => 
         <h2 className="flex-1 font-semibold text-tone-title [overflow-wrap:anywhere]">{detail.title}</h2>
         <CloseButton onClose={onClose} />
       </div>
+      {detail.stock && (
+        <p className="mb-2">
+          <Link {...stockLink(detail.stock)} className="underline underline-offset-2">
+            Open {detail.stock}
+          </Link>
+        </p>
+      )}
       {detail.parts.map((part, i) => (
         <div key={i} className={i > 0 ? "mt-3" : undefined}>
           {part.heading && <h3 className="mb-1 font-semibold text-tone-title">{part.heading}</h3>}

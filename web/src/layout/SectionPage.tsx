@@ -26,7 +26,7 @@ export function SectionPage() {
   if (!found) return null; // the route refuses unknown sections first
   return (
     <>
-      <SectionBar tab={found.tab} current={section} />
+      <SectionBar tab={found.tab} current={section} book={view.book} />
       {View && built ? (
         <View key={`${tab}/${section}`} everySeconds={built.everySeconds} view={view} setView={setView} />
       ) : (
@@ -36,7 +36,9 @@ export function SectionPage() {
   );
 }
 
-function SectionBar({ tab, current }: { tab: TabInfo; current: string }) {
+// The paper book is chosen once for the Portfolio tab, as in the terminal app:
+// the section links carry it, so Paper book, Fills and Deposits agree.
+function SectionBar({ tab, current, book }: { tab: TabInfo; current: string; book?: string }) {
   const activeSection = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
     activeSection.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -51,6 +53,7 @@ function SectionBar({ tab, current }: { tab: TabInfo; current: string }) {
             ref={active ? activeSection : undefined}
             to="/$tab/$section"
             params={{ tab: tab.id, section: s.id }}
+            search={tab.id === "portfolio" && book ? { book } : undefined}
             aria-current={active ? "page" : undefined}
             className={cn(
               "px-2.5 py-1.5 whitespace-nowrap text-muted-foreground hover:text-foreground",

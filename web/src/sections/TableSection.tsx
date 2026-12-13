@@ -3,9 +3,10 @@
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useServiceRead } from "@/lib/api";
+import { useServiceRead, type ServiceError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { DataTable, useDataTable, visibleRows } from "@/table/DataTable";
+import { Facts } from "@/table/Facts";
 import type { Pane } from "@/table/pane";
 import { CloseButton, RowDetail } from "@/table/RowDetail";
 import { ReadStatus } from "./ReadStatus";
@@ -18,10 +19,12 @@ interface TableSectionProps<T> extends SectionProps {
   path: string;
   /** toPane turns the answer into the table; readAt is when it was read. */
   toPane: (data: T, readAt: Date) => Pane;
+  /** recover turns a failed read into an answer, or throws a better error. */
+  recover?: (err: ServiceError) => T | undefined;
 }
 
-export function TableSection<T>({ path, toPane, everySeconds, view, setView }: TableSectionProps<T>) {
-  const query = useServiceRead<T>(path, everySeconds);
+export function TableSection<T>({ path, toPane, recover, everySeconds, view, setView }: TableSectionProps<T>) {
+  const query = useServiceRead<T>(path, everySeconds, recover);
   const pane = useMemo(() => (query.data === undefined ? undefined : toPane(query.data, new Date(query.dataUpdatedAt))), [query.data, query.dataUpdatedAt, toPane]);
   const table = useDataTable(pane ?? noPane, view, setView);
   const rows = visibleRows(table);
@@ -77,7 +80,10 @@ export function TableSection<T>({ path, toPane, everySeconds, view, setView }: T
         <ReadStatus className="sm:ml-auto" everySeconds={everySeconds} read={{ hasData: pane !== undefined, dataUpdatedAt: query.dataUpdatedAt, error: query.error }} />
       </div>
       <div className="flex min-h-0 flex-1">
-        <div className={cn("min-h-0 min-w-0 flex-1 overflow-auto", view.row !== undefined && "hidden lg:block")}>{body}</div>
+        <div className={cn("min-h-0 min-w-0 flex-1 overflow-auto", view.row !== undefined && "hidden lg:block")}>
+          {pane?.head && <Facts facts={pane.head} className="border-b p-3" />}
+          {body}
+        </div>
         {view.row !== undefined && (
           <aside aria-label="Opened row" className="min-h-0 w-full overflow-auto p-3 lg:w-[32rem] lg:flex-none lg:border-l">
             {opened?.detail ? (

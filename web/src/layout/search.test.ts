@@ -17,6 +17,12 @@ describe("search", () => {
     expect(roundTrip("")).toBe("");
   });
 
+  it("keeps the paper book, after the row", () => {
+    expect(roundTrip("?book=evidence25-book-2&q=spy")).toBe("?q=spy&book=evidence25-book-2");
+    expect(tableView(parseSearch("?book=trial%20book&row=fill-1"))).toEqual({ row: "fill-1", book: "trial book" });
+    expect(roundTrip("?book=")).toBe("");
+  });
+
   it("drops desc without a sort and anything it does not know", () => {
     expect(tableView(parseSearch("?desc=1&page=2"))).toEqual({});
     expect(tableView(parseSearch("?sort=state&desc=yes"))).toEqual({ sort: "state" });

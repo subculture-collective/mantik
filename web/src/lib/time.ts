@@ -23,6 +23,11 @@ export function shortTime(t: Date, now: Date = new Date()): string {
   return `${t.getDate()} ${months[t.getMonth()]} ${t.getFullYear()}`;
 }
 
+/** longDate writes 2 Jan 2006. */
+export function longDate(t: Date): string {
+  return `${t.getDate()} ${months[t.getMonth()]} ${t.getFullYear()}`;
+}
+
 /** longTime writes 2 Jan 2006 15:04:05, as a record's time is shown. */
 export function longTime(t: Date): string {
   return `${t.getDate()} ${months[t.getMonth()]} ${t.getFullYear()} ${clock(t)}`;

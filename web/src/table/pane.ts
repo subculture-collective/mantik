@@ -29,6 +29,16 @@ export interface Column {
 export interface Detail {
   title: string;
   parts: { heading?: string; value: unknown }[];
+  /** stock is a symbol whose page (/stocks/<symbol>) the row opens to. */
+  stock?: string;
+}
+
+/** Fact is one labelled line above a table or on a page, as the terminal
+ * app's factLines draw it. */
+export interface Fact {
+  label: string;
+  text: string;
+  tone?: Tone;
 }
 
 export interface Row {
@@ -41,6 +51,8 @@ export interface Row {
 export interface Pane {
   columns: Column[];
   rows: Row[];
+  /** head is what the terminal app draws above the table: facts about the rows as a whole. */
+  head?: Fact[];
   /** empty is said instead of a table without rows. */
   empty: string;
 }

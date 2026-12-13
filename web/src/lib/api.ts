@@ -3,7 +3,19 @@
 import { useQuery } from "@tanstack/react-query";
 
 /** ServiceError is a failed read, in the reader's words. */
-export class ServiceError extends Error {}
+export class ServiceError extends Error {
+  constructor(
+    message: string,
+    /** status is the HTTP status of the answer, when there was one. */
+    readonly status?: number,
+    /** code is the answer's error code, such as service_unreachable. */
+    readonly code?: string,
+    /** detail is the answer's own error text. */
+    readonly detail?: string,
+  ) {
+    super(message);
+  }
+}
 
 /** browser holds what tests replace: leaving the app for the sign-in page. */
 export const browser = {
@@ -39,7 +51,7 @@ export async function readService<T>(path: string, signal?: AbortSignal): Promis
       browser.signIn();
       throw new ServiceError("The session has ended. Sign in again.");
     }
-    throw new ServiceError(readable(res.status, body));
+    throw new ServiceError(readable(res.status, body), res.status, body?.code, body?.error);
   }
   try {
     return (await res.json()) as T;
@@ -49,11 +61,21 @@ export async function readService<T>(path: string, signal?: AbortSignal): Promis
 }
 
 /** useServiceRead reads path now and again every everySeconds while the page
- * is visible. A failed read keeps the last answer. */
-export function useServiceRead<T>(path: string, everySeconds: number) {
+ * is visible. A failed read keeps the last answer. recover may turn a failed
+ * read into an answer, as the terminal app does for a 404 that means "not
+ * configured", or throw a better error; it makes the read its own query. */
+export function useServiceRead<T>(path: string, everySeconds: number, recover?: (err: ServiceError) => T | undefined) {
   return useQuery({
-    queryKey: [path],
-    queryFn: ({ signal }) => readService<T>(path, signal),
+    queryKey: recover ? [path, "recovered"] : [path],
+    queryFn: async ({ signal }) => {
+      try {
+        return await readService<T>(path, signal);
+      } catch (err) {
+        const answer = err instanceof ServiceError ? recover?.(err) : undefined;
+        if (answer === undefined) throw err;
+        return answer;
+      }
+    },
     refetchInterval: everySeconds * 1000,
     retry: false,
   });

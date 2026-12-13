@@ -150,6 +150,27 @@ func loadHoldings(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	if err != nil {
 		return tuiPane{}, err
 	}
+	pane, err := holdingsPane(a)
+	if err != nil {
+		return pane, err
+	}
+	for i := range pane.rows {
+		p := a.Status.Positions[i]
+		if stockSymbol.MatchString(p.Symbol) {
+			pane.rows[i].load = func() (func(int) []string, error) { return loadStock(e, p.Symbol, &p) }
+		}
+	}
+	return pane, nil
+}
+
+// shareText writes a share of the account's equity as a percentage.
+func shareText(ratio float64) string { return fmt.Sprintf("%.1f%%", ratio*100) }
+
+// holdingsPane lays out the account's positions, one row each in order. A row
+// for a stock symbol has no detail: loadHoldings gives it the stock's page.
+// The web app's Portfolio › Holdings (web/src/sections/portfolio.ts) copies it;
+// TestWebPortfolioFixture keeps the two the same.
+func holdingsPane(a brokerAccount) (tuiPane, error) {
 	pane := tuiPane{columns: []tuiColumn{{title: "Stock", width: 8}, {title: "Shares", width: 12, right: true}, {title: "Price", width: 11, right: true}, {title: "Worth", width: 13, right: true}, {title: "Gain or loss", width: 13, right: true}, {title: "Share", width: 7, right: true, optional: true}}}
 	switch {
 	case !a.Configured:
@@ -166,11 +187,9 @@ func loadHoldings(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		gainCell := numCell(signedDollars(gain), gain)
 		gainCell.tone = moveTone(gain)
 		row := tuiRow{key: p.Symbol, value: p.Symbol, cells: []tuiCell{
-			textCell(p.Symbol), numCell(trimDecimal(p.Qty), decimal(p.Qty)), numCell(usd(p.CurrentPrice), decimal(p.CurrentPrice)), numCell(usd(p.MarketValue), worth), gainCell, numCell(fmt.Sprintf("%.1f%%", worth/equity*100), worth/equity),
+			textCell(p.Symbol), numCell(trimDecimal(p.Qty), decimal(p.Qty)), numCell(usd(p.CurrentPrice), decimal(p.CurrentPrice)), numCell(usd(p.MarketValue), worth), gainCell, numCell(shareText(worth/equity), worth/equity),
 		}}
-		if stockSymbol.MatchString(p.Symbol) {
-			row.load = func() (func(int) []string, error) { return loadStock(e, p.Symbol, &p) }
-		} else {
+		if !stockSymbol.MatchString(p.Symbol) {
 			row.detail = func(width int) []string { return structLines(p, width) }
 		}
 		pane.rows = append(pane.rows, row)
@@ -183,10 +202,19 @@ func loadOrders(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	if err != nil {
 		return tuiPane{}, err
 	}
+	return ordersPane(a)
+}
+
+// ordersPane lists the account's recent orders, newest first as the service
+// sends them. The web app's Portfolio › Orders copies it.
+func ordersPane(a brokerAccount) (tuiPane, error) {
 	if a.Failure != "" {
 		return tuiPane{}, errors.New(a.Failure)
 	}
 	pane := tuiPane{columns: []tuiColumn{{title: "Sent", width: 13}, {title: "Order", width: 6}, {title: "Stock", width: 8}, {title: "Shares", width: 11, right: true}, {title: "Filled", width: 11, right: true}, {title: "At", width: 11, right: true}, {title: "Status"}}, empty: "The account has no recent orders."}
+	if !a.Configured {
+		pane.empty = "The service was started without an Alpaca paper account."
+	}
 	for i, o := range a.Status.Orders {
 		symbol := o.Symbol
 		if symbol == "" {
@@ -220,21 +248,42 @@ func loadBook(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	return tuiPane{page: func(width int) []string { return bookLines(v, width) }}, nil
 }
 
-func bookLines(v account.OwnerBookView, width int) []string {
+// bookPageData is the Paper book page as data: the book's state, its facts
+// and the blocks under headings. The web app's Portfolio › Paper book
+// (web/src/sections/portfolio.ts) copies bookPage; TestWebPortfolioFixture
+// keeps the two the same.
+type bookPageData struct {
+	ID        string            `json:"id"`
+	State     string            `json:"state"`
+	StateTone tone              `json:"-"`
+	Facts     [][2]string       `json:"facts"`
+	Sections  []bookSectionData `json:"sections"`
+}
+
+type bookSectionData struct {
+	Heading string `json:"heading"`
+	// Groups are aligned facts, one block each.
+	Groups [][][2]string `json:"groups,omitempty"`
+	// Note stands in for the groups when there is nothing to list.
+	Note string `json:"note,omitempty"`
+	// Spaced puts a blank line after each group.
+	Spaced bool `json:"spaced,omitempty"`
+}
+
+func bookPage(v account.OwnerBookView) bookPageData {
 	state, t := bookState(v)
 	equity := usd(v.Equity)
 	if v.EquityUnavailable != "" {
 		equity = "unknown (" + strings.ReplaceAll(plainText(v.EquityUnavailable), "_", " ") + ")"
 	}
-	out := []string{"", titleLine("Paper book " + v.Config.ID), paint(toneDim, "State") + "  " + paint(t, state)}
-	out = append(out, factLines([][2]string{
+	page := bookPageData{ID: v.Config.ID, State: state, StateTone: t, Facts: [][2]string{
 		{"Equity", equity + " (from Mantik's own records)"}, {"Cash", usd(v.Cash)}, {"Settled cash", usd(v.SettledCash)},
 		{"Opened with", usd(v.Config.OpeningCash) + " on " + v.Config.OpenedAt.Local().Format("2 Jan 2006")},
 		{"Deposits", usd(v.Config.DepositAmount) + " every " + plural(v.Config.EveryWeeks, "week")}, {"Account type", string(v.Config.Type)},
 		{"Changes recorded", compact(float64(v.Version))}, {"As of", v.AsOf.Local().Format("2 Jan 2006 15:04:05")},
-	}, width)...)
+	}}
 	if x := v.Execution; x != nil {
-		out = append(out, headed("Trading so far", factLines([][2]string{{"Bought", usd(x.GrossBuys)}, {"Sold", usd(x.GrossSells)}, {"Fees", usd(x.Fees)}, {"Fills", compact(float64(len(x.Fills)))}}, width))...)
+		page.Sections = append(page.Sections, bookSectionData{Heading: "Trading so far", Groups: [][][2]string{{{"Bought", usd(x.GrossBuys)}, {"Sold", usd(x.GrossSells)}, {"Fees", usd(x.Fees)}, {"Fills", compact(float64(len(x.Fills)))}}}})
 	}
 	var holdings [][2]string
 	for _, s := range sortedKeys(v.Positions) {
@@ -243,10 +292,10 @@ func bookLines(v account.OwnerBookView, width int) []string {
 	if len(holdings) == 0 {
 		holdings = [][2]string{{"Nothing", ""}}
 	}
-	out = append(out, headed("Holdings", factLines(holdings, width))...)
-	out = append(out, headed("Strategies", nil)...)
+	page.Sections = append(page.Sections, bookSectionData{Heading: "Holdings", Groups: [][][2]string{holdings}})
+	strategies := bookSectionData{Heading: "Strategies", Spaced: true}
 	if len(v.Sleeves) == 0 {
-		out = append(out, paint(toneDim, "No strategy runs in this book yet. The first collector run adds it."))
+		strategies.Note = "No strategy runs in this book yet. The first collector run adds it."
 	}
 	for _, s := range v.Sleeves {
 		status := "active"
@@ -263,10 +312,28 @@ func bookLines(v account.OwnerBookView, width int) []string {
 		if r := s.LastReview; r != nil {
 			facts = append(facts, [2]string{"Last review", plainText(r.Action) + " on " + shortTime(r.Input.At)})
 		}
-		out = append(out, factLines(facts, width)...)
-		out = append(out, "")
+		strategies.Groups = append(strategies.Groups, facts)
 	}
-	out = append(out, headed("Safety brakes", factLines([][2]string{{"Halted", yesNo(v.Halted)}, {"Paused", yesNo(v.Risk.Paused)}, {"Kill switch", yesNo(v.Risk.Kill)}, {"Reduce only", yesNo(v.Risk.ReduceOnly)}, {"Highest value", usd(v.Risk.HighNAV)}}, width))...)
+	page.Sections = append(page.Sections, strategies, bookSectionData{Heading: "Safety brakes", Groups: [][][2]string{{{"Halted", yesNo(v.Halted)}, {"Paused", yesNo(v.Risk.Paused)}, {"Kill switch", yesNo(v.Risk.Kill)}, {"Reduce only", yesNo(v.Risk.ReduceOnly)}, {"Highest value", usd(v.Risk.HighNAV)}}}})
+	return page
+}
+
+func bookLines(v account.OwnerBookView, width int) []string {
+	page := bookPage(v)
+	out := []string{"", titleLine("Paper book " + page.ID), paint(toneDim, "State") + "  " + paint(page.StateTone, page.State)}
+	out = append(out, factLines(page.Facts, width)...)
+	for _, s := range page.Sections {
+		out = append(out, "", titleLine(s.Heading))
+		if s.Note != "" {
+			out = append(out, paint(toneDim, s.Note))
+		}
+		for _, g := range s.Groups {
+			out = append(out, factLines(g, width)...)
+			if s.Spaced {
+				out = append(out, "")
+			}
+		}
+	}
 	return out
 }
 
@@ -277,9 +344,15 @@ func loadFills(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	if err != nil {
 		return tuiPane{}, err
 	}
+	return fillsPane(v), nil
+}
+
+// fillsPane lists the book's fills, newest first. The web app's Portfolio ›
+// Fills copies it.
+func fillsPane(v account.OwnerBookView) tuiPane {
 	pane := tuiPane{columns: []tuiColumn{{title: "When", width: 13}, {title: "Order", width: 6}, {title: "Stock", width: 8}, {title: "Shares", width: 13, right: true}, {title: "Price", width: 11, right: true}, {title: "Total", width: 12, right: true}, {title: "Fee", width: 8, right: true, optional: true}, {title: "Strategy", optional: true}}, empty: "The paper book has traded nothing yet."}
 	if v.Execution == nil {
-		return pane, nil
+		return pane
 	}
 	for _, x := range slices.Backward(v.Execution.Fills) {
 		f := x.Fill
@@ -287,7 +360,7 @@ func loadFills(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 			timeCell(f.At), textCell(f.Side), textCell(f.Symbol), numCell(trimDecimal(f.Quantity), decimal(f.Quantity)), numCell(usd(f.Price), decimal(f.Price)), numCell(usd(x.Gross), decimal(x.Gross)), numCell(usd(f.Fee), decimal(f.Fee)), textCell(x.StrategyID),
 		}})
 	}
-	return pane, nil
+	return pane
 }
 
 func loadDeposits(ctx context.Context, e *tuiEnv) (tuiPane, error) {
@@ -295,6 +368,12 @@ func loadDeposits(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 	if err != nil {
 		return tuiPane{}, err
 	}
+	return depositsPane(v), nil
+}
+
+// depositsPane lists the book's deposits, newest first. The web app's
+// Portfolio › Deposits copies it.
+func depositsPane(v account.OwnerBookView) tuiPane {
 	pane := tuiPane{columns: []tuiColumn{{title: "Received", width: 13}, {title: "Amount", width: 12, right: true}, {title: "Deposit", width: 22}, {title: "Where it came from"}}, empty: "The paper book has received no deposits."}
 	for _, d := range slices.Backward(v.Deposits) {
 		source := "the book's own schedule"
@@ -303,7 +382,7 @@ func loadDeposits(ctx context.Context, e *tuiEnv) (tuiPane, error) {
 		}
 		pane.rows = append(pane.rows, tuiRow{key: d.ID, detail: func(width int) []string { return structLines(d, width) }, cells: []tuiCell{timeCell(d.EffectiveAt), numCell(usd(d.Amount), decimal(d.Amount)), textCell(d.ID), textCell(source)}})
 	}
-	return pane, nil
+	return pane
 }
 
 // --- social ------------------------------------------------------------------

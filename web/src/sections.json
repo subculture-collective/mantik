@@ -1,3 +1,8 @@
 [
+  { "tab": "portfolio", "section": "account", "everySeconds": 15, "actions": [] },
+  { "tab": "portfolio", "section": "orders", "everySeconds": 15, "actions": [] },
+  { "tab": "portfolio", "section": "book", "everySeconds": 15, "actions": [] },
+  { "tab": "portfolio", "section": "fills", "everySeconds": 60, "actions": [] },
+  { "tab": "portfolio", "section": "deposits", "everySeconds": 60, "actions": [] },
   { "tab": "system", "section": "health", "everySeconds": 15, "actions": [] }
 ]

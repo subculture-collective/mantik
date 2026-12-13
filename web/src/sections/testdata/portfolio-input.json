@@ -1,0 +1,869 @@
+{
+  "account": {
+    "configured": true,
+    "status": {
+      "account_id": "8b8949b9",
+      "status": "ACTIVE",
+      "blocked": false,
+      "equity": "100234.50",
+      "last_equity": "100300.00",
+      "cash": "92000.1",
+      "buying_power": "184000.20",
+      "market_open": true,
+      "next_open": "2026-12-13T08:30:00.123456789Z",
+      "next_close": "2026-12-12T17:30:00.123456789Z",
+      "positions": [
+        {
+          "symbol": "SPY",
+          "qty": "10.50000",
+          "current_price": "612.34",
+          "market_value": "6429.57",
+          "unrealized_pl": "-65.5"
+        },
+        {
+          "symbol": "AAPL",
+          "qty": "3",
+          "current_price": "0.5",
+          "market_value": "1.5",
+          "unrealized_pl": "0.004"
+        },
+        {
+          "symbol": "BTC/USD",
+          "qty": "0.25",
+          "current_price": "99999.995",
+          "market_value": "25000",
+          "unrealized_pl": "1234567.891"
+        },
+        {
+          "symbol": "ODD",
+          "qty": "",
+          "current_price": "n/a",
+          "market_value": "",
+          "unrealized_pl": ""
+        }
+      ],
+      "orders": [
+        {
+          "symbol": "SPY",
+          "side": "buy",
+          "qty": "1",
+          "filled_qty": "1",
+          "filled_avg_price": "612.34",
+          "status": "filled",
+          "submitted_at": "2024-03-12T12:00:00Z"
+        },
+        {
+          "symbol": "",
+          "side": "sell",
+          "qty": "2.50",
+          "filled_qty": "0",
+          "filled_avg_price": "",
+          "status": "partially_filled",
+          "submitted_at": "2024-03-12T13:00:00.123456789Z"
+        },
+        {
+          "symbol": "AAPL",
+          "side": "buy",
+          "qty": "5",
+          "filled_qty": "0",
+          "filled_avg_price": "",
+          "status": "canceled",
+          "submitted_at": "2024-03-11T12:00:00Z"
+        },
+        {
+          "symbol": "QQQ",
+          "side": "buy",
+          "qty": "1",
+          "filled_qty": "0",
+          "filled_avg_price": "",
+          "status": "rejected",
+          "submitted_at": "2024-03-11T12:00:00Z"
+        }
+      ],
+      "read_at": "2026-12-12T15:30:00.123456789Z"
+    }
+  },
+  "accountClosed": {
+    "configured": true,
+    "status": {
+      "account_id": "8b8949b9",
+      "status": "ACTIVE",
+      "blocked": true,
+      "equity": "100234.50",
+      "last_equity": "100300.00",
+      "cash": "92000.1",
+      "buying_power": "184000.20",
+      "market_open": false,
+      "next_open": "2026-12-13T08:30:00.123456789Z",
+      "next_close": "2026-12-12T17:30:00.123456789Z",
+      "positions": null,
+      "orders": null,
+      "read_at": "2026-12-12T15:30:00.123456789Z"
+    }
+  },
+  "accountOff": {
+    "configured": false
+  },
+  "views": {
+    "halted": {
+      "Execution": {
+        "Method": "",
+        "Status": "",
+        "GrossBuys": "6000",
+        "GrossSells": "100.5",
+        "Fees": "0.04",
+        "CashDelta": "",
+        "OpeningCash": "",
+        "Deposits": "",
+        "ReconciledCash": "",
+        "Fills": [
+          {
+            "Fill": {
+              "ID": "fill-1",
+              "OrderID": "o1",
+              "VenueOrderID": "",
+              "Symbol": "SPY",
+              "Quantity": "5.5",
+              "Price": "600",
+              "Fee": "0.02",
+              "Side": "buy",
+              "SourceSHA256": "",
+              "At": "2024-03-05T12:00:00Z"
+            },
+            "RecordedAt": "0001-01-01T00:00:00Z",
+            "AllocationID": "",
+            "SleeveID": "",
+            "StrategyID": "spy-hold",
+            "Gross": "3300",
+            "CashDelta": ""
+          },
+          {
+            "Fill": {
+              "ID": "fill-2",
+              "OrderID": "o2",
+              "VenueOrderID": "",
+              "Symbol": "SPY",
+              "Quantity": "5",
+              "Price": "612.34",
+              "Fee": "0.02",
+              "Side": "buy",
+              "SourceSHA256": "",
+              "At": "2024-03-06T12:00:00Z"
+            },
+            "RecordedAt": "0001-01-01T00:00:00Z",
+            "AllocationID": "",
+            "SleeveID": "",
+            "StrategyID": "spy-hold",
+            "Gross": "3061.7",
+            "CashDelta": ""
+          },
+          {
+            "Fill": {
+              "ID": "fill-3",
+              "OrderID": "o3",
+              "VenueOrderID": "",
+              "Symbol": "QQQ",
+              "Quantity": "0.2",
+              "Price": "502.5",
+              "Fee": "",
+              "Side": "sell",
+              "SourceSHA256": "",
+              "At": "2024-03-07T12:00:00Z"
+            },
+            "RecordedAt": "0001-01-01T00:00:00Z",
+            "AllocationID": "",
+            "SleeveID": "",
+            "StrategyID": "",
+            "Gross": "100.5",
+            "CashDelta": ""
+          }
+        ]
+      },
+      "Config": {
+        "ID": "evidence25-book-2",
+        "BrokerAccountID": "",
+        "Type": "margin",
+        "OpenedAt": "2024-03-01T12:00:00Z",
+        "OpeningCash": "2000",
+        "DepositAmount": "500",
+        "EveryWeeks": 1
+      },
+      "Version": 7,
+      "AsOf": "2026-12-12T15:30:00.123456789Z",
+      "Cash": "1900.5",
+      "SettledCash": "1800",
+      "Equity": "",
+      "EquityUnavailable": "no_quote",
+      "Positions": null,
+      "Halted": true,
+      "Risk": {
+        "At": "0001-01-01T00:00:00Z",
+        "Equity": "",
+        "Deposits": "",
+        "NAV": "",
+        "HighNAV": "",
+        "DayNAV": "",
+        "Day": "",
+        "Warn": false,
+        "Paused": false,
+        "Halted": false,
+        "Kill": true,
+        "ReduceOnly": false,
+        "PauseReason": "",
+        "Breakers": null
+      },
+      "Sleeves": [
+        {
+          "Sleeve": {
+            "ID": "s1",
+            "StrategyID": "spy-hold",
+            "Stage": "forward trial",
+            "GateID": "gate-1",
+            "Risk": "",
+            "Minimum": "",
+            "ModelDriven": false
+          },
+          "Paused": false,
+          "Retired": false,
+          "LastAllocation": {
+            "SleeveID": "",
+            "StrategyID": "",
+            "Budget": "1200",
+            "Status": "allocated",
+            "Reason": "within_cap"
+          },
+          "LastReview": {
+            "Input": {
+              "DeclarationID": "",
+              "At": "2024-03-02T12:00:00Z",
+              "Mark": {
+                "Prices": null,
+                "SourceSHA256": "",
+                "EvidenceClass": "",
+                "ObservedAt": "0001-01-01T00:00:00Z",
+                "ReceivedAt": "0001-01-01T00:00:00Z"
+              },
+              "Benchmark": null
+            },
+            "Policy": "",
+            "DeclarationSHA256": "",
+            "JournalSHA256": "",
+            "JournalVersion": 0,
+            "SleeveID": "",
+            "StrategyID": "",
+            "Action": "continue",
+            "Scale": "",
+            "BudgetCeiling": "",
+            "Reasons": null,
+            "PnL": "",
+            "Budget": "",
+            "ForwardReturn": "",
+            "BenchmarkReturn": "",
+            "BacktestMean": "",
+            "Drawdown": "",
+            "MaximumDrawdown": "",
+            "MeanReturn": "",
+            "MeanExcess": "",
+            "EdgeDecay": "",
+            "AdverseFillFraction": "",
+            "Samples": 0,
+            "Fills": 0,
+            "ResearchRequested": false,
+            "QualificationCredit": false
+          }
+        },
+        {
+          "Sleeve": {
+            "ID": "s2",
+            "StrategyID": "dip buy",
+            "Stage": "history_check",
+            "GateID": "gate-2",
+            "Risk": "",
+            "Minimum": "",
+            "ModelDriven": false
+          },
+          "Paused": true,
+          "Retired": false,
+          "LastAllocation": null,
+          "LastReview": null
+        },
+        {
+          "Sleeve": {
+            "ID": "s3",
+            "StrategyID": "old",
+            "Stage": "retired",
+            "GateID": "gate-3",
+            "Risk": "",
+            "Minimum": "",
+            "ModelDriven": false
+          },
+          "Paused": true,
+          "Retired": true,
+          "LastAllocation": null,
+          "LastReview": null
+        }
+      ],
+      "Deposits": [
+        {
+          "ID": "deposit-1",
+          "Kind": "",
+          "OrderID": "",
+          "VenueOrderID": "",
+          "Amount": "500",
+          "At": "0001-01-01T00:00:00Z",
+          "EffectiveAt": "2024-03-08T12:00:00Z",
+          "Order": null,
+          "Fill": null,
+          "Marks": null,
+          "Rebalance": null,
+          "RiskControl": null
+        },
+        {
+          "ID": "deposit-2",
+          "Kind": "",
+          "OrderID": "",
+          "VenueOrderID": "",
+          "Amount": "500.005",
+          "At": "0001-01-01T00:00:00Z",
+          "EffectiveAt": "2024-03-09T12:00:00Z",
+          "Order": null,
+          "Fill": null,
+          "Marks": null,
+          "Rebalance": null,
+          "RiskControl": null,
+          "OwnerAction": {
+            "ExpectedVersion": 0,
+            "Action": "",
+            "StrategyID": "",
+            "Amount": "",
+            "Source": "bank  receipt\n123",
+            "EffectiveAt": "0001-01-01T00:00:00Z",
+            "Confirmation": ""
+          }
+        }
+      ]
+    },
+    "paused": {
+      "Config": {
+        "ID": "evidence25-book-2",
+        "BrokerAccountID": "",
+        "Type": "cash",
+        "OpenedAt": "2024-03-01T12:00:00Z",
+        "OpeningCash": "2000",
+        "DepositAmount": "500",
+        "EveryWeeks": 2
+      },
+      "Version": 1250,
+      "AsOf": "2026-12-12T15:30:00.123456789Z",
+      "Cash": "1900.5",
+      "SettledCash": "1800",
+      "Equity": "2012.75",
+      "EquityUnavailable": "",
+      "Positions": {
+        "QQQ": "0.2",
+        "SPY": "10.50000"
+      },
+      "Halted": false,
+      "Risk": {
+        "At": "0001-01-01T00:00:00Z",
+        "Equity": "",
+        "Deposits": "",
+        "NAV": "",
+        "HighNAV": "2100",
+        "DayNAV": "",
+        "Day": "",
+        "Warn": false,
+        "Paused": true,
+        "Halted": false,
+        "Kill": false,
+        "ReduceOnly": false,
+        "PauseReason": "daily_loss_limit",
+        "Breakers": null
+      },
+      "Sleeves": null,
+      "Deposits": null
+    },
+    "ready": {
+      "Execution": {
+        "Method": "",
+        "Status": "",
+        "GrossBuys": "6000",
+        "GrossSells": "100.5",
+        "Fees": "0.04",
+        "CashDelta": "",
+        "OpeningCash": "",
+        "Deposits": "",
+        "ReconciledCash": "",
+        "Fills": [
+          {
+            "Fill": {
+              "ID": "fill-1",
+              "OrderID": "o1",
+              "VenueOrderID": "",
+              "Symbol": "SPY",
+              "Quantity": "5.5",
+              "Price": "600",
+              "Fee": "0.02",
+              "Side": "buy",
+              "SourceSHA256": "",
+              "At": "2024-03-05T12:00:00Z"
+            },
+            "RecordedAt": "0001-01-01T00:00:00Z",
+            "AllocationID": "",
+            "SleeveID": "",
+            "StrategyID": "spy-hold",
+            "Gross": "3300",
+            "CashDelta": ""
+          },
+          {
+            "Fill": {
+              "ID": "fill-2",
+              "OrderID": "o2",
+              "VenueOrderID": "",
+              "Symbol": "SPY",
+              "Quantity": "5",
+              "Price": "612.34",
+              "Fee": "0.02",
+              "Side": "buy",
+              "SourceSHA256": "",
+              "At": "2024-03-06T12:00:00Z"
+            },
+            "RecordedAt": "0001-01-01T00:00:00Z",
+            "AllocationID": "",
+            "SleeveID": "",
+            "StrategyID": "spy-hold",
+            "Gross": "3061.7",
+            "CashDelta": ""
+          },
+          {
+            "Fill": {
+              "ID": "fill-3",
+              "OrderID": "o3",
+              "VenueOrderID": "",
+              "Symbol": "QQQ",
+              "Quantity": "0.2",
+              "Price": "502.5",
+              "Fee": "",
+              "Side": "sell",
+              "SourceSHA256": "",
+              "At": "2024-03-07T12:00:00Z"
+            },
+            "RecordedAt": "0001-01-01T00:00:00Z",
+            "AllocationID": "",
+            "SleeveID": "",
+            "StrategyID": "",
+            "Gross": "100.5",
+            "CashDelta": ""
+          }
+        ]
+      },
+      "Config": {
+        "ID": "evidence25-book-2",
+        "BrokerAccountID": "",
+        "Type": "cash",
+        "OpenedAt": "2024-03-01T12:00:00Z",
+        "OpeningCash": "2000",
+        "DepositAmount": "500",
+        "EveryWeeks": 2
+      },
+      "Version": 1250,
+      "AsOf": "2026-12-12T15:30:00.123456789Z",
+      "Cash": "1900.5",
+      "SettledCash": "1800",
+      "Equity": "2012.75",
+      "EquityUnavailable": "",
+      "Positions": {
+        "QQQ": "0.2",
+        "SPY": "10.50000"
+      },
+      "Halted": false,
+      "Risk": {
+        "At": "0001-01-01T00:00:00Z",
+        "Equity": "",
+        "Deposits": "",
+        "NAV": "",
+        "HighNAV": "2050.3",
+        "DayNAV": "",
+        "Day": "",
+        "Warn": false,
+        "Paused": false,
+        "Halted": false,
+        "Kill": false,
+        "ReduceOnly": false,
+        "PauseReason": "",
+        "Breakers": null
+      },
+      "Sleeves": [
+        {
+          "Sleeve": {
+            "ID": "s1",
+            "StrategyID": "spy-hold",
+            "Stage": "forward trial",
+            "GateID": "gate-1",
+            "Risk": "",
+            "Minimum": "",
+            "ModelDriven": false
+          },
+          "Paused": false,
+          "Retired": false,
+          "LastAllocation": {
+            "SleeveID": "",
+            "StrategyID": "",
+            "Budget": "1200",
+            "Status": "allocated",
+            "Reason": "within_cap"
+          },
+          "LastReview": {
+            "Input": {
+              "DeclarationID": "",
+              "At": "2024-03-02T12:00:00Z",
+              "Mark": {
+                "Prices": null,
+                "SourceSHA256": "",
+                "EvidenceClass": "",
+                "ObservedAt": "0001-01-01T00:00:00Z",
+                "ReceivedAt": "0001-01-01T00:00:00Z"
+              },
+              "Benchmark": null
+            },
+            "Policy": "",
+            "DeclarationSHA256": "",
+            "JournalSHA256": "",
+            "JournalVersion": 0,
+            "SleeveID": "",
+            "StrategyID": "",
+            "Action": "continue",
+            "Scale": "",
+            "BudgetCeiling": "",
+            "Reasons": null,
+            "PnL": "",
+            "Budget": "",
+            "ForwardReturn": "",
+            "BenchmarkReturn": "",
+            "BacktestMean": "",
+            "Drawdown": "",
+            "MaximumDrawdown": "",
+            "MeanReturn": "",
+            "MeanExcess": "",
+            "EdgeDecay": "",
+            "AdverseFillFraction": "",
+            "Samples": 0,
+            "Fills": 0,
+            "ResearchRequested": false,
+            "QualificationCredit": false
+          }
+        },
+        {
+          "Sleeve": {
+            "ID": "s2",
+            "StrategyID": "dip buy",
+            "Stage": "history_check",
+            "GateID": "gate-2",
+            "Risk": "",
+            "Minimum": "",
+            "ModelDriven": false
+          },
+          "Paused": true,
+          "Retired": false,
+          "LastAllocation": null,
+          "LastReview": null
+        },
+        {
+          "Sleeve": {
+            "ID": "s3",
+            "StrategyID": "old",
+            "Stage": "retired",
+            "GateID": "gate-3",
+            "Risk": "",
+            "Minimum": "",
+            "ModelDriven": false
+          },
+          "Paused": true,
+          "Retired": true,
+          "LastAllocation": null,
+          "LastReview": null
+        }
+      ],
+      "Deposits": [
+        {
+          "ID": "deposit-1",
+          "Kind": "",
+          "OrderID": "",
+          "VenueOrderID": "",
+          "Amount": "500",
+          "At": "0001-01-01T00:00:00Z",
+          "EffectiveAt": "2024-03-08T12:00:00Z",
+          "Order": null,
+          "Fill": null,
+          "Marks": null,
+          "Rebalance": null,
+          "RiskControl": null
+        },
+        {
+          "ID": "deposit-2",
+          "Kind": "",
+          "OrderID": "",
+          "VenueOrderID": "",
+          "Amount": "500.005",
+          "At": "0001-01-01T00:00:00Z",
+          "EffectiveAt": "2024-03-09T12:00:00Z",
+          "Order": null,
+          "Fill": null,
+          "Marks": null,
+          "Rebalance": null,
+          "RiskControl": null,
+          "OwnerAction": {
+            "ExpectedVersion": 0,
+            "Action": "",
+            "StrategyID": "",
+            "Amount": "",
+            "Source": "bank  receipt\n123",
+            "EffectiveAt": "0001-01-01T00:00:00Z",
+            "Confirmation": ""
+          }
+        }
+      ]
+    },
+    "reduceOnly": {
+      "Execution": {
+        "Method": "",
+        "Status": "",
+        "GrossBuys": "6000",
+        "GrossSells": "100.5",
+        "Fees": "0.04",
+        "CashDelta": "",
+        "OpeningCash": "",
+        "Deposits": "",
+        "ReconciledCash": "",
+        "Fills": [
+          {
+            "Fill": {
+              "ID": "fill-1",
+              "OrderID": "o1",
+              "VenueOrderID": "",
+              "Symbol": "SPY",
+              "Quantity": "5.5",
+              "Price": "600",
+              "Fee": "0.02",
+              "Side": "buy",
+              "SourceSHA256": "",
+              "At": "2024-03-05T12:00:00Z"
+            },
+            "RecordedAt": "0001-01-01T00:00:00Z",
+            "AllocationID": "",
+            "SleeveID": "",
+            "StrategyID": "spy-hold",
+            "Gross": "3300",
+            "CashDelta": ""
+          },
+          {
+            "Fill": {
+              "ID": "fill-2",
+              "OrderID": "o2",
+              "VenueOrderID": "",
+              "Symbol": "SPY",
+              "Quantity": "5",
+              "Price": "612.34",
+              "Fee": "0.02",
+              "Side": "buy",
+              "SourceSHA256": "",
+              "At": "2024-03-06T12:00:00Z"
+            },
+            "RecordedAt": "0001-01-01T00:00:00Z",
+            "AllocationID": "",
+            "SleeveID": "",
+            "StrategyID": "spy-hold",
+            "Gross": "3061.7",
+            "CashDelta": ""
+          },
+          {
+            "Fill": {
+              "ID": "fill-3",
+              "OrderID": "o3",
+              "VenueOrderID": "",
+              "Symbol": "QQQ",
+              "Quantity": "0.2",
+              "Price": "502.5",
+              "Fee": "",
+              "Side": "sell",
+              "SourceSHA256": "",
+              "At": "2024-03-07T12:00:00Z"
+            },
+            "RecordedAt": "0001-01-01T00:00:00Z",
+            "AllocationID": "",
+            "SleeveID": "",
+            "StrategyID": "",
+            "Gross": "100.5",
+            "CashDelta": ""
+          }
+        ]
+      },
+      "Config": {
+        "ID": "evidence25-book-2",
+        "BrokerAccountID": "",
+        "Type": "cash",
+        "OpenedAt": "2024-03-01T12:00:00Z",
+        "OpeningCash": "2000",
+        "DepositAmount": "500",
+        "EveryWeeks": 2
+      },
+      "Version": 1250,
+      "AsOf": "2026-12-12T15:30:00.123456789Z",
+      "Cash": "1900.5",
+      "SettledCash": "1800",
+      "Equity": "2012.75",
+      "EquityUnavailable": "",
+      "Positions": {
+        "QQQ": "0.2",
+        "SPY": "10.50000"
+      },
+      "Halted": false,
+      "Risk": {
+        "At": "0001-01-01T00:00:00Z",
+        "Equity": "",
+        "Deposits": "",
+        "NAV": "",
+        "HighNAV": "",
+        "DayNAV": "",
+        "Day": "",
+        "Warn": false,
+        "Paused": false,
+        "Halted": false,
+        "Kill": false,
+        "ReduceOnly": true,
+        "PauseReason": "",
+        "Breakers": null
+      },
+      "Sleeves": [
+        {
+          "Sleeve": {
+            "ID": "s1",
+            "StrategyID": "spy-hold",
+            "Stage": "forward trial",
+            "GateID": "gate-1",
+            "Risk": "",
+            "Minimum": "",
+            "ModelDriven": false
+          },
+          "Paused": false,
+          "Retired": false,
+          "LastAllocation": {
+            "SleeveID": "",
+            "StrategyID": "",
+            "Budget": "1200",
+            "Status": "allocated",
+            "Reason": "within_cap"
+          },
+          "LastReview": {
+            "Input": {
+              "DeclarationID": "",
+              "At": "2024-03-02T12:00:00Z",
+              "Mark": {
+                "Prices": null,
+                "SourceSHA256": "",
+                "EvidenceClass": "",
+                "ObservedAt": "0001-01-01T00:00:00Z",
+                "ReceivedAt": "0001-01-01T00:00:00Z"
+              },
+              "Benchmark": null
+            },
+            "Policy": "",
+            "DeclarationSHA256": "",
+            "JournalSHA256": "",
+            "JournalVersion": 0,
+            "SleeveID": "",
+            "StrategyID": "",
+            "Action": "continue",
+            "Scale": "",
+            "BudgetCeiling": "",
+            "Reasons": null,
+            "PnL": "",
+            "Budget": "",
+            "ForwardReturn": "",
+            "BenchmarkReturn": "",
+            "BacktestMean": "",
+            "Drawdown": "",
+            "MaximumDrawdown": "",
+            "MeanReturn": "",
+            "MeanExcess": "",
+            "EdgeDecay": "",
+            "AdverseFillFraction": "",
+            "Samples": 0,
+            "Fills": 0,
+            "ResearchRequested": false,
+            "QualificationCredit": false
+          }
+        },
+        {
+          "Sleeve": {
+            "ID": "s2",
+            "StrategyID": "dip buy",
+            "Stage": "history_check",
+            "GateID": "gate-2",
+            "Risk": "",
+            "Minimum": "",
+            "ModelDriven": false
+          },
+          "Paused": true,
+          "Retired": false,
+          "LastAllocation": null,
+          "LastReview": null
+        },
+        {
+          "Sleeve": {
+            "ID": "s3",
+            "StrategyID": "old",
+            "Stage": "retired",
+            "GateID": "gate-3",
+            "Risk": "",
+            "Minimum": "",
+            "ModelDriven": false
+          },
+          "Paused": true,
+          "Retired": true,
+          "LastAllocation": null,
+          "LastReview": null
+        }
+      ],
+      "Deposits": [
+        {
+          "ID": "deposit-1",
+          "Kind": "",
+          "OrderID": "",
+          "VenueOrderID": "",
+          "Amount": "500",
+          "At": "0001-01-01T00:00:00Z",
+          "EffectiveAt": "2024-03-08T12:00:00Z",
+          "Order": null,
+          "Fill": null,
+          "Marks": null,
+          "Rebalance": null,
+          "RiskControl": null
+        },
+        {
+          "ID": "deposit-2",
+          "Kind": "",
+          "OrderID": "",
+          "VenueOrderID": "",
+          "Amount": "500.005",
+          "At": "0001-01-01T00:00:00Z",
+          "EffectiveAt": "2024-03-09T12:00:00Z",
+          "Order": null,
+          "Fill": null,
+          "Marks": null,
+          "Rebalance": null,
+          "RiskControl": null,
+          "OwnerAction": {
+            "ExpectedVersion": 0,
+            "Action": "",
+            "StrategyID": "",
+            "Amount": "",
+            "Source": "bank  receipt\n123",
+            "EffectiveAt": "0001-01-01T00:00:00Z",
+            "Confirmation": ""
+          }
+        }
+      ]
+    }
+  }
+}
