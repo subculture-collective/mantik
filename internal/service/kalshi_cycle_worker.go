@@ -125,3 +125,11 @@ func (w *KalshiCycleWorker) Run(ctx context.Context, store KalshiCycleStore, clo
 		}
 	}
 }
+
+// Book is the paper book the worker cycles; "" on a nil worker.
+func (w *KalshiCycleWorker) Book() string {
+	if w == nil {
+		return ""
+	}
+	return w.book
+}

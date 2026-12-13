@@ -35,7 +35,7 @@ export function keyName(e: KeyboardEvent): string | undefined {
 /** appKeys are the app's own keys, as ? lists them. The handler tries them
  * after a section's actions, so an action's key wins over a key here. */
 export const appKeys: [keys: string, meaning: string][] = [
-  [`1 to ${tabs.length}`, "open a tab"],
+  [`1 to ${Math.min(9, tabs.length)}`, "open a tab"],
   ["h l  ← →  [ ]", "change the section of a tab"],
   ["j k  ↑ ↓", "move the row cursor"],
   ["pgup pgdn  ctrl+u ctrl+d  space", "move a page"],

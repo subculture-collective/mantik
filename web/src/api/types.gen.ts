@@ -1317,6 +1317,34 @@ export namespace hostinfo {
   }
 }
 
+export namespace kalshi {
+  /**
+   * CalibrationBucket describes a fixed tenth-wide probability interval. The
+   * last interval includes 1. Empty buckets have null means, not fabricated zeros.
+   */
+  export interface CalibrationBucket {
+    Lower: number /* float64 */;
+    Upper: number /* float64 */;
+    Count: number /* int */;
+    MeanProbability: number /* float64 */ | null;
+    ObservedFrequency: number /* float64 */ | null;
+    BrierScore: number /* float64 */ | null;
+  }
+  /**
+   * WeatherCalibration measures the earliest retained prediction per market for
+   * one model version, so repeated polling cannot overweight a settled market.
+   */
+  export interface WeatherCalibration {
+    ModelVersion: string;
+    AsOf: string;
+    Predictions: number /* int */;
+    Settled: number /* int */;
+    Pending: number /* int */;
+    BrierScore: number /* float64 */ | null;
+    Buckets: CalibrationBucket[] | null;
+  }
+}
+
 export namespace marketscan {
   /**
    * Config is the liquidity screen and the length of each ranked list. The
@@ -1749,6 +1777,124 @@ export namespace service {
     standings?: { [key: string]: TrialStanding};
     observed_at: string;
     unavailable?: string;
+  }
+  /**
+   * KalshiMarketView is one collected market without its raw venue response.
+   */
+  export interface KalshiMarketView {
+    ticker: string;
+    series_ticker: string;
+    event_ticker: string;
+    title: string;
+    status: string;
+    close_time: string;
+    expiration_time: string;
+    resolution_source?: string;
+    observed_at: string;
+    sha256: string;
+  }
+  /**
+   * KalshiMarkets is the reply of GET /v1/kalshi/markets.
+   */
+  export interface KalshiMarkets {
+    total: number /* int */;
+    markets: KalshiMarketView[] | null;
+  }
+  /**
+   * KalshiForecastView is one stored weather forecast and, once Kalshi settled
+   * the market, its outcome and Brier score.
+   */
+  export interface KalshiForecastView {
+    id: string;
+    market_ticker: string;
+    model_version: string;
+    as_of: string;
+    close_time: string;
+    recorded_at: string;
+    probability: number /* float64 */;
+    settled: boolean;
+    yes?: boolean;
+    settled_at?: string;
+    brier?: number /* float64 */;
+  }
+  /**
+   * KalshiForecasts is the reply of GET /v1/kalshi/forecasts.
+   */
+  export interface KalshiForecasts {
+    total: number /* int */;
+    forecasts: KalshiForecastView[] | null;
+  }
+  /**
+   * KalshiIntentView is a resting maker quote or taker intent.
+   */
+  export interface KalshiIntentView {
+    id: string;
+    market_ticker: string;
+    side: string;
+    action: string;
+    limit: string;
+    contracts: number /* int64 */;
+    post_only: boolean;
+    active: boolean;
+    at: string;
+    expires_at: string;
+    reserved_micros: number /* int64 */;
+    model_version?: string;
+  }
+  /**
+   * KalshiFillView is one taker fill.
+   */
+  export interface KalshiFillView {
+    order_id: string;
+    market_ticker: string;
+    side: string;
+    action: string;
+    contracts: number /* int64 */;
+    price_micros: number /* int64 */;
+    fee_micros: number /* int64 */;
+    at: string;
+  }
+  /**
+   * KalshiSettlementView is Kalshi's official result applied to a sleeve.
+   */
+  export interface KalshiSettlementView {
+    market_ticker: string;
+    yes: boolean;
+    settled_at: string;
+    at: string;
+  }
+  /**
+   * KalshiSleeveView is one sleeve of the paper book.
+   */
+  export interface KalshiSleeveView {
+    id: string;
+    label: string;
+    recipe?: string;
+    capital_micros: number /* int64 */;
+    earns_credit: boolean;
+    credit: string;
+    cash_micros: number /* int64 */;
+    fees_micros: number /* int64 */;
+    payout_micros: number /* int64 */;
+    reserved_micros: number /* int64 */;
+    positions: { [key: string]: number /* int64 */} | null;
+    intents: KalshiIntentView[] | null;
+    fills: KalshiFillView[] | null;
+    settlements: KalshiSettlementView[] | null;
+  }
+  /**
+   * KalshiBookView is a paper book by sleeve. It is never part of a portfolio
+   * total or the SPY comparison.
+   */
+  export interface KalshiBookView {
+    kind: string;
+    book_id: string;
+    version: number /* int64 */;
+    paused: boolean;
+    included_in_spy: boolean;
+    initial_micros: number /* int64 */;
+    unallocated_micros: number /* int64 */;
+    sleeves: KalshiSleeveView[] | null;
   }
   /**
    * MarketQuotes is the reply of GET /v1/market/quotes.

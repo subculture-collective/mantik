@@ -115,6 +115,9 @@ quotes and zero fees or slippage.
   resumes one, and adds a rehearsal sleeve that runs a recipe.
   `serve --kalshi-cycle` runs each sleeve's recipe every 15 minutes under its
   safety checks, with taker fills, expiry and settlement, and no model.
+  The terminal app's Kalshi tab and the `/v1/kalshi/` routes show the markets,
+  forecasts, calibration, book by sleeve and arbitrage log, apart from the stock
+  portfolio and the SPY comparison.
   `mantik kalshi-history-check` replays the longshot recipe over settled
   markets as a [filter that earns no credit](docs/reference/kalshi-history-check.md).
 - **Advisory research desk**: [bounded model tools](docs/reference/research-desk.md)

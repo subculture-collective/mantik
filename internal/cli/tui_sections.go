@@ -84,6 +84,13 @@ func tuiTabs() []tuiTab {
 			{id: "lists", title: "All records", every: time.Hour, load: loadRecordLists, actions: recordListActions()},
 			{id: "list", title: "Opened", every: slow, load: loadRecordList, actions: recordActions()},
 		}},
+		{"kalshi", "Kalshi", []*tuiSection{
+			{id: "markets", title: "Markets", every: slow, load: loadKalshiMarkets},
+			{id: "forecasts", title: "Forecasts", every: slow, load: loadKalshiForecasts},
+			{id: "calibration", title: "Calibration", every: slow, load: loadKalshiCalibration},
+			{id: "book", title: "Book", every: quick, load: loadKalshiBook, actions: kalshiBookActions()},
+			{id: "opportunities", title: "Opportunities", every: slow, load: loadKalshiOpportunities},
+		}},
 	}
 }
 

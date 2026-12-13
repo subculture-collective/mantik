@@ -394,6 +394,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tuiJobDoneMsg:
 		return m, m.jobDone(msg.job)
+	case tuiKalshiBookMsg:
+		return m, m.kalshiBookDone(msg)
 	case tea.MouseMsg:
 		return m, m.mouse(msg)
 	case tea.KeyMsg:

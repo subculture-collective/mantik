@@ -15,6 +15,9 @@ type_mappings:
   # A json.RawMessage is stored JSON of any shape, written as is. Its shape
   # belongs to the record that holds it, so it stays unknown.
   json.RawMessage: "unknown"
+  # KalshiOpportunity writes its legs as JSON rather than as the string the Go
+  # field holds, and has no other custom encoding.
+  storage.KalshiOpportunity: "{ id: string; recipe_identity: string; recipe_label: string; event_ticker: string; side: string; markets: number; as_of: string; sets: number; taken_sets: number; cost_micros: number; fee_micros: number; payout_micros: number; edge_micros: number; margin_micros: number; reason: string; legs: unknown }"
 
 # Packages that hold a reached type. A package the walk reaches that is not
 # listed here makes scripts/webtypes fail. tygo writes each to build/web-types.
@@ -54,6 +57,9 @@ packages:
     preserve_comments: types
   - path: git.subcult.tv/subculture-collective/mantik/internal/secfilings
     output_path: build/web-types/secfilings.ts
+    preserve_comments: types
+  - path: git.subcult.tv/subculture-collective/mantik/internal/kalshi
+    output_path: build/web-types/kalshi.ts
     preserve_comments: types
   - path: git.subcult.tv/subculture-collective/mantik/internal/service
     output_path: build/web-types/service.ts

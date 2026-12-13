@@ -30,6 +30,7 @@ loopback service on the port in that file. When output is not a terminal,
 | System | Readiness, each paper book's safety workers, problems, background services and their logs, kept data, the activity log |
 | Runs | Things to start, the output of what was started, every `mantik` command |
 | Records | Every list the service publishes; any record opens, whatever its shape |
+| Kalshi | The [collected markets](kalshi-data.md), the [weather forecasts](kalshi-weather.md) with their outcomes and Brier scores, each model version's calibration, the [paper book](kalshi-book.md#in-the-service-and-the-terminal-app) by sleeve (positions, intents, fills, settlements) and the [arbitrage log](kalshi-recipes.md). It is the only place Kalshi money appears: never in Portfolio, Home or the SPY comparison, and a rehearsal sleeve is marked as earning no credit. Open it with Tab or `:`, because `1` to `9` stop at Records |
 
 `:` searches everything the app can do, `?` lists the keys of the page, and
 `g`, `i` and `b` look up a stock, investigate one and follow a Bluesky account
@@ -62,7 +63,7 @@ keys, except that Tab and Shift+Tab move the focus there.
 
 ## What it can change
 
-Everything but the stock watchlist changes through a `mantik` or
+Everything but the stock watchlist and the Kalshi book's pause changes through a `mantik` or
 `systemctl --user` command, shown with its output under Runs › Output. Changes
 to a paper book or a background service, and commands that can place paper
 orders, start only after `y`. The service keeps its own checks: an owner
@@ -77,6 +78,7 @@ the book has changed.
 | Trading › Collector | `a` run the collector now |
 | System › Problems | `x` recheck a problem |
 | System › Services | `a` start, `t` restart or `x` stop one of Mantik's user services |
+| Kalshi › Book | `p` pause or `u` resume the whole book. The service saves it at the book's version, as `mantik kalshi-book` does, and the screen says when the book was already in that state |
 | Runs | start a run, or any `mantik` command with its options |
 
 The app never places an order itself. The collector run and the commands under
@@ -210,4 +212,5 @@ The market scan's routes, which read recorded scans, are listed in its
 [reference](market-scan.md#service-routes), the history check's in
 [its reference](theory-check.md#service-routes), the forward trials' in
 [theirs](forward-trials.md#routes), and each theory's whole record in
-[the theories reference](theories.md#theory-records).
+[the theories reference](theories.md#theory-records). The Kalshi tab's routes
+are in the [paper book reference](kalshi-book.md#in-the-service-and-the-terminal-app).

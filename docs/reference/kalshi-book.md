@@ -124,6 +124,28 @@ Each run is logged with what it did in every sleeve: fills, expired and
 cancelled intents with reasons, settlements, placed intents, refusals by
 cap, abstentions by reason, and why a sleeve placed nothing (`stopped`).
 
+## In the service and the terminal app
+
+Read-only routes, all behind the service token. They read stored records and
+call no provider, so they work when the workers are off. Amounts are integer
+microdollars, as in the report.
+
+| Route | Reply |
+| --- | --- |
+| `GET /v1/kalshi/markets?limit=` | The newest stored record of each collected market, newest first: ticker, series, event, title, status, close and expiry, resolution source, when it was seen and its SHA-256, without the raw response. `total` counts them all; `limit` is 1 to 5000 and defaults to 500 |
+| `GET /v1/kalshi/forecasts?limit=` | Stored weather forecasts, newest first, each with `settled`, and once Kalshi settled the market `yes`, `settled_at` and the forecast's `brier` score |
+| `GET /v1/kalshi/calibration` and `/v1/kalshi/calibration/daily-high-normal-v2` | [Calibration](kalshi-weather.md) of one model version |
+| `GET /v1/kalshi/opportunities?limit=` | The [arbitrage log](kalshi-recipes.md), newest first |
+| `GET /v1/kalshi/book?book=` | The book by sleeve: label, credit, recipe, capital, cash, fees, payouts and reserves, `positions`, resting and ended `intents`, `fills` and `settlements`. `included_in_spy` is always false. Without `book` it reads the book `--kalshi-cycle-book` names, and answers 404 when the service runs no cycle |
+| `POST /v1/kalshi/book/pause?book=` and `.../resume` | The owner's pause or resume, saved at the book's version like `mantik kalshi-book`. 409 when the book is already in that state or changed during the save |
+
+The Kalshi tab of `mantik tui` shows them as Markets, Forecasts, Calibration,
+Book and Opportunities, and pauses or resumes the book with `p` and `u` after
+a yes. A rehearsal sleeve is marked as earning no credit. Kalshi paper money is
+never added to the Portfolio or Home totals or compared with SPY. The web app
+does not show these views yet (#414); until it does, its tab list names them
+and its section list marks them pending.
+
 ## Versions
 
 A book's version is the number of commands in its log. A writer loads the

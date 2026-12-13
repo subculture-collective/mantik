@@ -92,5 +92,16 @@
       { "id": "lists", "title": "All records" },
       { "id": "list", "title": "Opened" }
     ]
+  },
+  {
+    "id": "kalshi",
+    "title": "Kalshi",
+    "sections": [
+      { "id": "markets", "title": "Markets" },
+      { "id": "forecasts", "title": "Forecasts" },
+      { "id": "calibration", "title": "Calibration" },
+      { "id": "book", "title": "Book" },
+      { "id": "opportunities", "title": "Opportunities" }
+    ]
   }
 ]

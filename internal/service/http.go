@@ -100,6 +100,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	theoryCheckRoutes(mux, store)
 	kalshiWeatherRoutes(mux, store, clock)
 	kalshiOpportunityRoutes(mux, store)
+	kalshiViewRoutes(mux, store, clock, opts.KalshiCycle.Book())
 	theoryRecordRoutes(mux, store, clock)
 	forwardTrialRoutes(mux, store)
 	tradingRecordRoutes(mux, store)

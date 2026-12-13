@@ -27,7 +27,10 @@ import (
 // webPending is what the terminal app has and the web app does not yet: a
 // section as "tab/section", an action as "tab/section key". Remove an entry
 // when its section or action is added to web/src/sections.json.
-var webPending = []string{}
+var webPending = []string{
+	// The Kalshi tab is built in the web app by #414.
+	"kalshi/markets", "kalshi/forecasts", "kalshi/calibration", "kalshi/book", "kalshi/book p", "kalshi/book u", "kalshi/opportunities",
+}
 
 type webTab struct {
 	ID       string `json:"id"`
