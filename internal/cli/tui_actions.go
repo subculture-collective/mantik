@@ -662,6 +662,9 @@ func (m *tuiModel) askCommand(name, args string) tea.Cmd {
 			if err != nil {
 				return nil, err
 			}
+			// As the runs the app builds do, the run calls this app's
+			// service, unless the arguments name another.
+			list = commands.WithService(name, list, m.env.base)
 			env, err := hostjob.ReadEnvFile(v[0])
 			if err != nil {
 				return nil, err

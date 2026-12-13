@@ -707,6 +707,16 @@ func TestTUIPaletteAndCommands(t *testing.T) {
 	if m.section().id != "jobs" {
 		t.Errorf("the output is not shown but %s", m.section().id)
 	}
+	// A command that calls the service calls this app's, unless the
+	// arguments name another.
+	m.press(":", "mantik theory-outcomes", "enter", "--format json", "enter")
+	if got := m.lastRun(t); got != "theory-outcomes --format json --api-url "+m.env.base {
+		t.Errorf("started %q", got)
+	}
+	m.press(":", "mantik theory-outcomes", "enter", "--api-url http://127.0.0.1:7", "enter")
+	if got := m.lastRun(t); got != "theory-outcomes --api-url http://127.0.0.1:7" {
+		t.Errorf("started %q", got)
+	}
 	jobs := len(m.env.jobList())
 	m.press(":", "mantik incubation", "enter", "--action run", "enter")
 	wantOnScreen(t, m, "Run mantik incubation?", "paper account")

@@ -80,7 +80,9 @@ the book has changed.
 | Runs | start a run, or any `mantik` command with its options |
 
 The app never places an order itself. The collector run and the commands under
-Runs do what they do from a shell.
+Runs do what they do from a shell, with one difference: a command that calls
+the service gets `--api-url` with the app's own service at the end, unless its
+arguments name another, so a `mantik tui --api-url URL` reaches its runs too.
 
 The app's own files are private to the user, under `~/.local/state/mantik`:
 the stock watchlist, investigations and daily briefs.
