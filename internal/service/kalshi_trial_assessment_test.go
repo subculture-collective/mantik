@@ -25,11 +25,26 @@ func sleeveCycle(t *testing.T, r kalshi.CycleReport, id string) kalshi.SleeveCyc
 	return kalshi.SleeveCycle{}
 }
 
+// makerOnlyRegistry admits one trial, so these tests follow a single trial
+// whatever else the default registry holds.
+func makerOnlyRegistry(t *testing.T) *kalshi.RecipeRegistry {
+	t.Helper()
+	registry := kalshi.NewRecipeRegistry()
+	maker, err := kalshi.DefaultWeatherMakerRecipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Register(maker); err != nil {
+		t.Fatal(err)
+	}
+	return registry
+}
+
 func TestKalshiCycleStopsATrialAtItsWindowEndAndAssessesIt(t *testing.T) {
 	ctx := context.Background()
 	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
 	s, w := newCycleFixture(t, at)
-	registry, _ := kalshi.DefaultRecipeRegistry()
+	registry := makerOnlyRegistry(t)
 	run, err := AdmitKalshiForwardTrials(ctx, s, "kalshi", registry, func() time.Time { return at })
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +101,7 @@ func TestOverseeKalshiBookPromotesAPassAndReviewsItDaily(t *testing.T) {
 	ctx := context.Background()
 	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
 	s, _ := newCycleFixture(t, at)
-	registry, _ := kalshi.DefaultRecipeRegistry()
+	registry := makerOnlyRegistry(t)
 	if _, err := AdmitKalshiForwardTrials(ctx, s, "kalshi", registry, func() time.Time { return at }); err != nil {
 		t.Fatal(err)
 	}

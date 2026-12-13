@@ -60,6 +60,10 @@ type KalshiWeatherCycle struct {
 	Waiting   int            `json:"waiting_for_result"`
 	Failed    int            `json:"failed"`
 	Forecasts bool           `json:"forecast_pass"`
+	// Gaps lists the markets a forecast pass could not forecast while it
+	// forecast others, such as a station whose latest NOAA observation has no
+	// temperature. They are tried again next cycle and do not fail this one.
+	Gaps []string `json:"forecast_gaps,omitempty"`
 }
 
 // KalshiWeatherWorker forecasts each supported next-day Kalshi weather market
@@ -111,13 +115,21 @@ func (w *KalshiWeatherWorker) nextForecast(now time.Time) time.Time {
 // 10:00 New York time, then asks Kalshi for the result of every forecast
 // market that closed in the last 30 days and has none. A provider or store
 // failure on one market does not stop the others; the cycle returns them
-// all joined.
+// all joined. A forecast pass that forecast some markets lists the ones it
+// could not in Gaps instead: one station's missing data is not an outage.
 func (w *KalshiWeatherWorker) Cycle(ctx context.Context, store KalshiWeatherStore, now time.Time) (KalshiWeatherCycle, error) {
 	out := KalshiWeatherCycle{Skipped: map[string]int{}}
 	var problems []error
 	if w.forecastDue(now) {
 		out.Forecasts = true
-		problems = append(problems, w.forecast(ctx, store, now, &out)...)
+		gaps := w.forecast(ctx, store, now, &out)
+		if out.Forecast > 0 && ctx.Err() == nil {
+			for _, gap := range gaps {
+				out.Gaps = append(out.Gaps, gap.Error())
+			}
+		} else {
+			problems = append(problems, gaps...)
+		}
 	}
 	tickers, err := store.KalshiWeatherUnsettled(ctx, now.AddDate(0, 0, -kalshiWeatherSettleDays), now)
 	if err != nil {
@@ -238,6 +250,9 @@ func (w *KalshiWeatherWorker) Run(ctx context.Context, store KalshiWeatherStore,
 		if err != nil {
 			slog.Error("Kalshi weather cycle failed", "forecast", result.Forecast, "settled", result.Settled, "failed", result.Failed, "error", err)
 		} else {
+			if len(result.Gaps) > 0 {
+				slog.Warn("Kalshi weather markets not forecast this cycle", "forecast", result.Forecast, "gaps", result.Gaps)
+			}
 			slog.Info("Kalshi weather cycle", "forecast_pass", result.Forecasts, "forecast", result.Forecast, "already_forecast", result.Already, "skipped", result.Skipped, "settled", result.Settled, "waiting_for_result", result.Waiting)
 		}
 		wait := kalshiWeatherCycle

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,9 +143,11 @@ func TestKalshiWeatherCycleForecastsOnceFromTenNewYork(t *testing.T) {
 		t.Fatal("settlement window", from, to)
 	}
 
+	// One market's missing data, while another market is forecast, is a gap
+	// for the next cycle and does not fail this one.
 	got, err = w.Cycle(context.Background(), store, newYork(t, "2026-12-13 10:00"))
-	if !errors.Is(err, outage) {
-		t.Fatal("an outage was not reported", err)
+	if err != nil || len(got.Gaps) != 1 || !strings.Contains(got.Gaps[0], "KXHIGHCHI-26DEC14-T30") {
+		t.Fatal("a one-market gap failed the cycle", got.Gaps, err)
 	}
 	if got.Forecast != 1 || got.Already != 2 || got.Failed != 1 || got.Settled != 1 || got.Waiting != 1 || got.Skipped[source.markets[4].Skip] != 1 || len(got.Skipped) != 1 || !got.Forecasts {
 		t.Fatalf("%+v", got)
@@ -152,6 +155,12 @@ func TestKalshiWeatherCycleForecastsOnceFromTenNewYork(t *testing.T) {
 	// The market already forecast and the skipped one are never read.
 	if !slices.Equal(source.predicted, []string{"KXHIGHNY-26DEC14-T40", "KXHIGHCHI-26DEC14-T30"}) {
 		t.Fatal(source.predicted)
+	}
+	// When nothing can be forecast, the outage fails the cycle.
+	store.forecast = append(store.forecast, "KXHIGHNY-26DEC14-T40")
+	got, err = w.Cycle(context.Background(), store, newYork(t, "2026-12-13 10:30"))
+	if !errors.Is(err, outage) || got.Forecast != 0 || len(got.Gaps) != 0 {
+		t.Fatal("an outage was not reported", got, err)
 	}
 
 	source.listErr = errors.New("Kalshi is down")

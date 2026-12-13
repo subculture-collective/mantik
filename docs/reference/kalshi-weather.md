@@ -203,7 +203,11 @@ The worker runs a cycle every hour, and at 10:00 New York time:
    (`weather baseline requires an open next-day market` for today's markets,
    `unsupported daily-high market or station rules` for others); the cycle's
    log counts them by reason. A market that fails, for example during a NOAA
-   outage, is tried again in the next cycle while it is still open.
+   outage, is tried again in the next cycle while it is still open. When the
+   pass forecasts some markets but not others, as when one station's latest
+   NOAA observation has no temperature, the missed markets are logged as
+   gaps and the cycle does not fail. The pass fails only when it forecasts
+   none.
 2. **Settle**. For every forecast market that closed in the last 30 days and
    has no stored result, it reads the market from Kalshi and records the
    final result. A market Kalshi has not finalized waits for the next cycle;
