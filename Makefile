@@ -81,6 +81,10 @@ install: build ## Install bin/mantik onto PATH as `mantik` (PREFIX defaults to ~
 install-service: ## One-command install: long-running service + `mantik` CLI (scripts/install.sh)
 	./scripts/install.sh
 
+.PHONY: update
+update: ## Update this host: pull, back up, rebuild the service and CLI, restart the units that run it (scripts/update.sh)
+	./scripts/update.sh
+
 demo: build ## Run the synthetic paper lifecycle without dependencies
 	./bin/mantik demo
 
@@ -121,6 +125,7 @@ release-preflight-check: ## Check source/image preflight guards without starting
 .PHONY: rehearsal-check install-check
 install-check: ## Check the one-command installer contract without installing anything
 	python3 -m unittest discover -s scripts -p 'test_install.py'
+	python3 -m unittest discover -s scripts -p 'test_update.py'
 	python3 -m unittest discover -s scripts -p 'test_release_workflow.py'
 	python3 -m unittest discover -s scripts -p 'test_web_build.py'
 

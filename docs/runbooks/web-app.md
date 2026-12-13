@@ -75,12 +75,15 @@ Needs the `mantik` binary in `~/.local/bin` (from `scripts/install.sh` or
 
 ## Update
 
-`mantik web` runs the installed binary. After `scripts/install.sh` or
-`make install` replaces it:
+`mantik web` runs the installed binary. `make update` replaces it and
+restarts the unit. After `scripts/install.sh` or `make install` replaces it,
+restart the unit yourself:
 
 ```bash
 systemctl --user restart mantik-web.service
 ```
+
+A restart ends the runs started from the web app.
 
 Sessions survive a restart. A sign-in link used in the minute before a
 restart could be used once more until it expires (at most an hour).

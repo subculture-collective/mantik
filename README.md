@@ -167,6 +167,15 @@ export MANTIK_API_TOKEN="$(sed -n 's/^MANTIK_API_TOKEN=//p' ~/.local/state/manti
 mantik                      # supervision TUI against the running service
 ```
 
+To update a host that also runs the units in `scripts/systemd/`, run
+`make update` in the checkout. It pulls the branch, runs
+`mantik-backup.service` if it is installed (a failed backup stops the update),
+runs `scripts/install.sh`, then restarts whichever of `mantik-web`, the
+supervisors, their quote watchers and the feed collector are running, so they
+use the new CLI. Because it restarts the supervisor, run it outside market
+hours. It does not install changed unit files: copy those from
+`scripts/systemd/` and run `systemctl --user daemon-reload`.
+
 To install from a published release image instead of building from a
 checkout, set `MANTIK_IMAGE=<image-ref>` (for example a digest-pinned
 `ghcr.io/...` reference); no source checkout or Go toolchain is then needed.
