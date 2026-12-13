@@ -78,7 +78,9 @@ func TestPostgresContractsForwardTrialsKalshiCLI(t *testing.T) {
 	if err := json.Unmarshal(run("--action", "admit", "--venue", "kalshi", "--book", "kalshi-book"), &admitted); err != nil {
 		t.Fatal(err)
 	}
-	if admitted.Running != 1 || admitted.Programme != 1 || len(admitted.Decisions) != 2 {
+	// The weather maker and the two-sided maker are admitted on their
+	// declarations; longshot waits for a history check.
+	if admitted.Running != 2 || admitted.Programme != 2 || len(admitted.Decisions) != 3 {
 		t.Fatal(admitted)
 	}
 	var again forwardtrial.KalshiRun
@@ -94,11 +96,20 @@ func TestPostgresContractsForwardTrialsKalshiCLI(t *testing.T) {
 		KalshiTrials []forwardtrial.KalshiTrial `json:"kalshi_trials"`
 		Programme    service.ForwardProgramme   `json:"programme"`
 	}
-	if err := json.Unmarshal(run(), &shown); err != nil || len(shown.KalshiTrials) != 1 || shown.Programme.Total != 1 || shown.Programme.Kalshi != 1 {
+	if err := json.Unmarshal(run(), &shown); err != nil || len(shown.KalshiTrials) != 2 || shown.Programme.Total != 2 || shown.Programme.Kalshi != 2 {
 		t.Fatal(shown, err)
 	}
 	book, err := kalshi.OpenPaperBook(ctx, store, "kalshi-book")
-	if err != nil || len(book.Sleeves()) != 1 || book.Sleeves()[0].Label != storage.KalshiSleeveTrial || book.Sleeves()[0].Recipe != shown.KalshiTrials[0].RecipeIdentity {
+	if err != nil || len(book.Sleeves()) != 2 {
 		t.Fatal(book.Sleeves(), err)
+	}
+	trialled := map[string]bool{}
+	for _, tr := range shown.KalshiTrials {
+		trialled[tr.RecipeIdentity] = true
+	}
+	for _, s := range book.Sleeves() {
+		if s.Label != storage.KalshiSleeveTrial || !trialled[s.Recipe] {
+			t.Fatal(book.Sleeves())
+		}
 	}
 }
