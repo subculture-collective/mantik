@@ -182,7 +182,7 @@ stock portfolio's totals or the SPY comparison.
 ## Owner decisions
 
 Recommended defaults. Work that does not depend on them starts now; trials do
-not start until they are recorded.
+not start until they are recorded ([#407](https://github.com/subculture-collective/mantik/issues/407)).
 
 | # | Question | Recommended default |
 | --- | --- | --- |
@@ -195,19 +195,19 @@ not start until they are recorded.
 
 ## Build order
 
-The work is tracked in its own roadmap issue, with five epics:
+The work is tracked in [roadmap #392](https://github.com/subculture-collective/mantik/issues/392), with five epics:
 
-- **PA, collect Kalshi data and forecasts on a schedule.** API spike, event
+- **[PA #393](https://github.com/subculture-collective/mantik/issues/393), collect Kalshi data and forecasts on a schedule.** API spike, event
   storage, the collection worker, official results, trade prints, the weather
   worker, and a rollout on Kvant so calibration starts accumulating.
-- **PB, trade Kalshi sleeves in a durable notional book.** The durable book,
+- **[PB #394](https://github.com/subculture-collective/mantik/issues/394), trade Kalshi sleeves in a durable notional book.** The durable book,
   recipes, the cycle with a rehearsal sleeve, maker fills, the API and
   terminal views, the web app, the brief, and a rollout.
-- **PC, strategies from the video.** Two-sided maker, longshot fade and its
+- **[PC #395](https://github.com/subculture-collective/mantik/issues/395), strategies from the video.** Two-sided maker, longshot fade and its
   history check, and bucket arbitrage.
-- **PD, forward trials and promotion.** The owner's settings, trial
+- **[PD #396](https://github.com/subculture-collective/mantik/issues/396), forward trials and promotion.** The owner's settings, trial
   admission, assessment and promotion, and a rollout.
-- **PE, forecast more markets.** More weather stations, the economic-source
+- **[PE #397](https://github.com/subculture-collective/mantik/issues/397), forecast more markets.** More weather stations, the economic-source
   spike and one economic-release forecast.
 
 ## What this costs, and what it does not promise
