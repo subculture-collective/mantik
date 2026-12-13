@@ -290,9 +290,7 @@ func kalshiSleeveLines(s service.KalshiSleeveView, width int) []string {
 
 // loadKalshiOpportunities lists the arbitrage log, newest first.
 func loadKalshiOpportunities(ctx context.Context, e *tuiEnv) (tuiPane, error) {
-	r, err := tuiGet[struct {
-		Opportunities []storage.KalshiOpportunity `json:"opportunities"`
-	}](ctx, e, "/v1/kalshi/opportunities?limit=1000", tuiSlower)
+	r, err := tuiGet[service.KalshiOpportunities](ctx, e, "/v1/kalshi/opportunities?limit=1000", tuiSlower)
 	if err != nil {
 		if p, ok := kalshiUnavailable(err, "The service has no Kalshi opportunities route."); ok {
 			return p, nil

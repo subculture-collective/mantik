@@ -6,8 +6,8 @@ browser signs in to `mantik web`, and `mantik web` adds the token when it
 forwards a read to the service. [ADR-0004](../adr/0004-web-frontend.md)
 records why. The app is a React and TypeScript single-page app built with Vite
 and embedded in the binary (roadmap #333). It has the terminal app's tabs and
-sections; so far Home, the Portfolio, Social, System and Records tabs, every
-Trading section, and Research › Investigations and Daily briefs
+sections; so far Home, the Portfolio, Social, System, Records and Kalshi tabs,
+every Trading section, and Research › Investigations and Daily briefs
 show data, and each stock has a page. The other sections say they are not in
 the web app yet.
 
@@ -1130,6 +1130,42 @@ the browser differs from Go:
 - An object with keys that look like whole numbers (`"1"`, `"2"`) lists them
   first, in numeric order.
 
+### Kalshi › Markets, Forecasts, Calibration, Book, Opportunities
+
+The same five views as the terminal app's Kalshi tab, from the service's
+[Kalshi routes](kalshi-book.md#in-the-service-and-the-terminal-app), with the
+terminal app's columns, words and details. Kalshi paper money is its own: no
+section adds it to the portfolio, Home or the SPY comparison, and every head
+says so. A service without a route says so in the section, as the terminal app
+does, such as "The service has no Kalshi markets route."
+
+- **Markets** (`GET /v1/kalshi/markets?limit=5000`, every minute): each market
+  as last seen, with how many are collected and how many are listed.
+- **Forecasts** (`GET /v1/kalshi/forecasts?limit=2000`, every minute): the
+  weather forecasts with the chance of yes, the outcome once Kalshi settled the
+  market (pending, yes or no) and the Brier score.
+- **Calibration** (`GET /v1/kalshi/calibration` and
+  `/v1/kalshi/calibration/daily-high-normal-v2`, every minute): one report for
+  each model version that has one, never pooled, with its forecasts, settled
+  and pending counts, Brier score and the filled probability buckets.
+- **Book** (`GET /v1/kalshi/book`, every 15 seconds): the paper book's state
+  (green running, amber paused), paper balance, what no sleeve holds and the
+  change count, then a row for each sleeve. A rehearsal sleeve's label is amber
+  and its details say "none: a rehearsal sleeve earns no credit". A row opens
+  to the sleeve's capital, cash, positions, resting and ended intents, fills
+  and settlements.
+- **Opportunities** (`GET /v1/kalshi/opportunities?limit=1000`, every minute):
+  the arbitrage log, newest first, with each set's cost, fees, payout and edge
+  after fees.
+
+**Keys.** `p` pauses the book and `u` resumes it, each after the terminal app's
+question and warning ("Pause the Kalshi book?", "Resume the Kalshi book?").
+On yes the page sends [`POST /api/kalshi-book/{action}`](#post-apikalshi-bookaction)
+with `{"confirmed":true}`. It says "The Kalshi book is paused." or "The Kalshi
+book is running.", and "Nothing to do: ..." when the service answers that the
+book is already in that state. The service saves the change at the book's
+version, as `mantik kalshi-book` does.
+
 ## Browser checks
 
 `make web-e2e` runs the Playwright checks in `web/e2e` against a real
@@ -1239,7 +1275,11 @@ Three files keep the web app in step with the terminal app:
   `theoryOutcomesPane` make of them (`theories.json`, `theories-rows.json`):
   the rows, the text above the table and, for each theory, the words of its
   detail. `web/src/sections/theories.test.ts` expects the same from
-  `theories.ts`.
+  `theories.ts`. `TestWebKalshiFixture` writes the answers the Kalshi tab
+  reads and what the terminal app makes of them: each table's columns, head,
+  rows and opened details, and the calibration page (`kalshi.json`,
+  `kalshi-rows.json`). Go writes the times in UTC, and
+  `web/src/sections/kalshi.test.ts` reads them in UTC.
 
 A table section is a `TableSection` (`web/src/sections/TableSection.tsx`) with
 a service path (or a local `/api/` route) and a function that turns the answer into a `Pane`
@@ -1541,6 +1581,20 @@ keys. The server reads the book from the service and answers
 
 A missing or malformed `book` answers `400 {"code":"bad_book"}`, and a book
 the service cannot give `502 {"code":"book_unreadable"}`.
+
+### `POST /api/kalshi-book/{action}`
+
+Pauses or resumes the Kalshi paper book, for Kalshi › Book's `p` and `u`.
+`action` is `pause` or `resume`; any other is `404 {"code":"not_found"}`. The
+body is JSON, and without `{"confirmed":true}` the answer is `409
+{"code":"confirm_required"}` with the terminal app's `title` and `warning`,
+and nothing reaches the service. A confirmed request makes the server POST
+`/v1/kalshi/book/<action>` to the service with the token, for the book the
+service's cycle runs (the browser names no book), and answers the book's view
+(`service.KalshiBookView`). The service's 409 (the book is already in that
+state, or changed during the save) and 404 pass through with its words as
+`conflict` and `not_found`; any other failure is `502`. Like every change, the
+route refuses a request that does not come from the app's own origin.
 
 ### `GET /api/jobs/{id}`
 

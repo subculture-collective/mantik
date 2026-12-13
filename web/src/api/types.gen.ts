@@ -1825,6 +1825,12 @@ export namespace service {
     unavailable?: string;
   }
   /**
+   * KalshiOpportunities is the reply of GET /v1/kalshi/opportunities.
+   */
+  export interface KalshiOpportunities {
+    opportunities: { id: string; recipe_identity: string; recipe_label: string; event_ticker: string; side: string; markets: number; as_of: string; sets: number; taken_sets: number; cost_micros: number; fee_micros: number; payout_micros: number; edge_micros: number; margin_micros: number; reason: string; legs: unknown }[] | null;
+  }
+  /**
    * KalshiMarketView is one collected market without its raw venue response.
    */
   export interface KalshiMarketView {

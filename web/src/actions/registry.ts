@@ -15,6 +15,7 @@ import { bookActions } from "./book";
 import { askInvestigate } from "./investigate";
 import { runs } from "./runs";
 import { postActions, watchActions } from "./bluesky";
+import { kalshiBookActions } from "./kalshi";
 import { stockActions } from "./stock";
 import { problemActions, serviceActions } from "./system";
 import type { Action, Destination } from "./types";
@@ -52,6 +53,7 @@ export const sectionActions: Record<string, Action[]> = {
   "portfolio/account": stockActions,
   "portfolio/orders": stockActions,
   "portfolio/book": bookActions,
+  "kalshi/book": kalshiBookActions,
   "system/data": stockActions,
   "system/problems": problemActions,
   "system/services": serviceActions,

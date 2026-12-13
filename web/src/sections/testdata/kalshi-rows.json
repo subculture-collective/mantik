@@ -1,0 +1,532 @@
+{
+  "book": {
+    "columns": [
+      "Sleeve",
+      "Label",
+      "Capital",
+      "Cash",
+      "Held",
+      "Intents",
+      "Fills",
+      "Settled",
+      "Recipe"
+    ],
+    "head": [
+      "Kalshi paper book weather paused: no new orders or quotes",
+      "Paper balance $1000.00",
+      "Not given to a sleeve $899.999999",
+      "Changes recorded 9",
+      "Paper money in a separate book. It is not in the portfolio totals or the SPY comparison, and nothing here reaches Kalshi. p pauses the book, u resumes it."
+    ],
+    "empty": "The book has no sleeve. Open one with mantik kalshi-book --action add-rehearsal.",
+    "rows": [
+      {
+        "key": "rehearsal-weather",
+        "cells": [
+          {
+            "text": "rehearsal-weather",
+            "tone": "none"
+          },
+          {
+            "text": "rehearsal",
+            "tone": "warn"
+          },
+          {
+            "text": "$100.00",
+            "tone": "none"
+          },
+          {
+            "text": "$99.40",
+            "tone": "none"
+          },
+          {
+            "text": "2",
+            "tone": "none",
+            "num": 2
+          },
+          {
+            "text": "2",
+            "tone": "none",
+            "num": 2
+          },
+          {
+            "text": "1",
+            "tone": "none",
+            "num": 1
+          },
+          {
+            "text": "2",
+            "tone": "none",
+            "num": 2
+          },
+          {
+            "text": "aaaaaaaaaaa…",
+            "tone": "none"
+          }
+        ],
+        "detail": [
+          "Sleeve rehearsal-weather",
+          "Label rehearsal",
+          "Credit none: a rehearsal sleeve earns no credit",
+          "Recipe aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "Capital $100.00",
+          "Cash $99.40",
+          "Reserved by intents $0.80",
+          "Fees paid $0.02",
+          "Paid out at settlement $1.00",
+          "Positions",
+          "KXA 1 contract",
+          "KXHIGHNY-26DEC14-T40 3 contracts",
+          "Intents",
+          "buy 2 contracts yes limit at $0.40 on KXHIGHNY-26DEC14-T41, maker quote, until 13 Dec 14:00 (resting)",
+          "sell 1 contract no limit at $0.10 on KXA, taker, until 13 Dec 15:00 (ended)",
+          "Fills",
+          "13 Dec 13:00 buy 3 contracts yes on KXHIGHNY-26DEC14-T40 at $0.60, fee $0.02",
+          "Settlements",
+          "13 Dec 14:00 KXOLD-1 settled yes",
+          "13 Dec 14:00 KXOLD-2 settled no"
+        ]
+      },
+      {
+        "key": "credited",
+        "cells": [
+          {
+            "text": "credited",
+            "tone": "none"
+          },
+          {
+            "text": "credited",
+            "tone": "good"
+          },
+          {
+            "text": "$250.00",
+            "tone": "none"
+          },
+          {
+            "text": "$250.00",
+            "tone": "none"
+          },
+          {
+            "text": "0",
+            "tone": "none",
+            "num": 0
+          },
+          {
+            "text": "0",
+            "tone": "none",
+            "num": 0
+          },
+          {
+            "text": "0",
+            "tone": "none",
+            "num": 0
+          },
+          {
+            "text": "0",
+            "tone": "none",
+            "num": 0
+          },
+          {
+            "text": "none",
+            "tone": "none"
+          }
+        ],
+        "detail": [
+          "Sleeve credited",
+          "Label credited",
+          "Credit earns credit",
+          "Recipe",
+          "Capital $250.00",
+          "Cash $250.00",
+          "Reserved by intents $0.00",
+          "Fees paid $0.00",
+          "Paid out at settlement $0.00",
+          "Positions",
+          "Nothing held.",
+          "Intents",
+          "None resting.",
+          "Fills",
+          "None.",
+          "Settlements",
+          "None."
+        ]
+      }
+    ]
+  },
+  "calibration": [
+    "Weather model calibration",
+    "Each report scores a model version on its earliest stored forecast per market, once Kalshi settled it. Versions are never pooled. Paper money in a separate book. It is not in the portfolio totals or the SPY comparison, and nothing here reaches Kalshi.",
+    "daily-high-normal-v1",
+    "Forecasts 12",
+    "Settled 9",
+    "Pending 3",
+    "Brier score 0.0400",
+    "As of 13 Dec 2026 13:00",
+    "0% to 10% 4 forecasts, said +5.00%, came true +0.00%",
+    "90% to 100% 1 forecast"
+  ],
+  "forecasts": {
+    "columns": [
+      "Forecast",
+      "Market",
+      "Chance yes",
+      "Outcome",
+      "Brier",
+      "Model"
+    ],
+    "head": [
+      "4 forecasts stored, 2 settled of the 3 listed. The Brier score is the squared gap between the chance and what happened: 0 is perfect, 0.25 is a coin flip. A forecast earns no credit until the calibration holds up."
+    ],
+    "empty": "No Kalshi forecast is stored. Run the service with --kalshi-weather.",
+    "rows": [
+      {
+        "key": "p3",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1797166800
+          },
+          {
+            "text": "KXHIGHNY-26DEC14-T40",
+            "tone": "none"
+          },
+          {
+            "text": "+30.00%",
+            "tone": "none",
+            "num": 0.3
+          },
+          {
+            "text": "pending",
+            "tone": "dim"
+          },
+          {
+            "text": "—",
+            "tone": "none",
+            "num": 0
+          },
+          {
+            "text": "daily-high-normal-v1",
+            "tone": "none"
+          }
+        ],
+        "detail": [
+          "Market KXHIGHNY-26DEC14-T40",
+          "Model daily-high-normal-v1",
+          "Chance yes +30.00%",
+          "Forecast for 13 Dec 2026 13:00",
+          "Market closes 13 Dec 2026 14:00",
+          "Stored 13 Dec 2026 13:00",
+          "Record p3",
+          "Outcome not settled yet"
+        ]
+      },
+      {
+        "key": "p2",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1797163200
+          },
+          {
+            "text": "KXOLD-1",
+            "tone": "none"
+          },
+          {
+            "text": "+80.00%",
+            "tone": "none",
+            "num": 0.8
+          },
+          {
+            "text": "yes",
+            "tone": "good"
+          },
+          {
+            "text": "0.040",
+            "tone": "none",
+            "num": 0.04
+          },
+          {
+            "text": "daily-high-normal-v2",
+            "tone": "none"
+          }
+        ],
+        "detail": [
+          "Market KXOLD-1",
+          "Model daily-high-normal-v2",
+          "Chance yes +80.00%",
+          "Forecast for 13 Dec 2026 13:00",
+          "Market closes 13 Dec 2026 13:00",
+          "Stored 13 Dec 2026 12:00",
+          "Record p2",
+          "Outcome yes",
+          "Brier score 0.0400"
+        ]
+      },
+      {
+        "key": "p1",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1797159600
+          },
+          {
+            "text": "KXOLD-2",
+            "tone": "none"
+          },
+          {
+            "text": "+75.00%",
+            "tone": "none",
+            "num": 0.75
+          },
+          {
+            "text": "no",
+            "tone": "none"
+          },
+          {
+            "text": "0.562",
+            "tone": "none",
+            "num": 0.5625
+          },
+          {
+            "text": "daily-high-normal-v1",
+            "tone": "none"
+          }
+        ],
+        "detail": [
+          "Market KXOLD-2",
+          "Model daily-high-normal-v1",
+          "Chance yes +75.00%",
+          "Forecast for 13 Dec 2026 13:00",
+          "Market closes 13 Dec 2026 13:00",
+          "Stored 13 Dec 2026 11:00",
+          "Record p1",
+          "Outcome no",
+          "Brier score 0.5625"
+        ]
+      }
+    ]
+  },
+  "markets": {
+    "columns": [
+      "Market",
+      "Status",
+      "Closes",
+      "Event",
+      "Title"
+    ],
+    "head": [
+      "3 markets collected, each as last seen. The first 2 are listed, newest first."
+    ],
+    "empty": "No Kalshi market is collected. Run the service with --kalshi-collect.",
+    "rows": [
+      {
+        "key": "KXHIGHNY-26DEC14-T40",
+        "cells": [
+          {
+            "text": "KXHIGHNY-26DEC14-T40",
+            "tone": "none"
+          },
+          {
+            "text": "open",
+            "tone": "none"
+          },
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1797224400
+          },
+          {
+            "text": "KXHIGHNY-26DEC14",
+            "tone": "none"
+          },
+          {
+            "text": "NYC high above 40",
+            "tone": "none"
+          }
+        ],
+        "detail": [
+          "NYC high above 40",
+          "Market KXHIGHNY-26DEC14-T40",
+          "Series KXHIGHNY",
+          "Event KXHIGHNY-26DEC14",
+          "Status open",
+          "Closes 2026-12-14T05:00:00Z",
+          "Expires 2026-12-15T05:00:00Z",
+          "Resolves from NWS Central Park",
+          "Last seen 13 Dec 2026 13:00",
+          "Record bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      {
+        "key": "KXHIGHCHI-26DEC14-T30",
+        "cells": [
+          {
+            "text": "KXHIGHCHI-26DEC14-T30",
+            "tone": "none"
+          },
+          {
+            "text": "closed",
+            "tone": "none"
+          },
+          {
+            "text": "",
+            "tone": "none"
+          },
+          {
+            "text": "KXHIGHCHI-26DEC14",
+            "tone": "none"
+          },
+          {
+            "text": "Chicago high above 30",
+            "tone": "none"
+          }
+        ],
+        "detail": [
+          "Chicago high above 30",
+          "Market KXHIGHCHI-26DEC14-T30",
+          "Series KXHIGHCHI",
+          "Event KXHIGHCHI-26DEC14",
+          "Status closed",
+          "Closes soon",
+          "Expires later",
+          "Resolves from NWS O'Hare",
+          "Last seen 13 Dec 2026 12:00",
+          "Record cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        ]
+      }
+    ]
+  },
+  "now": "2026-12-14T15:00:00Z",
+  "opportunities": {
+    "columns": [
+      "Seen",
+      "Event",
+      "Side",
+      "Sets",
+      "Taken",
+      "Edge",
+      "Why"
+    ],
+    "head": [
+      "Mutually exclusive events whose whole set was seen below its payout after fees, and whether the recipe bought any. Paper money in a separate book. It is not in the portfolio totals or the SPY comparison, and nothing here reaches Kalshi."
+    ],
+    "empty": "No arbitrage opportunity is logged. The bucket recipe logs each set seen below its payout after fees.",
+    "rows": [
+      {
+        "key": "op1",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1797166800
+          },
+          {
+            "text": "KXEV-1",
+            "tone": "none"
+          },
+          {
+            "text": "yes",
+            "tone": "none"
+          },
+          {
+            "text": "2",
+            "tone": "none",
+            "num": 2
+          },
+          {
+            "text": "2",
+            "tone": "none",
+            "num": 2
+          },
+          {
+            "text": "$0.07",
+            "tone": "none",
+            "num": 70000
+          },
+          {
+            "text": "taken",
+            "tone": "good"
+          }
+        ],
+        "detail": [
+          "Event KXEV-1",
+          "Side yes",
+          "Recipe kalshi-bucket-arb-v1",
+          "Seen 13 Dec 2026 13:00:00",
+          "Markets in the set 2",
+          "Sets offered 2",
+          "Sets taken 2",
+          "Cost $1.90",
+          "Fees $0.03",
+          "Payout $2.00",
+          "Edge after fees $0.07",
+          "Margin asked $0.02",
+          "Reason taken",
+          "Legs",
+          "[",
+          "{",
+          "\"market_ticker\": \"KXEV-1-A\"",
+          "}",
+          "]"
+        ]
+      },
+      {
+        "key": "op2",
+        "cells": [
+          {
+            "text": "",
+            "tone": "dim",
+            "num": 1797163200
+          },
+          {
+            "text": "KXEV-2",
+            "tone": "none"
+          },
+          {
+            "text": "no",
+            "tone": "none"
+          },
+          {
+            "text": "1",
+            "tone": "none",
+            "num": 1
+          },
+          {
+            "text": "0",
+            "tone": "none",
+            "num": 0
+          },
+          {
+            "text": "$0.06",
+            "tone": "none",
+            "num": 60000
+          },
+          {
+            "text": "below margin",
+            "tone": "dim"
+          }
+        ],
+        "detail": [
+          "Event KXEV-2",
+          "Side no",
+          "Recipe kalshi-bucket-arb-v1",
+          "Seen 13 Dec 2026 12:00:00",
+          "Markets in the set 3",
+          "Sets offered 1",
+          "Sets taken 0",
+          "Cost $2.90",
+          "Fees $0.04",
+          "Payout $3.00",
+          "Edge after fees $0.06",
+          "Margin asked $0.10",
+          "Reason below margin",
+          "Legs",
+          "[]"
+        ]
+      }
+    ]
+  }
+}

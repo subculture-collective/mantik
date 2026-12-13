@@ -2,6 +2,7 @@
 // read its output, stop it. The server builds what it runs from the request
 // and refuses anything outside its allow-list, so these types are the whole
 // of what the app can ask for.
+import type { service } from "@/api/types.gen";
 import { browser, readService, ServiceError } from "@/lib/api";
 import type { Tone } from "@/table/pane";
 
@@ -123,6 +124,13 @@ async function send<T>(path: string, body?: unknown): Promise<T> {
  * server's reason when it is refused. */
 export function postJob(request: JobRequest & { confirmed?: boolean } & Partial<Resend>): Promise<Job> {
   return send<Job>("/api/jobs", request);
+}
+
+/** changeKalshiBook pauses or resumes the Kalshi paper book through mantik
+ * web's POST /api/kalshi-book/{action} (internal/web/kalshibook.go). The page
+ * has the owner's yes by then, which the request says. */
+export function changeKalshiBook(action: "pause" | "resume"): Promise<service.KalshiBookView> {
+  return send<service.KalshiBookView>(`/api/kalshi-book/${action}`, { confirmed: true });
 }
 
 /** stopJob asks a run to stop; it does not wait for it to end. */

@@ -154,9 +154,9 @@ microdollars, as in the report.
 The Kalshi tab of `mantik tui` shows them as Markets, Forecasts, Calibration,
 Book and Opportunities, and pauses or resumes the book with `p` and `u` after
 a yes. A rehearsal sleeve is marked as earning no credit. Kalshi paper money is
-never added to the Portfolio or Home totals or compared with SPY. The web app
-does not show these views yet (#414); until it does, its tab list names them
-and its section list marks them pending.
+never added to the Portfolio or Home totals or compared with SPY. The web
+app's [Kalshi tab](web-app.md#kalshi-markets-forecasts-calibration-book-opportunities)
+shows the same five views and pauses or resumes the book after the same yes.
 
 ## Versions
 

@@ -14,6 +14,11 @@ type KalshiOpportunityReader interface {
 	KalshiOpportunities(context.Context, int) ([]storage.KalshiOpportunity, error)
 }
 
+// KalshiOpportunities is the reply of GET /v1/kalshi/opportunities.
+type KalshiOpportunities struct {
+	Opportunities []storage.KalshiOpportunity `json:"opportunities"`
+}
+
 // kalshiOpportunityRoutes lists logged arbitrage opportunities, newest first.
 // limit is 1 to 1000 and defaults to 100.
 func kalshiOpportunityRoutes(mux *http.ServeMux, store storage.Store) {
@@ -38,6 +43,6 @@ func kalshiOpportunityRoutes(mux *http.ServeMux, store storage.Store) {
 			failed(w, err)
 			return
 		}
-		write(w, 200, map[string]any{"opportunities": rows})
+		write(w, 200, KalshiOpportunities{Opportunities: rows})
 	})
 }

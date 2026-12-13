@@ -1,0 +1,249 @@
+{
+  "book": {
+    "kind": "kalshi_paper_book",
+    "book_id": "weather",
+    "version": 9,
+    "paused": true,
+    "included_in_spy": false,
+    "initial_micros": 1000000000,
+    "unallocated_micros": 899999999,
+    "sleeves": [
+      {
+        "id": "rehearsal-weather",
+        "label": "rehearsal",
+        "recipe": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "capital_micros": 100000000,
+        "earns_credit": false,
+        "credit": "none: a rehearsal sleeve earns no credit",
+        "cash_micros": 99400000,
+        "fees_micros": 20000,
+        "payout_micros": 1000000,
+        "reserved_micros": 800000,
+        "positions": {
+          "KXA": 1,
+          "KXHIGHNY-26DEC14-T40": 3
+        },
+        "intents": [
+          {
+            "id": "q1",
+            "market_ticker": "KXHIGHNY-26DEC14-T41",
+            "side": "yes",
+            "action": "buy",
+            "limit": "0.40",
+            "contracts": 2,
+            "post_only": true,
+            "active": true,
+            "at": "2026-12-13T13:00:00Z",
+            "expires_at": "2026-12-13T14:00:00Z",
+            "reserved_micros": 0
+          },
+          {
+            "id": "q2",
+            "market_ticker": "KXA",
+            "side": "no",
+            "action": "sell",
+            "limit": "0.10",
+            "contracts": 1,
+            "post_only": false,
+            "active": false,
+            "at": "2026-12-13T13:00:00Z",
+            "expires_at": "2026-12-13T15:00:00Z",
+            "reserved_micros": 0
+          }
+        ],
+        "fills": [
+          {
+            "order_id": "o1",
+            "market_ticker": "KXHIGHNY-26DEC14-T40",
+            "side": "yes",
+            "action": "buy",
+            "contracts": 3,
+            "price_micros": 600000,
+            "fee_micros": 20000,
+            "at": "2026-12-13T13:00:00Z"
+          }
+        ],
+        "settlements": [
+          {
+            "market_ticker": "KXOLD-1",
+            "yes": true,
+            "settled_at": "2026-12-13T14:00:00Z",
+            "at": "2026-12-13T14:00:00Z"
+          },
+          {
+            "market_ticker": "KXOLD-2",
+            "yes": false,
+            "settled_at": "2026-12-13T14:00:00Z",
+            "at": "2026-12-13T14:00:00Z"
+          }
+        ]
+      },
+      {
+        "id": "credited",
+        "label": "credited",
+        "capital_micros": 250000000,
+        "earns_credit": true,
+        "credit": "earns credit",
+        "cash_micros": 250000000,
+        "fees_micros": 0,
+        "payout_micros": 0,
+        "reserved_micros": 0,
+        "positions": null,
+        "intents": null,
+        "fills": null,
+        "settlements": null
+      }
+    ]
+  },
+  "calibration": [
+    {
+      "ModelVersion": "daily-high-normal-v1",
+      "AsOf": "2026-12-13T13:00:00Z",
+      "Predictions": 12,
+      "Settled": 9,
+      "Pending": 3,
+      "BrierScore": 0.04,
+      "Buckets": [
+        {
+          "Lower": 0,
+          "Upper": 0.1,
+          "Count": 4,
+          "MeanProbability": 0.05,
+          "ObservedFrequency": 0,
+          "BrierScore": null
+        },
+        {
+          "Lower": 0.1,
+          "Upper": 0.2,
+          "Count": 0,
+          "MeanProbability": null,
+          "ObservedFrequency": null,
+          "BrierScore": null
+        },
+        {
+          "Lower": 0.9,
+          "Upper": 1,
+          "Count": 1,
+          "MeanProbability": null,
+          "ObservedFrequency": null,
+          "BrierScore": null
+        }
+      ]
+    },
+    null
+  ],
+  "forecasts": {
+    "total": 4,
+    "forecasts": [
+      {
+        "id": "p3",
+        "market_ticker": "KXHIGHNY-26DEC14-T40",
+        "model_version": "daily-high-normal-v1",
+        "as_of": "2026-12-13T13:00:00Z",
+        "close_time": "2026-12-13T14:00:00Z",
+        "recorded_at": "2026-12-13T13:00:00Z",
+        "probability": 0.3,
+        "settled": false
+      },
+      {
+        "id": "p2",
+        "market_ticker": "KXOLD-1",
+        "model_version": "daily-high-normal-v2",
+        "as_of": "2026-12-13T13:00:00Z",
+        "close_time": "2026-12-13T13:00:00Z",
+        "recorded_at": "2026-12-13T12:00:00Z",
+        "probability": 0.8,
+        "settled": true,
+        "yes": true,
+        "settled_at": "2026-12-13T14:00:00Z",
+        "brier": 0.04
+      },
+      {
+        "id": "p1",
+        "market_ticker": "KXOLD-2",
+        "model_version": "daily-high-normal-v1",
+        "as_of": "2026-12-13T13:00:00Z",
+        "close_time": "2026-12-13T13:00:00Z",
+        "recorded_at": "2026-12-13T11:00:00Z",
+        "probability": 0.75,
+        "settled": true,
+        "yes": false,
+        "settled_at": "2026-12-13T14:00:00Z",
+        "brier": 0.5625
+      }
+    ]
+  },
+  "markets": {
+    "total": 3,
+    "markets": [
+      {
+        "ticker": "KXHIGHNY-26DEC14-T40",
+        "series_ticker": "KXHIGHNY",
+        "event_ticker": "KXHIGHNY-26DEC14",
+        "title": "  NYC high\tabove 40 ",
+        "status": "open",
+        "close_time": "2026-12-14T05:00:00Z",
+        "expiration_time": "2026-12-15T05:00:00Z",
+        "resolution_source": "NWS Central Park",
+        "observed_at": "2026-12-13T13:00:00Z",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "ticker": "KXHIGHCHI-26DEC14-T30",
+        "series_ticker": "KXHIGHCHI",
+        "event_ticker": "KXHIGHCHI-26DEC14",
+        "title": "Chicago high above 30",
+        "status": "closed",
+        "close_time": "soon",
+        "expiration_time": "later",
+        "resolution_source": "NWS O'Hare",
+        "observed_at": "2026-12-13T12:00:00Z",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    ]
+  },
+  "opportunities": {
+    "opportunities": [
+      {
+        "id": "op1",
+        "recipe_identity": "",
+        "recipe_label": "kalshi-bucket-arb-v1",
+        "event_ticker": "KXEV-1",
+        "side": "yes",
+        "markets": 2,
+        "as_of": "2026-12-13T13:00:00Z",
+        "sets": 2,
+        "taken_sets": 2,
+        "cost_micros": 1900000,
+        "fee_micros": 30000,
+        "payout_micros": 2000000,
+        "edge_micros": 70000,
+        "margin_micros": 20000,
+        "reason": "taken",
+        "legs": [
+          {
+            "market_ticker": "KXEV-1-A"
+          }
+        ]
+      },
+      {
+        "id": "op2",
+        "recipe_identity": "",
+        "recipe_label": "kalshi-bucket-arb-v1",
+        "event_ticker": "KXEV-2",
+        "side": "no",
+        "markets": 3,
+        "as_of": "2026-12-13T12:00:00Z",
+        "sets": 1,
+        "taken_sets": 0,
+        "cost_micros": 2900000,
+        "fee_micros": 40000,
+        "payout_micros": 3000000,
+        "edge_micros": 60000,
+        "margin_micros": 100000,
+        "reason": "below margin",
+        "legs": []
+      }
+    ]
+  }
+}

@@ -38,5 +38,10 @@
   { "tab": "runs", "section": "jobs", "everySeconds": 1, "actions": ["x"] },
   { "tab": "runs", "section": "commands", "everySeconds": 3600, "actions": ["a"] },
   { "tab": "records", "section": "lists", "everySeconds": 3600, "actions": ["enter", "o"] },
-  { "tab": "records", "section": "list", "everySeconds": 60, "actions": ["o"] }
+  { "tab": "records", "section": "list", "everySeconds": 60, "actions": ["o"] },
+  { "tab": "kalshi", "section": "markets", "everySeconds": 60, "actions": [] },
+  { "tab": "kalshi", "section": "forecasts", "everySeconds": 60, "actions": [] },
+  { "tab": "kalshi", "section": "calibration", "everySeconds": 60, "actions": [] },
+  { "tab": "kalshi", "section": "book", "everySeconds": 15, "actions": ["p", "u"] },
+  { "tab": "kalshi", "section": "opportunities", "everySeconds": 60, "actions": [] }
 ]

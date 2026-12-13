@@ -10,6 +10,7 @@ import { ForwardTrialsSection, TrialAdmissionsSection } from "./ForwardTrials";
 import { HealthSection } from "./Health";
 import { HomeSection } from "./Home";
 import { InvestigationsSection } from "./Investigations";
+import { KalshiBookSection, KalshiCalibrationSection, KalshiForecastsSection, KalshiMarketsSection, KalshiOpportunitiesSection } from "./Kalshi";
 import { LimitsSection } from "./Limits";
 import { AllStocksSection, ScanSection } from "./Market";
 import { BookSection, DepositsSection, FillsSection, HoldingsSection, OrdersSection } from "./Portfolio";
@@ -65,4 +66,9 @@ export const sectionViews: Record<string, ComponentType<SectionProps>> = {
   "runs/commands": CommandsSection,
   "records/lists": RecordListsSection,
   "records/list": OpenedSection,
+  "kalshi/markets": KalshiMarketsSection,
+  "kalshi/forecasts": KalshiForecastsSection,
+  "kalshi/calibration": KalshiCalibrationSection,
+  "kalshi/book": KalshiBookSection,
+  "kalshi/opportunities": KalshiOpportunitiesSection,
 };
