@@ -55,6 +55,71 @@ func Offered(name string) bool {
 	return slices.ContainsFunc(List(), func(c Command) bool { return c.Name == name })
 }
 
+// callService are the offered commands that call the service at --api-url,
+// whose default is this machine's service. A test in internal/cli checks the
+// list against each command's help. demo also takes --api-url, but without
+// one it runs in memory, so it is not here.
+var callService = []string{
+	"activity", "allocation-contribution", "allocation-history", "allocation-history-index",
+	"allocation-policies", "allocation-policy", "allocation-policy-register",
+	"alpaca-collector-loop", "alpaca-publish", "alpaca-run-collector", "alpaca-submit",
+	"bluesky-watch", "book", "candidate-dataset", "candidate-generation-intent",
+	"candidate-generation-intent-start", "candidate-generation-intents",
+	"candidate-generation-outcome", "candidate-generation-outcome-report",
+	"candidate-generation-outcomes", "candidate-register", "candidate-registration",
+	"candidate-registrations", "candidate-worker-intent", "candidate-worker-intent-start",
+	"candidate-worker-intents", "candidate-worker-outcome", "candidate-worker-outcome-report",
+	"candidate-worker-outcomes", "cases", "close-routing-case", "exceptions", "feed-coverage",
+	"fixture-capital", "fixture-capital-bind", "generated-candidate",
+	"generated-candidate-register", "generated-candidates", "hypotheses", "hypothesis",
+	"hypothesis-assessments", "hypothesis-publish", "hypothesis-research-history",
+	"hypothesis-trial", "hypothesis-trial-register", "hypothesis-trials", "investigate", "library",
+	"news-cases", "news-close", "news-extraction", "news-extraction-admission",
+	"news-extraction-admit", "news-extraction-complete", "news-extraction-start",
+	"news-extractions", "news-local-admission", "news-local-admit", "news-local-capture",
+	"news-local-captures", "news-local-import", "news-record", "news-review",
+	"news-review-complete", "news-review-start", "news-reviews", "news-submit",
+	"news-switchyard-admission", "news-switchyard-admit", "news-switchyard-capture",
+	"news-switchyard-captures", "news-switchyard-import", "operations", "paper-account",
+	"paper-account-create", "paper-accounts", "paper-attribution", "paper-decision",
+	"paper-decision-draft", "paper-decision-draft-reconcile", "paper-decision-finalize",
+	"paper-decisions", "paper-history", "paper-ledger-record", "paper-ledger-rehearsal",
+	"paper-research-loop", "paper-strategies", "paper-strategy", "paper-strategy-register",
+	"readiness", "recover", "research", "route-input", "social-delay-profile", "status",
+	"theory-outcomes", "trial-assessment", "trial-assessments", "trial-attempt",
+	"trial-attempt-cancel", "trial-attempt-start", "trial-attempts", "trial-research-history",
+	"trial-run", "trial-run-execute", "trial-run-resolve", "trial-worker", "trial-worker-attempt",
+	"trial-worker-attempt-output", "trial-worker-attempt-report", "trial-worker-attempt-start",
+	"trial-worker-attempts", "trial-worker-declare", "trial-worker-input", "trigger-register",
+}
+
+// CallsService reports whether the command calls the service at --api-url.
+func CallsService(name string) bool { return slices.Contains(callService, name) }
+
+// WithService adds --api-url service to a command's arguments when the
+// command calls the service and the arguments name no address of their own,
+// so a run calls the service the app that starts it uses rather than the
+// commands' default. It goes last, after a leading argument such as
+// investigate's stock.
+func WithService(name string, args []string, service string) []string {
+	if !CallsService(name) || namesService(args) {
+		return args
+	}
+	return append(slices.Clip(args), "--api-url", service)
+}
+
+// namesService reports whether the arguments set --api-url, in any of the
+// ways the flag package reads it.
+func namesService(args []string) bool {
+	for _, a := range args {
+		name, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-"), "=")
+		if name == "api-url" && strings.HasPrefix(a, "-") {
+			return true
+		}
+	}
+	return false
+}
+
 // Binary is the program the apps start Mantik's commands with: the running
 // executable, or "mantik" on the PATH when it cannot be found.
 func Binary() string {

@@ -611,9 +611,10 @@ when the run ends:
 `<stocks>` is `--symbols A,B` for the listed stocks (at most 16, any case, with
 or without `$`, sorted and without repeats), or `--any-stock` when the field is
 empty. A wrong symbol or an empty account keeps the form open with the reason,
-as does a refusal from the server. The run's output is in Runs; the
-`--api-url` option is left out, so the run uses the command's default service
-address. A row that is not a Bluesky account refuses `e`, `a` and `p`.
+as does a refusal from the server. The run's output is in Runs. The browser
+leaves `--api-url` out and `mantik web` adds its own service address, so the
+run changes the service the page reads. A row that is not a Bluesky account
+refuses `e`, `a` and `p`.
 
 ### Social › Posts
 
@@ -1426,7 +1427,7 @@ program and its arguments from it and never starts a shell. It runs only:
 
 | `kind` | Fields | Runs |
 |---|---|---|
-| `mantik` | `command`, `arguments`, `settings`, `confirmed` | `mantik <command> <arguments>` with the running `mantik` binary. `command` must be one that `GET /api/commands` lists. `arguments` are as typed; they are split as the terminal app splits them (`internal/commands`). `settings` names a file of `NAME=value` lines (read by `hostjob.ReadEnvFile`) whose values go only into the run's environment. |
+| `mantik` | `command`, `arguments`, `settings`, `confirmed` | `mantik <command> <arguments>` with the running `mantik` binary. `command` must be one that `GET /api/commands` lists. `arguments` are as typed; they are split as the terminal app splits them (`internal/commands`). `settings` names a file of `NAME=value` lines (read by `hostjob.ReadEnvFile`) whose values go only into the run's environment. When the command calls the service (`commands.CallsService`) and the arguments name no `--api-url`, the server adds `--api-url <service>` at the end. |
 | `systemctl` | `verb`, `unit` | `systemctl --user <verb> <unit>`, where `verb` is `start`, `restart` or `stop`. |
 | `journalctl` | `unit` | `journalctl --user --no-pager --lines=200 --unit <unit>`. |
 | `investigate` | `symbol`, `question`, `writer` | `mantik investigate <SYMBOL> --api-url <service> --writer <writer> --dir <state>/investigations [--question <question>]`. `symbol` is one stock symbol (any case); `question` is at most 500 bytes; `writer` is `claude` (when left out), `codex` or `none`. |
@@ -1510,9 +1511,13 @@ A run inherits `mantik web`'s environment. Like the terminal app, `mantik web`
 puts the service token there at start (`MANTIK_API_TOKEN`, or the token
 `scripts/install.sh` wrote for this machine's service), so commands that call
 the service, such as `bluesky-watch`, `investigate` and `recover`, are let in.
-The token never reaches the browser or the log. Unlike the terminal app,
-`mantik web` does not add `--api-url`: a run calls the commands' default
-address, `http://127.0.0.1:40880`, unless its arguments name another.
+The token never reaches the browser or the log. A run also calls the service
+`mantik web` forwards to: for a command that calls the service, the server
+adds `--api-url <service>` unless the arguments name another address, so a
+`mantik web --api-url` other than the default reaches its runs too. The
+commands that call the service are listed in `internal/commands`
+(`callService`), and a test checks that list against each command's help.
+`demo` takes `--api-url` too, but without it runs in memory, so it gets none.
 
 ### `GET /api/book-actions?book=<id>`
 

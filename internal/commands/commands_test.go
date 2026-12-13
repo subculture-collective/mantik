@@ -121,3 +121,48 @@ func TestDefaultSettings(t *testing.T) {
 		t.Errorf("arguments without DATABASE_URL got %q", got)
 	}
 }
+
+func TestCallServiceListsOfferedCommandsInOrder(t *testing.T) {
+	if !slices.IsSorted(callService) {
+		t.Error("not sorted")
+	}
+	for _, name := range callService {
+		if !Offered(name) {
+			t.Errorf("%s is not offered", name)
+		}
+	}
+	if CallsService("demo") || CallsService("version") || !CallsService("bluesky-watch") {
+		t.Error("demo runs in memory without --api-url, version calls nothing, and bluesky-watch calls the service")
+	}
+}
+
+func TestWithServiceNamesTheServiceUnlessTheArgumentsDo(t *testing.T) {
+	const service = "http://127.0.0.1:9"
+	for _, c := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"bluesky-watch", []string{"--account", "carl.bsky.social", "--pause"}, []string{"--account", "carl.bsky.social", "--pause", "--api-url", service}},
+		{"investigate", []string{"LEE", "--writer", "none"}, []string{"LEE", "--writer", "none", "--api-url", service}},
+		{"cases", nil, []string{"--api-url", service}},
+		{"cases", []string{"--api-url", "http://127.0.0.1:7"}, []string{"--api-url", "http://127.0.0.1:7"}},
+		{"cases", []string{"-api-url", "http://127.0.0.1:7"}, []string{"-api-url", "http://127.0.0.1:7"}},
+		{"cases", []string{"--api-url=http://127.0.0.1:7"}, []string{"--api-url=http://127.0.0.1:7"}},
+		{"cases", []string{"-api-url=http://127.0.0.1:7", "--format", "json"}, []string{"-api-url=http://127.0.0.1:7", "--format", "json"}},
+		{"cases", []string{"--format", "api-url"}, []string{"--format", "api-url", "--api-url", service}},
+		{"demo", nil, nil},
+		{"version", []string{"--format", "json"}, []string{"--format", "json"}},
+	} {
+		if got := WithService(c.name, c.args, service); !slices.Equal(got, c.want) {
+			t.Errorf("%s %q: %q, want %q", c.name, c.args, got, c.want)
+		}
+	}
+	// The arguments it was given are left as they were.
+	args := make([]string, 1, 4)
+	args[0] = "--pause"
+	_ = WithService("bluesky-watch", args, service)
+	if got := args[:cap(args)][1]; got != "" {
+		t.Errorf("wrote %q into the caller's arguments", got)
+	}
+}

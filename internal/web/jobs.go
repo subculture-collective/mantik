@@ -25,7 +25,9 @@ import (
 // fields; the server builds the program and its arguments itself and never
 // starts a shell. It runs only:
 //
-//   - the mantik binary with a command commands.List offers;
+//   - the mantik binary with a command commands.List offers, with --api-url
+//     naming this server's service when the command calls the service and
+//     the arguments name no address of their own;
 //   - systemctl --user start, restart or stop of one of Mantik's units;
 //   - journalctl --user --no-pager --lines=200 --unit of one of Mantik's units;
 //   - mantik recover --operation recheck of one recorded problem, against this
@@ -286,6 +288,9 @@ func (s *Server) jobArgv(ctx context.Context, req JobRequest) (title string, env
 		if title == "" {
 			title = "mantik " + req.Command
 		}
+		// As the terminal app's own runs do, the run calls the service this
+		// server forwards to, unless its arguments name another.
+		args = commands.WithService(req.Command, args, s.serviceArg())
 		return title, env, append([]string{s.cfg.Binary, req.Command}, args...), nil
 	case "systemctl", "journalctl":
 		if mantikOnly {

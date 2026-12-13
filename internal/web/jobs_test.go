@@ -216,13 +216,17 @@ func TestWebJobsRunAMantikCommand(t *testing.T) {
 }
 
 // The Social keys start `mantik bluesky-watch` with the arguments the terminal
-// app builds (internal/cli watchActions), minus --api-url.
+// app builds (internal/cli watchActions), minus --api-url, which the server
+// adds: the run calls the service mantik web forwards to, unless its
+// arguments name another.
 func TestWebJobsRunBlueskyWatch(t *testing.T) {
 	h := newJobsHarness(t)
+	service := " --api-url " + strings.TrimRight(h.service.URL, "/")
 	for i, c := range []struct{ arguments, want string }{
-		{"--account carl.bsky.social --any-stock --resume", "ran bluesky-watch --account carl.bsky.social --any-stock --resume"},
-		{"--account did:plc:abc --symbols AAPL,SPY", "ran bluesky-watch --account did:plc:abc --symbols AAPL,SPY"},
-		{"--account did:plc:abc --pause", "ran bluesky-watch --account did:plc:abc --pause"},
+		{"--account carl.bsky.social --any-stock --resume", "ran bluesky-watch --account carl.bsky.social --any-stock --resume" + service},
+		{"--account did:plc:abc --symbols AAPL,SPY", "ran bluesky-watch --account did:plc:abc --symbols AAPL,SPY" + service},
+		{"--account did:plc:abc --pause", "ran bluesky-watch --account did:plc:abc --pause" + service},
+		{"--account did:plc:abc --pause --api-url http://127.0.0.1:7", "ran bluesky-watch --account did:plc:abc --pause --api-url http://127.0.0.1:7"},
 	} {
 		body, _ := json.Marshal(map[string]string{"kind": "mantik", "command": "bluesky-watch", "arguments": c.arguments, "title": "Changing carl"})
 		started := h.start(string(body))

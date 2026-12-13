@@ -202,8 +202,9 @@ func TestWebCommandStopsItsRunsWhenItStops(t *testing.T) {
 
 // A run started from the browser gets the service token in its environment,
 // as the terminal app's runs do, even when mantik web found it in the install
-// file rather than in MANTIK_API_TOKEN.
-func TestWebCommandGivesItsRunsTheServiceToken(t *testing.T) {
+// file rather than in MANTIK_API_TOKEN. It also calls the service mantik web
+// forwards to, here not the commands' default.
+func TestWebCommandGivesItsRunsTheServiceAndItsToken(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("MANTIK_API_TOKEN", "") // restored after the test; runWeb sets it
@@ -213,8 +214,9 @@ func TestWebCommandGivesItsRunsTheServiceToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := filepath.Join(t.TempDir(), "token")
+	argsFile := filepath.Join(t.TempDir(), "args")
 	binary := filepath.Join(t.TempDir(), "mantik")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf %s \"$MANTIK_API_TOKEN\" > '"+seen+"'\n"), 0o700); err != nil {
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf %s \"$*\" > '"+argsFile+"'\nprintf %s \"$MANTIK_API_TOKEN\" > '"+seen+"'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	was := mantikBinary
@@ -250,7 +252,7 @@ func TestWebCommandGivesItsRunsTheServiceToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = res.Body.Close()
-	res, err = client.Post(base+"/api/jobs", "application/json", strings.NewReader(`{"kind":"mantik","command":"version"}`))
+	res, err = client.Post(base+"/api/jobs", "application/json", strings.NewReader(`{"kind":"mantik","command":"bluesky-watch","arguments":"--account carl.bsky.social --pause"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,6 +266,9 @@ func TestWebCommandGivesItsRunsTheServiceToken(t *testing.T) {
 	}
 	if string(got) != "install-file-token" {
 		t.Fatalf("the run saw MANTIK_API_TOKEN %q", got)
+	}
+	if args, _ := os.ReadFile(argsFile); string(args) != "bluesky-watch --account carl.bsky.social --pause --api-url http://127.0.0.1:9" {
+		t.Fatalf("the run got %q", args)
 	}
 	if strings.Contains(logs.String(), "install-file-token") {
 		t.Fatal("the token is in the log")
