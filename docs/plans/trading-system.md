@@ -546,6 +546,9 @@ narrative from finalized numbers.
 
 ### Kalshi engine
 
+The build plan that joins this engine to the strategy lifecycle is
+[Kalshi in the decision engine](kalshi-decision-engine.md) (2026-12-12).
+
 1. Discover open markets.
 2. Filter on liquidity, spread and time to close.
 3. Estimate a probability from external data, calibrated against outcomes.

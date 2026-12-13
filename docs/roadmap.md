@@ -14,6 +14,8 @@ portfolio beats SPY after costs over that run.
 The approved design is [the trading system design](plans/trading-system.md).
 The [research loop plan](plans/research-loop.md) (2026-12-11) joins its parts into
 one daily loop: scan, theory, history check, forward trial, plan and feedback.
+[Kalshi in the decision engine](plans/kalshi-decision-engine.md) (2026-12-12)
+puts Kalshi strategies through the same lifecycle in their own notional book.
 The work is tracked in
 [roadmap #47](https://github.com/subculture-collective/mantik/issues/47).
 
@@ -26,8 +28,10 @@ for the complete declared 3-ETF / 7-stock scopes, preserving the four original
 failed gate receipts and each predecessor-cent refusal. It also starts a
 [separate Kalshi notional settlement check](reference/kalshi-paper-check.md):
 one real-source pre-close forecast, modeled taker fill and canonical pending
-calibration record are retained. Official settlement remains unobserved, so
-#56 stays open. Neither diagnostic grants strategy admission or qualification.
+calibration record are retained. Kalshi settled that market YES on 2026-11-18;
+the settlement and its score (Brier 0.68) were recorded on 2026-11-27, and the
+owner closed #56 that day on that one diagnostic trade. Neither diagnostic
+grants strategy admission or qualification.
 #25's current accounting follow-up adds explicit modeled fill details for new
 financial ledgers and exact fractional broker-fill cash attribution in the
 [owner book readback](reference/owner-book-controls.md#per-fill-cash-attribution).
@@ -195,7 +199,7 @@ the full order, waves and critical path. Its epics:
 | [F #53](https://github.com/subculture-collective/mantik/issues/53) Overseer and daily brief | 3/4 merged | Daily review, health admission and daily brief are merged; #100 still requires the actual owner walkthrough |
 | [G #54](https://github.com/subculture-collective/mantik/issues/54) Options and multi-leg strategies | 4/5 merged | Multi-leg source and recipes merged; #85 still needs actual paper open/close evidence |
 | [H #55](https://github.com/subculture-collective/mantik/issues/55) Model research desk | 5/5 merged | Closed after the forward-only analyst and retained research/evolution sessions |
-| [I #56](https://github.com/subculture-collective/mantik/issues/56) Kalshi decision engine | 3/3 | Calibrated paper trades must settle and feed calibration records; maker intents alone do not meet that exit |
+| [I #56](https://github.com/subculture-collective/mantik/issues/56) Kalshi decision engine | 3/3 | Closed 2026-11-27 on owner approval after one diagnostic taker trade settled and was scored; no maker fill, accuracy or qualification credit. Nothing runs it on a schedule yet |
 | [J #57](https://github.com/subculture-collective/mantik/issues/57) Forward qualification and promotion | 2/3 merged | Declarations and automatic assessment merged; the natural forward assessment remains #108 |
 
 After the epics, the remaining acceptance issues close in this order:
