@@ -123,7 +123,10 @@ describe("theoriesPane", () => {
         const record = input.records.find((r) => r.set_id === s.id && r.number === t.number);
         if (record) expect(theoryRecordText(record)).toEqual(want.record);
         else expect(want.record).toBeNull();
-        const headings = (detail.after ?? []).map((p) => p.heading).filter(Boolean);
+        // A kept theory reads its check when it opens; without an answer it
+        // shows the list's check, as above.
+        const checkParts = t.status === "kept" ? detail.alsoRead![0].toParts(null) : [];
+        const headings = [...checkParts, ...(detail.after ?? [])].map((p) => p.heading).filter(Boolean);
         expect(headings.filter((h) => h === "RECORD")).toHaveLength(record ? 1 : 0);
         expect(headings[0]).toBe("HISTORY CHECK");
       }
@@ -132,9 +135,10 @@ describe("theoriesPane", () => {
 
   it("lays a checked theory's history check out under the terminal app's headings", () => {
     const row = pane.rows.find((r) => r.key === "20261212T041445Z-LEE 2")!;
-    expect(row.detail!.after!.map((p) => p.heading)).toEqual(["HISTORY CHECK", "RUNS", "BASE RUN BY YEAR", "SCORES", undefined, "RECORD", undefined]);
+    const check = row.detail!.alsoRead![0].toParts(null);
+    expect([...check, ...row.detail!.after!].map((p) => p.heading)).toEqual(["HISTORY CHECK", "RUNS", "BASE RUN BY YEAR", "SCORES", undefined, "RECORD", undefined]);
     // The note a lead carries: a filter on history and nothing more.
-    expect(row.detail!.after![4]).toEqual({ lines: [{ kind: "meta", text: expected.checkNote }] });
+    expect(check[4]).toEqual({ lines: [{ kind: "meta", text: expected.checkNote }] });
     expect(expected.checkNote).toMatch(/^A lead passed a filter on history and nothing more\./);
     expect(row.detail!.stocks).toEqual(["LEE", "JOF"]);
   });
@@ -143,9 +147,25 @@ describe("theoriesPane", () => {
     const dropped = pane.rows.find((r) => r.key === "20261212T041445Z-LEE 4")!;
     expect(dropped.detail!.after).toEqual([{ heading: "HISTORY CHECK", lines: [{ kind: "text", text: "Not checked: the theory was dropped before the check." }] }]);
     const waiting = pane.rows.find((r) => r.key === "20261212T041445Z-LEE 1")!;
-    expect(waiting.detail!.after).toEqual([
+    expect(waiting.detail!.alsoRead![0].toParts(null)).toEqual([
       { heading: "HISTORY CHECK", lines: [{ kind: "text", text: "Waiting. The service checks one kept theory at a time when it runs with --theory-check." }] },
     ]);
+    expect(waiting.detail!.after).toEqual([]);
+  });
+
+  it("reads a kept theory's latest check when it opens, as the terminal app does, and only a kept theory's", () => {
+    const waiting = pane.rows.find((r) => r.key === "20261212T041445Z-LEE 1")!;
+    const read = waiting.detail!.alsoRead![0];
+    expect(read.path).toBe("/v1/theory-checks/20261212T041445Z-LEE/1");
+    expect(read.orNone).toBe(true);
+    // A check older than the newest 100 is missing from the list, so the
+    // column says waiting, but the detail shows what the service answers.
+    expect(waiting.cells[3].text).toBe("waiting");
+    const older: theory.Check = { ...input.checks[0], number: 1 };
+    const t = input.sets.find((s) => s.id === "20261212T041445Z-LEE")!.theories![0];
+    expect(read.toParts(older)[0]).toEqual({ heading: "HISTORY CHECK", facts: theoryCheckParts(t, older).facts });
+    expect(read.toParts(older)[0]).not.toEqual(read.toParts(null)[0]);
+    expect(pane.rows.find((r) => r.key === "20261212T041445Z-LEE 4")!.detail!.alsoRead).toBeUndefined();
   });
 
   it("reads the evidence a theory cites when it opens, and says each piece in the terminal app's words", () => {

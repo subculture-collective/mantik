@@ -71,7 +71,9 @@ describe("Research › Theories and Theory outcomes", () => {
     open("/research/theories?row=20261212T041445Z-LEE%202");
     const detail = await screen.findByRole("region", { name: "Theory 2 from LEE: lead_rule" });
     await within(detail).findByText("EVIDENCE CITED");
+    await within(detail).findByText("HISTORY CHECK");
     expect(paths()).toContain("/v1/theories/20261212T041445Z-LEE");
+    expect(paths()).toContain("/v1/theory-checks/20261212T041445Z-LEE/2");
     expect(within(detail).getByText("Insiders bought $200,000 of LEE.", { exact: false })).toBeTruthy();
     const headings = within(detail)
       .getAllByRole("heading")
@@ -90,7 +92,46 @@ describe("Research › Theories and Theory outcomes", () => {
     open("/research/theories?row=20261212T041445Z-LEE%202");
     const detail = await screen.findByRole("region", { name: "Theory 2 from LEE: lead_rule" });
     await within(detail).findByRole("button", { name: "Try again" });
-    expect(within(detail).getByText("HISTORY CHECK")).toBeTruthy();
+    expect(await within(detail).findByText("HISTORY CHECK")).toBeTruthy();
+    expect(within(detail).getByText("RECORD")).toBeTruthy();
+  });
+
+  it("Theories opens a kept theory to the check the service answers, even one missing from the list", async () => {
+    // Theory 1 has no check in the list, as when its latest is older than
+    // the newest 100, so its column says waiting.
+    const older = { ...input.checks[0], number: 1, reason: "an older check" };
+    vi.stubGlobal("fetch", serve({ ...answers, "/v1/theory-checks/20261212T041445Z-LEE/1": older }));
+    open("/research/theories?row=20261212T041445Z-LEE%201");
+    const detail = await screen.findByRole("region", { name: "Theory 1 from LEE: waiting_rule" });
+    expect(await within(detail).findByText("an older check")).toBeTruthy();
+    expect(paths()).toContain("/v1/theory-checks/20261212T041445Z-LEE/1");
+    expect(within(detail).getByText("Outcome").nextElementSibling?.textContent).toBe("lead, score 0.971");
+    expect(within(detail).queryByText(/^Waiting\./)).toBeNull();
+    expect(within(screen.getByText(/^waiting_rule \(/).closest("tr")!).getByText("waiting")).toBeTruthy();
+  });
+
+  it("Theories shows the list's check when the service has none for the theory", async () => {
+    vi.stubGlobal("fetch", serve(answers)); // the single check answers 404
+    open("/research/theories?row=20261212T041445Z-LEE%201");
+    const detail = await screen.findByRole("region", { name: "Theory 1 from LEE: waiting_rule" });
+    expect(await within(detail).findByText(/^Waiting\. The service checks one kept theory at a time/)).toBeTruthy();
+    expect(within(detail).queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("Theories says why a kept theory's check cannot be read, and still shows its evidence and record", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/v1/theory-checks/20261212T041445Z-LEE/2") return json({ error: "the store is down" }, 500);
+        return url in answers ? json(answers[url as keyof typeof answers]) : json({ error: "not here" }, 404);
+      }),
+    );
+    open("/research/theories?row=20261212T041445Z-LEE%202");
+    const detail = await screen.findByRole("region", { name: "Theory 2 from LEE: lead_rule" });
+    expect(await within(detail).findByText("The Mantik service said: the store is down")).toBeTruthy();
+    expect(within(detail).getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(within(detail).queryByText("HISTORY CHECK")).toBeNull();
+    expect(await within(detail).findByText("EVIDENCE CITED")).toBeTruthy();
     expect(within(detail).getByText("RECORD")).toBeTruthy();
   });
 

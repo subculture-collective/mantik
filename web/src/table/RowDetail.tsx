@@ -3,12 +3,12 @@ import { Link, useRouter } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { readService } from "@/lib/api";
+import { readService, ServiceError } from "@/lib/api";
 import { stockLink } from "@/lib/stock";
 import { FieldView } from "./FieldView";
 import { LogLines } from "./LogLines";
 import { NoteView } from "./NoteView";
-import type { Detail, Part } from "./pane";
+import type { Detail, Part, Read } from "./pane";
 import { StockLinks } from "./StockLinks";
 
 /** RowDetail shows an opened row: its title, then each part under its
@@ -17,6 +17,7 @@ export function RowDetail({ detail, onClose, menu }: { detail: Detail; onClose: 
   // Only a detail with stocks needs the router, so other sections render
   // outside it.
   const router = useRouter({ warn: false });
+  const reads = [...(detail.read ? [detail.read] : []), ...(detail.alsoRead ?? [])];
   return (
     <section aria-label={detail.title}>
       <div className="mb-2 flex items-start gap-2">
@@ -38,8 +39,10 @@ export function RowDetail({ detail, onClose, menu }: { detail: Detail; onClose: 
         </p>
       )}
       <Parts parts={detail.parts} />
-      {detail.read && <ReadParts read={detail.read} first={detail.parts.length === 0} />}
-      {detail.after && <Parts parts={detail.after} first={detail.parts.length === 0 && !detail.read} />}
+      {reads.map((read, i) => (
+        <ReadParts key={read.path} read={read} first={detail.parts.length === 0 && i === 0} />
+      ))}
+      {detail.after && <Parts parts={detail.after} first={detail.parts.length === 0 && reads.length === 0} />}
       {detail.log && <LogLines key={detail.log.path} {...detail.log} />}
     </section>
   );
@@ -72,8 +75,8 @@ function PartView({ part }: { part: Part }) {
 }
 
 // A record a row's own route answers is read once, when the row opens.
-function ReadParts({ read, first }: { read: NonNullable<Detail["read"]>; first: boolean }) {
-  const query = useQuery({ queryKey: [read.path], queryFn: ({ signal }) => readService<unknown>(read.path, signal), retry: false, staleTime: 60_000 });
+function ReadParts({ read, first }: { read: Read; first: boolean }) {
+  const query = useQuery({ queryKey: [read.path], queryFn: ({ signal }) => readOrNone(read, signal), retry: false, staleTime: 60_000 });
   if (query.error) {
     return (
       <div className="space-y-2">
@@ -86,6 +89,17 @@ function ReadParts({ read, first }: { read: NonNullable<Detail["read"]>; first: 
   }
   if (query.data === undefined) return <p className="text-tone-dim">Reading…</p>;
   return <Parts parts={read.toParts(query.data)} first={first} />;
+}
+
+// readOrNone reads a record, or null when the route says it has none and
+// the read allows that.
+async function readOrNone(read: Read, signal: AbortSignal): Promise<unknown> {
+  try {
+    return await readService<unknown>(read.path, signal);
+  } catch (err) {
+    if (read.orNone && err instanceof ServiceError && err.status === 404) return null;
+    throw err;
+  }
 }
 
 export function CloseButton({ onClose }: { onClose: () => void }) {

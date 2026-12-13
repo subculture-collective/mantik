@@ -80,9 +80,13 @@ export interface Detail {
   problem?: { id: string; code: string; open: boolean };
   /** read is a record the row's own route answers. It is read once when the
    * row opens, and what toParts makes of it follows the parts. */
-  read?: { path: string; toParts: (data: unknown) => Part[] };
-  /** after follows what read gives, so a row can put parts it already has
-   * after parts that are read when it opens. */
+  read?: Read;
+  /** alsoRead are more records read when the row opens, each shown after
+   * read in turn. Each says its own error, so one that fails leaves the
+   * others. */
+  alsoRead?: Read[];
+  /** after follows what read and alsoRead give, so a row can put parts it
+   * already has after parts that are read when it opens. */
   after?: Part[];
   /** log is read when the row is opened: path answers {"lines": string[]}.
    * With stream, a server-sent event route (see web/src/jobs/stream.ts), the
@@ -93,9 +97,23 @@ export interface Detail {
   log?: { heading: string; path: string; stream?: string; follow?: boolean; empty?: string };
 }
 
+/** Read is a record to read when a row opens. With orNone, a 404 means
+ * there is no such record, and toParts gets null instead of an error. */
+export interface Read {
+  path: string;
+  toParts: (data: unknown) => Part[];
+  orNone?: boolean;
+}
+
 /** lazy describes a record to read when its row opens. */
-export function lazy<T>(path: string, toParts: (data: T) => Part[]): NonNullable<Detail["read"]> {
+export function lazy<T>(path: string, toParts: (data: T) => Part[]): Read {
   return { path, toParts: toParts as (data: unknown) => Part[] };
+}
+
+/** lazyOrNone describes a record to read when its row opens, which may not
+ * exist: toParts gets null when the route answers 404. */
+export function lazyOrNone<T>(path: string, toParts: (data: T | null) => Part[]): Read {
+  return { path, toParts: toParts as (data: unknown) => Part[], orNone: true };
 }
 
 /** Fact is one labelled line above a table or on a page, as the terminal

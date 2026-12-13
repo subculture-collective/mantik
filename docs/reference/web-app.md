@@ -817,10 +817,13 @@ stocks, who proposed it, kind, cadence, warm-up, strategy), SPEC, EVIDENCE
 CITED, HISTORY CHECK (with RUNS, BASE RUN BY YEAR and SCORES for a checked
 theory) and RECORD (stage, why, the theory it repeats, its rule, forward trial
 and outcome). The stocks it trades link to their pages. The evidence is read
-from `GET /v1/theories/{id}` when the row opens; the history check and the
-record come from the lists, so they show even when that read fails. The
-terminal app also reads the theory's own check when a row opens, so a check
-older than the latest 100 shows there and reads `waiting` here. A note under
+from `GET /v1/theories/{id}` when the row opens. So is a kept theory's latest
+history check, from `GET /v1/theory-checks/{set}/{number}`, as in the terminal
+app: the list holds only the newest 100 checks, so a theory whose latest check
+is older reads `waiting` in the Stage column but shows its check here. When
+that route answers 404, the detail shows the list's check, or `waiting`; any
+other error shows under the evidence with Try again. The record comes from
+the list, and each read fails on its own, so the rest still shows. A note under
 the history check says that a lead passed a filter on history and nothing
 more; a note under the record says that a pass is forward evidence on paper,
 not proof that the rule makes money. The spec is shown as fields, not as JSON.
@@ -1245,8 +1248,10 @@ number to sort by, and each row's details. It mirrors the terminal app's
 row's details are parts (a record, labelled facts or lines of text). A row can
 also name a route to read when it opens (`Detail.read`), for a record too big
 to send with every refresh; Investigations, Daily briefs and Theories do.
-`Detail.after` holds parts that follow what that read gives, as Theories puts
-the history check and the record after the evidence.
+`Detail.alsoRead` names more routes, each shown after the last with its own
+error; `lazyOrNone` makes a 404 mean "none" rather than an error. Theories
+reads the evidence, then a kept theory's history check. `Detail.after` holds
+parts that follow what the reads give, as Theories puts the record last.
 
 ## Local routes
 

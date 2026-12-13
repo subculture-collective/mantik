@@ -6,7 +6,7 @@
 import type { theory, theoryrecord } from "@/api/types.gen";
 import { decimal, fixed, percent, plainText, plural, trimDecimal } from "@/lib/money";
 import { isSymbol } from "@/stock/view";
-import { lazy, timeCell, type Cell, type Detail, type NoteLine, type Pane, type Part, type Row, type Tone } from "@/table/pane";
+import { lazy, lazyOrNone, timeCell, type Cell, type Detail, type NoteLine, type Pane, type Part, type Row, type Tone } from "@/table/pane";
 
 /** MaxCheckAttempts is theory.MaxCheckAttempts. */
 const maxCheckAttempts = 3;
@@ -219,9 +219,15 @@ function recordParts(r: theoryrecord.Record | undefined): Part[] {
   return [{ heading: "RECORD", facts }, { lines: [meta(note)] }];
 }
 
+/** theoryCheckPath is the route of a theory's latest history check. */
+export const theoryCheckPath = (set: string, number: number) => `/v1/theory-checks/${encodeURIComponent(set)}/${number}`;
+
 /** theoriesPane lists the theories investigations proposed, one row each, in
  * the order the service gives the sets. A theory's detail opens on what the
- * set summary holds; the evidence it cites is read when it opens. */
+ * set summary holds; the evidence it cites is read when it opens. So is a
+ * kept theory's latest history check, as in the terminal app, because the
+ * list holds only the newest 100: when the service has none, the detail
+ * shows the list's check, or waiting. */
 export function theoriesPane(a: TheoriesAnswer, readAt: Date): Pane {
   const checks = latestChecks(a.checks);
   const records = new Map(a.records.map((r) => [theoryKey(r.set_id, r.number), r]));
@@ -245,8 +251,11 @@ export function theoriesPane(a: TheoriesAnswer, readAt: Date): Pane {
           { facts: theoryFacts(s.proposer, t) },
           ...(t.spec === undefined || t.spec === null ? [] : [{ heading: "SPEC", value: t.spec }]),
         ],
-        after: [...checkParts(t, check), ...recordParts(record)],
+        after: t.status === "kept" ? recordParts(record) : [...checkParts(t, check), ...recordParts(record)],
       };
+      if (t.status === "kept") {
+        detail.alsoRead = [lazyOrNone(theoryCheckPath(s.id, t.number), (latest: theory.Check | null) => checkParts(t, latest ?? check))];
+      }
       if ((t.evidence ?? []).length > 0) {
         detail.read = lazy(`/v1/theories/${encodeURIComponent(s.id)}`, (set: theory.Set): Part[] => [
           { heading: "EVIDENCE CITED", lines: evidenceText(t, set.evidence).map((line): NoteLine => ({ kind: "item", text: line })) },
