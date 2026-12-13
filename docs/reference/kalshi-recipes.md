@@ -134,3 +134,64 @@ they are checked:
 
 Each intent counts against the caps and cash of the markets after it. Intent
 identifiers derive from the recipe identity, market, book and clock.
+
+## `kalshi-bucket-arb-v1`
+
+Bucket arbitrage (#417). In an event where at most one market can resolve YES,
+the whole set of legs can sometimes be bought for less than it is sure to pay:
+
+- every YES for less than $1, which pays $1 when exactly one market wins;
+- every NO for less than n − 1 dollars, which pays at least n − 1 dollars
+  because at most one leg can lose.
+
+Kalshi's `mutually_exclusive` flag says only that at most one market resolves
+YES. The YES set relies on the event's markets also covering every outcome,
+as bucket events such as the daily highs do with open-ended end buckets; if no
+market wins, the YES set pays nothing. The NO set needs only the flag.
+
+Its parameters are `margin_micros`, the profit each set must keep after the
+taker-fee bound, and `lifetime_ns`, how long the leg intents stay valid.
+`DefaultBucketArbRecipe` uses a 2-cent margin, one-minute intents, the
+`KXHIGHCHI` and `KXHIGHNY` series, $50 per market and $200 per event and
+sleeve, 15-minute market and one-minute book limits, no forecasts, a $25 daily
+loss brake and `prospective-kalshi-event-v1`.
+
+From one snapshot, for each event in scope:
+
+1. The newest observation of the event must be marked mutually exclusive and
+   list its markets (`markets` in the retained event response). Every listed
+   market must be in the snapshot, open, not settled by the paper book, fresh,
+   with valid fee evidence and a fresh book. Otherwise the event is skipped
+   with `not_mutually_exclusive`, `event_markets_unknown`,
+   `market_unavailable`, `fee_evidence_unavailable` or `book_unavailable`.
+2. For each side it walks every leg's book depth (buying YES takes NO bids at
+   $1 minus their price, and conversely) and prices each level with the
+   simulator's taker fee, rounded the same way, so the cost is what
+   `NotionalBook.Execute` would charge against an unchanged book.
+3. A side whose single set costs less than its payout is an opportunity. Its
+   size is the most sets, up to 10,000, that keep a positive edge.
+4. The recipe buys the largest number of sets whose total cost with fees is
+   below the payout by `margin_micros` per set, within the declared caps
+   (counting $1 per contract) and the sleeve's free cash. It buys every leg in
+   the same size or none; a leg without depth means no set. If both sides
+   qualify it takes the one with the larger edge. A leg with a resting intent
+   blocks the event.
+
+The decision names the event: `bucket_arbitrage_yes` or `bucket_arbitrage_no`
+with one taker intent per leg, limited at the worst price walked, or an
+abstention such as `no_mispricing`. Intents fill later against the next book,
+so a leg can still fill short; the cycle (#406) handles that.
+
+### Opportunity log
+
+`BucketArbRecipe.Scan` returns the decisions and every opportunity seen.
+`BucketOpportunity.StorageRecord` turns one into a row of the append-only
+table `mantik_kalshi_opportunities` (migration 0146), written with
+`RecordKalshiOpportunities`. Each row has the event, side, number of markets,
+snapshot time, size (`sets`) with its cost, fees, payout and edge, the
+declared margin per set, `taken_sets`, the legs, and a reason: `taken`,
+`below_margin`, `no_capacity`, `no_cash`, `intent_resting` or
+`other_side_taken`. A repeated run of the same snapshot logs nothing new.
+
+`GET /v1/kalshi/opportunities` lists the log, newest first; `limit` takes 1 to
+1000 and defaults to 100. Nothing writes to it until the cycle runs recipes.

@@ -507,3 +507,8 @@ var KalshiPaperBooks string
 //
 //go:embed 0145_kalshi_history_checks.sql
 var KalshiHistoryChecks string
+
+// KalshiOpportunities logs every Kalshi arbitrage opportunity a recipe saw.
+//
+//go:embed 0146_kalshi_opportunities.sql
+var KalshiOpportunities string
