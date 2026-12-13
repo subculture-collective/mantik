@@ -308,3 +308,46 @@ func TestNOAAWeatherDayDSTCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestWeatherStationsAreVersionedAndReviewed(t *testing.T) {
+	if got := WeatherSeries(WeatherModelVersion); len(got) != 2 || got[0] != "KXHIGHCHI" || got[1] != "KXHIGHNY" {
+		t.Fatalf("v1 must keep exactly Chicago and New York: %v", got)
+	}
+	if len(WeatherSeries(WeatherModelVersionV2)) != len(weatherSites)-2 {
+		t.Fatal("every other station belongs to v2")
+	}
+	stations := map[string]string{}
+	for series, site := range weatherSites {
+		if other, dup := stations[site.station]; dup {
+			t.Errorf("%s and %s share station %s", series, other, site.station)
+		}
+		stations[site.station] = series
+		if _, err := time.LoadLocation(site.zone); err != nil || site.climate == "" || site.version == "" {
+			t.Errorf("%s: %+v %v", series, site, err)
+		}
+	}
+	// v1 recipes keep their exact scope; v2 stations are not added to them.
+	if r, err := DefaultWeatherMakerRecipe(); err != nil || len(r.spec.Scope.Series) != 2 {
+		t.Fatal(r, err)
+	}
+}
+
+func TestWeatherNewStationUsesVersion2(t *testing.T) {
+	c, _, ticker, _ := weatherSeriesFixture(t, "KXHIGHAUS")
+	s := &weatherTestStore{}
+	got, err := c.PredictWeather(context.Background(), s, ticker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p WeatherPrediction
+	if err := json.Unmarshal(got.Payload, &p); err != nil {
+		t.Fatal(err)
+	}
+	if got.ModelVersion != WeatherModelVersionV2 || p.ModelVersion != WeatherModelVersionV2 || p.Station != "KAUS" || p.TimeZone != "America/Chicago" {
+		t.Fatal(got.ModelVersion, p)
+	}
+	// A rule naming another station's climate site is refused.
+	if _, _, err := weatherSchedule(ticker, "KXHIGHAUS-26DEC14", "maximum temperature at station (CLIMDW) in fahrenheit"); err == nil {
+		t.Fatal("wrong climate site accepted")
+	}
+}

@@ -147,13 +147,15 @@ func (w *KalshiWeatherWorker) forecast(ctx context.Context, store KalshiWeatherS
 	if err != nil {
 		return []error{fmt.Errorf("open markets: %w", err)}
 	}
-	done, err := store.KalshiWeatherForecastTickers(ctx, kalshi.WeatherModelVersion, now)
-	if err != nil {
-		return []error{fmt.Errorf("forecast markets: %w", err)}
-	}
 	have := map[string]bool{}
-	for _, ticker := range done {
-		have[ticker] = true
+	for _, version := range kalshi.WeatherModelVersions {
+		done, err := store.KalshiWeatherForecastTickers(ctx, version, now)
+		if err != nil {
+			return []error{fmt.Errorf("forecast markets: %w", err)}
+		}
+		for _, ticker := range done {
+			have[ticker] = true
+		}
 	}
 	var problems []error
 	for _, c := range candidates {

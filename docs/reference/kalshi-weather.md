@@ -10,12 +10,71 @@ advance, and they do not automatically refit the model.
 
 ## Supported contracts and inputs
 
-The first version supports next-day `KXHIGHCHI` (Midway, NOAA station `KMDW`,
-climate identifier `CLIMDW`) and `KXHIGHNY` (Central Park, `KNYC`, `CLINYC`).
-It verifies the event date and station identifier in the venue's daily-maximum
-Fahrenheit rules. Unsupported series, custom strikes, partial current days,
-closed markets and markets with a result are refused. Minimum-temperature
-markets and other stations need a separately reviewed model version.
+Next-day daily-high series are supported for the stations in the table
+below. Each market is accepted only when its event ticker names a listed
+series and its rules name that series' NWS climate site, "maximum temperature"
+and Fahrenheit. The event date and the station identifier are checked
+against the venue's rules. Unsupported series, custom strikes, partial current
+days, closed markets and markets with a result are refused. Minimum-temperature
+markets and other stations need a separately reviewed station entry.
+
+### Stations
+
+Reviewed 2026-12-13. Kalshi's rules for every series read "the maximum
+temperature recorded at <city> (CLI<code>) for <date> ... according to The
+Weather Company"; the contract terms
+(`assets.kalshi.com/regulatory/product-certifications/GLOBALTEMPERATURE.pdf`,
+the `contract_url` of each series) say the station is the primary official NWS
+station of the area. Each CLI code was matched to its NWS climate report
+(`api.weather.gov/products/types/CLI/locations/<code>`, whose text names the
+city and carries the same `CLI<code>` header), and each station identifier was
+read from `api.weather.gov/stations/<ICAO>`. The timezone is the station's
+NOAA `/points` timezone, which Open-Meteo accepted for the same coordinates.
+Louisville's NOAA station record says `America/Kentucky/Louisville`, but its
+`/points` timezone is `America/New_York` (the same civil day), which the model
+requires to match.
+
+| Series | Station | Climate site | Civil timezone | Model |
+| --- | --- | --- | --- | --- |
+| `KXHIGHCHI` | `KMDW` Chicago Midway | `CLIMDW` | `America/Chicago` | v1 |
+| `KXHIGHNY` | `KNYC` Central Park | `CLINYC` | `America/New_York` | v1 |
+| `KXHIGHAUS` | `KAUS` Austin-Bergstrom | `CLIAUS` | `America/Chicago` | v2 |
+| `KXHIGHMIA` | `KMIA` Miami | `CLIMIA` | `America/New_York` | v2 |
+| `KXHIGHLAX` | `KLAX` Los Angeles | `CLILAX` | `America/Los_Angeles` | v2 |
+| `KXHIGHDEN` | `KDEN` Denver | `CLIDEN` | `America/Denver` | v2 |
+| `KXHIGHPHIL` | `KPHL` Philadelphia | `CLIPHL` | `America/New_York` | v2 |
+| `KXHIGHTBOS` | `KBOS` Boston Logan | `CLIBOS` | `America/New_York` | v2 |
+| `KXHIGHTDC` | `KDCA` Washington National | `CLIDCA` | `America/New_York` | v2 |
+| `KXHIGHTATL` | `KATL` Atlanta | `CLIATL` | `America/New_York` | v2 |
+| `KXHIGHTSEA` | `KSEA` Seattle-Tacoma | `CLISEA` | `America/Los_Angeles` | v2 |
+| `KXHIGHTMIN` | `KMSP` Minneapolis-St. Paul | `CLIMSP` | `America/Chicago` | v2 |
+| `KXHIGHTPHX` | `KPHX` Phoenix Sky Harbor | `CLIPHX` | `America/Phoenix` | v2 |
+| `KXHIGHTLV` | `KLAS` Las Vegas | `CLILAS` | `America/Los_Angeles` | v2 |
+| `KXHIGHTDAL` | `KDFW` Dallas/Fort Worth | `CLIDFW` | `America/Chicago` | v2 |
+| `KXHIGHTHOU` | `KHOU` Houston Hobby | `CLIHOU` | `America/Chicago` | v2 |
+| `KXHIGHTSFO` | `KSFO` San Francisco | `CLISFO` | `America/Los_Angeles` | v2 |
+| `KXHIGHTSATX` | `KSAT` San Antonio | `CLISAT` | `America/Chicago` | v2 |
+| `KXHIGHTNOLA` | `KMSY` New Orleans | `CLIMSY` | `America/Chicago` | v2 |
+| `KXHIGHTOKC` | `KOKC` Oklahoma City | `CLIOKC` | `America/Chicago` | v2 |
+| `KXHIGHTSDF` | `KSDF` Louisville | `CLISDF` | `America/New_York` | v2 |
+| `KXHIGHTSAN` | `KSAN` San Diego | `CLISAN` | `America/Los_Angeles` | v2 |
+| `KXHIGHTEWR` | `KEWR` Newark | `CLIEWR` | `America/New_York` | v2 |
+| `KXHIGHTTTN` | `KTTN` Trenton-Mercer | `CLITTN` | `America/New_York` | v2 |
+
+Not added: `KXHIGHHOU`, `KXHIGHOU` and `KXHIGHTEMPDEN` (settle on an NWS
+climatological report, not The Weather Company, and have no open market),
+`KXHIGHTKSAN` (no open market), `KXHIGHUS` (national high, no station),
+`KXHIGHNYD` (hourly directional) and every series in degrees Celsius or
+outside the United States (`KXHIGHC*`, `KXHIGHT<ICAO>` such as Tokyo or
+London): their stations and units are outside this model's NOAA inputs.
+
+`daily-high-normal-v2` is `daily-high-normal-v1` with the same inputs, math and
+calibration rule, applied to the stations marked v2. v1 keeps Chicago and New
+York only, so its predictions, its calibration and every recipe built on it
+are unchanged. Calibration is per model version, not per station, and the
+versions are never pooled: report v2 with
+`GET /v1/kalshi/calibration/daily-high-normal-v2` or
+`kalshi-weather-calibration --model-version daily-high-normal-v2`.
 
 Inputs come from fixed public HTTPS endpoints, without credentials:
 
@@ -34,8 +93,8 @@ Inputs come from fixed public HTTPS endpoints, without credentials:
 5. Open-Meteo supplies `temperature_2m_max` for the exact target date and
    Fahrenheit unit. Missing, null, wrong-date and wrong-timezone values fail.
 
-The target forecast day uses the city's civil timezone: `America/Chicago`
-or `America/New_York`, checked against NOAA's point metadata. Hourly coverage
+The target forecast day uses the station's civil timezone from the table,
+checked against NOAA's point metadata. Hourly coverage
 follows local midnight to the next local midnight, including 23-hour and
 25-hour daylight-saving transition days. The day comes from the market event
 date rather than an inference from its close time. NOAA station temperatures and gridded
@@ -137,8 +196,8 @@ The worker runs a cycle every hour, and at 10:00 New York time:
 
 1. **Forecast**, from 10:00 New York time until midnight. It lists every open
    market of each supported series from Kalshi, all pages, and forecasts each
-   open next-day market that has no stored prediction under the current model
-   version. Each market is forecast once: calibration scores only the earliest
+   open next-day market that has no stored prediction under its station's
+   model version. Each market is forecast once: calibration scores only the earliest
    prediction per market, so forecasting more often would not speed it up.
    Other open markets are skipped with the refusal a forecast would give
    (`weather baseline requires an open next-day market` for today's markets,
@@ -156,7 +215,8 @@ every hour. A failed market or provider never stops the worker or the other
 markets.
 
 `GET /v1/kalshi/calibration` returns the same report as
-`kalshi-weather-calibration` for `daily-high-normal-v1` at the current time.
+`kalshi-weather-calibration` for `daily-high-normal-v1` at the current time;
+the v2 stations report at `/v1/kalshi/calibration/daily-high-normal-v2`.
 It reads no provider, works with the worker off, and refuses query
 parameters.
 
@@ -174,8 +234,8 @@ and `/readyz?scope=kalshi_weather` report the `kalshi_weather` capability:
 The evidence reference names the last market forecast or settled, as
 `kalshi_market:<ticker>`.
 
-With two cities and about six markets each, the worker makes about 12
-forecasts a day, each reading six responses. The weather maker needs 20
+With 24 stations and about six markets each, the worker makes about 140
+forecasts a day (12 from the two v1 cities), each reading six responses. The weather maker needs 20
 settled markets in a calibration bucket, so it can quote after about one to
 two months of forecasts.
 

@@ -80,7 +80,7 @@ func DefaultLongshotSafety() SafetyConditions {
 // DefaultLongshotRecipe is kalshi-longshot-v1 with the default parameters
 // and safety conditions over the series collected today.
 func DefaultLongshotRecipe() (*LongshotRecipe, error) {
-	series := slices.Sorted(maps.Keys(weatherSites))
+	series := WeatherSeries(WeatherModelVersion)
 	return NewLongshotRecipe(DefaultLongshotParameters(), RecipeScope{Series: series}, DefaultLongshotSafety(), ProspectiveKalshiEventEvaluation())
 }
 

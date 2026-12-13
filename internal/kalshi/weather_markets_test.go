@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,7 +68,17 @@ func TestOpenWeatherMarketsMarksEachRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(seen, []string{chi + "|", chi + "|c1", ny + "|"}) {
+	// Every supported series is listed; only Chicago has a second page.
+	if len(seen) != len(weatherSites)+1 {
+		t.Fatalf("pages read %v", seen)
+	}
+	var chicagoNewYork []string
+	for _, page := range seen {
+		if strings.HasPrefix(page, chi+"|") || strings.HasPrefix(page, ny+"|") {
+			chicagoNewYork = append(chicagoNewYork, page)
+		}
+	}
+	if !slices.Equal(chicagoNewYork, []string{chi + "|", chi + "|c1", ny + "|"}) {
 		t.Fatalf("pages read %v", seen)
 	}
 	skips := map[string]string{}

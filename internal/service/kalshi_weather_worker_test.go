@@ -18,6 +18,7 @@ import (
 type weatherWorkerStore struct {
 	*storage.Memory
 	forecast    []string
+	forecastV2  []string
 	unsettled   []string
 	predictions []storage.KalshiWeatherPrediction
 	settlements []storage.KalshiWeatherSettlement
@@ -40,10 +41,13 @@ func (s *weatherWorkerStore) KalshiWeatherSettlements(context.Context, time.Time
 	return s.settlements, nil
 }
 func (s *weatherWorkerStore) KalshiWeatherForecastTickers(_ context.Context, version string, _ time.Time) ([]string, error) {
-	if version != kalshi.WeatherModelVersion {
-		return nil, errors.New("wrong model version")
+	switch version {
+	case kalshi.WeatherModelVersion:
+		return s.forecast, s.err
+	case kalshi.WeatherModelVersionV2:
+		return s.forecastV2, s.err
 	}
-	return s.forecast, s.err
+	return nil, errors.New("wrong model version")
 }
 func (s *weatherWorkerStore) KalshiWeatherUnsettled(_ context.Context, from, to time.Time) ([]string, error) {
 	s.asked = append(s.asked, [2]time.Time{from, to})
@@ -117,12 +121,13 @@ func TestKalshiWeatherCycleForecastsOnceFromTenNewYork(t *testing.T) {
 			{Ticker: "KXHIGHNY-26DEC14-T40"},
 			{Ticker: "KXHIGHNY-26DEC14-T41"},
 			{Ticker: "KXHIGHCHI-26DEC14-T30"},
+			{Ticker: "KXHIGHAUS-26DEC14-T60"},
 			{Ticker: "KXHIGHNY-26DEC13-T40", Skip: "weather baseline requires an open next-day market"},
 		},
 		predictErr: map[string]error{"KXHIGHCHI-26DEC14-T30": outage},
 		settleErr:  map[string]error{"KXHIGHNY-26DEC12-T39": kalshi.ErrNoSettlement},
 	}
-	store := &weatherWorkerStore{Memory: storage.NewMemory(), forecast: []string{"KXHIGHNY-26DEC14-T41"}, unsettled: []string{"KXHIGHNY-26DEC11-T38", "KXHIGHNY-26DEC12-T39"}}
+	store := &weatherWorkerStore{Memory: storage.NewMemory(), forecast: []string{"KXHIGHNY-26DEC14-T41"}, forecastV2: []string{"KXHIGHAUS-26DEC14-T60"}, unsettled: []string{"KXHIGHNY-26DEC11-T38", "KXHIGHNY-26DEC12-T39"}}
 	w, err := NewKalshiWeatherWorker(source)
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +146,7 @@ func TestKalshiWeatherCycleForecastsOnceFromTenNewYork(t *testing.T) {
 	if !errors.Is(err, outage) {
 		t.Fatal("an outage was not reported", err)
 	}
-	if got.Forecast != 1 || got.Already != 1 || got.Failed != 1 || got.Settled != 1 || got.Waiting != 1 || got.Skipped[source.markets[3].Skip] != 1 || len(got.Skipped) != 1 || !got.Forecasts {
+	if got.Forecast != 1 || got.Already != 2 || got.Failed != 1 || got.Settled != 1 || got.Waiting != 1 || got.Skipped[source.markets[4].Skip] != 1 || len(got.Skipped) != 1 || !got.Forecasts {
 		t.Fatalf("%+v", got)
 	}
 	// The market already forecast and the skipped one are never read.
@@ -222,6 +227,10 @@ func TestKalshiWeatherRoutes(t *testing.T) {
 	}
 	var calibration kalshi.WeatherCalibration
 	if w := get(off, "/v1/kalshi/calibration"); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &calibration) != nil || calibration.ModelVersion != kalshi.WeatherModelVersion || calibration.Predictions != 0 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var v2 kalshi.WeatherCalibration
+	if w := get(off, "/v1/kalshi/calibration/daily-high-normal-v2"); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v2) != nil || v2.ModelVersion != kalshi.WeatherModelVersionV2 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	if w := get(off, "/v1/kalshi/calibration?model_version=x"); w.Code != 400 {

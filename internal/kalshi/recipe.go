@@ -451,7 +451,7 @@ func DefaultWeatherMakerSafety() SafetyConditions {
 // DefaultWeatherMakerRecipe is kalshi-weather-maker-v1 over the supported
 // daily-high series with the default policy and the baseline forecast model.
 func DefaultWeatherMakerRecipe() (*WeatherMakerRecipe, error) {
-	series := slices.Sorted(maps.Keys(weatherSites))
+	series := WeatherSeries(WeatherModelVersion)
 	return NewWeatherMakerRecipe(WeatherMakerParameters{ModelVersion: WeatherModelVersion, Policy: DefaultMakerPolicy()}, RecipeScope{Series: series}, DefaultWeatherMakerSafety(), ProspectiveKalshiEventEvaluation())
 }
 

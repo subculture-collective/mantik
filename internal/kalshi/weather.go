@@ -20,6 +20,15 @@ import (
 // calibration measures this version; it does not silently refit its parameters.
 const WeatherModelVersion = "daily-high-normal-v1"
 
+// WeatherModelVersionV2 is the same model and calibration rule as v1, applied
+// to the stations added after v1 was fixed (issue #418). v1 keeps Chicago and
+// New York only, so its predictions and calibration are unchanged; the two
+// versions are never pooled.
+const WeatherModelVersionV2 = "daily-high-normal-v2"
+
+// WeatherModelVersions lists every version the weather worker forecasts.
+var WeatherModelVersions = []string{WeatherModelVersion, WeatherModelVersionV2}
+
 // WeatherEvidence retains the exact source bytes and the local availability clock.
 type WeatherEvidence struct {
 	URL, Original, SHA256 string
@@ -34,11 +43,50 @@ type WeatherPrediction struct {
 	Evidence                                                        []WeatherEvidence
 }
 
-type weatherSite struct{ station, climate, zone string }
+type weatherSite struct{ station, climate, zone, version string }
 
+// weatherSites maps each supported daily-high series to its NWS station, the
+// climate site its rules name and the civil timezone of its day. The
+// station checks are in docs/reference/kalshi-weather.md.
 var weatherSites = map[string]weatherSite{
-	"KXHIGHCHI": {"KMDW", "CLIMDW", "America/Chicago"},
-	"KXHIGHNY":  {"KNYC", "CLINYC", "America/New_York"},
+	"KXHIGHCHI": {"KMDW", "CLIMDW", "America/Chicago", WeatherModelVersion},
+	"KXHIGHNY":  {"KNYC", "CLINYC", "America/New_York", WeatherModelVersion},
+
+	"KXHIGHAUS":   {"KAUS", "CLIAUS", "America/Chicago", WeatherModelVersionV2},
+	"KXHIGHMIA":   {"KMIA", "CLIMIA", "America/New_York", WeatherModelVersionV2},
+	"KXHIGHLAX":   {"KLAX", "CLILAX", "America/Los_Angeles", WeatherModelVersionV2},
+	"KXHIGHDEN":   {"KDEN", "CLIDEN", "America/Denver", WeatherModelVersionV2},
+	"KXHIGHPHIL":  {"KPHL", "CLIPHL", "America/New_York", WeatherModelVersionV2},
+	"KXHIGHTBOS":  {"KBOS", "CLIBOS", "America/New_York", WeatherModelVersionV2},
+	"KXHIGHTDC":   {"KDCA", "CLIDCA", "America/New_York", WeatherModelVersionV2},
+	"KXHIGHTATL":  {"KATL", "CLIATL", "America/New_York", WeatherModelVersionV2},
+	"KXHIGHTSEA":  {"KSEA", "CLISEA", "America/Los_Angeles", WeatherModelVersionV2},
+	"KXHIGHTMIN":  {"KMSP", "CLIMSP", "America/Chicago", WeatherModelVersionV2},
+	"KXHIGHTPHX":  {"KPHX", "CLIPHX", "America/Phoenix", WeatherModelVersionV2},
+	"KXHIGHTLV":   {"KLAS", "CLILAS", "America/Los_Angeles", WeatherModelVersionV2},
+	"KXHIGHTDAL":  {"KDFW", "CLIDFW", "America/Chicago", WeatherModelVersionV2},
+	"KXHIGHTHOU":  {"KHOU", "CLIHOU", "America/Chicago", WeatherModelVersionV2},
+	"KXHIGHTSFO":  {"KSFO", "CLISFO", "America/Los_Angeles", WeatherModelVersionV2},
+	"KXHIGHTSATX": {"KSAT", "CLISAT", "America/Chicago", WeatherModelVersionV2},
+	"KXHIGHTNOLA": {"KMSY", "CLIMSY", "America/Chicago", WeatherModelVersionV2},
+	"KXHIGHTOKC":  {"KOKC", "CLIOKC", "America/Chicago", WeatherModelVersionV2},
+	"KXHIGHTSDF":  {"KSDF", "CLISDF", "America/New_York", WeatherModelVersionV2},
+	"KXHIGHTSAN":  {"KSAN", "CLISAN", "America/Los_Angeles", WeatherModelVersionV2},
+	"KXHIGHTEWR":  {"KEWR", "CLIEWR", "America/New_York", WeatherModelVersionV2},
+	"KXHIGHTTTN":  {"KTTN", "CLITTN", "America/New_York", WeatherModelVersionV2},
+}
+
+// WeatherSeries returns the supported series forecast under a model version,
+// sorted.
+func WeatherSeries(version string) []string {
+	var out []string
+	for s, site := range weatherSites {
+		if site.version == version {
+			out = append(out, s)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 var (
@@ -214,7 +262,7 @@ func (c *Client) forecastWeather(ctx context.Context, ticker string) (WeatherPre
 	if err := nextDayOpen(day, time.Now().UTC(), m.CloseTime, m.Status, m.Result); err != nil {
 		return fail(err)
 	}
-	p := WeatherPrediction{ModelVersion: WeatherModelVersion, MarketTicker: ticker, Station: site.station, Date: day.Format("2006-01-02"), TimeZone: site.zone, CloseTime: m.CloseTime, Evidence: []WeatherEvidence{evidence}}
+	p := WeatherPrediction{ModelVersion: site.version, MarketTicker: ticker, Station: site.station, Date: day.Format("2006-01-02"), TimeZone: site.zone, CloseTime: m.CloseTime, Evidence: []WeatherEvidence{evidence}}
 	var station struct {
 		Geometry struct {
 			Coordinates []float64 `json:"coordinates"`
