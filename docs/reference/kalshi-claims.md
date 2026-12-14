@@ -26,7 +26,7 @@ Every value is dated under `dol-claims-advance-thursday-0830-ny-v1`:
 
 | Kind | Source | Dated |
 | --- | --- | --- |
-| `advance` | Kalshi's settled claims markets (`GET /markets?series_ticker=KXJOBLESSCLAIMS&status=settled`, closed in the last 35 days). The figure is each market's `expiration_value`, which is DOL's advance figure. | Released one minute after the market closed, which must be 08:30 New York. A close that does not lead to 08:30 New York is refused, so a moved release is never dated by a guess. |
+| `advance` | Kalshi's settled claims markets (`GET /markets?series_ticker=KXJOBLESSCLAIMS&status=settled`, closed in the last 35 days). The figure is each market's `expiration_value`, which is DOL's advance figure. | Released one minute after the market closed, which must be 08:30 New York. A close that does not lead to 08:30 New York is refused, so a moved release is never dated by a guess. A refused event, or one whose rules do not say "seasonally adjusted" (Kalshi's markets before 2026-12-03), is skipped with a warning in the log, and the other weeks are still stored. |
 | `dol_revised` | DOL's national weekly claims report r539cy (`POST https://oui.doleta.gov/unemploy/wkclaims/report.asp`, XML, the five calendar years before the current one through the current one) | When Mantik read it. These are DOL's current, revised figures, not first prints. |
 
 Every market of a week must carry the same advance figure, and each market's

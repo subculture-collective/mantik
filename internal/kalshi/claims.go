@@ -6,6 +6,8 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"math"
 	"net/url"
 	"regexp"
@@ -234,19 +236,31 @@ func (c *Client) CollectClaimsAdvance(ctx context.Context, store ClaimsStore, no
 
 func claimsAdvanceValues(markets []claimsMarket, sha string, at time.Time) ([]storage.KalshiClaimsValue, error) {
 	byWeek := map[time.Time]storage.KalshiClaimsValue{}
+	skipped := map[string]string{}
+	defer func() {
+		for _, event := range slices.Sorted(maps.Keys(skipped)) {
+			slog.Warn("Kalshi claims event skipped: its rules or close are outside the publication rule", "event", event, "reason", skipped[event])
+		}
+	}()
 	for _, m := range markets {
 		if m.Status != "finalized" || m.ExpirationValue == "" {
 			continue
 		}
+		// A market whose terms or close the publication rule does not cover
+		// (Kalshi's markets before 2026-12-03 did not say "seasonally
+		// adjusted", and some closed five minutes before the release) is
+		// skipped, not guessed at, and does not stop the other weeks.
 		week, _, err := claimsTerms(m)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", m.Ticker, err)
-		}
-		value, err := parseClaimsCount(m.ExpirationValue)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", m.Ticker, err)
+			skipped[m.EventTicker] = err.Error()
+			continue
 		}
 		released, err := claimsRelease(m.CloseTime)
+		if err != nil {
+			skipped[m.EventTicker] = err.Error()
+			continue
+		}
+		value, err := parseClaimsCount(m.ExpirationValue)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", m.Ticker, err)
 		}

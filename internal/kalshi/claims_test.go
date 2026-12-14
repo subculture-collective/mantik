@@ -427,3 +427,24 @@ func TestClaimsCalibrationKeepsTheTwoReportsApart(t *testing.T) {
 		t.Fatal(empty, err)
 	}
 }
+
+// Kalshi's markets before 2026-12-03 named no seasonal adjustment, and some
+// closed five minutes before the release. Each is skipped; the week the rule
+// covers is still stored.
+func TestCollectClaimsAdvanceSkipsMarketsOutsideTheRule(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	week := saturday(2026, 12, 5)
+	closeTime := time.Date(2026, 12, 10, 13, 29, 0, 0, time.UTC)
+	unadjusted := claimsMarketJSON(saturday(2026, 11, 21), time.Date(2026, 11, 25, 13, 29, 0, 0, time.UTC), 225000, "finalized", "no", "189,000")
+	unadjusted["rules_primary"] = "If there are at least 225,000 initial jobless claims for the week ending Nov 21, 2026, then the market resolves to Yes."
+	early := claimsMarketJSON(saturday(2026, 10, 31), time.Date(2026, 11, 5, 13, 25, 0, 0, time.UTC), 190000, "finalized", "no", "189000")
+	markets := []map[string]any{unadjusted, early, claimsMarketJSON(week, closeTime, 190000, "finalized", "yes", "193,000")}
+	c, _ := claimsFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"markets": markets, "cursor": ""})
+	})
+	s := &claimsTestStore{}
+	n, err := c.CollectClaimsAdvance(context.Background(), s, now)
+	if err != nil || n != 1 || len(s.values) != 1 || !s.values[0].WeekEnding.Equal(week) {
+		t.Fatal(n, err, s.values)
+	}
+}
