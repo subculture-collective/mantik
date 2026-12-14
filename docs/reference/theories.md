@@ -287,3 +287,39 @@ month is still November. The default UTC clock already sees December and can
 rebalance one session early. The explicit flag changes the strategy identity.
 Keep old checks under their original identity and run a new check and trial
 for the corrected definition. Daily and library recipes cannot use the flag.
+
+## Inspect a research run
+
+Each automatic `mantik research` invocation prints a timestamped filename
+and saves counts and note IDs under `research-runs/` in its private state
+directory. Use the same `--dir` and `--api-url` to inspect it. For example,
+from the default directory, list runs in UTC order and pass the filename
+from the first run after the scan to the command below.
+
+```sh
+ls ~/.local/state/mantik/research-runs/
+mantik research --funnel "$filename"
+```
+
+Compare `Started` with `ObservedAt` and the session in `Scan`. A scan can
+arrive during a run. Disabled, unavailable or unknown scans have null pick
+counts. Zero means the scan returned no picks. Older runs without a file
+cannot be reconstructed. A false `Complete` means scheduling ended early.
+
+- `Considered` counts top picks before filtering. Recent notes, duplicate
+  symbols, higher-priority cases and the run limit can keep them out.
+  `Investigations` counts gathering attempts from all sources. Compare
+  with saved `Notes` to spot missing facts or interrupted calls.
+- Check the writer for missing or invalid replies. Prose alone proposes
+  nothing. Unread proposals failed parsing. Rejected typed proposals failed
+  service validation. Delivery errors include lost acknowledgements.
+  Recovered sets were found by note ID. Investigate missing sets before
+  retrying any delivery.
+- Each kept rule contributes its latest status. `Attempts` includes earlier
+  failures. Check the worker for waiting or failed checks. Inspect repeats
+  and drop reasons before proposing similar rules. A lead only passed a
+  historical filter.
+
+Inspection reads the current set and latest check by ID. A failed service
+read aborts the report. A missing check counts as waiting. Inspection never
+calls the model, changes a note or submits a rule.

@@ -94,6 +94,11 @@ func (w *v2Window) apply(c account.BookCommand) error {
 // target (invested or flat), filling any order it produces.
 func (w *v2Window) cycle(day int, price, index string, invested bool) {
 	w.t.Helper()
+	w.cycleWithFillDelay(day, price, index, invested, time.Second)
+}
+
+func (w *v2Window) cycleWithFillDelay(day int, price, index string, invested bool, delay time.Duration) {
+	w.t.Helper()
 	plan := w.plan(day, price, index, invested)
 	if e := w.apply(account.BookCommand{ID: fmt.Sprintf("%s-%d", w.p.ID, day), Kind: "qualification_plan", At: plan.Rebalance.At, Incubation: &plan}); e != nil {
 		w.t.Fatal(day, e)
@@ -123,7 +128,7 @@ func (w *v2Window) cycle(day int, price, index string, invested bool) {
 	order := account.BookOrder{ID: o.ID, Symbol: o.Symbol, Quantity: o.Quantity, Limit: o.Limit, Side: o.Side, Fee: o.Fee, At: o.At, AllocationID: o.AllocationID, SleeveID: o.SleeveID, StrategyID: o.StrategyID, ReduceOnly: o.ReduceOnly}
 	must(account.BookCommand{ID: id + "-reserve", Kind: "portfolio_reserve", At: o.At, Order: &order, Marks: marks})
 	must(account.BookCommand{ID: id + "-bind", Kind: "bind", At: o.At, OrderID: o.ID, VenueOrderID: id + "-venue"})
-	f := account.BookFill{ID: id + "-fill", OrderID: o.ID, VenueOrderID: id + "-venue", Symbol: o.Symbol, Quantity: o.Quantity, Price: price, Fee: "0.001", Side: o.Side, SourceSHA256: workerplan.Hash(id), At: o.At.Add(time.Second)}
+	f := account.BookFill{ID: id + "-fill", OrderID: o.ID, VenueOrderID: id + "-venue", Symbol: o.Symbol, Quantity: o.Quantity, Price: price, Fee: "0.001", Side: o.Side, SourceSHA256: workerplan.Hash(id), At: o.At.Add(delay)}
 	model, e := account.ModelIncubationFill(w.b, f)
 	if e != nil {
 		w.t.Fatal(day, e)
@@ -343,14 +348,9 @@ func TestForwardAssessmentV2AbortReleasesTheSleeve(t *testing.T) {
 // A window that ends holding a late-filled position is not free to reuse.
 func TestForwardAssessmentV2OpenLateEpisodeDoesNotAbort(t *testing.T) {
 	w := v2Fixture(t, nil)
-	w.cycle(0, "100", "1.2", true)
-	for i, event := range w.b.Events {
-		if event.Fill != nil {
-			w.b.Events[i].Fill.At = event.Fill.At.Add(2 * time.Minute)
-		}
-	}
+	w.cycleWithFillDelay(0, "100", "1.2", true, 23*time.Hour+59*time.Minute)
 	a := w.evaluate()
-	if a.Status != "unavailable" || a.Reason != "unclosed_or_overlapping_exposure" {
+	if a.Status != "unavailable" || a.Reason != "unclosed_or_overlapping_exposure" || a.QualificationCredit || a.ExcludedDays != 0 {
 		t.Fatal(a.Status, a.Reason)
 	}
 }
