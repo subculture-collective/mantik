@@ -79,6 +79,7 @@ func TestPostgresContractsKalshiWeather(t *testing.T) {
 	ctx := context.Background()
 	deadline := time.Now().UTC().Add(time.Second).Truncate(time.Microsecond)
 	prediction := weatherStorageFixture(t, deadline)
+	prediction.Benchmark = &KalshiBenchmark{Status: "missing"}
 	stored, err := p.RecordKalshiWeatherPrediction(ctx, prediction)
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +92,7 @@ func TestPostgresContractsKalshiWeather(t *testing.T) {
 	for range 2 {
 		wg.Go(func() {
 			got, err := p.RecordKalshiWeatherPrediction(ctx, prediction)
-			if err != nil || !got.RecordedAt.Equal(stored.RecordedAt) {
+			if err != nil || got.Benchmark == nil || got.Benchmark.Status != "missing" || !got.RecordedAt.Equal(stored.RecordedAt) {
 				t.Error("retry", got, err)
 			}
 		})
@@ -190,3 +191,25 @@ func TestPostgresContractsKalshiWeather(t *testing.T) {
 }
 
 func testWeatherHash(raw []byte) string { sum := sha256.Sum256(raw); return hex.EncodeToString(sum[:]) }
+
+func TestForecastBenchmarkValidation(t *testing.T) {
+	p := weatherStorageFixture(t, time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond))
+	b := KalshiBenchmark{Status: "fresh", ObservedAt: p.AsOf, BidMicros: 400000, AskMicros: 410001, MidpointMicros: 405000.5, SHA256: testWeatherHash([]byte("book"))}
+	p.Benchmark = &b
+	if err := validateWeatherPrediction(p); err != nil {
+		t.Fatal(err)
+	}
+	b.ObservedAt = p.AsOf.Add(time.Microsecond)
+	if err := validateWeatherPrediction(p); err == nil {
+		t.Fatal("accepted later book")
+	}
+	b.ObservedAt = p.AsOf.Add(-ForecastBookMaxAge - time.Microsecond)
+	b.AgeMicros = p.AsOf.Sub(b.ObservedAt).Microseconds()
+	if err := validateWeatherPrediction(p); err == nil {
+		t.Fatal("accepted stale price as fresh")
+	}
+	b.Status = "stale"
+	if err := validateWeatherPrediction(p); err != nil {
+		t.Fatal(err)
+	}
+}

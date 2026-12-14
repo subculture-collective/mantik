@@ -101,11 +101,12 @@ func TestPostgresContractsKalshiClaims(t *testing.T) {
 	// original receipt.
 	deadline := time.Now().UTC().Add(time.Second).Truncate(time.Microsecond)
 	prediction := claimsPredictionFixture(t, "KXJOBLESSCLAIMS-26DEC17-200000", deadline)
+	prediction.Benchmark = &KalshiBenchmark{Status: "missing"}
 	stored, err := p.RecordKalshiClaimsPrediction(ctx, prediction)
 	if err != nil || stored.RecordedAt.IsZero() || !stored.RecordedAt.Before(deadline) {
 		t.Fatal(stored, err)
 	}
-	if retry, err := p.RecordKalshiClaimsPrediction(ctx, prediction); err != nil || !retry.RecordedAt.Equal(stored.RecordedAt) {
+	if retry, err := p.RecordKalshiClaimsPrediction(ctx, prediction); err != nil || retry.Benchmark == nil || retry.Benchmark.Status != "missing" || !retry.RecordedAt.Equal(stored.RecordedAt) {
 		t.Fatal(retry, err)
 	}
 	changed := prediction

@@ -128,7 +128,8 @@ func stringsUpperDate(t time.Time) string {
 }
 
 func TestWeatherPredictionRetainsInputsBeforeReturning(t *testing.T) {
-	c, _, ticker, root := weatherFixture(t)
+	c, fixtures, ticker, root := weatherFixture(t)
+	fixtures["/trade-api/v2/markets/"+ticker+"/orderbook"] = json.RawMessage(benchmarkBody)
 	s := &weatherTestStore{}
 	got, err := c.PredictWeather(context.Background(), s, ticker)
 	if err != nil {
@@ -137,6 +138,9 @@ func TestWeatherPredictionRetainsInputsBeforeReturning(t *testing.T) {
 	var p WeatherPrediction
 	if err = json.Unmarshal(got.Payload, &p); err != nil {
 		t.Fatal(err)
+	}
+	if got.Benchmark == nil || got.Benchmark.Status != "fresh" {
+		t.Fatal(got.Benchmark)
 	}
 	if len(s.predictions) != 1 || len(p.Evidence) != 6 || p.NOAAHighF != 70 || p.OpenMeteoHighF != 72 || p.StationF != 68 || p.MeanF != 71 || math.Abs(p.SigmaF-math.Sqrt(11)) > 1e-10 || p.Probability <= 0.5 || p.Probability >= 1 || got.ID != digest(got.Payload) || !got.RecordedAt.Before(got.CloseTime) {
 		t.Fatal(got, p)
@@ -147,7 +151,7 @@ func TestWeatherPredictionRetainsInputsBeforeReturning(t *testing.T) {
 		}
 	}
 	files, err := os.ReadDir(root)
-	if err != nil || len(files) != 6 {
+	if err != nil || len(files) != 7 {
 		t.Fatal("lost raw captures", len(files), err)
 	}
 	s.err = errors.New("durability failure")

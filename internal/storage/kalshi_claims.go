@@ -55,6 +55,7 @@ type KalshiClaimsPrediction struct {
 	AsOf, CloseTime, RecordedAt    time.Time
 	Probability                    float64
 	Payload                        json.RawMessage
+	Benchmark                      *KalshiBenchmark `json:",omitempty"`
 }
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -161,6 +162,9 @@ WHERE kind=$1 AND observed_at<=$2 AND recorded_at<=$2 ORDER BY week_ending, obse
 }
 
 func validateClaimsPrediction(v KalshiClaimsPrediction) error {
+	if !v.Benchmark.valid(v.AsOf) {
+		return ErrInvalidKalshiRecord
+	}
 	if !kalshiTicker.MatchString(v.MarketTicker) || v.ModelVersion == "" || len(v.ModelVersion) > 128 || !validKalshiHash(string(v.Payload), v.ID) || !json.Valid(v.Payload) || v.AsOf.IsZero() || !v.AsOf.Before(v.CloseTime) || math.IsNaN(v.Probability) || math.IsInf(v.Probability, 0) || v.Probability < 0 || v.Probability > 1 {
 		return ErrInvalidKalshiRecord
 	}
@@ -184,11 +188,11 @@ func validateClaimsPrediction(v KalshiClaimsPrediction) error {
 	return nil
 }
 
-const claimsPredictionColumns = "id,market_ticker,model_version,as_of,close_time,recorded_at,probability,payload"
+const claimsPredictionColumns = "id,market_ticker,model_version,as_of,close_time,recorded_at,probability,payload,benchmark"
 
 func scanClaimsPrediction(row pgx.Row) (KalshiClaimsPrediction, error) {
 	var v KalshiClaimsPrediction
-	err := row.Scan(&v.ID, &v.MarketTicker, &v.ModelVersion, &v.AsOf, &v.CloseTime, &v.RecordedAt, &v.Probability, &v.Payload)
+	err := row.Scan(&v.ID, &v.MarketTicker, &v.ModelVersion, &v.AsOf, &v.CloseTime, &v.RecordedAt, &v.Probability, &v.Payload, &v.Benchmark)
 	v.AsOf, v.CloseTime, v.RecordedAt = v.AsOf.UTC(), v.CloseTime.UTC(), v.RecordedAt.UTC()
 	return v, err
 }
@@ -218,7 +222,7 @@ func (p *Postgres) RecordKalshiClaimsPrediction(ctx context.Context, v KalshiCla
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return KalshiClaimsPrediction{}, err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO mantik_kalshi_claims_predictions(id,market_ticker,model_version,as_of,close_time,probability,payload) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING recorded_at`, v.ID, v.MarketTicker, v.ModelVersion, v.AsOf, v.CloseTime, v.Probability, []byte(v.Payload)).Scan(&v.RecordedAt)
+	err = tx.QueryRow(ctx, `INSERT INTO mantik_kalshi_claims_predictions(id,market_ticker,model_version,as_of,close_time,probability,payload,benchmark) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING recorded_at`, v.ID, v.MarketTicker, v.ModelVersion, v.AsOf, v.CloseTime, v.Probability, []byte(v.Payload), v.Benchmark).Scan(&v.RecordedAt)
 	if err != nil {
 		return KalshiClaimsPrediction{}, fmt.Errorf("claims prediction admission: %w", err)
 	}

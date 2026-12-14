@@ -103,6 +103,7 @@ quotes and zero fees or slippage.
   Authenticated per-book readiness reports admission for each work class.
 - **Kalshi data**: [public collection](docs/reference/kalshi-data.md) retains
   weather-market rules and order-book observations for point-in-time reads.
+  Weather and claims forecasts retain a [market benchmark](docs/reference/kalshi-data.md#forecast-benchmarks) alongside each new prediction.
   [Weather probabilities](docs/reference/kalshi-weather.md) retain pre-close
   next-day forecasts and report Brier scores and buckets after final settlement;
   `serve --kalshi-weather` forecasts and settles them on a schedule,

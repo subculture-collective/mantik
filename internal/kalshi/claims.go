@@ -438,7 +438,11 @@ func (c *Client) PredictClaims(ctx context.Context, store ClaimsStore, ticker st
 		return storage.KalshiClaimsPrediction{}, err
 	}
 	p.Evidence = append([]ClaimsEvidence{{Source: "kalshi_market", URL: e.URL, SHA256: e.SHA256, ObservedAt: e.ObservedAt}}, p.Evidence...)
-	p.AsOf = time.Now().UTC().Truncate(time.Microsecond)
+	var benchmark *storage.KalshiBenchmark
+	p.AsOf, benchmark, err = c.forecastBenchmark(ctx, store, ticker)
+	if err != nil {
+		return storage.KalshiClaimsPrediction{}, err
+	}
 	if !p.AsOf.Before(p.CloseTime) {
 		return storage.KalshiClaimsPrediction{}, errors.New("claims prediction crossed its close")
 	}
@@ -453,7 +457,7 @@ func (c *Client) PredictClaims(ctx context.Context, store ClaimsStore, ticker st
 	}
 	return store.RecordKalshiClaimsPrediction(ctx, storage.KalshiClaimsPrediction{
 		ID: digest(raw), MarketTicker: ticker, ModelVersion: p.ModelVersion, AsOf: p.AsOf,
-		CloseTime: p.CloseTime, Probability: p.Probability, Payload: raw,
+		CloseTime: p.CloseTime, Probability: p.Probability, Payload: raw, Benchmark: benchmark,
 	})
 }
 

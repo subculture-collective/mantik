@@ -342,3 +342,34 @@ trade rows for the two series, which is about 11 pages of 1,000.
 Sources: [rate limits](https://docs.kalshi.com/getting_started/rate_limits),
 [historical data](https://docs.kalshi.com/getting_started/historical_data),
 [OpenAPI spec](https://docs.kalshi.com/openapi.yaml).
+
+## Forecast benchmarks
+
+Weather and weekly claims forecasts use a fixed **15-minute** freshness
+limit, inclusive. After computing the probability, the client allows two
+seconds for a public order-book read, including pacing and retries. It
+timestamps the completed response locally, journals the original bytes,
+then sets the forecast clock (`AsOf`). These clocks measure observation,
+not exchange update time. A slow read can still cross the forecast cutoff.
+
+The client also allows one second to read previously collected books for
+the same ticker through `AsOf`. It takes the newest valid two-sided book
+from the available responses, breaking clock ties by greatest SHA-256.
+It ignores future, malformed, crossed, locked and empty books. Each side
+needs at least one whole contract. The YES ask is one dollar minus the
+best NO bid. Prices and midpoint are in millionths of a dollar, and
+`AgeMicros` measures the time from `ObservedAt` to `AsOf`.
+
+Only `fresh` pairs qualify for comparison. An older pair is `stale`.
+Without a pair, the newest usable single side is `one_sided` with zero
+for the absent price and midpoint. With no usable observation the status
+is `missing`. A timeout or unavailable source can reduce coverage. The
+forecast still proceeds unless its own deadline, required inputs, raw
+journal or durable admission fails. A midpoint gives no fill guarantee.
+
+Schema 150 stores `benchmark` with each prediction, outside its hashed
+payload. The source hash identifies the journal response or retained
+collector book. Forecast reads never enter the paper execution stream.
+An exact retry returns the first stored benchmark. Older rows keep SQL
+NULL and later quotes never fill gaps. Older binaries that reject schema
+150 require a compatible build or a restored pre-upgrade database.

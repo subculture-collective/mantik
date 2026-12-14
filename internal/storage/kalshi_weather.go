@@ -18,6 +18,7 @@ type KalshiWeatherPrediction struct {
 	AsOf, CloseTime, RecordedAt    time.Time
 	Probability                    float64
 	Payload                        json.RawMessage
+	Benchmark                      *KalshiBenchmark `json:",omitempty"`
 }
 
 // KalshiWeatherSettlement retains a final venue result and original response.
@@ -29,6 +30,9 @@ type KalshiWeatherSettlement struct {
 }
 
 func validateWeatherPrediction(v KalshiWeatherPrediction) error {
+	if !v.Benchmark.valid(v.AsOf) {
+		return ErrInvalidKalshiRecord
+	}
 	if !kalshiTicker.MatchString(v.MarketTicker) || v.ModelVersion == "" || len(v.ModelVersion) > 128 || !validKalshiHash(string(v.Payload), v.ID) || !json.Valid(v.Payload) || v.AsOf.IsZero() || !v.AsOf.Before(v.CloseTime) || math.IsNaN(v.Probability) || math.IsInf(v.Probability, 0) || v.Probability < 0 || v.Probability > 1 {
 		return ErrInvalidKalshiRecord
 	}
@@ -68,7 +72,7 @@ func (p *Postgres) RecordKalshiWeatherPrediction(ctx context.Context, v KalshiWe
 		return KalshiWeatherPrediction{}, err
 	}
 	var old KalshiWeatherPrediction
-	err = tx.QueryRow(ctx, `SELECT id,market_ticker,model_version,as_of,close_time,recorded_at,probability,payload FROM mantik_kalshi_weather_predictions WHERE id=$1`, v.ID).Scan(&old.ID, &old.MarketTicker, &old.ModelVersion, &old.AsOf, &old.CloseTime, &old.RecordedAt, &old.Probability, &old.Payload)
+	err = tx.QueryRow(ctx, `SELECT id,market_ticker,model_version,as_of,close_time,recorded_at,probability,payload,benchmark FROM mantik_kalshi_weather_predictions WHERE id=$1`, v.ID).Scan(&old.ID, &old.MarketTicker, &old.ModelVersion, &old.AsOf, &old.CloseTime, &old.RecordedAt, &old.Probability, &old.Payload, &old.Benchmark)
 	if err == nil {
 		if old.MarketTicker != v.MarketTicker || old.ModelVersion != v.ModelVersion || !old.AsOf.Equal(v.AsOf) || !old.CloseTime.Equal(v.CloseTime) || old.Probability != v.Probability || string(old.Payload) != string(v.Payload) {
 			return KalshiWeatherPrediction{}, ErrInvalidKalshiRecord
@@ -78,7 +82,7 @@ func (p *Postgres) RecordKalshiWeatherPrediction(ctx context.Context, v KalshiWe
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return KalshiWeatherPrediction{}, err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO mantik_kalshi_weather_predictions(id,market_ticker,model_version,as_of,close_time,probability,payload) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING recorded_at`, v.ID, v.MarketTicker, v.ModelVersion, v.AsOf, v.CloseTime, v.Probability, []byte(v.Payload)).Scan(&v.RecordedAt)
+	err = tx.QueryRow(ctx, `INSERT INTO mantik_kalshi_weather_predictions(id,market_ticker,model_version,as_of,close_time,probability,payload,benchmark) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING recorded_at`, v.ID, v.MarketTicker, v.ModelVersion, v.AsOf, v.CloseTime, v.Probability, []byte(v.Payload), v.Benchmark).Scan(&v.RecordedAt)
 	if err != nil {
 		return KalshiWeatherPrediction{}, fmt.Errorf("weather prediction admission: %w", err)
 	}
@@ -147,7 +151,7 @@ func (p *Postgres) KalshiWeatherPredictions(ctx context.Context, at time.Time) (
 	if at.IsZero() {
 		return nil, ErrInvalidKalshiRecord
 	}
-	rows, err := p.pool.Query(ctx, `SELECT id,market_ticker,model_version,as_of,close_time,recorded_at,probability,payload FROM mantik_kalshi_weather_predictions WHERE recorded_at<=$1 ORDER BY market_ticker,recorded_at,id`, at)
+	rows, err := p.pool.Query(ctx, `SELECT id,market_ticker,model_version,as_of,close_time,recorded_at,probability,payload,benchmark FROM mantik_kalshi_weather_predictions WHERE recorded_at<=$1 ORDER BY market_ticker,recorded_at,id`, at)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +159,7 @@ func (p *Postgres) KalshiWeatherPredictions(ctx context.Context, at time.Time) (
 	out := []KalshiWeatherPrediction{}
 	for rows.Next() {
 		var v KalshiWeatherPrediction
-		if err = rows.Scan(&v.ID, &v.MarketTicker, &v.ModelVersion, &v.AsOf, &v.CloseTime, &v.RecordedAt, &v.Probability, &v.Payload); err != nil {
+		if err = rows.Scan(&v.ID, &v.MarketTicker, &v.ModelVersion, &v.AsOf, &v.CloseTime, &v.RecordedAt, &v.Probability, &v.Payload, &v.Benchmark); err != nil {
 			return nil, err
 		}
 		out = append(out, v)

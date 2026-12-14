@@ -235,7 +235,7 @@ func (c *Client) PredictWeather(ctx context.Context, store WeatherStore, ticker 
 	if c.journal == nil {
 		return storage.KalshiWeatherPrediction{}, errors.New("weather prediction requires a raw capture journal")
 	}
-	p, err := c.forecastWeather(ctx, ticker)
+	p, benchmark, err := c.forecastWeather(ctx, store, ticker)
 	if err != nil {
 		return storage.KalshiWeatherPrediction{}, err
 	}
@@ -245,12 +245,14 @@ func (c *Client) PredictWeather(ctx context.Context, store WeatherStore, ticker 
 	}
 	return store.RecordKalshiWeatherPrediction(ctx, storage.KalshiWeatherPrediction{
 		ID: digest(raw), MarketTicker: ticker, ModelVersion: p.ModelVersion, AsOf: p.AsOf,
-		CloseTime: p.CloseTime, Probability: p.Probability, Payload: raw,
+		CloseTime: p.CloseTime, Probability: p.Probability, Payload: raw, Benchmark: benchmark,
 	})
 }
 
-func (c *Client) forecastWeather(ctx context.Context, ticker string) (WeatherPrediction, error) {
-	fail := func(err error) (WeatherPrediction, error) { return WeatherPrediction{}, err }
+func (c *Client) forecastWeather(ctx context.Context, store WeatherStore, ticker string) (WeatherPrediction, *storage.KalshiBenchmark, error) {
+	fail := func(err error) (WeatherPrediction, *storage.KalshiBenchmark, error) {
+		return WeatherPrediction{}, nil, err
+	}
 	m, evidence, err := c.weatherMarket(ctx, ticker)
 	if err != nil {
 		return fail(err)
@@ -362,7 +364,11 @@ func (c *Client) forecastWeather(ctx context.Context, ticker string) (WeatherPre
 	if err != nil {
 		return fail(err)
 	}
-	p.AsOf = time.Now().UTC().Truncate(time.Microsecond)
+	var benchmark *storage.KalshiBenchmark
+	p.AsOf, benchmark, err = c.forecastBenchmark(ctx, store, ticker)
+	if err != nil {
+		return fail(err)
+	}
 	if !p.AsOf.Before(p.CloseTime) || !p.AsOf.Before(day) {
 		return fail(errors.New("weather prediction crossed its cutoff"))
 	}
@@ -371,7 +377,7 @@ func (c *Client) forecastWeather(ctx context.Context, ticker string) (WeatherPre
 			return fail(errors.New("future weather input"))
 		}
 	}
-	return p, nil
+	return p, benchmark, nil
 }
 
 type noaaWeatherPeriod struct {

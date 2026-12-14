@@ -340,6 +340,9 @@ func TestPredictClaimsUsesOnlyReleasedValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got.Benchmark == nil || got.Benchmark.Status != "missing" || got.ID != digest(got.Payload) {
+		t.Fatal(got)
+	}
 	var p ClaimsPrediction
 	if err := json.Unmarshal(got.Payload, &p); err != nil {
 		t.Fatal(err)
@@ -350,7 +353,7 @@ func TestPredictClaimsUsesOnlyReleasedValues(t *testing.T) {
 	if want := claimsProbability(math.Log(200000), p.SigmaLog, 205000); got.Probability != want || want <= 0 || want >= 0.5 {
 		t.Fatal(got.Probability, want)
 	}
-	if journalCount(t, root) != 2 {
+	if journalCount(t, root) != 3 {
 		t.Fatal("market responses not kept")
 	}
 	// A closed market is refused before any model input is read.

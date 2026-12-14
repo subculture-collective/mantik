@@ -530,3 +530,8 @@ var KalshiTrialOutcomes string
 //
 //go:embed 0149_kalshi_claims.sql
 var KalshiClaims string
+
+// KalshiForecastBenchmarks attaches point-in-time prices to forecasts.
+//
+//go:embed 0150_kalshi_forecast_benchmarks.sql
+var KalshiForecastBenchmarks string
