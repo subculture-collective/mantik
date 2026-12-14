@@ -126,6 +126,7 @@ quotes and zero fees or slippage.
   portfolio and the SPY comparison.
   `mantik kalshi-history-check` replays the longshot recipe over settled
   markets as a [filter that earns no credit](docs/reference/kalshi-history-check.md).
+- `mantik research --funnel FILE` [traces a saved run](docs/reference/theories.md#inspect-a-research-run) from scan availability through the latest history checks.
 - **Advisory research desk**: [bounded model tools](docs/reference/research-desk.md)
   compose inactive typed ideas, evolve and select variants using retained
   complexity/library-similarity penalties and count every proposal. Durable
