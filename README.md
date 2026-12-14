@@ -112,6 +112,7 @@ quotes and zero fees or slippage.
   quotes or forecast.
   [Calibrated maker decisions](docs/reference/kalshi-maker.md) place fee-aware,
   quarter-Kelly post-only intents within the separate notional book.
+  Maker fills use the fee terms known at the last matching trade print.
   The [paper book](docs/reference/kalshi-book.md) keeps those books in
   PostgreSQL as labelled sleeves of one paper balance, replayed from an
   append-only command log; `mantik kalshi-book` creates, shows, pauses and

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -337,4 +338,21 @@ func TestCycleRunsTheMakerFillPass(t *testing.T) {
 	if r, p = cycle(t, s, opts, cycleStart.Add(5*time.Minute)); r.Sleeves[0].MakerFilled != 0 || p.Version() != version {
 		t.Fatalf("rerun %+v", r.Sleeves[0])
 	}
+}
+
+func TestMakerFeeIgnoresSeriesChangeAfterPrint(t *testing.T) {
+	s, p := printFixture(t)
+	placeMaker(t, s, p, "q1", "no", "0.95", 10)
+	recordPrint(t, s, "t1", cycleStart.Add(time.Minute), "0.06", "10.00", "yes")
+	series := strings.Replace(longshotSeries, "quadratic", "quadratic_with_maker_fees", 1)
+	m := longshotMarket(makerTicker, "KXLS-E1", series, cycleStart.Add(6*time.Hour), cycleStart.Add(2*time.Minute))
+	if _, err := s.RecordKalshiData(context.Background(), []storage.KalshiMarket{m}, nil); err != nil {
+		t.Fatal(err)
+	}
+	fillMakers(t, s, p, cycleStart.Add(5*time.Minute))
+	fills := sleeveReport(p).MakerFills
+	if len(fills) != 1 || fills[0].FeeMicros != 0 || fills[0].SeriesSHA256 != simHash(longshotSeries) {
+		t.Fatalf("wrong print-time terms: %+v", fills)
+	}
+	assertReplays(t, s, p)
 }

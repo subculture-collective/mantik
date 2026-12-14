@@ -227,7 +227,7 @@ func FillMakersFromPrints(ctx context.Context, store CycleStore, book *PaperBook
 	if err != nil {
 		return out, err
 	}
-	var markets map[string]storage.KalshiMarket
+
 	var problems []error
 	for _, id := range slices.Sorted(maps.Keys(s.book.makers)) {
 		if err := ctx.Err(); err != nil {
@@ -237,7 +237,7 @@ func FillMakersFromPrints(ctx context.Context, store CycleStore, book *PaperBook
 		if !q.Active || !q.PostOnly || q.Order.Action != "buy" {
 			continue
 		}
-		f, reason, err := makerFillFor(ctx, store, q, &markets, now)
+		f, reason, err := makerFillFor(ctx, store, q, now)
 		switch {
 		case err != nil:
 			problems = append(problems, fmt.Errorf("maker fill %s: %w", id, err))
@@ -267,7 +267,7 @@ func FillMakersFromPrints(ctx context.Context, store CycleStore, book *PaperBook
 // makerFillFor works out one intent's next maker fill at now. It returns no
 // fill when nothing new traded through it, or a cancel reason when the
 // placement book or fee evidence is missing.
-func makerFillFor(ctx context.Context, store CycleStore, q MakerIntent, markets *map[string]storage.KalshiMarket, now time.Time) (*MakerFill, string, error) {
+func makerFillFor(ctx context.Context, store CycleStore, q MakerIntent, now time.Time) (*MakerFill, string, error) {
 	limit, err := micros(q.Order.Limit)
 	if err != nil {
 		return nil, "", err
@@ -315,22 +315,22 @@ func makerFillFor(ctx context.Context, store CycleStore, q MakerIntent, markets 
 	if err != nil || total <= q.FilledContracts {
 		return nil, "", err
 	}
-	if *markets == nil {
-		rows, err := store.KalshiMarketsAsOf(ctx, now)
-		if err != nil {
-			return nil, "", err
-		}
-		*markets = map[string]storage.KalshiMarket{}
-		for _, m := range rows {
-			(*markets)[m.Ticker] = m
+	// Read both parts of the fee schedule at the final matching print.
+	feeAt := used[len(used)-1].CreatedAt
+	rows, err := store.KalshiMarketsAsOf(ctx, feeAt)
+	if err != nil {
+		return nil, "", err
+	}
+	var market storage.KalshiMarket
+	for _, m := range rows {
+		if m.Ticker == q.Order.MarketTicker && !m.ObservedAt.After(feeAt) {
+			market = m
+			break
 		}
 	}
-	market, ok := (*markets)[q.Order.MarketTicker]
-	if !ok {
+	if market.Ticker == "" {
 		return nil, "fill_evidence_unavailable", nil
 	}
-	// Fee terms in force at the last print that filled the order.
-	feeAt := used[len(used)-1].CreatedAt
 	e, ok, err := store.KalshiEventAsOf(ctx, market.EventTicker, feeAt)
 	if err != nil {
 		return nil, "", err

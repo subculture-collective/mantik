@@ -48,3 +48,8 @@ pre-close forecast and an explicitly operator-selected one-contract diagnostic
 taker trade, then joins official settlement to calibration. It records maker
 abstention independently and does not turn a diagnostic into a calibrated
 strategy fill or relax this policy's evidence threshold.
+
+For a simulated maker fill, Mantik uses both the series and event fee terms
+known at the last matching print. Later observations cannot reprice that fill.
+Replay keeps the original fees and source hashes. Exclude fills whose recorded
+series was first observed after that print from fresh comparisons.
