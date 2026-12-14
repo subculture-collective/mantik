@@ -157,7 +157,7 @@ func TestCollectSeriesStopsOnRateLimit(t *testing.T) {
 	defer s.Close()
 	c, _ := collectClient(t, s.URL)
 	got, err := c.CollectSeries(context.Background(), storage.NewMemory(), "KXHIGHNY")
-	if !errors.Is(err, ErrRateLimited) || books.Load() != 1 || got.Markets != 2 || got.Books != 0 {
+	if !errors.Is(err, ErrRateLimited) || int(books.Load()) != len(rateLimitWaits)+1 || got.Markets != 2 || got.Books != 0 {
 		t.Fatal(got, books.Load(), err)
 	}
 }

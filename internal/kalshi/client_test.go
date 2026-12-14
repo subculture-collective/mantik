@@ -77,8 +77,13 @@ func TestCaptureBeforeMalformedHTTPDecode(t *testing.T) {
 			if _, err = c.FetchOpenMarkets(context.Background(), "KXHIGH-26JAN01-B54.5CHI", ""); err == nil {
 				t.Fatal("invalid read accepted")
 			}
+			// A 429 is retried, and every refused response is kept.
+			want := 1
+			if status == http.StatusTooManyRequests {
+				want = len(rateLimitWaits) + 1
+			}
 			files, err := filepath.Glob(filepath.Join(root, "capture-*.json"))
-			if err != nil || len(files) != 1 {
+			if err != nil || len(files) != want {
 				t.Fatal(files, err)
 			}
 			raw, err := os.ReadFile(files[0])

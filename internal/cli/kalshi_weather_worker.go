@@ -28,6 +28,9 @@ func openKalshiWeather(f kalshiWeatherFlags) (*service.KalshiWeatherWorker, *kal
 	if err != nil {
 		return nil, nil, err
 	}
+	// Paced like collection: the service's Kalshi workers share one public
+	// rate limit, and an unpaced burst beside a collection run gets HTTP 429.
+	client.Pace(kalshiCollectPace)
 	worker, err := service.NewKalshiWeatherWorker(client)
 	if err != nil {
 		_ = client.Close()

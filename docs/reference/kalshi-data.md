@@ -92,8 +92,12 @@ second, well inside the public budget measured in the spike below.
   on to the next series. What the series stored before the error stays.
 - A failed capture stops the whole run, because nothing read after it could
   be kept.
-- HTTP 429 also stops the run, and the worker waits two intervals before the
-  next one.
+- Every request Kalshi answers with HTTP 429 is retried after 1, 2, 4 and
+  8 s, and each refused response is kept in the journal. The collection,
+  weather and claims workers share the IP's budget and are each paced at
+  one request every 250 ms, so a request can still meet another worker's
+  burst. A request still refused after the fourth retry stops the run, and
+  the worker waits two intervals before the next one.
 - A run that takes longer than one interval is stopped.
 
 With the two weather series a run makes about 55 requests: 2 series reads,

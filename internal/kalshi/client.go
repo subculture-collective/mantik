@@ -260,7 +260,30 @@ func (c *Client) fetchForm(ctx context.Context, target string, form url.Values) 
 	return c.fetchRequest(ctx, target, form.Encode())
 }
 
+// rateLimitWaits are the waits before each retry of a request Kalshi answered
+// with HTTP 429. The service's Kalshi workers keep their own clients and
+// pacing, so a request can still meet another worker's burst; a short retry
+// rides it out. Each refused response is kept in the journal.
+var rateLimitWaits = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
+
 func (c *Client) fetchRequest(ctx context.Context, target, form string) ([]byte, time.Time, error) {
+	for _, wait := range rateLimitWaits {
+		raw, at, err := c.fetchOnce(ctx, target, form)
+		if !errors.Is(err, ErrRateLimited) {
+			return raw, at, err
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, time.Time{}, ctx.Err()
+		case <-t.C:
+		}
+	}
+	return c.fetchOnce(ctx, target, form)
+}
+
+func (c *Client) fetchOnce(ctx context.Context, target, form string) ([]byte, time.Time, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, time.Time{}, err
 	}

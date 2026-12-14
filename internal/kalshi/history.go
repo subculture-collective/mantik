@@ -176,12 +176,13 @@ type historySeries struct {
 	original, sourceName, sourceURL string
 }
 
-// historyFetch reads one path and waits out HTTP 429, doubling the wait.
+// historyFetch reads one path and waits out HTTP 429, doubling the wait. It
+// sends one request per try, so Requests counts every request sent.
 func (c *Client) historyFetch(ctx context.Context, path string, requests *int) ([]byte, error) {
 	wait := historyBackoff
 	for try := 0; ; try++ {
 		*requests++
-		raw, _, err := c.fetch(ctx, path)
+		raw, _, err := c.fetchOnce(ctx, strings.TrimRight(c.origin, "/")+path, "")
 		if !errors.Is(err, ErrRateLimited) || try == historyRetries {
 			return raw, err
 		}
