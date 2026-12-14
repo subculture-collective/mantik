@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"time"
@@ -47,12 +48,30 @@ func submission(symbols []string, at time.Time) (theory.Submission, error) {
 	return sub, nil
 }
 
-func main() {
-	sub, err := submission(os.Args[1:], time.Now())
-	if err == nil {
-		err = json.NewEncoder(os.Stdout).Encode(sub)
+func run(args []string, out io.Writer) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "--freeze":
+			if len(args) != 3 {
+				return fmt.Errorf("usage: stockrecipes --freeze input.json receipt.json")
+			}
+			return freezeFile(args[1], args[2])
+		case "--submission":
+			if len(args) != 2 {
+				return fmt.Errorf("usage: stockrecipes --submission receipt.json")
+			}
+			return emitFrozen(args[1], out)
+		}
 	}
+	sub, err := submission(args, time.Now())
 	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(sub)
+}
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
