@@ -278,3 +278,12 @@ note files keep the proposals either way.
 Repeats and theory records add no migration. A release before them reads
 stored sets and checks with `repeats` and ignores the field; it treats a
 repeat as an ordinary dropped theory or dropped check.
+
+## Calendar boundaries for expressions
+
+For new weekly and monthly expressions, set `"new_york_cadence":true` to use
+New York dates. At the 20:15 publication on November 30, 2026 the New York
+month is still November. The default UTC clock already sees December and can
+rebalance one session early. The explicit flag changes the strategy identity.
+Keep old checks under their original identity and run a new check and trial
+for the corrected definition. Daily and library recipes cannot use the flag.

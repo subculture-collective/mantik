@@ -286,3 +286,49 @@ func TestMonthlyCadenceRetargetsOnlyOnSchedule(t *testing.T) {
 		t.Fatalf("state %s", d.State)
 	}
 }
+
+func TestMonthlyClockAtEveningPublication(t *testing.T) {
+	d := spec.Definition{Name: "month_clock", NewYorkCadence: true, Score: field("close"), LongOnly: true, Gross: 1, Cadence: "monthly"}
+	c, err := spec.Compile(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := newSessionBars("2026-11-20", "2026-12-01")
+	var book strategy.Book
+	for i, date := range []string{"2026-11-27", "2026-11-30", "2026-12-01"} {
+		v, err := strategy.Build(t.Context(), c.Spec(), src, available(date), []string{"A"}, book)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := strategy.Decide(c, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.KeepPositions != (i == 1) {
+			t.Errorf("%s keep=%t, state=%s", date, result.KeepPositions, result.State)
+		}
+		book.State = result.State
+	}
+}
+
+func TestNewYorkCadenceHasSeparateIdentity(t *testing.T) {
+	d := spec.Definition{Name: "clock", Score: field("close"), LongOnly: true, Gross: 1, Cadence: "monthly"}
+	legacy, err := spec.Compile(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.NewYorkCadence = true
+	ny, err := spec.Compile(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldID, _ := legacy.Spec().ID()
+	newID, _ := ny.Spec().ID()
+	if oldID == newID {
+		t.Fatal("clock change reused an identity")
+	}
+	d.Cadence = "daily"
+	if _, err := spec.Compile(d); err == nil {
+		t.Fatal("accepted clock without scheduled cadence")
+	}
+}

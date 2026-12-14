@@ -60,9 +60,10 @@ type Expr struct {
 // The remaining fields are optional and omitted from the identity hash when
 // unset, so definitions written before them keep their strategy IDs.
 //
-//   - Cadence re-targets only on the first decision of each New York calendar
+//   - Cadence re-targets only on the first decision of each calendar
 //     week ("weekly") or month ("monthly"), and holds positions between
-//     them. Empty or "daily" re-targets on every decision.
+//     them. NewYorkCadence uses New York dates. Older definitions use UTC.
+//     Empty or "daily" re-targets on every decision.
 //   - Top holds the Top highest-scoring assets at score 1 each instead of
 //     using the scores as weights, so it needs LongOnly. RankBand, which needs Top, keeps an asset
 //     selected at the previous re-target while it still ranks within
@@ -71,16 +72,17 @@ type Expr struct {
 //     without normalising across assets. The rest of Gross stays in cash. If
 //     the absolute targets would exceed Gross, all are scaled down to Gross.
 type Definition struct {
-	Name        string          `json:"name"`
-	Score       *Expr           `json:"score,omitempty"`
-	Library     *library.Config `json:"library,omitempty"`
-	Gross       float64         `json:"gross"`
-	LongOnly    bool            `json:"long_only"`
-	Universe    bool            `json:"universe"`
-	Cadence     string          `json:"cadence,omitempty"`
-	Top         int             `json:"top,omitempty"`
-	RankBand    int             `json:"rank_band,omitempty"`
-	FixedWeight float64         `json:"fixed_weight,omitempty"`
+	Name           string          `json:"name"`
+	Score          *Expr           `json:"score,omitempty"`
+	Library        *library.Config `json:"library,omitempty"`
+	Gross          float64         `json:"gross"`
+	LongOnly       bool            `json:"long_only"`
+	Universe       bool            `json:"universe"`
+	Cadence        string          `json:"cadence,omitempty"`
+	NewYorkCadence bool            `json:"new_york_cadence,omitempty"`
+	Top            int             `json:"top,omitempty"`
+	RankBand       int             `json:"rank_band,omitempty"`
+	FixedWeight    float64         `json:"fixed_weight,omitempty"`
 }
 
 // Compiled holds a private copied tree and immutable identity metadata.
@@ -118,6 +120,9 @@ func CompileFor(d Definition, assets int) (*Compiled, error) {
 	}
 	if d.Cadence != "" && d.Cadence != "weekly" && d.Cadence != "monthly" {
 		return nil, errors.New("cadence must be daily, weekly or monthly")
+	}
+	if d.NewYorkCadence && d.Cadence == "" {
+		return nil, errors.New("New York cadence needs a weekly or monthly expression")
 	}
 	if d.Top < 0 || d.Top > strategy.MaxAssets || d.RankBand < 0 || d.RankBand > strategy.MaxAssets || d.RankBand > 0 && d.Top == 0 {
 		return nil, errors.New("top and rank band must be in [0,1000]; a rank band needs top")
@@ -688,7 +693,11 @@ func (c *Compiled) schedule(v strategy.View, assets []string) (scheduleState, st
 		}
 	}
 	period := ""
-	switch at := v.At().UTC(); c.def.Cadence {
+	at := v.At().UTC()
+	if c.def.NewYorkCadence {
+		at = exchangecalendar.NewYork(at)
+	}
+	switch c.def.Cadence {
 	case "monthly":
 		period = at.Format("2006-01")
 	case "weekly":

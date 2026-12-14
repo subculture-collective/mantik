@@ -43,6 +43,9 @@ var newYork = func() *time.Location {
 	return zone
 }()
 
+// NewYork returns the exchange-local clock, including daylight saving time.
+func NewYork(t time.Time) time.Time { return t.In(newYork) }
+
 // Session reports whether day (a civil date at UTC midnight) was a regular
 // NYSE session, counting every listed closure.
 func Session(day time.Time) bool { return session(day, "9999-12-31") }

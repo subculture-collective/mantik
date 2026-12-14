@@ -32,6 +32,7 @@ quotes and zero fees or slippage.
   [theories already tried](docs/reference/theories.md#in-the-next-investigation)
   on its stock. `mantik theory-outcomes` prints how kept theories fared by
   kind, for a research desk declaration.
+  Weekly and monthly [theories](docs/reference/theories.md#calendar-boundaries-for-expressions) can pin their rebalance clock to New York.
 - **Conversational supervision**: `converse` routes operator messages through
   model-selected supervision tools, and `supervision-mcp` serves the same typed
   tools over MCP stdio.
