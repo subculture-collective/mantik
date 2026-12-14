@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,11 +50,82 @@ func TestAdmitKalshiForwardTrialsAdmitsTheTwoSidedMakerOnItsDeclaration(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := AdmitKalshiForwardTrials(context.Background(), m, "kalshi-book", registry, nil)
+	run, err := AdmitKalshiForwardTrials(context.Background(), m, calibratedWeather(t), "kalshi-book", registry, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if d := decisionFor(t, run, "kalshi-weather-two-sided-v1"); d.Status != forwardtrial.Admitted || d.Reason != forwardtrial.ReasonKalshiAdmitted || d.HistoryCheckID != "" {
+		t.Fatal(d)
+	}
+}
+
+// weatherHistory is retained forecasts and results for admission's
+// calibration gate.
+type weatherHistory struct {
+	predictions []storage.KalshiWeatherPrediction
+	settlements []storage.KalshiWeatherSettlement
+}
+
+func (w weatherHistory) KalshiWeatherPredictions(context.Context, time.Time) ([]storage.KalshiWeatherPrediction, error) {
+	return w.predictions, nil
+}
+
+func (w weatherHistory) KalshiWeatherSettlements(context.Context, time.Time) ([]storage.KalshiWeatherSettlement, error) {
+	return w.settlements, nil
+}
+
+// settledWeather is n settled forecasts of the baseline model at probability p.
+func settledWeather(n int, p float64) weatherHistory {
+	var w weatherHistory
+	base := time.Date(2020, 1, 1, 15, 0, 0, 0, time.UTC)
+	for i := range n {
+		at := base.Add(time.Duration(i) * 24 * time.Hour)
+		ticker := "KXHIGHCHI-T" + strconv.Itoa(i)
+		w.predictions = append(w.predictions, storage.KalshiWeatherPrediction{ID: "p" + strconv.Itoa(i), MarketTicker: ticker, ModelVersion: kalshi.WeatherModelVersion, AsOf: at, RecordedAt: at, CloseTime: at.Add(time.Hour), Probability: p})
+		w.settlements = append(w.settlements, storage.KalshiWeatherSettlement{MarketTicker: ticker, Yes: i%2 == 0, SettledAt: at.Add(2 * time.Hour), ObservedAt: at.Add(3 * time.Hour)})
+	}
+	return w
+}
+
+// calibratedWeather has 20 settled forecasts in the 50-60% bucket, enough
+// for both weather recipes to quote.
+func calibratedWeather(t *testing.T) weatherHistory {
+	t.Helper()
+	return settledWeather(20, .55)
+}
+
+func TestAdmitKalshiForwardTrialsWaitsForCalibration(t *testing.T) {
+	ctx := context.Background()
+	m, registry := kalshiTrialStore(t, 10000)
+	// 19 settled in a bucket it may quote in, and many in the 0-10% bucket,
+	// where it may not quote: not yet.
+	short := settledWeather(19, .55)
+	low := settledWeather(60, .05)
+	for i := range low.predictions {
+		low.predictions[i].ID += "-low"
+		low.predictions[i].MarketTicker += "L"
+		low.settlements[i].MarketTicker += "L"
+	}
+	short.predictions = append(short.predictions, low.predictions...)
+	short.settlements = append(short.settlements, low.settlements...)
+	run, err := AdmitKalshiForwardTrials(ctx, m, short, "kalshi-book", registry, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := decisionFor(t, run, "kalshi-weather-maker-v1"); d.Status != forwardtrial.Skipped || d.Reason != forwardtrial.ReasonKalshiUncalibrated {
+		t.Fatal(d)
+	}
+	if trials, _ := m.KalshiForwardTrials(ctx); len(trials) != 0 {
+		t.Fatal("an uncalibrated recipe was trialled", trials)
+	}
+	if _, err := AdmitKalshiForwardTrials(ctx, m, nil, "kalshi-book", registry, nil); err == nil {
+		t.Fatal("admitted a calibrated recipe without forecast history")
+	}
+	run, err = AdmitKalshiForwardTrials(ctx, m, calibratedWeather(t), "kalshi-book", registry, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := decisionFor(t, run, "kalshi-weather-maker-v1"); d.Status != forwardtrial.Admitted {
 		t.Fatal(d)
 	}
 }
@@ -106,7 +178,7 @@ func TestAdmitKalshiForwardTrialsDeclaresBeforeTheSleeveOpens(t *testing.T) {
 
 	// Longshot can be history-checked and has no check: it waits for a lead.
 	// The maker cannot be checked: it is admitted on its declaration.
-	run, err := AdmitKalshiForwardTrials(ctx, m, "kalshi-book", registry, clock)
+	run, err := AdmitKalshiForwardTrials(ctx, m, calibratedWeather(t), "kalshi-book", registry, clock)
 	if err != nil || run.Venue != forwardtrial.VenueKalshi || run.Running != 1 || run.Programme != 1 || len(run.Decisions) != 2 {
 		t.Fatal(run, err)
 	}
@@ -145,7 +217,7 @@ func TestAdmitKalshiForwardTrialsDeclaresBeforeTheSleeveOpens(t *testing.T) {
 
 	// A dropped check keeps longshot out; a repeat of the maker is refused.
 	recordKalshiCheck(t, m, longshot, "AAAAAAAA", "dropped", now.Add(-time.Hour))
-	again, err := AdmitKalshiForwardTrials(ctx, m, "kalshi-book", registry, clock)
+	again, err := AdmitKalshiForwardTrials(ctx, m, calibratedWeather(t), "kalshi-book", registry, clock)
 	if err != nil || again.Running != 1 || len(again.Reopened) != 0 {
 		t.Fatal(again, err)
 	}
@@ -158,11 +230,11 @@ func TestAdmitKalshiForwardTrialsDeclaresBeforeTheSleeveOpens(t *testing.T) {
 
 	// A later failed run concludes nothing; a later pass makes it a lead.
 	recordKalshiCheck(t, m, longshot, "BBBBBBBB", "failed", now.Add(-50*time.Minute))
-	if run, err := AdmitKalshiForwardTrials(ctx, m, "kalshi-book", registry, clock); err != nil || decisionFor(t, run, "kalshi-longshot-v1").Reason != forwardtrial.ReasonKalshiDropped {
+	if run, err := AdmitKalshiForwardTrials(ctx, m, calibratedWeather(t), "kalshi-book", registry, clock); err != nil || decisionFor(t, run, "kalshi-longshot-v1").Reason != forwardtrial.ReasonKalshiDropped {
 		t.Fatal(run, err)
 	}
 	pass := recordKalshiCheck(t, m, longshot, "CCCCCCCC", "passed_filter", now.Add(-40*time.Minute))
-	led, err := AdmitKalshiForwardTrials(ctx, m, "kalshi-book", registry, clock)
+	led, err := AdmitKalshiForwardTrials(ctx, m, calibratedWeather(t), "kalshi-book", registry, clock)
 	if err != nil || led.Running != 2 || led.Programme != 2 {
 		t.Fatal(led, err)
 	}
@@ -182,7 +254,7 @@ func TestAdmitKalshiForwardTrialsKeepsTheOwnersLimits(t *testing.T) {
 
 	// A book that cannot fund a $1,000 trial admits nothing.
 	m, registry := kalshiTrialStore(t, 500)
-	run, err := AdmitKalshiForwardTrials(ctx, m, "kalshi-book", registry, clock)
+	run, err := AdmitKalshiForwardTrials(ctx, m, calibratedWeather(t), "kalshi-book", registry, clock)
 	if err != nil || decisionFor(t, run, "kalshi-weather-maker-v1").Reason != forwardtrial.ReasonKalshiNoBudget {
 		t.Fatal(run, err)
 	}
@@ -203,7 +275,7 @@ func TestAdmitKalshiForwardTrialsKeepsTheOwnersLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run, err = AdmitKalshiForwardTrials(ctx, m, "kalshi-book", registry, clock)
+	run, err = AdmitKalshiForwardTrials(ctx, m, calibratedWeather(t), "kalshi-book", registry, clock)
 	if err != nil || run.Running != 8 || len(run.Reopened) != 8 || decisionFor(t, run, "kalshi-weather-maker-v1").Reason != forwardtrial.ReasonKalshiFull {
 		t.Fatal(run, err)
 	}
@@ -211,7 +283,7 @@ func TestAdmitKalshiForwardTrialsKeepsTheOwnersLimits(t *testing.T) {
 	if err != nil || len(book.Sleeves()) != 8 || book.Report().UnallocatedMicros != 2000*1_000_000 {
 		t.Fatal(book.Report(), err)
 	}
-	again, err := AdmitKalshiForwardTrials(ctx, m, "kalshi-book", registry, clock)
+	again, err := AdmitKalshiForwardTrials(ctx, m, calibratedWeather(t), "kalshi-book", registry, clock)
 	if err != nil || len(again.Reopened) != 0 {
 		t.Fatal(again, err)
 	}
@@ -226,7 +298,7 @@ func TestProgrammeCountsStockAndKalshiTrials(t *testing.T) {
 	if _, _, err := AdmitForwardTrials(ctx, m, "trial-book", now.Add(2*time.Hour), strings.Repeat("c", 64), nil); err != nil {
 		t.Fatal(err)
 	}
-	run, err := AdmitKalshiForwardTrials(ctx, m, "kalshi-book", registry, nil)
+	run, err := AdmitKalshiForwardTrials(ctx, m, calibratedWeather(t), "kalshi-book", registry, nil)
 	if err != nil || run.Programme != 2 {
 		t.Fatal(run, err)
 	}

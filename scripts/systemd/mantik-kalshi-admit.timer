@@ -1,0 +1,12 @@
+[Unit]
+Description=Admit Kalshi forward trials once a day
+
+[Timer]
+# Kalshi trades every day. 11:00 New York time follows the weather worker's
+# 10:00 forecasts and the previous day's results.
+OnCalendar=*-*-* 11:00:00 America/New_York
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

@@ -38,13 +38,16 @@ const (
 
 // Kalshi admission skip reasons. Each is a fixed sentence.
 const (
-	ReasonKalshiTrialled  = "this recipe version already has a forward trial"
-	ReasonKalshiFull      = "8 Kalshi trials are running"
-	ReasonKalshiNoLead    = "its history check has no lead: it has not passed the filter"
-	ReasonKalshiDropped   = "its latest history check dropped it"
-	ReasonKalshiNoBudget  = "the paper book's unallocated balance is below a trial's $1,000"
-	ReasonKalshiAdmitted  = "admitted on its declaration"
-	ReasonKalshiHistoryOK = "admitted: its latest history check passed the filter"
+	ReasonKalshiTrialled = "this recipe version already has a forward trial"
+	ReasonKalshiFull     = "8 Kalshi trials are running"
+	ReasonKalshiNoLead   = "its history check has no lead: it has not passed the filter"
+	ReasonKalshiDropped  = "its latest history check dropped it"
+	ReasonKalshiNoBudget = "the paper book's unallocated balance is below a trial's $1,000"
+	// ReasonKalshiUncalibrated skips a recipe that quotes only from a
+	// calibrated forecast until it could quote (#423).
+	ReasonKalshiUncalibrated = "its forecast model has too few settled markets in any calibration bucket it may quote in"
+	ReasonKalshiAdmitted     = "admitted on its declaration"
+	ReasonKalshiHistoryOK    = "admitted: its latest history check passed the filter"
 )
 
 // KalshiTrial is a Kalshi recipe version's forward-trial declaration: recipe

@@ -113,3 +113,36 @@ func CalibrateWeather(ctx context.Context, store WeatherHistory, version string,
 	}
 	return r, nil
 }
+
+// CalibratedRecipe is a recipe that quotes a market only once the forecast's
+// calibration bucket holds enough settled outcomes of its model version, and
+// only at calibrated probabilities from MinimumProbability to
+// 1 - MinimumProbability.
+type CalibratedRecipe interface {
+	CalibrationNeed() CalibrationNeed
+}
+
+// CalibrationNeed is what a calibrated recipe needs before it can quote.
+type CalibrationNeed struct {
+	ModelVersion         string
+	MinimumBucketSettled int
+	MinimumProbability   float64
+}
+
+// CalibrationReady says whether the recipe could quote anything as of at: some
+// bucket it may quote in, one lying wholly from MinimumProbability to
+// 1 - MinimumProbability, holds at least MinimumBucketSettled settled
+// outcomes of the model version.
+func CalibrationReady(ctx context.Context, store WeatherHistory, need CalibrationNeed, at time.Time) (bool, error) {
+	c, err := CalibrateWeather(ctx, store, need.ModelVersion, at)
+	if err != nil {
+		return false, err
+	}
+	const eps = 1e-9
+	for _, b := range c.Buckets {
+		if b.Lower+eps >= need.MinimumProbability && b.Upper-eps <= 1-need.MinimumProbability && b.Count >= need.MinimumBucketSettled {
+			return true, nil
+		}
+	}
+	return false, nil
+}

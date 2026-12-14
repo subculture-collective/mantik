@@ -26,13 +26,16 @@ type KalshiTrialAdmissionStore interface {
 // label order, and skips, with the reason, a recipe version that already has
 // a trial, a recipe the history check can run whose latest concluded check
 // is not a pass, any recipe once 8 Kalshi trials are running, and any recipe
-// when the book cannot fund another $1,000 trial. A recipe the history check
-// cannot run is admitted on its declaration alone.
+// when the book cannot fund another $1,000 trial. A recipe that quotes only
+// from a calibrated forecast is skipped until some bucket it may quote in
+// holds the settled outcomes it needs (#423), so its trial window does not
+// open, and count towards K, while it cannot trade. A recipe the history
+// check cannot run is admitted on its declaration alone.
 //
 // For each admitted recipe it records the declaration first and then opens
 // the trial sleeve, so the declaration precedes the sleeve's first intent. A
 // retry after a crash between the two opens the missing sleeve.
-func AdmitKalshiForwardTrials(ctx context.Context, store KalshiTrialAdmissionStore, book string, recipes *kalshi.RecipeRegistry, clock func() time.Time) (forwardtrial.KalshiRun, error) {
+func AdmitKalshiForwardTrials(ctx context.Context, store KalshiTrialAdmissionStore, weather kalshi.WeatherHistory, book string, recipes *kalshi.RecipeRegistry, clock func() time.Time) (forwardtrial.KalshiRun, error) {
 	if recipes == nil {
 		return forwardtrial.KalshiRun{}, errors.New("Kalshi trial admission needs a recipe registry")
 	}
@@ -76,6 +79,18 @@ func AdmitKalshiForwardTrials(ctx context.Context, store KalshiTrialAdmissionSto
 		default:
 			if check, d.Reason, err = kalshiLead(ctx, store, identity); err != nil {
 				return forwardtrial.KalshiRun{}, err
+			}
+			if c, ok := recipe.(kalshi.CalibratedRecipe); ok && d.Reason == "" {
+				if weather == nil {
+					return forwardtrial.KalshiRun{}, errors.New("Kalshi trial admission needs the forecast history to admit " + label)
+				}
+				ready, err := kalshi.CalibrationReady(ctx, weather, c.CalibrationNeed(), now)
+				if err != nil {
+					return forwardtrial.KalshiRun{}, err
+				}
+				if !ready {
+					d.Reason = forwardtrial.ReasonKalshiUncalibrated
+				}
 			}
 			if d.Reason == "" && run.Running >= forwardtrial.KalshiMaxRunning {
 				d.Reason = forwardtrial.ReasonKalshiFull

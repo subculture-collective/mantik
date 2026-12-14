@@ -1,0 +1,15 @@
+[Unit]
+Description=Mantik Kalshi forward-trial admission (one run a day)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# DATABASE_URL comes from the trial settings file; KALSHI_BOOK names the
+# Kalshi paper book. See docs/reference/forward-trials.md.
+Environment=KALSHI_BOOK=kalshi-paper
+EnvironmentFile=%h/.config/mantik/trial.env
+UMask=0077
+# A weather recipe waits until its calibration could support a quote, so
+# running daily admits it the day calibration is ready.
+ExecStart=%h/.local/bin/mantik forward-trials --action admit --venue kalshi --database-env DATABASE_URL --book ${KALSHI_BOOK}

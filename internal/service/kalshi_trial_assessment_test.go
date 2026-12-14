@@ -45,7 +45,7 @@ func TestKalshiCycleStopsATrialAtItsWindowEndAndAssessesIt(t *testing.T) {
 	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
 	s, w := newCycleFixture(t, at)
 	registry := makerOnlyRegistry(t)
-	run, err := AdmitKalshiForwardTrials(ctx, s, "kalshi", registry, func() time.Time { return at })
+	run, err := AdmitKalshiForwardTrials(ctx, s, calibratedWeather(t), "kalshi", registry, func() time.Time { return at })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestOverseeKalshiBookPromotesAPassAndReviewsItDaily(t *testing.T) {
 	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
 	s, _ := newCycleFixture(t, at)
 	registry := makerOnlyRegistry(t)
-	if _, err := AdmitKalshiForwardTrials(ctx, s, "kalshi", registry, func() time.Time { return at }); err != nil {
+	if _, err := AdmitKalshiForwardTrials(ctx, s, calibratedWeather(t), "kalshi", registry, func() time.Time { return at }); err != nil {
 		t.Fatal(err)
 	}
 	trials, _ := s.KalshiForwardTrials(ctx)
@@ -178,7 +178,7 @@ func TestOverseeKalshiBookWaitsForCapital(t *testing.T) {
 	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
 	s, _ := newCycleFixture(t, at)
 	registry, _ := kalshi.DefaultRecipeRegistry()
-	if _, err := AdmitKalshiForwardTrials(ctx, s, "kalshi", registry, func() time.Time { return at }); err != nil {
+	if _, err := AdmitKalshiForwardTrials(ctx, s, calibratedWeather(t), "kalshi", registry, func() time.Time { return at }); err != nil {
 		t.Fatal(err)
 	}
 	trials, _ := s.KalshiForwardTrials(ctx)

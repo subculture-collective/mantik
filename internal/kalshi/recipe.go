@@ -604,3 +604,8 @@ func (r *WeatherMakerRecipe) Decide(s RecipeSnapshot) ([]RecipeDecision, error) 
 	}
 	return decisions, nil
 }
+
+// CalibrationNeed is the maker policy's calibration rule.
+func (r *WeatherMakerRecipe) CalibrationNeed() CalibrationNeed {
+	return CalibrationNeed{ModelVersion: r.params.ModelVersion, MinimumBucketSettled: r.params.Policy.MinimumBucketSettled, MinimumProbability: r.params.Policy.MinimumProbability}
+}

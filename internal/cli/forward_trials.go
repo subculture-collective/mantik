@@ -98,7 +98,7 @@ func runForwardTrials(ctx context.Context, args []string, out, errOut io.Writer)
 			if err != nil {
 				return err
 			}
-			run, err := service.AdmitKalshiForwardTrials(ctx, store, *book, recipes, nil)
+			run, err := service.AdmitKalshiForwardTrials(ctx, store, store, *book, recipes, nil)
 			if err != nil {
 				return err
 			}

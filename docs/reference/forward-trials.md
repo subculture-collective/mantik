@@ -507,12 +507,21 @@ and skips, with the reason:
   concluded check did not pass the filter. A failed run concludes nothing,
   so the check before it counts. With no check the reason is "has no lead";
   after a `dropped` check it is "dropped it";
+- a weather recipe (the maker and the two-sided recipe) until its forecast
+  model could support a quote: some calibration bucket it may quote in, one
+  lying wholly from its minimum probability to 1 minus it (10% to 90% by
+  default), must hold the settled forecasts the recipe needs, 20 by default
+  ([#423](https://github.com/subculture-collective/mantik/issues/423)).
+  Until then the recipe could not place a quote, so a trial would spend its
+  window idle and still count towards `K`. The check reads the same
+  retained forecasts and results as `GET /v1/kalshi/calibration`;
 - any recipe once 8 Kalshi trials are running. A trial runs until its
   outcome deadline;
 - any recipe when the book's unallocated balance is below $1,000.
 
 A recipe the history check cannot run (the weather maker, which needs past
-forecasts) is admitted on its declaration alone. The limits are the owner's
+forecasts) is admitted on its declaration alone once its calibration is
+ready. The limits are the owner's
 decision of 2026-12-13: a $10,000 book, $1,000 a trial, at most 8 at once.
 
 For each admitted recipe, admission records the declaration and then opens
@@ -520,6 +529,25 @@ the sleeve, so the declaration comes before the sleeve's first intent. The
 cycle runs the recipe in the sleeve from its next run. If the sleeve open is
 lost (a crash, or another writer saved the book first), the next admission
 finds the declaration without its sleeve and opens it.
+
+### Daily Kalshi admission
+
+`scripts/systemd/mantik-kalshi-admit.timer` runs the Kalshi admission every
+day at 11:00 New York time on the paper book `kalshi-paper` (set
+`KALSHI_BOOK` in a drop-in to change it). It reads `DATABASE_URL` from
+`~/.config/mantik/trial.env` and needs no Alpaca account. The run's JSON,
+with every recipe's decision and reason, goes to the unit's journal
+(`journalctl --user -u mantik-kalshi-admit`).
+
+```bash
+cp scripts/systemd/mantik-kalshi-admit.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now mantik-kalshi-admit.timer
+```
+
+To stop admitting Kalshi trials, disable the timer. Running trials go on;
+to stop them trading, pause the book with
+`mantik kalshi-book --action pause --book kalshi-paper`.
 
 ### The declaration
 

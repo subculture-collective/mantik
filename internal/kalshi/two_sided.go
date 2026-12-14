@@ -355,3 +355,8 @@ func (r *TwoSidedRecipe) Decide(s RecipeSnapshot) ([]RecipeDecision, error) {
 	}
 	return decisions, nil
 }
+
+// CalibrationNeed is the two-sided recipe's calibration rule.
+func (r *TwoSidedRecipe) CalibrationNeed() CalibrationNeed {
+	return CalibrationNeed{ModelVersion: r.params.ModelVersion, MinimumBucketSettled: r.params.MinimumBucketSettled, MinimumProbability: r.params.MinimumProbability}
+}
