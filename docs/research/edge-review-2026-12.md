@@ -242,3 +242,42 @@ outputs before correction.
   the waits. Weather and claims have ten-minute timeouts per cycle, while the collector uses its interval. Concurrent
   clients can still collide. I found no evidence of a timeout producing
   an accepted future observation.
+
+### Shared Kalshi request limit (#494)
+
+Keep the current waits and worker deadlines. A brief collision cost one
+second and lost no book in this fixture. A longer refusal did lose a
+snapshot, because the fifth request failed while plenty of cycle time
+remained. Extending the deadline alone would leave that failure unchanged.
+
+Reproduce with `mise exec -- go test ./internal/service -run TestKalshiSharedPacing -v -count=1`.
+The test runs three worker cycles concurrently on Go's virtual clock.
+Each client starts requests at least 250 ms apart. Weather takes the one
+available request in the first window. The in-memory HTTP handler refuses
+all other requests until the window ends, then admits every request.
+The fixture has one book due, no claims candidates, no external claims
+feed reads, a two-second book delay and an unavailable New York station.
+Counts include all responses, including the station error when reached.
+
+| First cycle | Requests (429s) | Weather / 600 s | Claims / 600 s | Collection / 900 s | Missed books |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 s window | 35 (3) | 7.25 s | 1 s | 4 s | 0 of 1 |
+| 16 s window | 16 (15) | 15.25 s | 15 s | 15 s | 1 of 1 |
+| 16 s window, cancel at 2 s | 7 (6) | 2 s | 2 s | 2 s | 1 of 1 |
+
+Weather's second request starts 250 ms after the other workers' first
+attempts. Each blocked request waits 1, 2, 4 and 8 seconds unless canceled.
+Cancellation during the second wait prevented a third attempt. The journal
+retained every response, including the refused bodies and observation times.
+
+After either interruption the test runs the same workers again at minute
+15. Those cycles took 32 more requests with no refusals. Weather reached
+the failed station in 6.25 s and wrote no prediction. Claims completed
+immediately and collection took 3 s. The book became visible 2.75 s into
+that cycle, when the delayed response arrived. A query one microsecond
+earlier still saw no book. Recovery did not backfill the missing snapshot.
+
+This small synthetic workload cannot estimate live collision frequency or
+rule out cumulative delays across many markets. If repeated fifth refusals
+coincide with missing books in recorded runs, test staggered starts against
+the same workload before changing pacing. Keep the original cutoffs.
