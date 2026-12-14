@@ -1,7 +1,8 @@
 # Kalshi economic-release source (#400)
 
-**Status: recommended 2026-12-13; waiting on the owner (decision 6 in
-`docs/plans/kalshi-decision-engine.md`).** Observed 2026-12-13 (New York). Only
+**Status: approved by the owner 2026-12-13 (#400; decision 6 in
+`docs/plans/kalshi-decision-engine.md`). Built in #419: see
+[the claims reference](../reference/kalshi-claims.md).** Observed 2026-12-13 (New York). Only
 public pages, Kalshi's unauthenticated read API and public data files were
 read. No account, key or contact address was used, and no request carried a
 name or email. No forecast was computed and nothing was traded.

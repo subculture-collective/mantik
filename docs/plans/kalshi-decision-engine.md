@@ -131,6 +131,12 @@ fetches), and monthly releases settle too rarely to calibrate from Mantik's
 own forecasts. A spike picks a free source whose own published history can
 calibrate it, and the owner approves it.
 
+The owner approved weekly initial jobless claims (`KXJOBLESSCLAIMS`, #400).
+A worker (`serve --kalshi-claims`, #419) forecasts each open market once the
+prior week's advance figure is out and records Kalshi's official result; its
+calibration reports Mantik's own forecasts apart from a replay over DOL's
+history ([reference](../reference/kalshi-claims.md)).
+
 ### Recipes
 
 Each Kalshi strategy is a versioned recipe in code: its parameters, the
@@ -212,7 +218,7 @@ economic source is still chosen by the spike in Epic PE.
 | 3 | Paper size | $10,000 book; $1,000 per trial; at most 8 trials at once; a promoted sleeve at most 20% of the book. |
 | 4 | Assessment | `prospective-kalshi-event-v1` as above: 60 events, t at α / K, drawdown within 30%, 126-session window. |
 | 5 | Shared programme | Kalshi trials count in the same `K` as stock trials. |
-| 6 | Economic source | Recommended; waiting on the owner (#400): weekly initial jobless claims (`KXJOBLESSCLAIMS`), forecast from DOL data, publication rule `dol-claims-advance-thursday-0830-ny-v1`. Runner-up: the Cleveland Fed CPI nowcast. See [the research note](../research/kalshi-economic-source.md). |
+| 6 | Economic source | Approved by the owner 2026-12-13 (#400): weekly initial jobless claims (`KXJOBLESSCLAIMS`), forecast from DOL data, publication rule `dol-claims-advance-thursday-0830-ny-v1`. Runner-up: the Cleveland Fed CPI nowcast. See [the research note](../research/kalshi-economic-source.md). |
 
 ## Build order
 

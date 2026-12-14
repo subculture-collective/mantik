@@ -44,18 +44,19 @@ func (c *Client) Close() error {
 	return c.journal.Close()
 }
 
-func (c *Client) capture(path string, status int, raw []byte, at time.Time, partial bool) error {
+func (c *Client) capture(path, form string, status int, raw []byte, at time.Time, partial bool) error {
 	if c.journal == nil {
 		return nil
 	} // Low-level fetches can be inspected without collection.
 	data, err := json.Marshal(struct {
 		Path       string
+		Form       string `json:",omitempty"`
 		Status     int
 		ObservedAt time.Time
 		Partial    bool
 		SHA256     string
 		Raw        []byte
-	}{path, status, at, partial, digest(raw), raw})
+	}{path, form, status, at, partial, digest(raw), raw})
 	if err != nil {
 		return err
 	}

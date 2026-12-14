@@ -55,7 +55,8 @@ receipt remain outside Git at `/tmp/mantik-wave1-kalshi-evidence/`.
 Full collection and storage contracts are checked
 with loopback fakes and disposable PostgreSQL.
 [Weather probability and calibration](kalshi-weather.md) is a separate opt-in
-research path. Trading authority and a separate notional fill simulator remain
+research path, and so are [jobless-claims forecasts](kalshi-claims.md).
+Trading authority and a separate notional fill simulator remain
 later work.
 
 ## The collection worker

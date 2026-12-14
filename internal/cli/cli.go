@@ -410,6 +410,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	var scan marketScanFlags
 	var check theoryCheckFlags
 	var weather kalshiWeatherFlags
+	var claims kalshiClaimsFlags
 	var collect kalshiCollectFlags
 	var cycle kalshiCycleFlags
 	var exportDataset, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool
@@ -428,6 +429,8 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		fs.StringVar(&check.cash, "theory-check-cash", "", "opening cash of each history-check run in dollars (default 1000)")
 		fs.BoolVar(&weather.enabled, "kalshi-weather", false, "forecast each supported next-day Kalshi weather market from 10:00 New York time and record Kalshi's result after it settles; research only, no trading authority")
 		fs.StringVar(&weather.journal, "kalshi-weather-journal", "", "dedicated absolute private journal for the weather worker's Kalshi, NOAA and Open-Meteo responses")
+		fs.BoolVar(&claims.enabled, "kalshi-claims", false, "forecast each open weekly jobless-claims Kalshi market (KXJOBLESSCLAIMS) once the prior week's advance figure is out, read DOL's weekly claims report daily, and record Kalshi's result after it settles; research only, no trading authority")
+		fs.StringVar(&claims.journal, "kalshi-claims-journal", "", "dedicated absolute private journal for the claims worker's Kalshi and DOL responses")
 		fs.BoolVar(&collect.enabled, "kalshi-collect", false, "collect every page of open Kalshi markets, each market's event and its current book for each series in scope on an interval; public data only, no trading authority")
 		fs.StringVar(&collect.series, "kalshi-series", strings.Join(service.DefaultKalshiCollectSeries, ","), "comma-separated Kalshi series tickers the collection worker reads")
 		fs.StringVar(&collect.journal, "kalshi-journal", "", "dedicated absolute private journal for the collection worker's Kalshi responses")
@@ -487,7 +490,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return errors.New("unexpected positional arguments")
 	}
 	if args[0] == "serve" {
-		return serve(ctx, listen, feedPolicyPath, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention, corporateJournalPath, corporateJournalID, references, daily, socialBluesky, secCopy, followPaper, followExit, paperAccount, scan, check, weather, collect, cycle)
+		return serve(ctx, listen, feedPolicyPath, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention, corporateJournalPath, corporateJournalID, references, daily, socialBluesky, secCopy, followPaper, followExit, paperAccount, scan, check, weather, claims, collect, cycle)
 	}
 	if args[0] == "replay" {
 		if exportDataset {
@@ -611,7 +614,7 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 
 type referenceJournals struct{ polygonPath, polygonID, issuerPath, issuerID string }
 
-func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool, corporateJournalPath, corporateJournalID string, references referenceJournals, daily dailyBarFlags, socialBluesky socialBlueskyFlags, secCopyFlags secCopyFlags, followPaper followPaperFlags, followExit followExitFlags, paperAccount paperAccountFlags, scan marketScanFlags, check theoryCheckFlags, weather kalshiWeatherFlags, collect kalshiCollectFlags, cycle kalshiCycleFlags) error {
+func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, automaticEvaluations, automaticSocialResearch, automaticDecisions, automaticRetention bool, corporateJournalPath, corporateJournalID string, references referenceJournals, daily dailyBarFlags, socialBluesky socialBlueskyFlags, secCopyFlags secCopyFlags, followPaper followPaperFlags, followExit followExitFlags, paperAccount paperAccountFlags, scan marketScanFlags, check theoryCheckFlags, weather kalshiWeatherFlags, claims kalshiClaimsFlags, collect kalshiCollectFlags, cycle kalshiCycleFlags) error {
 	bars, dailyJournal, err := openDailyBars(daily)
 	if err != nil {
 		return err
@@ -640,6 +643,13 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	}
 	if weatherClient != nil {
 		defer func() { _ = weatherClient.Close() }()
+	}
+	claimsWorker, claimsClient, err := openKalshiClaims(claims)
+	if err != nil {
+		return err
+	}
+	if claimsClient != nil {
+		defer func() { _ = claimsClient.Close() }()
 	}
 	collectWorker, collectClient, err := openKalshiCollect(collect)
 	if err != nil {
@@ -790,6 +800,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 		MarketScan:    scanWorker,
 		TheoryCheck:   checkWorker,
 		KalshiWeather: weatherWorker,
+		KalshiClaims:  claimsWorker,
 		KalshiCollect: collectWorker,
 		KalshiCycle:   cycleWorker,
 	}
@@ -885,6 +896,12 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	} else {
 		close(weatherDone)
 	}
+	claimsDone := make(chan struct{})
+	if claimsWorker != nil {
+		go func() { defer close(claimsDone); claimsWorker.Run(workerCtx, store, service.WallClock{}) }()
+	} else {
+		close(claimsDone)
+	}
 	collectDone := make(chan struct{})
 	if collectWorker != nil {
 		go func() { defer close(collectDone); collectWorker.Run(workerCtx, store, service.WallClock{}) }()
@@ -940,6 +957,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 		<-scanDone
 		<-checkDone
 		<-weatherDone
+		<-claimsDone
 		<-collectDone
 		<-cycleDone
 		<-retentionDone

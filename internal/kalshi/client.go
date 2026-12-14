@@ -250,17 +250,36 @@ func (c *Client) fetch(ctx context.Context, path string) ([]byte, time.Time, err
 }
 
 func (c *Client) fetchURL(ctx context.Context, target string) ([]byte, time.Time, error) {
+	return c.fetchRequest(ctx, target, "")
+}
+
+// fetchForm posts a form, for a public report that answers only to a form
+// such as DOL's weekly claims report. The journal keeps the form with the
+// response.
+func (c *Client) fetchForm(ctx context.Context, target string, form url.Values) ([]byte, time.Time, error) {
+	return c.fetchRequest(ctx, target, form.Encode())
+}
+
+func (c *Client) fetchRequest(ctx context.Context, target, form string) ([]byte, time.Time, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, time.Time{}, err
 	}
 	if err := c.wait(ctx); err != nil {
 		return nil, time.Time{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	method, accept := http.MethodGet, "application/json"
+	var body io.Reader
+	if form != "" {
+		method, accept, body = http.MethodPost, "application/xml", strings.NewReader(form)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	req.Header.Set("Accept", "application/json")
+	if form != "" {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", "Go-http-client/1.1 Mantik-weather-research/1.0 (https://github.com/subculture-collective/mantik)")
 	res, err := c.http.Do(req)
 	if err != nil {
@@ -273,7 +292,7 @@ func (c *Client) fetchURL(ctx context.Context, target string) ([]byte, time.Time
 	if len(raw) > 1<<20 {
 		raw = raw[:1<<20]
 	}
-	if captureErr := c.capture(target, res.StatusCode, raw, at, partial); captureErr != nil {
+	if captureErr := c.capture(target, form, res.StatusCode, raw, at, partial); captureErr != nil {
 		return nil, time.Time{}, fmt.Errorf("%w: %w", ErrCapture, captureErr)
 	}
 	if partial {

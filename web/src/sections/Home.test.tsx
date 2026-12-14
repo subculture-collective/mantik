@@ -161,7 +161,7 @@ describe("Home", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ok(overviewOf("unreadable"))));
     renderHome();
     expect(await screen.findByText("Alpaca refused the request.")).toBeTruthy();
-    expect(screen.getByLabelText("Account and market").textContent).toMatch(/^market (open|closed|overnight trading)|^(pre-market|after hours)/);
+    expect(screen.getByLabelText("Account and market").textContent).toMatch(/^(market (open|closed)|overnight trading|pre-market|after hours)/);
     expect(screen.getByText(/Cannot read the paper account/)).toBeTruthy();
   });
 

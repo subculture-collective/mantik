@@ -103,7 +103,10 @@ quotes and zero fees or slippage.
   weather-market rules and order-book observations for point-in-time reads.
   [Weather probabilities](docs/reference/kalshi-weather.md) retain pre-close
   next-day forecasts and report Brier scores and buckets after final settlement;
-  `serve --kalshi-weather` forecasts and settles them on a schedule, and
+  `serve --kalshi-weather` forecasts and settles them on a schedule,
+  [jobless-claims forecasts](docs/reference/kalshi-claims.md)
+  (`serve --kalshi-claims`) do the same for the weekly `KXJOBLESSCLAIMS`
+  markets, and
   `serve --kalshi-collect` stores markets, events, books and trade prints
   every 15 minutes, and the official result of every market Mantik holds,
   quotes or forecast.
@@ -294,6 +297,7 @@ The background workers are off by default. Each is a `mantik serve` flag:
 | `--market-scan` + `--market-scan-credentials-file` + `--market-scan-journal` | Scans the listed US market after each session's close, stores a year of daily bars for every listed stock and ranks the liquid ones for research; no trading authority ([reference](docs/reference/market-scan.md)) |
 | `--theory-check` + `--market-scan-credentials-file` + `--theory-check-journal` | Runs each kept theory through the engine on about five years of daily bars and records it as a lead or dropped; a filter for research, not evidence, with no trading authority. Shares the market scan's credentials file, which it may use without `--market-scan`; `--theory-check-cash` sets each run's opening cash (default 1000) ([reference](docs/reference/theory-check.md)) |
 | `--kalshi-weather` + `--kalshi-weather-journal` | Forecasts each supported next-day Kalshi weather market once, from 10:00 New York time, and records Kalshi's result after the market settles, so the weather model's calibration grows by itself; reads public data without credentials and has no trading authority ([reference](docs/reference/kalshi-weather.md#the-weather-worker)) |
+| `--kalshi-claims` + `--kalshi-claims-journal` | Forecasts each open weekly jobless-claims market (`KXJOBLESSCLAIMS`) once the prior week's advance figure is out, reads DOL's weekly claims report daily, and records Kalshi's official result; reads public data without credentials and has no trading authority ([reference](docs/reference/kalshi-claims.md#the-claims-worker)) |
 | `--kalshi-collect` + `--kalshi-journal` | Collects every page of open Kalshi markets, each market's event (fee terms, mutual exclusivity) and its current book for each series in `--kalshi-series` (default `KXHIGHCHI,KXHIGHNY`) every `--kalshi-collect-interval` (default 15m); reads public data without credentials and has no trading authority ([reference](docs/reference/kalshi-data.md#the-collection-worker)) |
 | `--kalshi-cycle` + `--kalshi-cycle-book` | Runs every sleeve of the named Kalshi paper book every `--kalshi-cycle-interval` (default 15m): taker fills against the next recorded book, expiry, settlement from official results, then each sleeve's recipe under its caps, stale-data limits, daily loss brakes and the owner's pause; reads stored records only, calls no model and places no real order ([reference](docs/reference/kalshi-book.md#the-cycle)) |
 | `--paper-account-credentials-file` + `--paper-account-id` | Shows the Alpaca paper account and stock prices in the terminal app, read-only ([reference](docs/reference/alpaca-paper.md#account-view)) |

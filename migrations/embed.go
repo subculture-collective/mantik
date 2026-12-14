@@ -524,3 +524,9 @@ var KalshiForwardTrials string
 //
 //go:embed 0148_kalshi_trial_outcomes.sql
 var KalshiTrialOutcomes string
+
+// KalshiClaims records the weekly jobless-claims source fetches and values
+// and the claims worker's pre-close forecasts, append-only.
+//
+//go:embed 0149_kalshi_claims.sql
+var KalshiClaims string

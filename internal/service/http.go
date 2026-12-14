@@ -61,6 +61,11 @@ type ServiceOptions struct {
 	// readiness is reported under kalshi_weather; when nil the capability
 	// is not_configured. The calibration report stays readable either way.
 	KalshiWeather *KalshiWeatherWorker
+	// KalshiClaims forecasts weekly jobless-claims markets and records their
+	// official results. Its readiness is reported under kalshi_claims; when
+	// nil the capability is not_configured. The calibration report stays
+	// readable either way.
+	KalshiClaims *KalshiClaimsWorker
 	// KalshiCollect collects Kalshi markets, events and books on an
 	// interval. Its readiness is reported under kalshi_collection; when nil
 	// the capability is not_configured.
@@ -79,7 +84,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	policy, acquisitions, references, bars, bluesky, secCopy := opts.Policy, opts.Acquisitions, opts.References, opts.Daily, opts.Bluesky, opts.SecCopy
 	paperBroker := opts.PaperBroker
 	followExit := opts.FollowExit
-	workers := readinessWorkers{bars: bars, bluesky: bluesky, secCopy: secCopy, secMarket: opts.SecMarket, followExit: followExit, marketScan: opts.MarketScan, theoryCheck: opts.TheoryCheck, kalshiWeather: opts.KalshiWeather, kalshiCollect: opts.KalshiCollect, kalshiCycle: opts.KalshiCycle}
+	workers := readinessWorkers{bars: bars, bluesky: bluesky, secCopy: secCopy, secMarket: opts.SecMarket, followExit: followExit, marketScan: opts.MarketScan, theoryCheck: opts.TheoryCheck, kalshiWeather: opts.KalshiWeather, kalshiClaims: opts.KalshiClaims, kalshiCollect: opts.KalshiCollect, kalshiCycle: opts.KalshiCycle}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/feed-readiness-policy", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, struct {
@@ -99,6 +104,7 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	theoryRoutes(mux, store, clock)
 	theoryCheckRoutes(mux, store)
 	kalshiWeatherRoutes(mux, store, clock)
+	kalshiClaimsRoutes(mux, store, clock)
 	kalshiOpportunityRoutes(mux, store)
 	kalshiViewRoutes(mux, store, clock, opts.KalshiCycle.Book())
 	theoryRecordRoutes(mux, store, clock)

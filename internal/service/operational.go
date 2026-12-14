@@ -23,6 +23,7 @@ type readinessWorkers struct {
 	marketScan    *MarketScanWorker
 	theoryCheck   *TheoryCheckWorker
 	kalshiWeather *KalshiWeatherWorker
+	kalshiClaims  *KalshiClaimsWorker
 	kalshiCollect *KalshiCollectWorker
 	kalshiCycle   *KalshiCycleWorker
 }
@@ -36,6 +37,7 @@ func (k readinessWorkers) apply(at time.Time, storageOK bool, report *domain.Rea
 	applyCapability("market_scan", k.marketScan.Readiness(at), storageOK, report)
 	applyCapability(TheoryCheckCapability, k.theoryCheck.Readiness(at), storageOK, report)
 	applyCapability(KalshiWeatherCapability, k.kalshiWeather.Readiness(at), storageOK, report)
+	applyCapability(KalshiClaimsCapability, k.kalshiClaims.Readiness(at), storageOK, report)
 	applyCapability(KalshiCollectionCapability, k.kalshiCollect.Readiness(at), storageOK, report)
 	applyCapability(KalshiCycleCapability, k.kalshiCycle.Readiness(at), storageOK, report)
 }
