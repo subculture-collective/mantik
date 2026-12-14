@@ -213,9 +213,8 @@ outputs before correction.
   retained activities and defers future fills. The model's 24-hour guard
   (`internal/account/incubation.go:161`) alone could accept a 20:00 UTC
   November 2 order filled November 3 at 19:59 UTC. [Alpaca DAY orders](https://docs.alpaca.markets/us/reference/postorder)
-  ordinarily expire at the regular close. I did not demonstrate a scored
-  next-session fill. Late episodes face a separate one-minute benchmark
-  check. Preserve broker reconciliation even when excluding evidence.
+  ordinarily expire at the regular close. [Synthetic replay for #485](#day-fill-replay)
+  found that a fill just after close can still score.
 * Allocation (`internal/allocation/distributor.go:235–248`), eight-trial
   and 64-symbol admission (`internal/forwardtrial/admit/select.go:102–104`),
   quote and balance checks, protective expiry and sleeve-specific exits
@@ -242,3 +241,39 @@ outputs before correction.
   the waits. Weather and claims have ten-minute timeouts per cycle, while the collector uses its interval. Concurrent
   clients can still collide. I found no evidence of a timeout producing
   an accepted future observation.
+
+## DAY fill replay
+
+[Issue #485](https://github.com/subculture-collective/mantik/issues/485)
+used separate fake Alpaca and in-memory V2 fixtures. These results describe
+synthetic activity only. No broker observation establishes that Alpaca
+would produce any of these out-of-session fills.
+
+**Venue accounting.** In `TestDayPartialActivityAcrossCloses`, a $2,000 book
+buys four of ten SPY shares at $100 with a $0.25 commission. The remainder
+expires. Duplicate activity in the response and a second sync leave exactly
+one fill, $1,599.75 cash, four shares and no pending order, as expected.
+The retained source hash and execution time match the original activity.
+The first sync is 25 hours after submission. Cases include November 2,
+2026 at 20:00 UTC to November 3 at 19:59 UTC, crossings of the October 30
+20:00 UTC and November 2 21:00 UTC regular closes, and fills on either side
+of the November 27 18:00 UTC early close.
+
+**Qualification.** The V2 fixtures use elapsed execution times from order
+placement. The cost model accepts 23h59m. V2 measures one minute from the
+benchmark observation to execution. A protective exit uses its own quote
+clock and the latest collected index. The separate service counterfactual
+models market exits and does not reconcile these broker activities.
+
+| Synthetic case | Expected | Observed |
+| --- | --- | --- |
+| Protective exit after 23h59m | Exclude both legs | One excluded episode, four scored fills, $0.004 fees |
+| Entry after 23h59m, still open | Keep sleeve occupied | `unavailable`, `unclosed_or_overlapping_exposure`, no credit |
+| Exit executed 14 seconds before close, reported 25 hours later | Count both legs | Six scored fills, $0.006 fees |
+| Exit placed 15 seconds before close, executed 15 seconds after | Exclude both legs | Six scored fills, $0.006 fees, [regression #495](https://github.com/subculture-collective/mantik/issues/495) |
+
+All three closed cases return `forward_v2_consistency_passed` with fixture
+credit. Two earlier winning episodes remain. The post-close execution
+changes the scored sample without changing the verdict in this fixture.
+
+Run `mise exec -- go test ./internal/cappedbook ./internal/storage -run 'TestDayPartialActivityAcrossCloses|TestForwardAssessmentV2(DailyAlpha|OpenLateEpisodeDoesNotAbort)' -count=1`.
