@@ -270,7 +270,7 @@ models market exits and does not reconcile these broker activities.
 | Protective exit after 23h59m | Exclude both legs | One excluded episode, four scored fills, $0.004 fees |
 | Entry after 23h59m, still open | Keep sleeve occupied | `unavailable`, `unclosed_or_overlapping_exposure`, no credit |
 | Exit executed 14 seconds before close, reported 25 hours later | Count both legs | Six scored fills, $0.006 fees |
-| Exit placed 15 seconds before close, executed 15 seconds after | Exclude both legs | Six scored fills, $0.006 fees, [regression #495](https://github.com/subculture-collective/mantik/issues/495) |
+| Exit placed 15 seconds before close, executed 15 seconds after | Exclude both legs | Originally six scored fills, now four and $0.004 in scored fees after [regression #495](https://github.com/subculture-collective/mantik/issues/495) |
 
 All three closed cases return `forward_v2_consistency_passed` with fixture
 credit. Two earlier winning episodes remain. The post-close execution

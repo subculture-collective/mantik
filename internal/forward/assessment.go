@@ -138,10 +138,12 @@ type Assessment struct {
 	QualificationCredit                                                  bool
 	SHA256                                                               string
 	// v2-only evidence (empty for v1 assessments, preserving their bytes).
-	ExcludedDays int    `json:",omitempty"`
-	AlphaT       string `json:",omitempty"`
-	CombinedT    string `json:",omitempty"`
-	CriticalT    string `json:",omitempty"`
+	// ExecutionClock is absent on assessments made before session-close checks.
+	ExecutionClock string `json:",omitempty"`
+	ExcludedDays   int    `json:",omitempty"`
+	AlphaT         string `json:",omitempty"`
+	CombinedT      string `json:",omitempty"`
+	CriticalT      string `json:",omitempty"`
 	// Forward-only evidence (empty for v1 and v2 assessments, preserving
 	// their bytes). TrialID names the assessed forward trial. Programme lists
 	// the trial IDs counted under ProgrammeRule, so ProgrammeTotal is the K

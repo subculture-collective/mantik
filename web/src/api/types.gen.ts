@@ -1099,7 +1099,9 @@ export namespace forward {
     SHA256: string;
     /**
      * v2-only evidence (empty for v1 assessments, preserving their bytes).
+     * ExecutionClock is absent on assessments made before session-close checks.
      */
+    ExecutionClock?: string;
     ExcludedDays?: number /* int */;
     AlphaT?: string;
     CombinedT?: string;

@@ -11,6 +11,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategytrial"
+	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -189,7 +190,7 @@ func validateQualifiedAdmissions(ctx context.Context, s account.CappedState, c a
 			}
 		}
 		actual := evaluateAssessmentForGate(p, w, prefix, starts, false, q.At, g, in)
-		if !sameGate(actual, *q) {
+		if !sameGrant(actual, *q) {
 			return forward.ErrInvalid
 		}
 	}
@@ -248,4 +249,15 @@ func loadQualificationStarts(ctx context.Context, q cappedQuery, family string) 
 		starts = append(starts, s)
 	}
 	return starts, rows.Err()
+}
+
+// Compare an older grant in its original wire format, but always recompute
+// with current custody rules. A changed sample cannot authorize allocation.
+func sameGrant(actual, recorded forward.Assessment) bool {
+	if recorded.ExecutionClock == "" && actual.ExecutionClock != "" {
+		actual.ExecutionClock = ""
+		actual.SHA256 = ""
+		actual.SHA256 = workerplan.Hash(actual)
+	}
+	return sameGate(actual, recorded)
 }

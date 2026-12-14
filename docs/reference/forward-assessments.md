@@ -168,6 +168,18 @@ benchmark observation excludes its whole flat-to-flat episode and adds one to
 `ExcludedDays`; a position opened by a late fill must close before the window can
 conclude.
 
+New daily-alpha and forward-only assessments record `ExecutionClock`
+as `nyse-day-close-v1`. The same exclusion applies when a DAY fill
+executes after the order session’s [scheduled equity close](https://www.nyse.com/trade/hours-calendars),
+even inside the minute. Use New York time, 16:00 normally and 13:00 on
+trading days falling on July 3, the Friday after Thanksgiving or December
+24. The closing instant counts. Report arrival does not move execution.
+This schedule cannot detect emergency intraday closures.
+
+Journal fills, charges, positions and past assessments remain intact. Before
+using an older grant, recompute with the new clock and compare in the old
+format. A changed sample blocks reuse even if the verdict agrees.
+
 ## Policy prospective-forward-only-v1
 
 Only forward-trial admission declares this policy, for a trial's own window.

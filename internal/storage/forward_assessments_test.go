@@ -881,8 +881,7 @@ func TestForwardAssessmentV2DailyAlpha(t *testing.T) {
 	if a.Reason == "benchmark_custody_unavailable" || a.Reason == "incubation_or_unclassified_fill_in_window_owner" {
 		t.Fatalf("late fill voided the window: %s", a.Reason)
 	}
-	// Characterize current scoring. The post-close case documents the
-	// defect from #485 until session-aware exclusion is implemented.
+	// A post-close fill excludes the episode even inside benchmark custody.
 	for _, tc := range []struct {
 		name         string
 		exit, report time.Duration
@@ -890,12 +889,28 @@ func TestForwardAssessmentV2DailyAlpha(t *testing.T) {
 		fees         string
 	}{
 		{"next session protective exit", 23*time.Hour + 59*time.Minute, 0, 1, "0.004000000000"},
-		{"within custody across close", 30 * time.Second, 0, 0, "0.006000000000"},
+		{"within custody across close", 30 * time.Second, 0, 1, "0.004000000000"},
 		{"valid delayed report", time.Second, 25 * time.Hour, 0, "0.006000000000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, w, b, d := build(t, time.Second, tc.exit, tc.report)
 			result := evaluateForwardV2(p, w, b, starts, false, d.OutcomeDeadline, &gateT, 8)
+			if result.ExecutionClock != "nyse-day-close-v1" {
+				t.Fatal(result.ExecutionClock)
+			}
+			old := result
+			old.ExecutionClock, old.SHA256 = "", ""
+			old.SHA256 = workerplan.Hash(old)
+			if !sameGrant(result, old) {
+				t.Fatal("unchanged legacy assessment refused")
+			}
+			if tc.name == "within custody across close" {
+				old.ExcludedDays, old.Fees, old.SHA256 = 0, "0.006000000000", ""
+				old.SHA256 = workerplan.Hash(old)
+				if sameGrant(result, old) {
+					t.Fatal("changed sample authorized a grant")
+				}
+			}
 			if result.ExcludedDays != tc.excluded || result.Fees != tc.fees || len(result.FillSHA256) != 6-2*tc.excluded || result.Reason != "forward_v2_consistency_passed" || !result.QualificationCredit {
 				t.Fatalf("excluded=%d fees=%s fills=%d credit=%t reason=%s", result.ExcludedDays, result.Fees, len(result.FillSHA256), result.QualificationCredit, result.Reason)
 			}
@@ -914,5 +929,18 @@ func TestForwardAssessmentRehearsalNeverPasses(t *testing.T) {
 	a := evaluateForward(p, w, b, starts, false, d.OutcomeDeadline)
 	if a.Status != "rehearsal_complete" || a.QualificationCredit {
 		t.Fatalf("rehearsal converted wrongly: status=%s credit=%v reason=%s", a.Status, a.QualificationCredit, a.Reason)
+	}
+}
+
+func TestDayCloseBoundary(t *testing.T) {
+	for _, stamp := range []string{"2026-11-02T21:00:00Z", "2026-07-02T20:00:00Z", "2026-11-27T18:00:00Z", "2026-12-24T18:00:00Z", "2028-07-03T17:00:00Z", "2026-11-20T21:00:00Z"} {
+		closeAt, err := time.Parse(time.RFC3339, stamp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		order := closeAt.Add(-15 * time.Second)
+		if afterDayClose(order, closeAt) || !afterDayClose(order, closeAt.Add(time.Nanosecond)) {
+			t.Fatal(stamp)
+		}
 	}
 }

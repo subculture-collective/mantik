@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
@@ -77,6 +78,7 @@ func evaluateDailyAlpha(p forward.AssessmentPlanRecord, w forward.Record, b acco
 		policy = forward.AssessmentPolicyForwardOnly
 	}
 	a := forward.Assessment{PlanID: p.Plan.ID, DeclarationID: d.ID, StrategyID: d.StrategyID, SleeveID: d.SleeveID, Policy: policy, At: at.UTC(), Status: "unavailable", PlanSHA256: p.SHA256, WindowSHA256: w.SHA256, SourceSHA256: w.SourceSHA256, JournalVersion: b.Version, JournalSHA256: workerplan.Hash(b), SearchStarts: starts, SearchTotal: int64(len(starts)), FamilySHA256: workerplan.Hash(starts), FillSHA256: []string{}}
+	a.ExecutionClock = "nyse-day-close-v1"
 	if mode.forwardOnly {
 		a.TrialID, a.ProgrammeRule, a.Programme, a.ProgrammeTotal = mode.trialID, forward.ProgrammeRule, slices.Clone(mode.programme), len(mode.programme)
 	}
@@ -177,7 +179,8 @@ func evaluateDailyAlpha(p forward.AssessmentPlanRecord, w forward.Record, b acco
 			// Late fills (past the one-minute benchmark custody) exclude
 			// their whole day in the grouping pre-pass below, instead of
 			// voiding the window (#167).
-			late := e.Fill.At.Sub(plan.Qualification.Benchmark.ObservedAt) > time.Minute
+			late := e.Fill.At.Sub(plan.Qualification.Benchmark.ObservedAt) > time.Minute ||
+				afterDayClose(o.At, e.Fill.At)
 			if !late && (plan.Qualification.Benchmark.Validate(plan.Rebalance.At) != nil || plan.Qualification.Benchmark.StrategyID != d.Benchmark.StrategyID) {
 				return finish("benchmark_custody_unavailable")
 			}
@@ -679,4 +682,18 @@ func evaluateAssessmentForGate(p forward.AssessmentPlanRecord, w forward.Record,
 		return evaluateForwardOnly(p, w, b, starts, pending, at, g, in)
 	}
 	return evaluateForward(p, w, b, starts, pending, at)
+}
+
+// afterDayClose uses the order session, never the time a report arrived.
+// A closing auction execution exactly at the bell is still in session.
+// Scheduled US equity half days: https://www.nyse.com/trade/hours-calendars
+func afterDayClose(order, fill time.Time) bool {
+	local := exchangecalendar.NewYork(order)
+	y, m, d := local.Date()
+	hour := 16
+	if m == time.July && d == 3 || m == time.December && d == 24 ||
+		m == time.November && local.Weekday() == time.Friday && d >= 23 && d <= 29 {
+		hour = 13
+	}
+	return fill.After(time.Date(y, m, d, hour, 0, 0, 0, local.Location()))
 }
