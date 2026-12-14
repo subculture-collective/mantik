@@ -5,10 +5,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/kalshi"
@@ -74,12 +77,26 @@ func TestPostgresContractsForwardTrialsKalshiCLI(t *testing.T) {
 		}
 		return out.Bytes()
 	}
+	var waiting forwardtrial.KalshiRun
+	if err := json.Unmarshal(run("--action", "admit", "--venue", "kalshi", "--book", "kalshi-book"), &waiting); err != nil {
+		t.Fatal(err)
+	}
+	// With no settled forecasts the weather recipes wait for calibration.
+	for _, d := range waiting.Decisions {
+		if d.RecipeLabel != "kalshi-longshot-v1" && (d.Status != forwardtrial.Skipped || d.Reason != forwardtrial.ReasonKalshiUncalibrated) {
+			t.Fatal(waiting)
+		}
+	}
+	if waiting.Running != 0 || waiting.Programme != 0 {
+		t.Fatal(waiting)
+	}
+	seedSettledWeather(t, ctx, 20)
 	var admitted forwardtrial.KalshiRun
 	if err := json.Unmarshal(run("--action", "admit", "--venue", "kalshi", "--book", "kalshi-book"), &admitted); err != nil {
 		t.Fatal(err)
 	}
-	// The weather maker and the two-sided maker are admitted on their
-	// declarations; longshot waits for a history check.
+	// Calibrated, the weather maker and the two-sided maker are admitted on
+	// their declarations; longshot waits for a history check.
 	if admitted.Running != 2 || admitted.Programme != 2 || len(admitted.Decisions) != 3 {
 		t.Fatal(admitted)
 	}
@@ -110,6 +127,39 @@ func TestPostgresContractsForwardTrialsKalshiCLI(t *testing.T) {
 	for _, s := range book.Sleeves() {
 		if s.Label != storage.KalshiSleeveTrial || !trialled[s.Recipe] {
 			t.Fatal(book.Sleeves())
+		}
+	}
+}
+
+// seedSettledWeather writes n settled forecasts of the baseline model in the
+// 50-60% bucket, recorded a year ago. It writes the rows directly, with the
+// tables' triggers off for this session in this disposable database, because
+// the storage path stamps recorded_at with the current time and refuses a
+// forecast after its market closed.
+func seedSettledWeather(t *testing.T, ctx context.Context, n int) {
+	t.Helper()
+	conn, err := pgx.Connect(ctx, os.Getenv("MANTIK_TEST_KALSHI_TRIALS_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	if _, err = conn.Exec(ctx, "SET session_replication_role = replica"); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().AddDate(-1, 0, 0).Truncate(time.Hour)
+	for i := range n {
+		at := base.Add(time.Duration(i) * 24 * time.Hour)
+		ticker := "KXHIGHCHI-SEED" + strconv.Itoa(i)
+		id := strings.Repeat("0", 60) + fmt.Sprintf("%04d", i)
+		if _, err = conn.Exec(ctx, `INSERT INTO mantik_kalshi_weather_predictions(id,market_ticker,model_version,as_of,close_time,recorded_at,probability,payload) VALUES($1,$2,$3,$4,$5,$4,0.55,'{}')`, id, ticker, kalshi.WeatherModelVersion, at, at.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		payload, err := json.Marshal(storage.KalshiWeatherSettlement{MarketTicker: ticker, Yes: i%2 == 0, SettledAt: at.Add(2 * time.Hour), ObservedAt: at.Add(3 * time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = conn.Exec(ctx, `INSERT INTO mantik_kalshi_weather_settlements(market_ticker,observed_at,recorded_at,payload) VALUES($1,$2,$2,$3)`, ticker, at.Add(3*time.Hour), payload); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
