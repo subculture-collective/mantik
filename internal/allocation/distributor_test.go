@@ -151,3 +151,23 @@ func TestLegacyTargetJSONRetainsHashInput(t *testing.T) {
 		t.Fatal(string(raw), e)
 	}
 }
+
+func TestEightForwardTrialsShareFivePercent(t *testing.T) {
+	r, s := sizedFixture()
+	r.Sleeves, r.Targets = nil, nil
+	for i := range 8 {
+		id := fmt.Sprintf("trial-%d", i)
+		r.Sleeves = append(r.Sleeves, Sleeve{ID: id, StrategyID: fmt.Sprintf("strategy-%064x", i), Stage: "forward_only", Risk: "1", Minimum: "1"})
+		r.Targets = append(r.Targets, SleeveTarget{SleeveID: id, Decision: TargetDecision{KeepPositions: true}})
+	}
+	out, err := Distribute(r, s)
+	if err != nil || len(out.Sleeves) != 8 {
+		t.Fatal(out, err)
+	}
+	for _, sleeve := range out.Sleeves {
+		// $2,000 x 5% / 8, below the $20 individual ceiling.
+		if sleeve.Budget != "12.500000000" {
+			t.Fatal(sleeve)
+		}
+	}
+}

@@ -60,11 +60,12 @@ func (s incubationTestSource) AdjustedBars(_ context.Context, a string, at time.
 }
 
 type incubationTestBroker struct {
-	mu        sync.Mutex
-	orders    map[string]alpaca.PaperOrder
-	fills     []json.RawMessage
-	posts     int
-	ambiguous bool
+	mu          sync.Mutex
+	orders      map[string]alpaca.PaperOrder
+	fills       []json.RawMessage
+	posts       int
+	submissions int
+	ambiguous   bool
 }
 
 func (b *incubationTestBroker) PaperAccountID() string { return "paper-fixture" }
@@ -79,6 +80,7 @@ func (b *incubationTestBroker) AbortUnsubmitted(_ context.Context, id string) er
 func (b *incubationTestBroker) Submit(_ context.Context, o alpaca.StockOrder) (alpaca.PaperOrder, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.submissions++
 	if v, ok := b.orders[o.ClientOrderID]; ok {
 		return v, nil
 	}
@@ -292,7 +294,10 @@ func TestIncubationRefusesIneligibleInputsBeforePost(t *testing.T) {
 				q.OccurredAt = req.DecidedAt
 				req.Quotes["SPY"] = q
 			case "stale-quote":
-				req.ExecuteAt = req.ExecuteAt.Add(2 * time.Minute)
+				q := req.Quotes["SPY"]
+				q.OccurredAt = req.ExecuteAt.Add(-2 * time.Minute)
+				q.ReceivedAt = q.OccurredAt
+				req.Quotes["SPY"] = q
 			case "recorded-quote":
 				q := req.Quotes["SPY"]
 				q.EvidenceClass = "recorded_market_unqualified"

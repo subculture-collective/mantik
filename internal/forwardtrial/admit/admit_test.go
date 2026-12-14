@@ -190,7 +190,7 @@ func TestBuildDeclaresTheWindowBeforeItOpens(t *testing.T) {
 	}
 	// A trial holds each position as long as its rule says and sells
 	// everything before its window ends; its outcome closes 14 days later.
-	if !d.HoldToWindowEnd || d.MaxHoldingSeconds != 0 || d.RecordSchema() != forward.SchemaV5 || !d.WindowEnd.Equal(start.AddDate(0, 0, WindowDays)) || !d.OutcomeDeadline.Equal(d.WindowEnd.AddDate(0, 0, 14)) || !d.EntryEnd().Equal(d.WindowEnd.Add(-ExitLeadSeconds*time.Second)) {
+	if !d.HoldToWindowEnd || d.MaxHoldingSeconds != 0 || d.RecordSchema() != forward.SchemaV5 || !d.WindowEnd.Equal(start.AddDate(0, 0, WindowDays)) || !d.OutcomeDeadline.Equal(d.WindowEnd.AddDate(0, 0, 14)) || !d.EntryEnd().Equal(d.WindowEnd.Add(-120*time.Hour)) {
 		t.Fatal(d)
 	}
 	if SafetyHoldingSeconds < int64(d.WindowEnd.Sub(d.WindowStart)/time.Second) {

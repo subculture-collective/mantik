@@ -184,3 +184,16 @@ func cloneTrialState(t *testing.T, s account.CappedState) account.CappedState {
 	}
 	return out
 }
+
+func TestForwardTrialStaleBalanceCannotBuy(t *testing.T) {
+	r, req, b := trialCycleFixture(t, "100000")
+	at := req.ExecuteAt.Add(-allocation.BalanceMaxAge - time.Second)
+	reading, err := allocation.NewAccountBalance(b.PaperAccountID(), "100000", req.Balance.ResponseSHA256, at, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Balance = &reading
+	if _, err = r.Run(context.Background(), req); !errors.Is(err, allocation.ErrBalance) || b.posts != 0 {
+		t.Fatal(err, b.posts)
+	}
+}

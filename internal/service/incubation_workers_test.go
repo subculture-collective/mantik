@@ -182,11 +182,12 @@ func TestIncubationSafetyCoverageAssociationAndLifecycle(t *testing.T) {
 }
 
 func TestIncubationSafetyWorkerActuallyDeliversAndReconcilesExit(t *testing.T) {
-	for _, name := range []string{"owner-kill", "holding-deadline"} {
+	for _, name := range []string{"owner-kill", "holding-deadline", "partial-restart"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			r, req, strat, b := incubationFixture(t, false)
-			if name == "holding-deadline" {
+			if name != "owner-kill" {
+				r.Safety.source.(*incubationSafetyFixture).stop()
 				r.Safety = startIncubationTestSafetyWithPolicy(t, r, req.DecidedAt, IncubationSafetyPolicy{Symbols: []string{"SPY"}, MaximumHolding: 3 * time.Second, Fees: map[string]string{"SPY": "1"}})
 			}
 			out, err := r.Run(ctx, req)
@@ -210,6 +211,7 @@ func TestIncubationSafetyWorkerActuallyDeliversAndReconcilesExit(t *testing.T) {
 			clock.mu.Lock()
 			clock.step = time.Millisecond
 			clock.mu.Unlock()
+			b.ambiguous = name == "partial-restart"
 			// A worker cycle, without another entry/model request, must route the exit.
 			clock.next <- at.Add(time.Second)
 			<-clock.waiting
@@ -231,6 +233,11 @@ func TestIncubationSafetyWorkerActuallyDeliversAndReconcilesExit(t *testing.T) {
 			}
 			if check := r.Safety.coverage(r.Store, state, clock.Now(), incubationMarks(req.Quotes)); check.Ready {
 				t.Fatal("queued exit reported fulfilled", check)
+			}
+			if name == "partial-restart" {
+				clock.stop()
+				replayPartialExit(t, r, b, exit, clock.Now())
+				return
 			}
 			b.fill(t, exit.ID, "safety-exit-fill", exit.Quantity, "99.99", "0", clock.Now().Add(time.Second), true)
 			clock.next <- clock.Now().Add(2 * time.Second)
@@ -536,5 +543,48 @@ func TestIncubationSafetyHoldingLimitSkipsQualifiedSleeves(t *testing.T) {
 	state.Events = append(state.Events, account.BookCommand{Review: &account.StrategyReview{SleeveID: "s", Action: "demote"}})
 	if !w.holdingDue(state, "s", opened, at) {
 		t.Fatal("a demoted sleeve kept its position past the holding limit")
+	}
+}
+
+// The broker accepted the sell but lost its acknowledgement. The first
+// client sees a partial fill. A fresh client reads the same journal and
+// broker history, including the first fill, after a scheduled contribution.
+func replayPartialExit(t *testing.T, r IncubationRunner, b *incubationTestBroker, exit *account.BookOrder, at time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	marks := map[string]string{"SPY": "100"}
+	client := cappedbook.Client{Store: r.Store, Broker: b, BookID: r.BookID}
+	b.fill(t, exit.ID, "partial", "0.1", "100", "0", at.Add(time.Second), false)
+	snap, err := client.Sync(ctx, at.Add(2*time.Second), marks)
+	// The fixture buys 0.989108910 shares at $100. Selling 0.1 at
+	// the same price returns $10 and leaves the rest reserved.
+	if err != nil || len(snap.Pending) != 1 || snap.Cash != "1911.089109000" || snap.Positions["SPY"] != "0.889108910" {
+		t.Fatal(snap, err)
+	}
+	restart := at.Add(8 * 24 * time.Hour)
+	if _, err = client.Fund(ctx, restart); err != nil {
+		t.Fatal(err)
+	}
+	recovered := cappedbook.Client{Store: r.Store, Broker: b, BookID: r.BookID}
+	for i := range 3 {
+		now := restart.Add(time.Duration(i+1) * time.Second)
+		if i == 1 {
+			// A delayed report of a fill from the original DAY order.
+			b.fill(t, exit.ID, "remainder", "0.889108910", "100", "0", at.Add(3*time.Second), true)
+		}
+		if _, err = recovered.Fund(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+		snap, err = recovered.Sync(ctx, now, marks)
+		if err != nil || snap.Deposits != 1 || b.posts != 2 || b.submissions != 2 {
+			t.Fatal(i, snap, err, b.posts, b.submissions)
+		}
+		if i == 0 {
+			if snap.Cash != "2411.089109000" || snap.Positions["SPY"] != "0.889108910" || len(snap.Pending) != 1 {
+				t.Fatal(snap)
+			}
+		} else if snap.Cash != "2500.000000000" || snap.Positions["SPY"] != "0.000000000" || len(snap.Pending) != 0 {
+			t.Fatal(i, snap)
+		}
 	}
 }

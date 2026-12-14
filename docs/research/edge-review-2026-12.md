@@ -242,3 +242,32 @@ outputs before correction.
   the waits. Weather and claims have ten-minute timeouts per cycle, while the collector uses its interval. Concurrent
   clients can still collide. I found no evidence of a timeout producing
   an accepted future observation.
+
+## Synthetic funding and protection checks (#490)
+
+Run the following from the repository root with the pinned Go toolchain.
+
+```sh
+mise exec -- go test -count=1 ./internal/allocation ./internal/forwardtrial/admit ./internal/service \
+  -run 'EightForwardTrials|SelectStopsAtEight|SelectKeepsTheBook|BuildDeclaresTheWindow|ForwardTrialSleeveGets|ForwardTrialStaleBalance|IncubationRefusesIneligibleInputs|ModelOutageKeeps|IncubationSafetyWorkerActuallyDelivers'
+```
+
+The trial book sizes from the lower of ledger equity and the account
+reading. A stale balance or quote blocks a new buy. One trial can use at
+most 1%. Eight equal trials split 5%, or $12.50 each on $2,000. Admission
+stops at eight running trials and 64 monitored symbols. Entries close
+120 hours before the window ends. A separate model outage test checks that
+the safety worker can still send and reconcile a protective sale.
+
+Balance-funded books reject deposits. The partial-restart case therefore
+uses a separate synthetic cash book. The broker accepts the protective
+sale but loses its acknowledgement. After a partial fill and a $500
+contribution, a fresh client reads the same in-memory journal. It must see
+$2,411.089109 and 0.889108910 SPY shares. The remaining fill occurred during
+the original DAY order and arrives late. Replaying both fills and the
+deposit must leave $2,500, zero shares, no pending order and exactly two
+submission attempts including the entry.
+
+These tests earn no qualification credit. They leave #169 open for natural
+rehearsal. They do not establish broker availability, real fill timing,
+early-close handling or recovery after a database or host failure.
