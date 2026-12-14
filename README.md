@@ -4,6 +4,8 @@ Mantik is a terminal-first system for paper-trading research. It keeps
 research, decisions and operations separate, retains the evidence behind each
 step, and lets a person supervise everything from a command-line interface.
 
+See the [offline forward sensitivity report](docs/research/forward-sensitivity.md) for dependence and trial-count checks.
+
 Mantik is in early development and trades on paper only. There is no live
 trading, and no strategy in this repository is qualified as profitable. The
 built-in demo runs entirely on a synthetic instrument (`DEMO`) with fixture
