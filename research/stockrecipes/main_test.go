@@ -1,9 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
 	"git.subcult.tv/subculture-collective/mantik/internal/alpacarecord"
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
@@ -15,8 +23,6 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/theory"
 	"git.subcult.tv/subculture-collective/mantik/internal/theorycheck"
 	"git.subcult.tv/subculture-collective/mantik/internal/theoryhistory"
-	"testing"
-	"time"
 )
 
 func TestBasket(t *testing.T) {
@@ -28,7 +34,7 @@ func TestBasket(t *testing.T) {
 }
 
 // Synthetic rising prices exercise the gates without any market evidence.
-func TestRecipesThroughHistoryAndAdmission(t *testing.T) {
+func fixture(t *testing.T) (theory.Submission, theory.Set, theoryhistory.Input) {
 	at := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
 	symbols := []string{"AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG", "HHH"}
 	sub, err := submission(symbols, at)
@@ -54,6 +60,12 @@ func TestRecipesThroughHistoryAndAdmission(t *testing.T) {
 			in.Bars[id] = append(in.Bars[id], storage.DailyBar{AssetID: id, Symbol: s, Date: d.Format(time.DateOnly), Open: price, High: price, Low: price, Close: price, VWAP: price, Volume: 1000000, TradeCount: 5000, PublishedAt: at, ObservedAt: at, AvailableAt: at, Revision: 1})
 		}
 	}
+	return sub, set, in
+}
+
+func TestRecipesThroughHistoryAndAdmission(t *testing.T) {
+	sub, set, in := fixture(t)
+	symbols, at := sub.Proposals[0].Symbols, in.ReadAt
 	for i, rule := range set.Theories {
 		var def spec.Definition
 		if err := json.Unmarshal(rule.Spec, &def); err != nil {
@@ -102,4 +114,125 @@ func (f fixtureBars) AdjustedBars(_ context.Context, symbol string, at time.Time
 		series.Bars = append(series.Bars, marketdata.AdjustedBar{Date: bar.Date, Open: bar.Open, High: bar.High, Low: bar.Low, Close: bar.Close, Volume: "1000000", Raw: bar})
 	}
 	return series, nil
+}
+
+func TestOffline(t *testing.T) {
+	sub, _, in := fixture(t)
+	snap := snapshot{Basket: strings.Repeat("a", 64), Submission: sub, Assets: in.Assets, Bars: in.Bars, Last: in.Last, ReadAt: in.ReadAt, Pages: in.Pages}
+	encode := func() ([]byte, string) {
+		raw, err := json.Marshal(snap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw, fmt.Sprintf("%x", sha256.Sum256(raw))
+	}
+	raw, digest := encode()
+	if _, _, _, err := prepareHistory(raw, ""); err == nil {
+		t.Fatal("accepted wrong digest")
+	}
+	for _, missing := range []bool{false, true} {
+		if missing {
+			snap.Pages = nil
+			raw, digest = encode()
+		}
+		db := storage.NewMemory()
+		var first *report
+		for i := 0; i < 2; i++ {
+			s, set, r, err := prepareHistory(raw, digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := score(t.Context(), db, s, set, r); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.Checks) != 2 || (missing && len(r.Unresolved) != 2) || (!missing && len(r.Unresolved) != 0) {
+				t.Fatal("wrong check count or resolution")
+			}
+			for _, c := range r.Checks {
+				if missing && c.Status != theory.Failed || !missing && (c.Status != theory.Lead || len(c.Inputs.Trials) != 4) {
+					t.Fatal(c.Reason)
+				}
+			}
+			if first != nil && !sameJSON(first, r) {
+				t.Fatal("retry changed report")
+			}
+			first = r
+		}
+	}
+	snap.Submission.Proposals[0].Spec = json.RawMessage(reversal)
+	if _, _, _, err := prepareHistory(encode()); err == nil {
+		t.Fatal("accepted changed rule")
+	}
+}
+
+func TestHistorySelection(t *testing.T) {
+	input := basketFixture(t)
+	b, err := freeze(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := snapshot{Basket: b.Digest, Last: b.Receipt.Session}
+	if err = json.Unmarshal([]byte(b.Receipt.Submission), &s.Submission); err != nil {
+		t.Fatal(err)
+	}
+	for _, symbol := range b.Receipt.Selected {
+		for _, row := range b.Receipt.Universe {
+			if row.Symbol == symbol {
+				s.Assets = append(s.Assets, theoryhistory.Asset{Symbol: symbol, AssetID: row.AssetID})
+			}
+		}
+	}
+	if err = verifySelection(s, input); err != nil {
+		t.Fatal(err)
+	}
+	s.ReadAt = input.Scan.ObservedAt.Add(24 * time.Hour)
+	dir := t.TempDir()
+	write := func(name string, v any) string {
+		path := filepath.Join(dir, name)
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	hash, err := digest(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--history", write("snapshot.json", s), hash, write("input.json", input)}
+	var buf bytes.Buffer
+	if err := run(args, &buf); err != nil {
+		t.Fatal(err)
+	}
+	var r report
+	if err := json.Unmarshal(buf.Bytes(), &r); err != nil || r.Budget != 2 || len(r.Rules) != 2 || len(r.Checks) != 0 {
+		t.Fatal("bad declaration", err)
+	}
+	for _, budget := range []int{2, 3} {
+		r.Budget = budget
+		err := run(append(args, write("declaration.json", r), "0"), &buf)
+		want := "invalid port"
+		if budget != 2 {
+			want = "saved declaration differs from this snapshot"
+		}
+		if err == nil || err.Error() != want {
+			t.Fatalf("budget %d: %v", budget, err)
+		}
+	}
+	for _, change := range []func(*snapshot){
+		func(x *snapshot) { x.Basket = strings.Repeat("a", 64) },
+		func(x *snapshot) { x.Last = "2026-12-10" },
+		func(x *snapshot) { x.Submission.NoteAt = x.Submission.NoteAt.Add(time.Second) },
+		func(x *snapshot) { x.Assets = x.Assets[1:] },
+		func(x *snapshot) { x.Assets[0].AssetID = "foreign" },
+	} {
+		x := s
+		change(&x)
+		if verifySelection(x, input) == nil {
+			t.Fatal("accepted mismatched selection")
+		}
+	}
 }

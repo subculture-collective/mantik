@@ -94,3 +94,68 @@ increments shared K only for each admitted trial. Require positive matched
 SPY excess, the forward-only test at 5% divided by K and all existing
 evidence checks. Keep a failed rule failed. A change of window, selection,
 or sizing needs another version and a new test.
+
+## Isolated history run
+
+For #486, keep the selection archive, original submission, snapshot,
+declaration and results together outside Git. Use a private directory
+and `umask 077`. Freeze the selection under #482 first. The runner checks
+the submission against the two literal recipes and the supplied assets.
+Keep the original selection input as `$RUN/input.json`. The runner repeats
+selection and compares the receipt digest, submission, session and every
+selected asset ID before opening PostgreSQL. It also requires the original
+declaration for scoring and retries. It makes no provider requests.
+See the [December preflight](../research/stock-pair-2026-12.md) for coverage gaps.
+
+Build one UTF-8 JSON object in `snapshot.json` with these fields.
+
+| Field | Frozen value |
+| --- | --- |
+| `basket_sha256` | The receipt’s `sha256` field, computed over the canonical receipt |
+| `submission` | Entire JSON object emitted by stockrecipes for those symbols |
+| `assets` | Array of objects with `Symbol` and `AssetID`, one per selected stock |
+| `bars` | Object keyed by asset ID, each value an array of [DailyBar](../../internal/storage/daily_bars.go) records, raw SIP daily prices as decimal strings, latest available revision per date |
+| `pages` | Array of retained Alpaca CorporateActionSnapshot records covering the window, if authorized and available |
+| `last` | Frozen scan session as YYYY-MM-DD |
+| `read_at` | RFC 3339 snapshot time after the submission and data reads |
+
+Use raw bars because the history gate applies splits and dividends itself.
+Asset and bar access alone does not authorize fetching action pages.
+Use an empty array for unavailable pages. Never fabricate an empty terminal
+page. Missing coverage leaves the checks unresolved.
+
+From the repository root, with the private directory in `RUN`, predeclare
+the exact file digest, two strategy IDs and two-test budget before scoring.
+The command without a port only validates and prints the declaration.
+Both rules use $1,000 of simulated starting cash each.
+
+```bash
+cd "$RUN" && sha256sum snapshot.json > snapshot.sha256 && cd -
+digest=$(cut -d' ' -f1 "$RUN/snapshot.sha256")
+mise exec -- go run ./research/stockrecipes --history "$RUN/snapshot.json" "$digest" "$RUN/input.json" > "$RUN/declaration.json"
+printf 'mantik_test_486_%.40s\n' "$digest"
+```
+
+Provision a **new isolated PostgreSQL** database with the printed name on
+127.0.0.1. Set `PORT` to its published port. Use the isolated postgres role
+and local authentication. Never point it at an installed service. The
+runner takes a session lock and applies Mantik's existing migrations.
+Keep this database for inspection. Run once and compare a replay.
+
+```bash
+for file in results retry; do
+  mise exec -- go run ./research/stockrecipes --history "$RUN/snapshot.json" "$digest" "$RUN/input.json" "$RUN/declaration.json" "$PORT" > "$RUN/$file.json" || break
+done
+cmp "$RUN/results.json" "$RUN/retry.json"
+```
+
+Reuse the saved digest and database on retry. A changed snapshot is a new
+experiment. The runner reuses even failed attempts and stops on unmatched
+trial records. Inspect an interrupted run before taking any further action.
+The export includes the set and strategy IDs, missing exchange dates over
+five years, and both stored checks with their original statuses, reasons,
+data hashes, trial IDs, costs, turnover, cutoff and deflated scores.
+Read absent or skipped results as unavailable. A data drop or failed check
+says nothing about the rule's edge. Review reasons for private information
+before publishing. Only ordinary lead admission can start a forward trial.
+This command never admits a trial or awards qualification.

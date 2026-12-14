@@ -51,6 +51,8 @@ func submission(symbols []string, at time.Time) (theory.Submission, error) {
 func run(args []string, out io.Writer) error {
 	if len(args) > 0 {
 		switch args[0] {
+		case "--history":
+			return offline(args[1:], out)
 		case "--freeze":
 			if len(args) != 3 {
 				return fmt.Errorf("usage: stockrecipes --freeze input.json receipt.json")
