@@ -344,3 +344,48 @@ func TestResearchKeepsTheNoteWhenTheoriesCannotBeRecorded(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+func TestResearchFunnel(t *testing.T) {
+	at := time.Date(2026, 12, 14, 22, 0, 0, 0, time.UTC)
+	var closed []string
+	id := theory.SetID("POST", at)
+	scan := marketscan.Scan{SessionDate: "2026-12-14", ObservedAt: at, Picks: []marketscan.Row{{Symbol: "POST"}}}
+	reason := "at 20 basis points of slippage it returned -1%"
+	for _, available := range []bool{false, true} {
+		answers := map[string]any{
+			"/v1/market/scan":                http.HandlerFunc(http.NotFound),
+			"/v1/theories/" + id:             theory.Set{ID: id, Theories: []theory.Theory{{Number: 1, Status: theory.Kept}}},
+			"/v1/theory-checks/" + id + "/1": theory.Check{SetID: id, Number: 1, Attempt: 2, Status: theory.Dropped, Reason: reason},
+		}
+		if available {
+			answers["/v1/market/scan"] = scan
+		}
+		e := &tuiEnv{ctx: t.Context(), base: researchService(t, &closed, answers), dir: t.TempDir()}
+		run := researchRun{Started: at.Add(-time.Minute), Notes: map[string]noteCounts{}}
+		if available {
+			run.Started = at.Add(time.Minute)
+		}
+		if _, err := researchQueue(t.Context(), e, run.Started, time.Hour, 10, &run); err != nil {
+			t.Fatal(err)
+		}
+		if available && (run.Picks == nil || *run.Picks != 1 || !run.ObservedAt.Before(run.Started)) || !available && (run.Picks != nil || run.Scan != "unavailable") {
+			t.Fatal(run)
+		}
+		n := stockNote{Symbol: "POST", At: at, WriteUp: &noteWriteUp{Theories: []theory.Proposal{{}}}, TheoriesFailure: "lost acknowledgement"}
+		run.saved(n)
+		run.saved(n)
+		run.saved(stockNote{Symbol: "TEST", At: at, WriteUp: &noteWriteUp{}})
+		var log, out bytes.Buffer
+		if err := run.save(e.dir, &log); err != nil {
+			t.Fatal(err)
+		}
+		name := strings.Fields(log.String())[2]
+		if err := runResearch(t.Context(), []string{"--api-url", e.base, "--dir", e.dir, "--funnel", name}, &out, &log); err != nil {
+			t.Fatal(err)
+		}
+		var got funnelCounts
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Notes != 2 || got.ProseOnly != 1 || got.DeliveryErrors != 1 || got.RecoveredSets != 1 || got.Kept != 1 || got.Attempts != 2 || got.Drops[reason] != 1 || got.TypedProposals != 1 {
+			t.Fatal(err, got)
+		}
+	}
+}

@@ -38,6 +38,11 @@ type researchTask struct {
 // market scan. A stock with a note from the last `again` is not due, unless a
 // post came after it.
 func researchDue(ctx context.Context, e *tuiEnv, now time.Time, again time.Duration, picks int) ([]researchTask, error) {
+	return researchQueue(ctx, e, now, again, picks, &researchRun{})
+}
+
+func researchQueue(ctx context.Context, e *tuiEnv, now time.Time, again time.Duration, picks int, run *researchRun) ([]researchTask, error) {
+	run.Scan = "unknown"
 	notes, err := e.notes()
 	if err != nil {
 		return nil, err
@@ -140,12 +145,20 @@ func researchDue(ctx context.Context, e *tuiEnv, now time.Time, again time.Durat
 		due = append(due, task)
 	}
 	if picks == 0 {
+		run.Scan = "disabled"
 		return due, nil
 	}
 	scan, ok, err := e.marketScan(ctx)
+	if err == nil && !ok {
+		run.Scan = "unavailable"
+	}
 	if err != nil || !ok {
 		return due, err
 	}
+	run.Scan = scan.SessionDate
+	run.ObservedAt = &scan.ObservedAt
+	total, considered := len(scan.Picks), min(picks, len(scan.Picks))
+	run.Picks, run.Considered = &total, &considered
 	for _, r := range scan.Picks[:min(picks, len(scan.Picks))] {
 		if stockSymbol.MatchString(r.Symbol) && now.Sub(last[r.Symbol]) >= again && !slices.ContainsFunc(due, func(t researchTask) bool { return t.Symbol == r.Symbol }) {
 			due = append(due, researchTask{Symbol: r.Symbol, Question: r.Question()})
@@ -180,8 +193,10 @@ type autoResearch struct {
 
 // run investigates the stocks that are due, at most max of them. It saves no
 // note when the model cannot be called, so the next run tries again.
-func (r autoResearch) run(ctx context.Context) error {
-	due, err := researchDue(ctx, r.env, r.now(), r.again, r.picks)
+func (r autoResearch) run(ctx context.Context) (result error) {
+	run := researchRun{Started: r.now(), Notes: map[string]noteCounts{}}
+	defer func() { result = errors.Join(result, run.save(r.env.dir, r.out)) }()
+	due, err := researchQueue(ctx, r.env, run.Started, r.again, r.picks, &run)
 	if err != nil {
 		return err
 	}
@@ -193,6 +208,7 @@ func (r autoResearch) run(ctx context.Context) error {
 		}
 		// A stock whose facts cannot be gathered costs no model call, so it
 		// does not count against max.
+		run.Investigations++
 		note, err := gatherInvestigation(ctx, r.env.base, task.Symbol, task.Question, r.now())
 		if err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", task.Symbol, err))
@@ -218,6 +234,7 @@ func (r autoResearch) run(ctx context.Context) error {
 		if _, err = saveInvestigation(filepath.Join(r.env.dir, "investigations"), note); err != nil {
 			return errors.Join(append(problems, err)...)
 		}
+		run.saved(note)
 		for _, c := range task.Cases {
 			if err := closeResearchCase(ctx, r.env.base, c, r.now()); err != nil {
 				problems = append(problems, fmt.Errorf("case %s: %w", c.ID, err))
@@ -225,6 +242,7 @@ func (r autoResearch) run(ctx context.Context) error {
 		}
 		_, _ = fmt.Fprintf(r.out, "Investigated %s from %s.\n", task.Symbol, plural(len(note.Evidence), "fact"))
 	}
+	run.Complete = true
 	_, _ = fmt.Fprintf(r.out, "%s still due.\n", plural(len(due)-done, "stock"))
 	return errors.Join(problems...)
 }
@@ -238,6 +256,7 @@ func runResearch(ctx context.Context, args []string, out, errOut io.Writer) erro
 	limit := fs.Int("max", 2, "stocks to investigate, 1..10")
 	again := fs.Duration("again", 20*time.Hour, "how long a stock's note lasts")
 	picks := fs.Int("scan-picks", 10, "top picks of the latest market scan to add after held, watched and followed stocks, 0..25")
+	funnel := fs.String("funnel", "", "inspect one saved research run by filename")
 	show := fs.Bool("show", false, "only list what is due")
 	dir := fs.String("dir", "", "private state directory (default ~/.local/state/mantik)")
 	if err := fs.Parse(args); err != nil {
@@ -246,8 +265,8 @@ func runResearch(ctx context.Context, args []string, out, errOut io.Writer) erro
 		}
 		return err
 	}
-	if fs.NArg() != 0 || !slices.Contains([]string{"claude", "codex", "none"}, *writer) || *modelName != "" && !model.ValidModel(*modelName) || *limit < 1 || *limit > 10 || *again < time.Hour || *picks < 0 || *picks > marketscan.DefaultListLength {
-		return errors.New("usage: mantik research [--max 1..10] [--scan-picks 0..25] [--writer claude|codex|none] [--show]")
+	if *show && *funnel != "" || fs.NArg() != 0 || !slices.Contains([]string{"claude", "codex", "none"}, *writer) || *modelName != "" && !model.ValidModel(*modelName) || *limit < 1 || *limit > 10 || *again < time.Hour || *picks < 0 || *picks > marketscan.DefaultListLength {
+		return errors.New("usage: mantik research [--max 1..10] [--scan-picks 0..25] [--writer claude|codex|none] [--show | --funnel FILE]")
 	}
 	if *dir == "" {
 		state, err := mantikStateDir()
@@ -260,6 +279,9 @@ func runResearch(ctx context.Context, args []string, out, errOut io.Writer) erro
 		return err
 	}
 	env := &tuiEnv{ctx: ctx, base: strings.TrimSuffix(*base, "/"), dir: *dir}
+	if *funnel != "" {
+		return showFunnel(ctx, env, *funnel, out)
+	}
 	r := autoResearch{env: env, again: *again, max: *limit, picks: *picks, now: time.Now, out: out}
 	if *writer != "none" {
 		r.write = func(ctx context.Context, v stockNote) (noteWriteUp, error) {

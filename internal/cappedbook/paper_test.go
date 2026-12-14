@@ -2,6 +2,7 @@ package cappedbook
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,7 +63,10 @@ func (b *fakePaper) Fills(context.Context, time.Time) ([]json.RawMessage, error)
 }
 func paperFixture(t *testing.T, mode ...string) (Client, *fakePaper, time.Time) {
 	t.Helper()
-	at := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
+	return paperFixtureAt(t, time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC), mode...)
+}
+func paperFixtureAt(t *testing.T, at time.Time, mode ...string) (Client, *fakePaper, time.Time) {
+	t.Helper()
 	s := storage.NewMemory()
 	b := &fakePaper{orders: map[string]alpaca.PaperOrder{}}
 	cfg := account.DefaultCappedConfig("book", "paper-account", account.Cash, at)
@@ -752,4 +756,65 @@ func TestSubmitRefusesShortWithoutBorrowTerms(t *testing.T) {
 			t.Fatalf("posts = %d, want 1", b.posts)
 		}
 	})
+}
+
+// Synthetic DAY activity. Session closes here are fixture inputs, independent
+// of the elapsed-time check in the incubation model.
+func TestDayPartialActivityAcrossCloses(t *testing.T) {
+	for _, tc := range []struct{ name, placed, executed string }{
+		{"next session EST", "2026-11-02T20:00:00Z", "2026-11-03T19:59:00Z"},
+		{"early close EST", "2026-11-27T17:59:45Z", "2026-11-27T18:00:15Z"},
+		{"regular close EDT", "2026-10-30T19:59:45Z", "2026-10-30T20:00:15Z"},
+		{"regular close EST", "2026-11-02T20:59:45Z", "2026-11-02T21:00:15Z"},
+		{"valid before early close reported next day", "2026-11-27T17:59:00Z", "2026-11-27T17:59:30Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			placed, err := time.Parse(time.RFC3339, tc.placed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			executed, err := time.Parse(time.RFC3339, tc.executed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, b, _ := paperFixtureAt(t, placed)
+			marks := map[string]string{"SPY": "100"}
+			o := account.BookOrder{ID: "owned", Symbol: "SPY", Quantity: "10", Limit: "100", Side: "buy", Fee: "1", At: placed}
+			if _, err := c.submitLedgerTest(ctx, o, marks); err != nil {
+				t.Fatal(err)
+			}
+			v := b.orders[o.ID]
+			if v.TimeInForce != "day" {
+				t.Fatal(v)
+			}
+			v.Status, v.FilledQty = "expired", "4"
+			b.orders[o.ID] = v
+			raw := json.RawMessage(strings.Replace(string(rawFill("partial", o.ID, "4", executed)), `"price"`, `"commission":"0.25","price"`, 1))
+			b.fills = []json.RawMessage{raw, raw}
+			reported := placed.Add(25 * time.Hour)
+			for i := range 2 {
+				snap, err := c.Sync(ctx, reported.Add(time.Duration(i)*time.Minute), marks)
+				if err != nil || snap.Cash != "1599.750000000" || snap.Positions["SPY"] != "4.000000000" || len(snap.Pending) != 0 || snap.Halted {
+					t.Fatal(snap, err)
+				}
+			}
+			state, err := c.load(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := 0
+			for _, event := range state.Events {
+				if f := event.Fill; f != nil {
+					count++
+					if !event.At.Equal(reported) || !f.At.Equal(executed) || f.Fee != "0.25" || f.ID != "partial" || f.VenueOrderID != v.ID || f.SourceSHA256 != fmt.Sprintf("%x", sha256.Sum256(raw)) {
+						t.Fatal(event, f)
+					}
+				}
+			}
+			if count != 1 || b.posts != 1 {
+				t.Fatal(count, b.posts)
+			}
+		})
+	}
 }

@@ -97,6 +97,35 @@ the version for this decision. An outage leaves it unresolved. Even a
 pass warrants an untouched replication given correlated returns, overlapping
 holdings and a small number of independent rebalances.
 
+## Synthetic funding and protection checks (#490)
+
+Run the following from the repository root with the pinned Go toolchain.
+
+```sh
+mise exec -- go test -count=1 ./internal/allocation ./internal/forwardtrial/admit ./internal/service \
+  -run 'EightForwardTrials|SelectStopsAtEight|SelectKeepsTheBook|BuildDeclaresTheWindow|ForwardTrialSleeveGets|ForwardTrialStaleBalance|IncubationRefusesIneligibleInputs|ModelOutageKeeps|IncubationSafetyWorkerActuallyDelivers'
+```
+
+The trial book sizes from the lower of ledger equity and the account
+reading. A stale balance or quote blocks a new buy. One trial can use at
+most 1%. Eight equal trials split 5%, or $12.50 each on $2,000. Admission
+stops at eight running trials and 64 monitored symbols. Entries close
+120 hours before the window ends. A separate model outage test checks that
+the safety worker can still send and reconcile a protective sale.
+
+Balance-funded books reject deposits. The partial-restart case therefore
+uses a separate synthetic cash book. The broker accepts the protective
+sale but loses its acknowledgement. After a partial fill and a $500
+contribution, a fresh client reads the same in-memory journal. It must see
+$2,411.089109 and 0.889108910 SPY shares. The remaining fill occurred during
+the original DAY order and arrives late. Replaying both fills and the
+deposit must leave $2,500, zero shares, no pending order and exactly two
+submission attempts including the entry.
+
+These tests earn no qualification credit. They leave #169 open for natural
+rehearsal. They do not establish broker availability, real fill timing,
+early-close handling or recovery after a database or host failure.
+
 ## Kalshi versus prices
 
 The collector stored 907 book observations for 35 tickers in five events.
@@ -213,9 +242,8 @@ outputs before correction.
   retained activities and defers future fills. The model's 24-hour guard
   (`internal/account/incubation.go:161`) alone could accept a 20:00 UTC
   November 2 order filled November 3 at 19:59 UTC. [Alpaca DAY orders](https://docs.alpaca.markets/us/reference/postorder)
-  ordinarily expire at the regular close. I did not demonstrate a scored
-  next-session fill. Late episodes face a separate one-minute benchmark
-  check. Preserve broker reconciliation even when excluding evidence.
+  ordinarily expire at the regular close. [Synthetic replay for #485](#day-fill-replay)
+  found that a fill just after close can still score.
 * Allocation (`internal/allocation/distributor.go:235–248`), eight-trial
   and 64-symbol admission (`internal/forwardtrial/admit/select.go:102–104`),
   quote and balance checks, protective expiry and sleeve-specific exits
@@ -243,31 +271,38 @@ outputs before correction.
   clients can still collide. I found no evidence of a timeout producing
   an accepted future observation.
 
-## Synthetic funding and protection checks (#490)
+## DAY fill replay
 
-Run the following from the repository root with the pinned Go toolchain.
+[Issue #485](https://github.com/subculture-collective/mantik/issues/485)
+used separate fake Alpaca and in-memory V2 fixtures. These results describe
+synthetic activity only. No broker observation establishes that Alpaca
+would produce any of these out-of-session fills.
 
-```sh
-mise exec -- go test -count=1 ./internal/allocation ./internal/forwardtrial/admit ./internal/service \
-  -run 'EightForwardTrials|SelectStopsAtEight|SelectKeepsTheBook|BuildDeclaresTheWindow|ForwardTrialSleeveGets|ForwardTrialStaleBalance|IncubationRefusesIneligibleInputs|ModelOutageKeeps|IncubationSafetyWorkerActuallyDelivers'
-```
+**Venue accounting.** In `TestDayPartialActivityAcrossCloses`, a $2,000 book
+buys four of ten SPY shares at $100 with a $0.25 commission. The remainder
+expires. Duplicate activity in the response and a second sync leave exactly
+one fill, $1,599.75 cash, four shares and no pending order, as expected.
+The retained source hash and execution time match the original activity.
+The first sync is 25 hours after submission. Cases include November 2,
+2026 at 20:00 UTC to November 3 at 19:59 UTC, crossings of the October 30
+20:00 UTC and November 2 21:00 UTC regular closes, and fills on either side
+of the November 27 18:00 UTC early close.
 
-The trial book sizes from the lower of ledger equity and the account
-reading. A stale balance or quote blocks a new buy. One trial can use at
-most 1%. Eight equal trials split 5%, or $12.50 each on $2,000. Admission
-stops at eight running trials and 64 monitored symbols. Entries close
-120 hours before the window ends. A separate model outage test checks that
-the safety worker can still send and reconcile a protective sale.
+**Qualification.** The V2 fixtures use elapsed execution times from order
+placement. The cost model accepts 23h59m. V2 measures one minute from the
+benchmark observation to execution. A protective exit uses its own quote
+clock and the latest collected index. The separate service counterfactual
+models market exits and does not reconcile these broker activities.
 
-Balance-funded books reject deposits. The partial-restart case therefore
-uses a separate synthetic cash book. The broker accepts the protective
-sale but loses its acknowledgement. After a partial fill and a $500
-contribution, a fresh client reads the same in-memory journal. It must see
-$2,411.089109 and 0.889108910 SPY shares. The remaining fill occurred during
-the original DAY order and arrives late. Replaying both fills and the
-deposit must leave $2,500, zero shares, no pending order and exactly two
-submission attempts including the entry.
+| Synthetic case | Expected | Observed |
+| --- | --- | --- |
+| Protective exit after 23h59m | Exclude both legs | One excluded episode, four scored fills, $0.004 fees |
+| Entry after 23h59m, still open | Keep sleeve occupied | `unavailable`, `unclosed_or_overlapping_exposure`, no credit |
+| Exit executed 14 seconds before close, reported 25 hours later | Count both legs | Six scored fills, $0.006 fees |
+| Exit placed 15 seconds before close, executed 15 seconds after | Exclude both legs | Six scored fills, $0.006 fees, [regression #495](https://github.com/subculture-collective/mantik/issues/495) |
 
-These tests earn no qualification credit. They leave #169 open for natural
-rehearsal. They do not establish broker availability, real fill timing,
-early-close handling or recovery after a database or host failure.
+All three closed cases return `forward_v2_consistency_passed` with fixture
+credit. Two earlier winning episodes remain. The post-close execution
+changes the scored sample without changing the verdict in this fixture.
+
+Run `mise exec -- go test ./internal/cappedbook ./internal/storage -run 'TestDayPartialActivityAcrossCloses|TestForwardAssessmentV2(DailyAlpha|OpenLateEpisodeDoesNotAbort)' -count=1`.

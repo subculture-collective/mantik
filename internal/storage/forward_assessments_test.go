@@ -12,6 +12,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/executioncost"
 	"git.subcult.tv/subculture-collective/mantik/internal/forward"
 	"git.subcult.tv/subculture-collective/mantik/internal/risk"
@@ -768,7 +769,7 @@ func TestForwardAssessmentProtectiveExitClassified(t *testing.T) {
 // two winning qualification days plus a protective losing day classify
 // under exposure-matched daily returns; a late fill excludes its day.
 func TestForwardAssessmentV2DailyAlpha(t *testing.T) {
-	build := func(t *testing.T, lateEntry bool) (forward.AssessmentPlanRecord, forward.Record, account.CappedState, forward.Declaration) {
+	build := func(t *testing.T, entryDelay, exitDelay, reportDelay time.Duration) (forward.AssessmentPlanRecord, forward.Record, account.CappedState, forward.Declaration) {
 		t.Helper()
 		s := NewMemory()
 		d, p, b := assessmentFixture(t, s, 2)
@@ -826,23 +827,31 @@ func TestForwardAssessmentV2DailyAlpha(t *testing.T) {
 			order := account.BookOrder{ID: o.ID, Symbol: o.Symbol, Quantity: o.Quantity, Limit: o.Limit, Side: o.Side, Fee: o.Fee, At: o.At, AllocationID: o.AllocationID, SleeveID: o.SleeveID, StrategyID: o.StrategyID, ReduceOnly: o.ReduceOnly}
 			apply(account.BookCommand{ID: prefix + "-reserve", Kind: "portfolio_reserve", At: o.At, Order: &order, Marks: marks})
 			apply(account.BookCommand{ID: prefix + "-bind", Kind: "bind", At: o.At, OrderID: o.ID, VenueOrderID: prefix + "-venue"})
-			f := account.BookFill{ID: prefix + "-fill", OrderID: o.ID, VenueOrderID: prefix + "-venue", Symbol: o.Symbol, Quantity: o.Quantity, Price: marks["SPY"], Fee: "0.001", Side: o.Side, SourceSHA256: workerplan.Hash(prefix + "-raw-fill"), At: o.At.Add(time.Second)}
+			f := account.BookFill{ID: prefix + "-fill", OrderID: o.ID, VenueOrderID: prefix + "-venue", Symbol: o.Symbol, Quantity: o.Quantity, Price: marks["SPY"], Fee: "0.001", Side: o.Side, SourceSHA256: workerplan.Hash(prefix + "-raw-fill"), At: o.At.Add(entryDelay)}
+			if protective {
+				f.At = o.At.Add(exitDelay)
+			}
 			model, e := account.ModelIncubationFill(b, f)
 			if e != nil {
 				t.Fatal(e)
 			}
-			apply(account.BookCommand{ID: f.ID, Kind: "fill", At: f.At, Fill: &f, ModelFill: model, Marks: marks})
+			reported := f.At
+			if protective {
+				reported = reported.Add(reportDelay)
+			}
+			apply(account.BookCommand{ID: f.ID, Kind: "fill", At: reported, Fill: &f, ModelFill: model, Marks: marks})
 		}
-		entryAt := p.Plan.HoldoutStart.Add(48 * time.Hour)
+		// Place the protective order 15 seconds before a synthetic 16:00
+		// New York close. Only the exit report can arrive a day late.
+		open, ok := exchangecalendar.NextOpen(p.Plan.HoldoutStart.Add(48 * time.Hour))
+		if !ok {
+			t.Fatal("missing session")
+		}
+		// NextOpen returns the session date at UTC midnight.
+		closeAt := time.Date(open.Year(), open.Month(), open.Day(), 16, 0, 0, 0, newYork).UTC()
+		entryAt := closeAt.Add(-2*time.Minute - 16*time.Second)
 		leg("v2-entry", entryAt, "99.99", "100.01", "101", allocation.TargetDecision{Targets: []allocation.WeightTarget{{Asset: "SPY", Weight: "1"}}}, false)
 		leg("v2-exit", entryAt.Add(2*time.Minute), "89.99", "90.01", "89", allocation.TargetDecision{}, true)
-		if lateEntry {
-			for i := range b.Events {
-				if b.Events[i].ID == "v2-entry-fill" && b.Events[i].Fill != nil {
-					b.Events[i].Fill.At = b.Events[i].Fill.At.Add(2 * time.Minute)
-				}
-			}
-		}
 		p2 := p
 		p2.Plan.Policy = forward.AssessmentPolicyV2
 		p2.Plan.ReplayTolerance = "0.05"
@@ -851,7 +860,7 @@ func TestForwardAssessmentV2DailyAlpha(t *testing.T) {
 	starts := []strategytrial.Start{registryStart("failed"), registryStart("unfinished")}
 	gateT := 4.0
 
-	p2, w, b, d := build(t, false)
+	p2, w, b, d := build(t, time.Second, time.Second, 0)
 	a := evaluateForwardV2(p2, w, b, starts, false, d.OutcomeDeadline, &gateT, 8)
 	t.Logf("v2: status=%s reason=%s sessions=%d pos=%d netExcess=%s alphaT=%s combined=%s critical=%s", a.Status, a.Reason, a.Sessions, a.PositiveDays, a.NetExcess, a.AlphaT, a.CombinedT, a.CriticalT)
 	if a.Status == "unavailable" {
@@ -864,13 +873,33 @@ func TestForwardAssessmentV2DailyAlpha(t *testing.T) {
 		t.Fatalf("unexpected excluded days: %d", a.ExcludedDays)
 	}
 
-	p2, w, b, d = build(t, true)
+	p2, w, b, d = build(t, 90*time.Second, time.Second, 0)
 	a = evaluateForwardV2(p2, w, b, starts, false, d.OutcomeDeadline, &gateT, 8)
 	if a.ExcludedDays != 1 {
 		t.Fatalf("late fill did not exclude exactly its day: excluded=%d status=%s reason=%s", a.ExcludedDays, a.Status, a.Reason)
 	}
 	if a.Reason == "benchmark_custody_unavailable" || a.Reason == "incubation_or_unclassified_fill_in_window_owner" {
 		t.Fatalf("late fill voided the window: %s", a.Reason)
+	}
+	// Characterize current scoring. The post-close case documents the
+	// defect from #485 until session-aware exclusion is implemented.
+	for _, tc := range []struct {
+		name         string
+		exit, report time.Duration
+		excluded     int
+		fees         string
+	}{
+		{"next session protective exit", 23*time.Hour + 59*time.Minute, 0, 1, "0.004000000000"},
+		{"within custody across close", 30 * time.Second, 0, 0, "0.006000000000"},
+		{"valid delayed report", time.Second, 25 * time.Hour, 0, "0.006000000000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, w, b, d := build(t, time.Second, tc.exit, tc.report)
+			result := evaluateForwardV2(p, w, b, starts, false, d.OutcomeDeadline, &gateT, 8)
+			if result.ExcludedDays != tc.excluded || result.Fees != tc.fees || len(result.FillSHA256) != 6-2*tc.excluded || result.Reason != "forward_v2_consistency_passed" || !result.QualificationCredit {
+				t.Fatalf("excluded=%d fees=%s fills=%d credit=%t reason=%s", result.ExcludedDays, result.Fees, len(result.FillSHA256), result.QualificationCredit, result.Reason)
+			}
+		})
 	}
 }
 
