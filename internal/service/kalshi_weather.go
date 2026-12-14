@@ -13,6 +13,9 @@ import (
 // forecasts and results. It reads no provider and stays readable when the
 // worker is off.
 func kalshiWeatherRoutes(mux *http.ServeMux, store storage.Store, clock Clock) {
+	if h, ok := store.(kalshi.PairedHistory); ok {
+		mux.HandleFunc("GET /v1/kalshi/paired-scores", pairedScoreHandler(h, clock))
+	}
 	history, ok := store.(kalshi.WeatherHistory)
 	if !ok {
 		return

@@ -110,3 +110,35 @@ See [weather source/admission rules](kalshi-weather.md),
 [the unchanged maker policy](kalshi-maker.md). Synthetic tests cover YES/NO
 settlement, source tampering, no-later-book rejection, replay without duplicate
 payout, content-address preservation and publication crossing the close clock.
+
+## Matched forecast scores
+
+`GET /v1/kalshi/paired-scores` uses the service clock and retained data
+only. It lists both daily high versions and the advance claims model
+separately. No query parameters are accepted.
+
+For each version and ticker, take the first forecast the store admitted
+before close. Break timestamp ties by prediction ID. Choose before
+checking price availability or outcomes. A later forecast with a better
+book cannot replace the first. Use the contemporaneous YES midpoint.
+Use official exchange results observed and recorded by the cutoff. For
+weather, accept a retained weather settlement if the general result
+is absent. A void general result remains unscored.
+
+`Matched` out of `Predictions` gives coverage. `Missing` counts the first
+exclusion per ticker. Check unresolved results, voids, settlement clocks
+and event identities before inspecting price gaps. Within each event,
+average the squared errors on the same matched thresholds for both
+forecasts. Then average event means equally within each model version.
+`Events` counts distinct event IDs. Weather stations on the same date
+can still be correlated.
+
+`Difference` subtracts market Brier from model Brier. Null means no
+pairs. A negative value alone gives no trading authority. The revised
+DOL replay has no simultaneous exchange quote and is never pooled here.
+
+A read-only cross-check at 2026-12-14 07:30 UTC found 12 weather v1,
+132 weather v2 and 11 claims forecasts. None had a recorded settlement.
+All 155 therefore belong in pending, with zero paired events and null
+scores. Eleven claims tickers had some prior book and no weather ticker
+did. A prior book alone does not establish freshness or two-sided depth.

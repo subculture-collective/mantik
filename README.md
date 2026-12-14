@@ -402,6 +402,7 @@ their financial cent boundaries without changing failed gates. The separate
 [Kalshi paper check](docs/reference/kalshi-paper-check.md) retains a diagnostic
 notional fill and joins its official settlement to the original forecast and
 canonical calibration; its first real-source outcome is still pending.
+The read-only [paired score report](docs/reference/kalshi-paper-check.md#matched-forecast-scores) compares each weather and claims model with the market midpoint retained at forecast time.
 
 Daily stock history can be collected by the opt-in [`serve` daily-bar worker](docs/reference/daily-bars-worker.md), with missing-session catch-up and its own readiness scope. The [independent SPY comparison](docs/reference/spy-comparison.md) checks the retained history against another source; its explicit primary-close check passes at the unchanged 5 bps tolerance, with the original raw-SIP and Yahoo-only failures retained as diagnostics.
 
