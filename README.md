@@ -4,10 +4,14 @@ Mantik is a terminal-first system for paper-trading research. It keeps
 research, decisions and operations separate, retains the evidence behind each
 step, and lets a person supervise everything from a command-line interface.
 
+See the [offline forward sensitivity report](docs/research/forward-sensitivity.md) for dependence and trial-count checks.
+
 Mantik is in early development and trades on paper only. There is no live
 trading, and no strategy in this repository is qualified as profitable. The
 built-in demo runs entirely on a synthetic instrument (`DEMO`) with fixture
 quotes and zero fees or slippage.
+
+See the [offline signal audit](docs/research/signal-audit.md) for social, Form 4 and copy evidence.
 
 ## Features
 
@@ -32,7 +36,7 @@ quotes and zero fees or slippage.
   [theories already tried](docs/reference/theories.md#in-the-next-investigation)
   on its stock. `mantik theory-outcomes` prints how kept theories fared by
   kind, for a research desk declaration.
-  [Two fixed stock recipes](docs/reference/stock-recipes.md) generate proposals offline for a frozen basket.
+  [Two fixed stock recipes](docs/reference/stock-recipes.md) share a reproducible basket frozen offline from a dated market scan.
   Weekly and monthly [theories](docs/reference/theories.md#calendar-boundaries-for-expressions) can pin their rebalance clock to New York.
 - **Conversational supervision**: `converse` routes operator messages through
   model-selected supervision tools, and `supervision-mcp` serves the same typed
@@ -126,6 +130,7 @@ quotes and zero fees or slippage.
   portfolio and the SPY comparison.
   `mantik kalshi-history-check` replays the longshot recipe over settled
   markets as a [filter that earns no credit](docs/reference/kalshi-history-check.md).
+- `mantik research --funnel FILE` [traces a saved run](docs/reference/theories.md#inspect-a-research-run) from scan availability through the latest history checks.
 - **Advisory research desk**: [bounded model tools](docs/reference/research-desk.md)
   compose inactive typed ideas, evolve and select variants using retained
   complexity/library-similarity penalties and count every proposal. Durable
