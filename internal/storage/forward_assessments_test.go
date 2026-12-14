@@ -847,7 +847,8 @@ func TestForwardAssessmentV2DailyAlpha(t *testing.T) {
 		if !ok {
 			t.Fatal("missing session")
 		}
-		closeAt := open.UTC().Add(6*time.Hour + 30*time.Minute)
+		// NextOpen returns the session date at UTC midnight.
+		closeAt := time.Date(open.Year(), open.Month(), open.Day(), 16, 0, 0, 0, newYork).UTC()
 		entryAt := closeAt.Add(-2*time.Minute - 16*time.Second)
 		leg("v2-entry", entryAt, "99.99", "100.01", "101", allocation.TargetDecision{Targets: []allocation.WeightTarget{{Asset: "SPY", Weight: "1"}}}, false)
 		leg("v2-exit", entryAt.Add(2*time.Minute), "89.99", "90.01", "89", allocation.TargetDecision{}, true)
