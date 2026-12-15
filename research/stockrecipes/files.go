@@ -59,7 +59,7 @@ func emitFrozen(path string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if frozen.Receipt.Schema != basketSchema || hash != frozen.Digest {
+	if (frozen.Receipt.Schema != basketSchema && frozen.Receipt.Schema != liquidSchema) || hash != frozen.Digest {
 		return fmt.Errorf("invalid stock basket receipt schema or digest")
 	}
 	_, err = io.WriteString(out, frozen.Receipt.Submission)

@@ -26,7 +26,9 @@ note, and both proposals contain all 20 symbols.
 | `bars`, `actions` | Source `id`, RFC 3339 `observed_at`, and inclusive `from` and `through` session dates covering the 253 exchange sessions ending on the scan session. Use immutable source identities and retain the underlying captures. Each source clock must be at or before the scan clock. |
 | `candidates` | Every listed asset counted in the original scan, plus any archived delistings you want recorded. Supply the fields below. The count and all ranked scan identities must reconcile with the roster. |
 
-For each candidate, provide `asset_id`, `symbol` and `kind` (`common_stock`,
+### Original listing-date protocol
+
+With no protocol field, use the original selection contract. For each candidate, provide `asset_id`, `symbol` and `kind` (`common_stock`,
 `fund` or `other`). For common stocks, explicitly set `eligible` from the
 dated metadata. Use `delisted_on` for delistings known by the scan session.
 For each eligible listed common stock, supply `listed_from` (the first
@@ -41,6 +43,49 @@ coverage with no actions. A missing array or a missing session bar within
 the covered listing period fails the freeze. The command checks the
 export's declared coverage and consistency. The operator must verify
 source completeness before archiving it.
+
+### Liquid common stock protocol
+
+Set `protocol` to `liquid-common-stock-v2` for the December 14 pair.
+Keep the same scan and source fields. Archive the raw active Alpaca
+response, its hash and the full journals. Reconcile the listed count,
+identities and every page token from the first request to its terminal
+response before exporting. Reject a partial download, an incomplete
+date range or a failed provider request. The offline command reads the
+export and cannot certify the completeness of external journals.
+
+In `directories`, include the unmodified text of
+[Nasdaq listed](https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt)
+as `nasdaqlisted` and
+[other listed](https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt)
+as `otherlisted`. Set `observed_at` to the later download time. Both
+New York creation dates must match the scan session and both files must
+be available by the scan cutoff. The receipt binds the directory contents
+and observation time by SHA-256.
+
+For every listed instrument include `asset_id`, `symbol` and the original
+Alpaca `fractionable` boolean. Omit the original protocol's classification,
+eligibility and listing dates. Match by exact Symbol or ACT Symbol.
+Require one non-test, non-ETF entry with an explicit common stock or
+common share label. Exclude preferred shares, units, warrants, rights,
+funds, notes, depositary instruments, ETFs and ETNs. Other labels, ticker
+variants and duplicate symbols remain outside the universe. This can
+exclude genuine common shares. Record every exclusion.
+
+For each fractionable common stock, supply the same raw bar and action
+arrays as above. Use `unsupported` only for a documented unsupported
+action in this window and give its specific reason. A missing source
+array for a supported stock aborts the run. A confirmed incomplete
+253-session series excludes that instrument. Never infer a listing date
+or fill a missing bar. Investigate gaps that could affect the top 20
+against retained source responses before freezing.
+
+Require at least 10,000 listed instruments, a directory match for at least
+90% of them and complete supported histories for at least 75% of the
+fractionable common stocks, counting unsupported actions against that
+minimum. These thresholds were fixed before collecting the scan. They
+detect broad gaps but cannot establish that missing data are random.
+Both protocols use the same ranking, two recipes and history gates.
 
 ### Selection and receipt
 

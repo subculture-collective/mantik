@@ -36,7 +36,7 @@ See the [offline signal audit](docs/research/signal-audit.md) for social, Form 4
   [theories already tried](docs/reference/theories.md#in-the-next-investigation)
   on its stock. `mantik theory-outcomes` prints how kept theories fared by
   kind, for a research desk declaration.
-  [Two fixed stock recipes](docs/reference/stock-recipes.md) share a reproducible basket frozen offline from a dated market scan.
+  [Two fixed stock recipes](docs/reference/stock-recipes.md) share a reproducible basket frozen offline from a dated market scan. The [liquid common stock protocol](docs/reference/stock-recipes.md#liquid-common-stock-protocol) matches exchange directories and requires 253 observed sessions per selected stock.
   [Offline stock history](docs/reference/stock-recipes.md#isolated-history-run) checks both recipes in a dedicated local database.
   Weekly and monthly [theories](docs/reference/theories.md#calendar-boundaries-for-expressions) can pin their rebalance clock to New York.
 - **Conversational supervision**: `converse` routes operator messages through

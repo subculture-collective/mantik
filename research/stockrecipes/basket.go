@@ -30,23 +30,27 @@ type source struct {
 }
 
 type candidate struct {
-	AssetID    string                       `json:"asset_id"`
-	Symbol     string                       `json:"symbol"`
-	Kind       string                       `json:"kind"`
-	Eligible   *bool                        `json:"eligible"`
-	ListedFrom string                       `json:"listed_from,omitempty"`
-	DelistedOn string                       `json:"delisted_on,omitempty"`
-	Bars       []storage.DailyBar           `json:"bars"`
-	Actions    []marketdata.CorporateAction `json:"actions"`
+	Fractionable *bool                        `json:"fractionable,omitempty"`
+	Unsupported  string                       `json:"unsupported,omitempty"`
+	AssetID      string                       `json:"asset_id"`
+	Symbol       string                       `json:"symbol"`
+	Kind         string                       `json:"kind"`
+	Eligible     *bool                        `json:"eligible"`
+	ListedFrom   string                       `json:"listed_from,omitempty"`
+	DelistedOn   string                       `json:"delisted_on,omitempty"`
+	Bars         []storage.DailyBar           `json:"bars"`
+	Actions      []marketdata.CorporateAction `json:"actions"`
 }
 
 type basketInput struct {
-	ScanID     string          `json:"scan_id"`
-	Scan       marketscan.Scan `json:"scan"`
-	Reference  source          `json:"reference"`
-	Bars       source          `json:"bars"`
-	Actions    source          `json:"actions"`
-	Candidates []candidate     `json:"candidates"`
+	Protocol    string          `json:"protocol,omitempty"`
+	Directories *directories    `json:"directories,omitempty"`
+	ScanID      string          `json:"scan_id"`
+	Scan        marketscan.Scan `json:"scan"`
+	Reference   source          `json:"reference"`
+	Bars        source          `json:"bars"`
+	Actions     source          `json:"actions"`
+	Candidates  []candidate     `json:"candidates"`
 }
 
 type basketRow struct {
@@ -63,22 +67,23 @@ type basketRow struct {
 }
 
 type basketReceipt struct {
-	Schema         string      `json:"schema"`
-	ScanID         string      `json:"scan_id"`
-	ScanDigest     string      `json:"scan_sha256"`
-	Session        string      `json:"session"`
-	ObservedAt     time.Time   `json:"scan_observed_at"`
-	Reference      source      `json:"reference"`
-	Bars           source      `json:"bars"`
-	Actions        source      `json:"actions"`
-	HistoryFrom    string      `json:"history_from"`
-	LiquidityFrom  string      `json:"liquidity_from"`
-	Survivorship   string      `json:"survivorship"`
-	RevisionPolicy string      `json:"revision_policy"`
-	Treatment      string      `json:"treatment"`
-	Universe       []basketRow `json:"universe"`
-	Selected       []string    `json:"selected"`
-	Submission     string      `json:"submission"`
+	DirectoryDigest string      `json:"directories_sha256,omitempty"`
+	Schema          string      `json:"schema"`
+	ScanID          string      `json:"scan_id"`
+	ScanDigest      string      `json:"scan_sha256"`
+	Session         string      `json:"session"`
+	ObservedAt      time.Time   `json:"scan_observed_at"`
+	Reference       source      `json:"reference"`
+	Bars            source      `json:"bars"`
+	Actions         source      `json:"actions"`
+	HistoryFrom     string      `json:"history_from"`
+	LiquidityFrom   string      `json:"liquidity_from"`
+	Survivorship    string      `json:"survivorship"`
+	RevisionPolicy  string      `json:"revision_policy"`
+	Treatment       string      `json:"treatment"`
+	Universe        []basketRow `json:"universe"`
+	Selected        []string    `json:"selected"`
+	Submission      string      `json:"submission"`
 }
 
 type frozenBasket struct {
@@ -155,6 +160,22 @@ func freeze(in basketInput) (frozenBasket, error) {
 	r.Reference.ObservedAt = r.Reference.ObservedAt.UTC()
 	r.Bars.ObservedAt = r.Bars.ObservedAt.UTC()
 	r.Actions.ObservedAt = r.Actions.ObservedAt.UTC()
+	var classes map[string]string
+	var cov coverage
+	if in.Protocol != "" || in.Directories != nil {
+		if in.Protocol != liquidSchema || in.Directories == nil {
+			return frozenBasket{}, fmt.Errorf("invalid selection protocol")
+		}
+		classes, err = in.Directories.classes(r.Session, at)
+		if err != nil {
+			return frozenBasket{}, err
+		}
+		r.Schema = liquidSchema
+		r.DirectoryDigest, err = digest(in.Directories)
+		if err != nil {
+			return frozenBasket{}, err
+		}
+	}
 	type rank struct {
 		symbol string
 		volume *big.Rat
@@ -167,6 +188,12 @@ func freeze(in basketInput) (frozenBasket, error) {
 			return frozenBasket{}, fmt.Errorf("invalid or repeated asset identity %q", c.AssetID)
 		}
 		seen[c.AssetID] = true
+		if classes != nil && (c.Fractionable == nil || c.ListedFrom != "" || c.Kind != "" || c.Eligible != nil || c.DelistedOn != "") {
+			return frozenBasket{}, fmt.Errorf("invalid v2 reference for %s", c.Symbol)
+		}
+		if classes == nil && (c.Fractionable != nil || c.Unsupported != "") {
+			return frozenBasket{}, fmt.Errorf("missing v2 protocol for %s", c.Symbol)
+		}
 		row := basketRow{AssetID: c.AssetID, Symbol: c.Symbol, Kind: c.Kind, Eligible: c.Eligible, ListedFrom: c.ListedFrom, DelistedOn: c.DelistedOn}
 		if c.DelistedOn != "" {
 			if _, err := time.Parse(time.DateOnly, c.DelistedOn); err != nil {
@@ -179,7 +206,16 @@ func freeze(in basketInput) (frozenBasket, error) {
 			listed[c.AssetID] = c.Symbol
 			// A later delisting must be absent from the frozen metadata.
 			row.DelistedOn = ""
-			volume, err := measure(c, &row, dates, r.Bars.ObservedAt, r.Actions.ObservedAt, at)
+			if classes != nil {
+				cov.classify(classes, c, &row)
+				if row.Exclusion != "" {
+					r.Universe = append(r.Universe, row)
+					continue
+				}
+				c.Kind = row.Kind
+				c.Eligible = row.Eligible
+			}
+			volume, err := measure(c, &row, dates, r.Bars.ObservedAt, r.Actions.ObservedAt, at, classes != nil)
 			if err != nil {
 				return frozenBasket{}, fmt.Errorf("%s: %w", c.AssetID, err)
 			}
@@ -188,6 +224,12 @@ func freeze(in basketInput) (frozenBasket, error) {
 			}
 		}
 		r.Universe = append(r.Universe, row)
+	}
+	if classes != nil {
+		cov.complete = len(ranks)
+		if err := cov.check(); err != nil {
+			return frozenBasket{}, err
+		}
 	}
 	if len(listed) != in.Scan.Counts.Listed {
 		return frozenBasket{}, fmt.Errorf("reference covers %d of %d listed assets", len(listed), in.Scan.Counts.Listed)
@@ -227,7 +269,7 @@ func freeze(in basketInput) (frozenBasket, error) {
 	return frozenBasket{Receipt: r, Digest: hash}, err
 }
 
-func measure(c candidate, row *basketRow, dates []string, barClock, actionClock, at time.Time) (*big.Rat, error) {
+func measure(c candidate, row *basketRow, dates []string, barClock, actionClock, at time.Time, liquid bool) (*big.Rat, error) {
 	switch c.Kind {
 	case "fund", "other":
 		row.Exclusion = c.Kind
@@ -243,8 +285,10 @@ func measure(c candidate, row *basketRow, dates []string, barClock, actionClock,
 		row.Exclusion = "ineligible at scan"
 		return nil, nil
 	}
-	if _, err := time.Parse(time.DateOnly, c.ListedFrom); err != nil || c.ListedFrom > dates[len(dates)-1] {
-		return nil, fmt.Errorf("missing or invalid listing date")
+	if !liquid {
+		if _, err := time.Parse(time.DateOnly, c.ListedFrom); err != nil || c.ListedFrom > dates[len(dates)-1] {
+			return nil, fmt.Errorf("missing or invalid listing date")
+		}
 	}
 	if c.Bars == nil || c.Actions == nil {
 		return nil, fmt.Errorf("missing bar or corporate-action coverage")
@@ -260,7 +304,7 @@ func measure(c candidate, row *basketRow, dates []string, barClock, actionClock,
 		if b.Date < first || b.Date > last || b.AvailableAt.After(barClock) {
 			continue
 		}
-		if b.AssetID != c.AssetID || b.Revision < 1 || b.PublishedAt.IsZero() || b.ObservedAt.IsZero() ||
+		if b.AssetID != c.AssetID || liquid && b.Symbol != c.Symbol || b.Revision < 1 || b.PublishedAt.IsZero() || b.ObservedAt.IsZero() ||
 			b.AvailableAt.IsZero() || b.PublishedAt.After(b.AvailableAt) || b.ObservedAt.After(b.AvailableAt) || b.Volume < 0 {
 			return nil, fmt.Errorf("invalid bar identity, clocks or volume on %s", b.Date)
 		}
@@ -281,6 +325,10 @@ func measure(c candidate, row *basketRow, dates []string, barClock, actionClock,
 		}
 		b, ok := byDate[date]
 		if !ok {
+			if liquid {
+				row.Exclusion = "missing session bar on " + date
+				return nil, nil
+			}
 			return nil, fmt.Errorf("missing session bar on %s", date)
 		}
 		bars = append(bars, b)
