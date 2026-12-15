@@ -315,6 +315,11 @@ theory's [whole record](theories.md#theory-records).
   market did not show then. Returns are unaffected.
 - Only stocks listed today can be checked, and each theory is tested on the
   history of stocks that survived to today.
+- For an Alpaca cash merger, stock merger or unit split without an `ex_date`, the history check uses
+  `effective_date` to locate the unsupported action. Missing or malformed
+  dates and events inside the shared history still block the check.
+  Earlier drops remain recorded. Any authorized correction needs a new
+  attempt linked to the original record.
 - A theory on a stock with a spin-off or other in-kind action in the window is
   dropped, not adjusted.
 - The deflated Sharpe counts a theory only once its check record is stored. A

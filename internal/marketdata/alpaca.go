@@ -33,10 +33,12 @@ func AlpacaActions(snapshots []alpacarecord.CorporateActionSnapshot, symbol stri
 
 // AlpacaRead is one retained record that names the ticker. Action holds the
 // split or cash dividend; when the record cannot be applied, Err says why and
-// Reason names it: dividend_without_pay_date, in_kind_distribution (a stock
+// Reason names it: dividend_without_pay_date, unsupported_corporate_action,
+// in_kind_distribution (a stock
 // dividend, spin-off, merger or other kind that pays something other than
 // cash or more of the same shares), or invalid_record. Action keeps the
-// record's source ID, ex-date and knowledge clock in every case.
+// record's source ID, ex-date (effective date for a merger or unit split without
+// an ex-date) and knowledge clock.
 type AlpacaRead struct {
 	Action       CorporateAction
 	ProviderKind string
@@ -65,6 +67,14 @@ func ReadAlpacaActions(snapshots []alpacarecord.CorporateActionSnapshot, symbol 
 			a := CorporateAction{SourceID: r.SourceID, ExDate: text(fields, "ex_date"), KnownAt: s.AvailableAt}
 			read := AlpacaRead{ProviderKind: r.Kind}
 			switch r.Kind {
+			case "cash_mergers", "stock_mergers", "unit_splits":
+				// Date the refusal so coverage can distinguish a prior event
+				// from one inside the window. Never apply proceeds.
+				a.Kind = r.Kind
+				if _, present := fields["ex_date"]; !present {
+					a.ExDate = text(fields, "effective_date")
+				}
+				read.Reason, read.Err = "unsupported_corporate_action", fmt.Errorf("%w: %s %s for %s", ErrUnsupportedAction, r.Kind, r.SourceID, symbol)
 			case "cash_dividends":
 				a.Kind, a.Amount, a.PayDate = "cash_dividend", number(fields, "rate"), text(fields, "payable_date")
 			case "forward_splits", "reverse_splits":

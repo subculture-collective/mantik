@@ -235,3 +235,32 @@ func TestGateActionsWithoutMissingPayDatesKeepTheirBytes(t *testing.T) {
 		t.Fatalf("digest %s\n%s", got, raw)
 	}
 }
+
+func TestGateActionsUseEffectiveDateForWindow(t *testing.T) {
+	for _, kind := range []string{"cash_mergers", "stock_mergers", "unit_splits"} {
+		t.Run(kind, func(t *testing.T) {
+			at := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+			for _, tc := range []struct {
+				date     string
+				complete bool
+			}{
+				{"2023-02-23", true}, {"2025-02-13", false}, {"2026-12-14", false}, {"", false}, {"bad", false},
+			} {
+				t.Run(tc.date, func(t *testing.T) {
+					r := alpacarecord.CorporateActionRecord{Kind: kind, SourceID: "merger", OriginalJSON: `{"acquirer_symbol":"XYZ","acquiree_symbol":"ABC","effective_date":"` + tc.date + `","rate":18}`}
+					p := page("2021-12-14", "2026-12-14", "", nil, at, r)
+					actions, c, err := GateActions([]string{"2025-02-13", "2026-12-14"}, map[string][]string{"a": {"XYZ"}}, []alpacarecord.CorporateActionSnapshot{p}, at)
+					if err != nil || c.Complete != tc.complete || len(actions["a"]) != 0 || len(c.Assets) != 1 {
+						t.Fatalf("coverage %+v, actions %v, error %v", c, actions, err)
+					}
+					if tc.complete && (len(c.Assets[0].Excluded) != 1 || c.Assets[0].Excluded[0].ExDate != tc.date) {
+						t.Fatal(c.Assets[0])
+					}
+					if !tc.complete && len(c.Assets[0].Refused) != 1 {
+						t.Fatal(c.Assets[0])
+					}
+				})
+			}
+		})
+	}
+}
