@@ -33,6 +33,8 @@ func v2Fixture(t *testing.T, edit func(*forward.Declaration, *strategygate.Recor
 	s := NewMemory()
 	installAssessmentFixtureEvaluator(s)
 	d, at := forwardFixture(t, s)
+	// 16:00 UTC stays inside regular and shortened sessions across DST.
+	d.WindowStart = at.UTC().Truncate(24 * time.Hour).Add(40 * time.Hour)
 	week := int64(7 * 86400)
 	d.WindowEnd, d.OutcomeDeadline = d.WindowStart.AddDate(0, 0, 182), d.WindowStart.AddDate(0, 0, 196)
 	d.MaxHoldingSeconds, d.EligibilityTTLSeconds = week, 182*86400
@@ -284,7 +286,10 @@ func TestForwardAssessmentV2DrawdownIgnoresTurnover(t *testing.T) {
 		t.Fatal(a.Status, a.Reason, a.MaximumDrawdown)
 	}
 	net, _ := new(big.Rat).SetString(a.NetReturn)
-	bench, _ := new(big.Rat).SetString(a.BenchmarkReturn)
+	bench, ok := new(big.Rat).SetString(a.BenchmarkReturn)
+	if !ok {
+		t.Fatal(a.Status, a.Reason, a.BenchmarkReturn)
+	}
 	excess, _ := new(big.Rat).SetString(a.NetExcess)
 	if excess.Sign() <= 0 || new(big.Rat).Sub(net, bench).Cmp(excess) != 0 {
 		t.Fatal("returns do not add up", a.NetReturn, a.BenchmarkReturn, a.NetExcess)
@@ -305,7 +310,10 @@ func TestForwardAssessmentV2ReportsTheMatchedBenchmark(t *testing.T) {
 	w.cycle(10, "100", "1.03", true)
 	w.cycle(11, "100", "1.03", false)
 	a := w.evaluate()
-	bench, _ := new(big.Rat).SetString(a.BenchmarkReturn)
+	bench, ok := new(big.Rat).SetString(a.BenchmarkReturn)
+	if !ok {
+		t.Fatal(a.Status, a.Reason, a.BenchmarkReturn)
+	}
 	if bench.Cmp(big.NewRat(29, 1000)) < 0 || bench.Cmp(big.NewRat(31, 1000)) > 0 {
 		t.Fatal(a.Status, a.Reason, a.NetReturn, a.BenchmarkReturn, a.NetExcess)
 	}

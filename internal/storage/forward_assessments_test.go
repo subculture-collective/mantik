@@ -48,6 +48,7 @@ func assessmentFixture(t *testing.T, s forwardAssessmentBackend, days int) (forw
 	ctx := context.Background()
 	installAssessmentFixtureEvaluator(s)
 	d, at := forwardFixture(t, s)
+	d.WindowStart = at.UTC().Truncate(24 * time.Hour).Add(40 * time.Hour)
 	d.MaxHoldingSeconds = 60
 	d.MinSessions = days
 	d.MinIndependentDecisions = days
