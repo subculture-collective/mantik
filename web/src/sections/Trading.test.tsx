@@ -25,10 +25,13 @@ const fact = (detail: HTMLElement, label: string) => within(detail).getByText(la
 describe("Trading sections", () => {
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
   it("Windows reads /v1/trading-records and lists each window", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(input.now));
     vi.stubGlobal("fetch", vi.fn(async () => ok(input.records)));
     renderSection(WindowsSection);
     expect(await screen.findByText("rehearsal-window-3")).toBeTruthy();
