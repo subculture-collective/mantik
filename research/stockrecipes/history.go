@@ -247,6 +247,10 @@ func verifySelection(s snapshot, input basketInput) error {
 }
 
 func offline(args []string, out io.Writer) error {
+	return history(args, out, nil)
+}
+
+func history(args []string, out io.Writer, original []string) error {
 	if len(args) != 3 && len(args) != 5 {
 		return errors.New("--history snapshot.json sha256 selection.json [declaration.json local-postgres-port]")
 	}
@@ -288,6 +292,9 @@ func offline(args []string, out io.Writer) error {
 		var ok bool
 		if err := lock.QueryRow(ctx, "select pg_try_advisory_lock(486)").Scan(&ok); err != nil || !ok {
 			return errors.New("cannot acquire research lock")
+		}
+		if original != nil {
+			return preflight(ctx, lock, set, *r, original[0], original[1], out)
 		}
 		db, err := storage.OpenPostgres(ctx, url)
 		if err != nil {

@@ -38,6 +38,7 @@ See the [offline signal audit](docs/research/signal-audit.md) for social, Form 4
   kind, for a research desk declaration.
   [Two fixed stock recipes](docs/reference/stock-recipes.md) share a reproducible basket frozen offline from a dated market scan. The [liquid common stock protocol](docs/reference/stock-recipes.md#liquid-common-stock-protocol) matches exchange directories and requires 253 observed sessions per selected stock.
   [Offline stock history](docs/reference/stock-recipes.md#isolated-history-run) checks both recipes in a dedicated local database.
+  The [correction preflight](docs/reference/stock-recipes.md#correction-preflight-520) checks both original data drops without scoring.
   Weekly and monthly [theories](docs/reference/theories.md#calendar-boundaries-for-expressions) can pin their rebalance clock to New York.
 - **Conversational supervision**: `converse` routes operator messages through
   model-selected supervision tools, and `supervision-mcp` serves the same typed

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"git.subcult.tv/subculture-collective/mantik/internal/alpacarecord"
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
@@ -234,5 +236,82 @@ func TestHistorySelection(t *testing.T) {
 		if verifySelection(x, input) == nil {
 			t.Fatal("accepted mismatched selection")
 		}
+	}
+}
+
+func TestCorrectionBinding(t *testing.T) {
+	sub, _, in := fixture(t)
+	snap := snapshot{Basket: strings.Repeat("a", 64), Submission: sub, Assets: in.Assets, Bars: in.Bars, Last: in.Last, ReadAt: in.ReadAt, Pages: in.Pages}
+	snap.Pages[0].Records = []alpacarecord.CorporateActionRecord{{Kind: "cash_mergers", SourceID: "event", OriginalJSON: `{"id":"event","acquiree_symbol":"AAA","acquirer_symbol":"XYZ","effective_date":"2026-03-04","rate":14}`}}
+	raw, _ := json.Marshal(snap)
+	s, set, r, err := prepareHistory(raw, fmt.Sprintf("%x", sha256.Sum256(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := *r
+	db := storage.NewMemory()
+	if err := score(t.Context(), db, s, set, r); err != nil {
+		t.Fatal(err)
+	}
+	original, _ := json.Marshal(r)
+	digest := fmt.Sprintf("%x", sha256.Sum256(original))
+	bind := func() (correctionBinding, error) {
+		return bindOriginals(set, declared, original, digest, set, r.Checks)
+	}
+	first, err := bind()
+	if err != nil {
+		t.Fatal(err, r.Checks[0].Reason, r.Checks[0].Status)
+	}
+	second, err := bind()
+	if err != nil || !sameJSON(first, second) || len(first.Originals) != 2 {
+		t.Fatal("unstable binding")
+	}
+	if port := os.Getenv("MANTIK_CORRECTION_TEST_PORT"); port != "" {
+		ctx := t.Context()
+		url := "postgres://postgres@127.0.0.1:" + port + "/mantik_test_correction?sslmode=disable"
+		pg, err := storage.OpenPostgres(ctx, url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pg.Close()
+		saved := declared
+		if err := score(ctx, pg, s, set, &saved); err != nil {
+			t.Fatal(err)
+		}
+		conn, err := pgx.Connect(ctx, url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close(ctx)
+		hash := func() string {
+			var v string
+			if err := conn.QueryRow(ctx, `SELECT md5((SELECT jsonb_agg(payload ORDER BY id)::text FROM mantik_theory_sets)||(SELECT jsonb_agg(payload ORDER BY number,attempt)::text FROM mantik_theory_checks))`).Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+		before := hash()
+		data, _ := json.Marshal(saved)
+		path := filepath.Join(t.TempDir(), "original.json")
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		var a, b bytes.Buffer
+		for _, dst := range []*bytes.Buffer{&a, &b} {
+			if err := preflight(ctx, conn, set, declared, path, fmt.Sprintf("%x", sha256.Sum256(data)), dst); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !bytes.Equal(a.Bytes(), b.Bytes()) || hash() != before {
+			t.Fatal("replay changed records or output")
+		}
+	}
+	r.Checks[1].Inputs.Cash = "2000"
+	if _, err := bind(); err == nil {
+		t.Fatal("accepted changed cash")
+	}
+	r.Checks = r.Checks[:1]
+	if _, err := bind(); err == nil {
+		t.Fatal("accepted missing original")
 	}
 }

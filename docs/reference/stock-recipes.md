@@ -204,3 +204,22 @@ Read absent or skipped results as unavailable. A data drop or failed check
 says nothing about the rule's edge. Review reasons for private information
 before publishing. Only ordinary lead admission can start a forward trial.
 This command never admits a trial or awards qualification.
+
+### Correction preflight (#520)
+
+Use only a disposable synthetic copy of the isolated history database.
+Keep the original report's independently recorded SHA-256 outside the
+working directory. Do not recompute the expected hash from an untrusted copy.
+
+```sh
+mise exec -- go run ./research/stockrecipes --correction-preflight \
+  "$RUN/snapshot.json" "$digest" "$RUN/input.json" "$RUN/declaration.json" \
+  "$PORT" "$RUN/original.json" "$ORIGINAL_REPORT_SHA256"
+```
+
+The command checks the frozen selection, snapshot and declaration before
+reading the single set and both attempt-one data drops under a read-only
+repeatable-read transaction. The versioned receipt binds the original report,
+both checks and strategy definitions. The test budget stays at two. A refusal
+stops the preflight. A successful receipt grants no admission or permission
+to score. The append-only correction runner is still pending.

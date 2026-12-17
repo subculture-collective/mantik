@@ -53,6 +53,11 @@ func run(args []string, out io.Writer) error {
 		switch args[0] {
 		case "--history":
 			return offline(args[1:], out)
+		case "--correction-preflight":
+			if len(args) != 8 {
+				return fmt.Errorf("usage: --correction-preflight snapshot digest selection declaration port original-report report-sha256")
+			}
+			return history(args[1:6], out, args[6:])
 		case "--freeze":
 			if len(args) != 3 {
 				return fmt.Errorf("usage: stockrecipes --freeze input.json receipt.json")
