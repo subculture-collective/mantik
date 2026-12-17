@@ -97,3 +97,50 @@ The report supplies evidence for #524 only when its coverage, uncertainty, and
 execution results are reviewed with the stock observation report and the
 frozen corporate-action work. Empty or sparse samples are valid outcomes and
 must be reported as unavailable rather than treated as a pass or failure.
+
+## Run the offline report
+
+The weather labels above map to the stored model versions
+`daily-high-normal-v1` and `daily-high-normal-v2`. Claims uses its stored name.
+The report reads one JSON document from stdin. Try the synthetic fixture first.
+
+```sh
+mise exec -- go run ./cmd/kalshi-observations < internal/kalshi/testdata/observations.json
+```
+
+At cutoff, use a frozen, natural-only archive with a read-only PostgreSQL
+service named `mantik_archive`. Keep the input and output outside Git.
+The [export query](kalshi-observations.sql) reads both prediction tables,
+market and book revisions, event terms, trades and official results.
+It also checks weather settlement payloads. Both result tables must have
+observation and recording times strictly before the cutoff. Never include a DOL replay or a diagnostic database. The
+origin label records the operator's choice and cannot prove provenance.
+
+```sh
+umask 077
+psql -XqAt -v ON_ERROR_STOP=1 'service=mantik_archive' -f docs/research/kalshi-observations.sql > /tmp/mantik-523-input.json
+mise exec -- go run ./cmd/kalshi-observations < /tmp/mantik-523-input.json > /tmp/mantik-523-report.json
+```
+
+The command decodes and evaluates the frozen input twice and requires
+byte-identical output. Each version lists selected forecasts in ticker order.
+An event with any valid settlement counts as settled. Among the rest, any
+pending threshold makes the event pending. Missing event metadata appears
+in the exclusion counts and contributes no invented event ID.
+`CalibrationEligible` identifies a forecast with an event and valid binary
+outcome for retrospective calibration, independent of benchmark availability.
+It grants no strategy eligibility. The bootstrap uses sorted event IDs,
+PCG seeds 523 and 507 and nearest ranks 250 and 9,750. A sparse family
+has a null interval. An empty matched set also has null scores.
+
+Each forecast probes two contracts per side at the best displayed price.
+The maker joins the last pre-decision bid including its displayed queue,
+uses the existing print-through rule and cancels any remainder at the first
+fill. The taker crosses only the first later snapshot at its best ask.
+Both use a 15-minute snapshot tolerance. The next two-sided midpoint within
+15 minutes after fill supplies the mark. Prices, spreads, fees and simulated
+P&L use microdollars. Positive adverse selection means entry exceeded the
+next midpoint. Missing marks and settlements yield null P&L. Only filled and
+partial-fill rows have priced execution outcomes. Counts separate missing
+evidence from no matching print. The simulation cannot establish actual
+queue priority, fill probability or paper performance.

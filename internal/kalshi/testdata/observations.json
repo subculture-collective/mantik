@@ -1,0 +1,86 @@
+{
+  "Origin": "synthetic",
+  "Weather": [
+    {
+      "ID": "a",
+      "MarketTicker": "KXA-E-A",
+      "ModelVersion": "daily-high-normal-v1",
+      "AsOf": "2026-12-18T00:02:00Z",
+      "RecordedAt": "2026-12-18T00:02:00Z",
+      "CloseTime": "2026-12-18T00:10:00Z",
+      "Probability": 0.75,
+      "Benchmark": {
+        "Status": "fresh",
+        "ObservedAt": "2026-12-18T00:01:00Z",
+        "AgeMicros": 60000000,
+        "BidMicros": 400000,
+        "AskMicros": 500000,
+        "MidpointMicros": 450000,
+        "SHA256": "2a45f904a8c196cf340051d870a1db3e59337e0ad561ad7e7a45dfc3f2a8c2c0"
+      }
+    }
+  ],
+  "Markets": [
+    {
+      "Ticker": "KXA-E-A",
+      "EventTicker": "KXA-E",
+      "SeriesTicker": "KXA",
+      "ObservedAt": "2026-12-18T00:00:00Z",
+      "CloseTime": "2026-12-18T00:10:00Z",
+      "SeriesOriginal": "{\"series\":{\"ticker\":\"KXA\",\"fee_type\":\"quadratic_with_maker_fees\",\"fee_multiplier\":1}}",
+      "SeriesSHA256": "6c7b8a73740062eb4e41dc3ca2350e8d6b203c4dd19bc3af184dba1b9dce9a0c",
+      "Original": "{\"ticker\":\"KXA-E-A\",\"event_ticker\":\"KXA-E\"}",
+      "SHA256": "2196c996a1a5e4d8910250008b606e4b77fae5e42bfac99d47c3a6f86f9c1e38"
+    }
+  ],
+  "Books": [
+    {
+      "MarketTicker": "KXA-E-A",
+      "ObservedAt": "2026-12-18T00:01:00Z",
+      "Original": "{\"orderbook_fp\":{\"yes_dollars\":[[\"0.40\",\"1\"]],\"no_dollars\":[[\"0.50\",\"2\"]]}}",
+      "SHA256": "2a45f904a8c196cf340051d870a1db3e59337e0ad561ad7e7a45dfc3f2a8c2c0"
+    },
+    {
+      "MarketTicker": "KXA-E-A",
+      "ObservedAt": "2026-12-18T00:03:00Z",
+      "Original": "{\"orderbook_fp\":{\"yes_dollars\":[[\"0.42\",\"1\"]],\"no_dollars\":[[\"0.50\",\"2\"]]}}",
+      "SHA256": "f06e8d850a5ee9fadfe5d294a118a5d1ff3ba25b0b93caee46d20392047ffc3b"
+    },
+    {
+      "MarketTicker": "KXA-E-A",
+      "ObservedAt": "2026-12-18T00:05:00Z",
+      "Original": "{\"orderbook_fp\":{\"yes_dollars\":[[\"0.44\",\"1\"]],\"no_dollars\":[[\"0.50\",\"2\"]]}}",
+      "SHA256": "04c4f934dc85e0ae740542c80b0163ffc554c23e835ee0a432fcf5e5d58cafde"
+    }
+  ],
+  "Trades": [
+    {
+      "TradeID": "abc",
+      "MarketTicker": "KXA-E-A",
+      "SeriesTicker": "KXA",
+      "CreatedAt": "2026-12-18T00:04:00Z",
+      "ObservedAt": "2026-12-18T00:05:00Z",
+      "Original": "{\"trade_id\":\"abc\",\"ticker\":\"KXA-E-A\",\"created_time\":\"2026-12-18T00:04:00Z\",\"yes_price_dollars\":\"0.40\",\"no_price_dollars\":\"0.60\",\"count_fp\":\"2\",\"taker_side\":\"no\"}",
+      "PageSHA256": "e1659295dbb470a26ec4629bf3ea5ecc4eec50fae07e6bb18e068e8d96b1e387"
+    }
+  ],
+  "Events": [
+    {
+      "EventTicker": "KXA-E",
+      "ObservedAt": "2026-12-18T00:01:00Z",
+      "Original": "{\"event\":{\"event_ticker\":\"KXA-E\",\"series_ticker\":\"KXA\"}}",
+      "SHA256": "e046e74524a295f21c93893511a27b7c12640ff8505e729f4b104dbe8932aabf"
+    }
+  ],
+  "Results": [
+    {
+      "MarketTicker": "KXA-E-A",
+      "ObservedAt": "2026-12-18T00:12:00Z",
+      "SettledAt": "2026-12-18T00:11:00Z",
+      "Outcome": "yes",
+      "Source": "markets",
+      "Original": "{\"market\":{\"ticker\":\"KXA-E-A\",\"status\":\"finalized\",\"market_type\":\"binary\",\"result\":\"yes\",\"close_time\":\"2026-12-18T00:10:00Z\",\"settlement_ts\":\"2026-12-18T00:11:00Z\"}}",
+      "SHA256": "1ae90fcc32974be2d46f0d4cf9ab57284433578f4e9b98ba32a14753616a0b3f"
+    }
+  ]
+}

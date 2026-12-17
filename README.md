@@ -109,6 +109,7 @@ See the [offline signal audit](docs/research/signal-audit.md) for social, Form 4
 - **Kalshi data**: [public collection](docs/reference/kalshi-data.md) retains
   weather-market rules and order-book observations for point-in-time reads.
   Weather and claims forecasts retain a [market benchmark](docs/reference/kalshi-data.md#forecast-benchmarks) alongside each new prediction.
+  The [offline observation report](docs/research/natural-kalshi-coverage.md#run-the-offline-report) compares settled forecasts and simulated execution separately.
   [Weather probabilities](docs/reference/kalshi-weather.md) retain pre-close
   next-day forecasts and report Brier scores and buckets after final settlement;
   `serve --kalshi-weather` forecasts and settles them on a schedule,
