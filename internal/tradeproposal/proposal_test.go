@@ -17,7 +17,7 @@ func fixture(venue, side string) (time.Time, Proposal, Evidence, Quote) {
 		Version: Version, Opportunity: Opportunity{"op-1", "synthetic", "v1", market},
 		EvidenceID: "signal-1", ProposedAt: at.Add(-time.Second), ExpiresAt: at.Add(time.Minute),
 		MaxEvidenceAge: 2 * time.Minute, MaxQuoteAge: time.Second,
-		MinPriceMicros: price - tick, MaxPriceMicros: price + tick, Quantity: 3,
+		MinPriceMicros: price - tick, MaxPriceMicros: price + tick, Quantity: Quantity{Units: 3},
 		Plan: Plan{ThesisID: "thesis-1", InvalidateAtMicros: price - 5*tick, ExitBy: at.Add(time.Hour)},
 	}
 	e := Evidence{
@@ -26,7 +26,7 @@ func fixture(venue, side string) (time.Time, Proposal, Evidence, Quote) {
 	}
 	q := Quote{
 		Observation: Observation{"quote-1", at.Add(-time.Second), at},
-		Market:      market, Tradable: true, BidMicros: price - 2*tick, AskMicros: price, AskQuantity: p.Quantity,
+		Market:      market, Tradable: true, BidMicros: price - 2*tick, AskMicros: price, AskQuantity: p.Quantity.Units,
 	}
 	return at, p, e, q
 }
@@ -113,8 +113,8 @@ func TestInvalidProposal(t *testing.T) {
 		{"invalid_entry_window", func(p *Proposal) { p.ExpiresAt = p.ProposedAt }},
 		{"invalid_age_limits", func(p *Proposal) { p.MaxQuoteAge = 0 }},
 		{"invalid_age_limits", func(p *Proposal) { p.MaxEvidenceAge = -1 }},
-		{"invalid_quantity", func(p *Proposal) { p.Quantity = 0 }},
-		{"invalid_quantity", func(p *Proposal) { p.Quantity = 1_000_001 }},
+		{"invalid_quantity", func(p *Proposal) { p.Quantity = Quantity{} }},
+		{"invalid_quantity", func(p *Proposal) { p.Quantity = Quantity{Units: 1_000_001} }},
 		{"invalid_price_bounds", func(p *Proposal) { p.MinPriceMicros = p.MaxPriceMicros + 10_000 }},
 		{"invalid_price_bounds", func(p *Proposal) { p.MaxPriceMicros++ }},
 		{"invalid_exit_plan", func(p *Proposal) { p.Plan = Plan{} }},
@@ -176,5 +176,31 @@ func TestCurrentTerms(t *testing.T) {
 			tc.change(&q)
 			check(t, Evaluate(at, p, e, q), tc.status, tc.reason)
 		})
+	}
+}
+
+func TestFractionalStockDepth(t *testing.T) {
+	at, p, e, q := fixture(AlpacaPaper, "buy")
+	q.AskQuantity = 1
+	for _, amount := range []Quantity{{Nanos: 125_000_000}, {Nanos: 999_999_999}, {Units: 1}} {
+		p.Quantity = amount
+		d := Evaluate(at, p, e, q)
+		check(t, d, Eligible, "actionable")
+		if d.Proposal.Quantity != amount {
+			t.Fatal("fraction changed in retained proposal")
+		}
+	}
+	p.Quantity = Quantity{Units: 1, Nanos: 1}
+	check(t, Evaluate(at, p, e, q), Unavailable, "insufficient_depth")
+	q.AskQuantity = 2
+	check(t, Evaluate(at, p, e, q), Eligible, "actionable")
+	for _, amount := range []Quantity{{Units: -1, Nanos: 1}, {Units: 1, Nanos: -1}, {Nanos: 1_000_000_000}, {Units: 1_000_000, Nanos: 1}} {
+		p.Quantity = amount
+		check(t, Evaluate(at, p, e, q), Rejected, "invalid_quantity")
+	}
+	for _, side := range []string{"yes", "no"} {
+		at, p, e, q := fixture(KalshiSim, side)
+		p.Quantity = Quantity{Units: 1, Nanos: 1}
+		check(t, Evaluate(at, p, e, q), Rejected, "invalid_quantity")
 	}
 }

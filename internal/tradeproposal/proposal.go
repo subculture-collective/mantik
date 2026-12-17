@@ -40,7 +40,24 @@ type Plan struct {
 	ExitBy             time.Time
 }
 
-// Proposal requests whole shares or contracts within inclusive price bounds.
+// Quantity preserves the stock distributor's nine decimal places. Kalshi
+// contracts must have zero Nanos. The two parts never have opposite signs.
+type Quantity struct {
+	Units int64
+	Nanos int64
+}
+
+func (q Quantity) valid(venue string) bool {
+	if q.Units < 0 || q.Units > 1_000_000 || q.Nanos < 0 || q.Nanos >= 1_000_000_000 {
+		return false
+	}
+	if q.Nanos == 0 {
+		return q.Units > 0
+	}
+	return venue == AlpacaPaper && q.Units < 1_000_000
+}
+
+// Proposal requests shares or whole contracts within inclusive price bounds.
 // Prices are USD millionths per unit. Entry expires at ExpiresAt.
 type Proposal struct {
 	Version        string
@@ -52,7 +69,7 @@ type Proposal struct {
 	MaxQuoteAge    time.Duration
 	MinPriceMicros int64
 	MaxPriceMicros int64
-	Quantity       int64
+	Quantity       Quantity
 	Plan           Plan
 }
 
@@ -129,7 +146,7 @@ func Evaluate(at time.Time, p Proposal, e Evidence, q Quote) Decision {
 		return result(Expired, "entry_expired")
 	case p.MaxEvidenceAge <= 0 || p.MaxQuoteAge <= 0:
 		return result(Rejected, "invalid_age_limits")
-	case p.Quantity < 1 || p.Quantity > 1_000_000:
+	case !p.Quantity.valid(m.Venue):
 		return result(Rejected, "invalid_quantity")
 	case !m.validPrice(p.MinPriceMicros) || !m.validPrice(p.MaxPriceMicros) || p.MinPriceMicros > p.MaxPriceMicros:
 		return result(Rejected, "invalid_price_bounds")
@@ -164,7 +181,7 @@ func Evaluate(at time.Time, p Proposal, e Evidence, q Quote) Decision {
 		return result(Rejected, "thesis_invalidated")
 	case q.AskMicros < p.MinPriceMicros || q.AskMicros > p.MaxPriceMicros:
 		return result(Rejected, "price_outside_bounds")
-	case q.AskQuantity < p.Quantity:
+	case q.AskQuantity < p.Quantity.Units || (q.AskQuantity == p.Quantity.Units && p.Quantity.Nanos > 0):
 		return result(Unavailable, "insufficient_depth")
 	default:
 		return result(Eligible, "actionable")

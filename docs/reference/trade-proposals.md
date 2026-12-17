@@ -18,8 +18,11 @@ entry. The quote must match the venue, instrument and side. The caller owns
 source retention, immutable IDs and selection of the latest known terms.
 The check cannot detect a newer quote that the caller omitted.
 
-Use integer microdollars per unit ($1 = 1,000,000) and request 1 through
-1,000,000 whole units. The caller supplies a tradable market, the bid and
+Use integer microdollars per unit ($1 = 1,000,000) and a positive quantity
+of at most 1,000,000 units. `Quantity.Units` holds the whole part and
+`Quantity.Nanos` holds billionths of a share from 0 through 999,999,999.
+For example, 0.125 shares uses zero units and 125,000,000 nanos.
+Kalshi requires whole contracts with zero nanos. The caller supplies a tradable market, the bid and
 ask on the selected side, and whole units displayed at that ask.
 
 | Venue | Side | Unit | Valid price |
@@ -28,8 +31,11 @@ ask on the selected side, and whole units displayed at that ask.
 | `kalshi_sim` | `yes` or `no` | contract of that outcome | 1 through 999,999 microdollars |
 
 For Kalshi, derive the ask from the opposite outcome's bid as described in
-[Kalshi simulation](kalshi-simulation.md). For stocks, use the share sizes
-and cent precision of the [paper fill method](paper-fill-method.md).
+[Kalshi simulation](kalshi-simulation.md). Stock proposals use the fractional precision of
+the [capital distributor](portfolio-gates-and-risk.md) and cent prices.
+The separate [whole-share fill simulator](paper-fill-method.md) cannot
+accept fractional orders. The allocator must check minimum order value
+and broker eligibility before funding.
 The entire request must fit at the displayed ask. This check does not
 simulate fees, slippage, partial fills or later liquidity.
 
