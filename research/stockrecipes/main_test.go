@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/alpacarecord"
+	"git.subcult.tv/subculture-collective/mantik/internal/backtest"
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial"
 	"git.subcult.tv/subculture-collective/mantik/internal/forwardtrial/admit"
@@ -25,6 +26,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/theory"
 	"git.subcult.tv/subculture-collective/mantik/internal/theorycheck"
 	"git.subcult.tv/subculture-collective/mantik/internal/theoryhistory"
+	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 )
 
 func TestBasket(t *testing.T) {
@@ -242,7 +244,11 @@ func TestHistorySelection(t *testing.T) {
 func TestCorrectionBinding(t *testing.T) {
 	sub, _, in := fixture(t)
 	snap := snapshot{Basket: strings.Repeat("a", 64), Submission: sub, Assets: in.Assets, Bars: in.Bars, Last: in.Last, ReadAt: in.ReadAt, Pages: in.Pages}
-	snap.Pages[0].Records = []alpacarecord.CorporateActionRecord{{Kind: "cash_mergers", SourceID: "event", OriginalJSON: `{"id":"event","acquiree_symbol":"AAA","acquirer_symbol":"XYZ","effective_date":"2026-03-04","rate":14}`}}
+	event := `{"id":"event","source_symbol":"XYZ","new_symbol":"AAA","ex_date":"2026-03-04","new_rate":0.333333333}`
+	at := time.Date(2026, 3, 3, 12, 0, 0, 0, time.UTC)
+	snap.Pages[0].ReceivedAt = at
+	snap.Pages[0].AvailableAt = at
+	snap.Pages[0].Records = []alpacarecord.CorporateActionRecord{{Kind: "spin_offs", SourceID: "event", OriginalJSON: event}}
 	raw, _ := json.Marshal(snap)
 	s, set, r, err := prepareHistory(raw, fmt.Sprintf("%x", sha256.Sum256(raw)))
 	if err != nil {
@@ -265,6 +271,18 @@ func TestCorrectionBinding(t *testing.T) {
 	second, err := bind()
 	if err != nil || !sameJSON(first, second) || len(first.Originals) != 2 {
 		t.Fatal("unstable binding")
+	}
+	in.Number = 1
+	in.Attempt = 2
+	in.Pages = s.Pages
+	dry, err := theoryhistory.Correction(t.Context(), db, in, nil, digest, true)
+	if err != nil || !dry.DataDrop || len(dry.Inputs.Trials) != 0 {
+		t.Fatal("dry run advanced", dry, err)
+	}
+	changed := declared
+	changed.Digest = strings.Repeat("0", 64)
+	if _, err := bindOriginals(set, changed, original, digest, set, r.Checks); err == nil {
+		t.Fatal("accepted changed snapshot")
 	}
 	if port := os.Getenv("MANTIK_CORRECTION_TEST_PORT"); port != "" {
 		ctx := t.Context()
@@ -305,6 +323,66 @@ func TestCorrectionBinding(t *testing.T) {
 		if !bytes.Equal(a.Bytes(), b.Bytes()) || hash() != before {
 			t.Fatal("replay changed records or output")
 		}
+		var binding correctionBinding
+		if err := json.Unmarshal(a.Bytes(), &binding); err != nil {
+			t.Fatal(err)
+		}
+		req := correctionRequest{Version: "stock-correction-v1", Binding: binding}
+		run := func() (string, error) {
+			raw, _ := json.Marshal(req)
+			if err := os.WriteFile(path+".request", raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			var dst bytes.Buffer
+			err := correct(ctx, conn, s, set, binding, path+".request", workerplan.Digest(raw), &dst)
+			return dst.String(), err
+		}
+		exec := func(sql string) {
+			if _, err := conn.Exec(ctx, sql); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Use an isolated temporary ledger to exercise a coverage stop.
+		exec(`CREATE TEMP TABLE stock_correction_v1 (set_id text,slot int,request_sha256 text,payload bytea,payload_sha256 text,PRIMARY KEY(set_id,slot))`)
+		stopped, err := run()
+		var result correctionReport
+		if err != nil || json.Unmarshal([]byte(stopped), &result) != nil || !result.CoverageStop || len(result.Evaluations) != 2 {
+			t.Fatal(err, stopped)
+		}
+		for _, e := range result.Evaluations {
+			if e.Check != nil || len(e.Trials) != 0 || e.Refusal == "" {
+				t.Fatal("drop advanced")
+			}
+		}
+		req.Proofs = map[string]backtest.DistributionProof{"event": {RowSHA256: sha256.Sum256([]byte(event)), Notice: "synthetic", AvailableAt: at, Kind: "spin_offs", Date: "2026-03-04", Source: "XYZ", New: "AAA", ExistingNewHoldersUnaffected: true}}
+		if _, err := run(); err == nil {
+			t.Fatal("changed request accepted")
+		}
+		exec("DROP TABLE pg_temp.stock_correction_v1")
+		exec("ALTER TABLE stock_correction_v1 ADD CONSTRAINT interrupt CHECK(slot<2)")
+		if _, err := run(); err == nil {
+			t.Fatal("expected interruption")
+		}
+		var prior string
+		if err := conn.QueryRow(ctx, "SELECT payload_sha256 FROM stock_correction_v1 WHERE slot=1").Scan(&prior); err != nil {
+			t.Fatal(err)
+		}
+		exec("ALTER TABLE stock_correction_v1 DROP CONSTRAINT interrupt")
+		got, err := run()
+		if err != nil || json.Unmarshal([]byte(got), &result) != nil || result.CoverageStop {
+			t.Fatal(err, got)
+		}
+		for _, e := range result.Evaluations {
+			if e.Check == nil || e.Check.Results == nil || e.Check.Results.Deflated.Theories != 2 || len(e.Trials) != 4 {
+				t.Fatal(e.Check, len(e.Trials))
+			}
+		}
+		retry, err := run()
+		var count int
+		if err != nil || retry != got || hash() != before || conn.QueryRow(ctx, "SELECT count(*) FROM stock_correction_v1 WHERE slot<>1 OR payload_sha256=$1", prior).Scan(&count) != nil || count != 3 {
+			t.Fatal("retry changed ledger", err)
+		}
+
 	}
 	r.Checks[1].Inputs.Cash = "2000"
 	if _, err := bind(); err == nil {

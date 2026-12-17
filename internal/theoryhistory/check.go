@@ -75,13 +75,16 @@ type Asset struct {
 // revisions; Pages the corporate-action responses read for its tickers by
 // ReadAt. Tallies are the earlier checks whose base run started.
 type Input struct {
-	Set     theory.Summary
-	Number  int
-	Attempt int
-	Assets  []Asset
-	Bars    map[string][]storage.DailyBar
-	Pages   []alpacarecord.CorporateActionSnapshot
-	ReadAt  time.Time
+	proofs       map[string]backtest.DistributionProof
+	dryRun       bool
+	correctionID string
+	Set          theory.Summary
+	Number       int
+	Attempt      int
+	Assets       []Asset
+	Bars         map[string][]storage.DailyBar
+	Pages        []alpacarecord.CorporateActionSnapshot
+	ReadAt       time.Time
 	// Last is the latest session whose bars are complete.
 	Last    string
 	Cash    string
@@ -203,9 +206,15 @@ func run(ctx context.Context, store strategytrial.Store, in Input, c *theory.Che
 		c.DataDrop = true
 		return theory.Dropped, fmt.Sprintf("its stocks have %d sessions after the spec's %d-session warm-up; the check needs %d", max(0, c.Inputs.Sessions), base.Spec().Warmup, MinSessions), nil
 	}
+	if in.dryRun {
+		return "ready", "", nil
+	}
 	results := &theory.CheckResults{Neighbours: []theory.Run{}, Years: []theory.Year{}}
 	c.Results = results
 	stamp := in.StartedAt.UTC().Format("20060102T150405Z")
+	if in.correctionID != "" {
+		stamp = "corr-" + in.correctionID[:20]
+	}
 	trialID := func(role string) string { return fmt.Sprintf("tc-%s-%d-%s-%s", in.Set.ID, in.Number, stamp, role) }
 	runOne := func(role, change string, s *spec.Compiled, cost executioncost.Model, parents []string) (theory.Run, []float64, []string, error) {
 		r := theory.Run{Role: role, Change: change, TrialID: trialID(role), SlippageBps: cost.SlippageBps}
@@ -399,7 +408,7 @@ func prepare(in Input, c *theory.Check) (prepared, error) {
 	if len(out.calendar) == 0 {
 		return out, errors.New("no exchange session in the window")
 	}
-	actions, coverage, err := backtest.HistoryActions(out.calendar, tickers, in.Pages, in.ReadAt)
+	actions, coverage, err := backtest.HistoryActionsWithProof(out.calendar, tickers, in.Pages, in.ReadAt, in.proofs)
 	if err != nil {
 		return out, fmt.Errorf("corporate actions: %w", err)
 	}
@@ -667,4 +676,14 @@ func clip(s string, n int) string {
 		return string(r[:n-1]) + "…"
 	}
 	return strings.TrimSpace(s)
+}
+
+// Correction checks a frozen rule with reviewed roles in a separate trial namespace.
+// A dry run stops before creating trials. Its ready status is not a stored check.
+func Correction(ctx context.Context, store strategytrial.Store, in Input, proofs map[string]backtest.DistributionProof, id string, dry bool) (theory.Check, error) {
+	if b, err := hex.DecodeString(id); err != nil || len(b) != 32 || in.Attempt != 2 {
+		return theory.Check{}, errors.New("invalid correction identity")
+	}
+	in.proofs, in.correctionID, in.dryRun = proofs, id, dry
+	return Check(ctx, store, in, time.Now)
 }

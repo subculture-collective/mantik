@@ -293,6 +293,17 @@ func history(args []string, out io.Writer, original []string) error {
 		if err := lock.QueryRow(ctx, "select pg_try_advisory_lock(486)").Scan(&ok); err != nil || !ok {
 			return errors.New("cannot acquire research lock")
 		}
+		if len(original) == 4 {
+			var buf bytes.Buffer
+			if err := preflight(ctx, lock, set, *r, original[0], original[1], &buf); err != nil {
+				return err
+			}
+			var b correctionBinding
+			if err := json.Unmarshal(buf.Bytes(), &b); err != nil {
+				return err
+			}
+			return correct(ctx, lock, s, set, b, original[2], original[3], out)
+		}
 		if original != nil {
 			return preflight(ctx, lock, set, *r, original[0], original[1], out)
 		}

@@ -12,6 +12,11 @@ import (
 // HistoryActions keeps GateActions available for replay. Review mergers
 // separately so a changed role cannot disappear in source-ID deduplication.
 func HistoryActions(calendar []string, symbols map[string][]string, pages []alpacarecord.CorporateActionSnapshot, asOf time.Time) (map[string][]marketdata.CorporateAction, strategygate.ActionCoverage, error) {
+	return HistoryActionsWithProof(calendar, symbols, pages, asOf, nil)
+}
+
+// HistoryActionsWithProof applies reviewed distribution roles only to offline corrections.
+func HistoryActionsWithProof(calendar []string, symbols map[string][]string, pages []alpacarecord.CorporateActionSnapshot, asOf time.Time, proofs map[string]DistributionProof) (map[string][]marketdata.CorporateAction, strategygate.ActionCoverage, error) {
 	ordinary := make([]alpacarecord.CorporateActionSnapshot, 0, len(pages))
 	seen := map[string]alpacarecord.CorporateActionRecord{}
 	revised := map[string]bool{}
@@ -40,7 +45,7 @@ func HistoryActions(calendar []string, symbols map[string][]string, pages []alpa
 		}
 		ordinary = append(ordinary, p)
 	}
-	actions, c, err := GateActions(calendar, symbols, ordinary, asOf)
+	actions, c, err := GateActionsWithDistributionProof(calendar, symbols, ordinary, asOf, proofs)
 	if err != nil {
 		return actions, c, err
 	}

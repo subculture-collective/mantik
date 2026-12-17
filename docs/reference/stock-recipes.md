@@ -222,4 +222,40 @@ reading the single set and both attempt-one data drops under a read-only
 repeatable-read transaction. The versioned receipt binds the original report,
 both checks and strategy definitions. The test budget stays at two. A refusal
 stops the preflight. A successful receipt grants no admission or permission
-to score. The append-only correction runner is still pending.
+to score. Save this receipt as binding.json in the private run directory.
+
+### Offline correction v1 (#520)
+
+Use a fresh disposable copy of the isolated original database. The runner
+holds the same advisory lock as history. Do not point it at a service
+database. This procedure is for synthetic verification. Running the frozen
+experiment requires the separate owner decision in #521.
+
+Create a JSON request with Version set to `stock-correction-v1`, Binding
+equal to the complete preflight object and Proofs keyed by provider source
+ID. Each value follows [DistributionProof](../../internal/backtest/distribution.go).
+RowSHA256 is the 32-byte JSON array for the exact retained provider row.
+Include the reviewed notice reference, its RFC3339 availability, kind, date,
+source, new and alternate symbols and the existing-holder finding. Archive
+the notices independently. The tool checks the mapping and timing but cannot
+authenticate a reviewer. Use an empty object when no proof exists.
+Review the request before pinning its exact SHA-256 as REQUEST_SHA256.
+The first invocation permanently binds this pair to those bytes.
+
+```sh
+mise exec -- go run ./research/stockrecipes --correct \
+  "$RUN/snapshot.json" "$digest" "$RUN/input.json" "$RUN/declaration.json" \
+  "$PORT" "$RUN/original.json" "$ORIGINAL_REPORT_SHA256" \
+  "$RUN/request.json" "$REQUEST_SHA256"
+```
+
+A refusal in either dry run stops both scores. Inspect CoverageStop and
+each Refusal before interpreting any result. A correction keeps the two
+planned tests and reports attempt two separately, linked to the attempt-one
+hashes. It never writes to the theory, admission or trial registries.
+The isolated stock_correction_v1 table stores the request in slot zero
+and each result with its trial records in one atomic insert. After an
+interruption rerun the identical command. A committed slot is reused,
+including failures. Uncommitted computation may repeat with the same IDs.
+Stop on any mismatch and preserve the database for investigation. Never
+clear a refusal or change the frozen basket to obtain a score.
