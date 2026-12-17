@@ -11,7 +11,7 @@ import { plainText } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Facts } from "@/table/Facts";
 import { ReadStatus } from "./ReadStatus";
-import { TableSection } from "./TableSection";
+import { ReadTable, TableSection } from "./TableSection";
 import { bookPage, depositsPane, fillsPane, holdingsPane, ordersPane, type AccountRead, type BookPage } from "./portfolio";
 import type { SectionProps } from "./types";
 
@@ -33,11 +33,27 @@ const holdings = (a: AccountAnswer, readAt: Date) => holdingsPane(accountOf(a), 
 const orders = (a: AccountAnswer, readAt: Date) => ordersPane(accountOf(a), readAt);
 
 export function HoldingsSection(props: SectionProps) {
-  return <TableSection path="/v1/broker-account" toPane={holdings} recover={recoverAccount} {...props} />;
+  return <BrokerTable toPane={holdings} {...props} />;
 }
 
 export function OrdersSection(props: SectionProps) {
-  return <TableSection path="/v1/broker-account" toPane={orders} recover={recoverAccount} {...props} />;
+  return <BrokerTable toPane={orders} {...props} />;
+}
+
+function BrokerTable({ toPane, ...props }: SectionProps & { toPane: typeof holdings }) {
+  const query = useServiceRead<AccountAnswer>("/v1/broker-account", props.everySeconds, { recover: recoverAccount });
+  const account = query.data && accountOf(query.data).status;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {account && (
+        <p className="border-b px-3 py-1.5 text-sm">
+          Holdings and Orders always show the configured Alpaca paper account.{" "}
+          <BookBinding book={props.view.book} accountID={query.error ? undefined : account.account_id} />
+        </p>
+      )}
+      <ReadTable query={query} toPane={toPane} {...props} />
+    </div>
+  );
 }
 
 // --- the paper book ----------------------------------------------------------
@@ -46,6 +62,21 @@ type BookList = Pick<storage.TradingRecords, "books">;
 
 // A service without trading records has no book yet.
 const recoverNoRecords = (err: ServiceError): BookList | undefined => (err.status === 404 ? { books: null } : undefined);
+
+// A failed book lookup must never hide the broker's positions or orders.
+function BookBinding({ book, accountID }: { book?: string; accountID?: string }) {
+  const wanted = shownBook(book);
+  const list = useServiceRead<BookList>("/v1/trading-records", 60, { recover: recoverNoRecords });
+  if (list.error) return <span>Paper book details unavailable.</span>;
+  if (!list.data) return null;
+  const books = list.data.books ?? [];
+  const selected = wanted ? books.find((b) => b.ID === wanted) : books[0];
+  if (!selected) return <span>{wanted ? `Paper book ${plainText(wanted)} was not found.` : "No paper book is available."}</span>;
+  const name = plainText(selected.ID);
+  if (!accountID?.trim() || !selected.BrokerAccountID?.trim()) return <span>Cannot confirm which account {name} uses.</span>;
+  if (accountID !== selected.BrokerAccountID) return <span className="text-tone-warn">{name} uses a different account.</span>;
+  return <span>{name} uses this account.</span>;
+}
 
 type BookChoice =
   | { kind: "reading" }

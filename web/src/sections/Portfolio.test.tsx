@@ -19,6 +19,8 @@ const views: Record<string, unknown> = {
 
 /** serve answers the service's routes; a route that is missing fails the test. */
 function serve(routes: Record<string, () => Response>) {
+  // Both broker tables also read the book list. Default to no registered books.
+  if (routes["/v1/broker-account"]) routes["/v1/trading-records"] ??= () => json(records());
   const fetch = vi.fn(async (path: string) => {
     const route = routes[path];
     if (!route) throw new Error(`unexpected request ${path}`);
@@ -49,6 +51,41 @@ describe("Portfolio sections", () => {
   });
 
   describe("Holdings and Orders", () => {
+    it("compares the default book with the broker without displaying the account ID", async () => {
+      serve({
+        "/v1/broker-account": () => json(input.account.status),
+        "/v1/trading-records": () => json({ books: [{ ID: "primary", BrokerAccountID: input.account.status.account_id }] }),
+      });
+      renderSection(HoldingsSection);
+      expect(await screen.findByText(/primary uses this account/)).toBeTruthy();
+      expect(document.body.textContent).not.toContain(input.account.status.account_id);
+    });
+
+    it.each([
+      ["other", "other uses a different account."],
+      ["unknown", "Cannot confirm which account unknown uses."],
+      ["absent", "Paper book absent was not found."],
+    ])("explains the selected book %s while retaining broker orders", async (book, message) => {
+      serve({
+        "/v1/broker-account": () => json(input.account.status),
+        "/v1/trading-records": () => json({ books: [{ ID: "other", BrokerAccountID: "second-private-id" }, { ID: "unknown", BrokerAccountID: "" }] }),
+      });
+      renderSection(OrdersSection, { book });
+      expect(await screen.findByText(message)).toBeTruthy();
+      expect(screen.getByText("several")).toBeTruthy();
+      expect(document.body.textContent).not.toContain("second-private-id");
+    });
+
+    it("keeps broker holdings visible if book metadata fails", async () => {
+      serve({
+        "/v1/broker-account": () => json(input.account.status),
+        "/v1/trading-records": () => json({}, 503),
+      });
+      renderSection(HoldingsSection, { book: "trial-book" });
+      expect(await screen.findByText("Paper book details unavailable.")).toBeTruthy();
+      expect(screen.getByText("BTC/USD")).toBeTruthy();
+    });
+
     it("Holdings reads the paper account and shows its facts above the positions", async () => {
       const fetch = serve({ "/v1/broker-account": () => json(input.account.status) });
       renderSection(HoldingsSection);
@@ -203,6 +240,7 @@ describe("Portfolio in the app", () => {
   });
   afterEach(() => {
     cleanup();
+    forgetBook();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -212,6 +250,38 @@ describe("Portfolio in the app", () => {
     render(<App router={router} queryClient={new QueryClient()} />);
     return router;
   }
+
+  it("uses the named book on a direct Orders link even when it is not the first book", async () => {
+    serve({
+      "/v1/broker-account": () => json(input.account.status),
+      "/v1/trading-records": () => json({ books: [
+        { ID: "first", BrokerAccountID: "another" },
+        { ID: "second", BrokerAccountID: input.account.status.account_id },
+      ] }),
+    });
+    renderAt("/portfolio/orders?book=second");
+    expect(await screen.findByText("second uses this account.")).toBeTruthy();
+    expect(screen.getByText(/configured Alpaca paper account/)).toBeTruthy();
+  });
+
+  it("keeps the broker account fixed after switching books and following the Holdings link", async () => {
+    serve({
+      ...bookRoutes(),
+      "/v1/broker-account": () => json(input.account.status),
+      "/v1/trading-records": () => json({ books: [
+        { ID: "evidence25-book-2", BrokerAccountID: input.account.status.account_id },
+        { ID: "trial-book", BrokerAccountID: "another" },
+      ] }),
+    });
+    renderAt("/portfolio/book");
+    const picker = await screen.findByRole("group", { name: "Paper book" });
+    within(picker).getByRole("button", { name: "trial-book" }).click();
+    await screen.findByRole("article", { name: "Paper book trial-book" });
+    const sections = screen.getByRole("navigation", { name: "Portfolio sections" });
+    within(sections).getByRole("link", { name: "Holdings" }).click();
+    expect(await screen.findByText("trial-book uses a different account.")).toBeTruthy();
+    expect(screen.getByText("BTC/USD")).toBeTruthy();
+  });
 
   it("opens a holding to its position and a link to the stock's page", async () => {
     serve({ "/v1/broker-account": () => json(input.account.status) });

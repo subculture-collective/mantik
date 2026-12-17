@@ -268,6 +268,10 @@ sign-in link. It has the terminal app's tabs, sections and keys, and starts
 the same runs. `make build` builds the React app in `web/` into the binary; it
 is only a placeholder page in a binary built without it.
 
+In Portfolio, Holdings and Orders show the configured Alpaca paper account.
+They flag a selected paper book that uses a different account. Choosing a
+book changes the book, fills and deposits views.
+
 ### Checks
 
 | Command | What it runs |

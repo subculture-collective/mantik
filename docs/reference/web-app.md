@@ -489,6 +489,14 @@ book, Fills and Deposits read one of Mantik's own paper books (`GET
 Deposits every 60). Paper book has the terminal app's keys for changing the
 book; the other four only read.
 
+Holdings and Orders identify the configured Alpaca paper account as their
+source. Choosing a book changes Paper book, Fills and Deposits. It leaves
+the broker account unchanged. The web app compares the selected book's
+broker binding in `GET /v1/trading-records` with the account returned by
+`GET /v1/broker-account` without displaying either account ID in the notice.
+It reports a missing book or an unknown binding separately. If the book
+list is unavailable, broker positions and orders remain readable.
+
 **Which book.** The terminal app takes the book given with `--book`, else the
 first book in `GET /v1/trading-records`, and `n` moves to the next. The web app
 keeps the choice in the URL as `?book=<id>`, and remembers the book a URL last
