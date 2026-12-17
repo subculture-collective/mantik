@@ -82,3 +82,58 @@ A bid alone makes no promise about depth, fill price or execution.
 
 Run `GOMAXPROCS=4 mise exec -- go test ./internal/positionreview` for
 synthetic replay, trigger precedence, evidence and quantity checks.
+
+## Durable paper reviews
+
+`service.ReviewPaperPosition` records one opportunity in
+`mantik_position_reviews` (schema 151). This internal API starts no worker,
+submits no orders and grants no permission to trade. It has no dependency
+on a model, outcome evaluation or a running allocator.
+
+1. Before reservation, supply version zero and a tick at the proposal
+   decision time. The service repeats the [proposal check](trade-proposals.md)
+   and freezes the decision, book, sleeve, allocation reference and plan.
+   The market, held side, thesis, stop and absolute deadline must agree.
+   The entry client ID commits to these terms. A caller cannot attach an
+   inferred plan to an old trade. An allocation reference binds evidence
+   only. The normal entry path still owns funding and admission.
+2. Supply the number of committed records on each subsequent call. The
+   service locks the same book row as its writers and replays the journal
+   against the book. A tick can supply a new held-side quote, an updated
+   thesis signal, or just a clock for new fills, releases and due deadlines.
+   The service retains the last quote and signal with their original clocks.
+   A stale bid cannot price an exit. A deadline still triggers without one.
+3. On restart, `ReconcilePaperPositions` discovers bindings and checks
+   for missed effects and timers at the supplied time. A repeated idle pass
+   writes nothing. `NextReview` is the earlier of the absolute deadline
+   and the first fill plus the holding limit. Zero means there is no timer
+   left. A triggered position still needs price and fill events until closed.
+4. Read the journal with `ReviewPosition` and a nil reviewer after a lost
+   response. Each accepted reduction has a deterministic client ID and
+   appears in the same row as the review. Count it against pending quantity
+   immediately, including before a reservation is visible. Use the original
+   ID for recovery. Only an authenticated fill or terminal record consumes
+   or releases its balance. A request is neither a venue acknowledgement
+   nor proof of execution.
+
+Stock evidence comes from the capped book's reserved and bound client IDs.
+The review checks the original allocation, sleeve, strategy, symbol, exact
+quantity and entry terms. It uses the sleeve's available shares and
+`account.CheckReservedOrder` for a reduce-only sell. Provide marks for
+other holdings when needed by that check. A refusal records `Deferred`
+without adding pending quantity. A fresh event can retry protection.
+
+For Kalshi, the service replays the paper book and checks the selected
+sleeve's owned contracts with the simulator's sale guard. This path uses
+takers. An execution ends the unfilled balance even when it filled no
+contracts. A resting maker, complementary outcome or settlement cannot
+stand in for a taker fill.
+
+A new price may lead to `request_allocation` with zero units. Any new
+exposure needs a separate approved entry. Closure cannot reopen the
+original opportunity. Existing supervisors, trading permissions, observation
+windows and qualification rules stay unchanged.
+
+Run `GOMAXPROCS=4 mise exec -- go test ./internal/service -run 'Test(PositionReviewBooks|ReviewRejectsChangedTermsAndUnrelatedEffects|ReviewThesisAndPendingProtection)'`
+for synthetic replay. `make test-integration` runs the book lifecycle against
+disposable PostgreSQL.

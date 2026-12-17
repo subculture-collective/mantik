@@ -734,3 +734,20 @@ func (p *PaperBook) Report() PaperBookReport {
 // DollarsMicros parses a non-negative decimal dollar amount, such as "250"
 // or "12.50", into microdollars.
 func DollarsMicros(text string) (int64, error) { return micros(text) }
+
+// CoversSale checks held-side inventory without placing or simulating a sale.
+func (p *PaperBook) CoversSale(sleeve, ticker, side string, contracts int64) bool {
+	s, err := p.sleeve(sleeve)
+	return err == nil && !p.paused && s.book.coversSale(ticker+"/"+side, contracts)
+}
+
+// TakerExecution returns the immutable terms and fills of a replayed order,
+// including executions with no fills. Unfilled taker quantity never rests.
+func (p *PaperBook) TakerExecution(sleeve, id string) (SimOrder, time.Time, []SimFill, bool) {
+	s, err := p.sleeve(sleeve)
+	if err != nil {
+		return SimOrder{}, time.Time{}, nil, false
+	}
+	e, ok := s.book.orders[id]
+	return e.order, e.at, slices.Clone(e.fills), ok
+}

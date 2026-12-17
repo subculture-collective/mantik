@@ -229,6 +229,10 @@ func (m *Memory) KalshiBookLog(ctx context.Context, id string) (KalshiBookLog, e
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.kalshiLogLocked(id)
+}
+
+func (m *Memory) kalshiLogLocked(id string) (KalshiBookLog, error) {
 	s, ok := m.kalshiPaperBooks[id]
 	if !ok {
 		return KalshiBookLog{}, ErrKalshiBookNotFound
@@ -322,7 +326,11 @@ func (p *Postgres) KalshiBookLog(ctx context.Context, id string) (KalshiBookLog,
 		return KalshiBookLog{}, err
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	book, err := kalshiBookRow(ctx, tx, id, false)
+	return readKalshiLog(ctx, tx, id, false)
+}
+
+func readKalshiLog(ctx context.Context, tx pgx.Tx, id string, lock bool) (KalshiBookLog, error) {
+	book, err := kalshiBookRow(ctx, tx, id, lock)
 	if err != nil {
 		return KalshiBookLog{}, err
 	}
