@@ -146,7 +146,9 @@ func positiveEvaluationHTTP(t testing.TB, s portfolioHTTPBackend, failCommit fun
 	request := func(method, path string, body any, want int) []byte {
 		t.Helper()
 		var raw []byte
-		if body != nil {
+		if literal, ok := body.(string); ok {
+			raw = []byte(literal)
+		} else if body != nil {
 			raw, _ = json.Marshal(body)
 		}
 		r, _ := http.NewRequestWithContext(ctx, method, server.URL+path, bytes.NewReader(raw))
@@ -571,6 +573,40 @@ func positiveEvaluationHTTP(t testing.TB, s portfolioHTTPBackend, failCommit fun
 		t.Fatal("entry fills", fills)
 	}
 	positiveExitLifecycleHTTP(t, s, server.URL, owner, clock, failCommit, quote)
+	request("POST", "/v1/paper-outcomes", storage.PaperOutcomeCommand{ID: "grant-outcome", ReceiverID: owner, DecisionID: fresh.Record.Command.ID, DecisionSHA256: fresh.Record.SHA256}, 201)
+	sourceDecisionReviewHTTP(t, request, clock, fresh.Record)
+	var grantRow storage.PaperAttributionRow
+	if err := json.Unmarshal(request("GET", "/v1/paper-attribution/grant-decision", nil, 200), &grantRow); err != nil || grantRow.Economics.BaselineStatus != "passive_and_no_action_compared" {
+		t.Fatal(err, grantRow.Economics.BaselineStatus, grantRow.ObservationStatus)
+	}
+	b := grantRow.Economics.Baseline
+	if b == nil || b.OutcomeID != "grant-outcome" || b.StrategyReturnBPS == nil || *b.StrategyReturnBPS != 101 || b.PassiveReturnBPS == nil || b.ExcessOverNoActionBPS == nil || *b.ExcessOverNoActionBPS != 101 || b.ExcessOverPassiveBPS == nil || *b.ExcessOverPassiveBPS != 101-*b.PassiveReturnBPS {
+		t.Fatal("closed grant baseline", b)
+	}
+	t.Logf("grant return %d bp, passive %d bp, excess over cash %d bp", *b.StrategyReturnBPS, *b.PassiveReturnBPS, *b.ExcessOverNoActionBPS)
+	var out, diag bytes.Buffer
+	if err := Run(ctx, []string{"paper-attribution", "--api-url", server.URL, "--receiver-id", owner, "--analysis", "--format", "json"}, &out, &diag); err != nil {
+		t.Fatal(err, diag.String())
+	}
+	var a attributionAnalysis
+	if err := json.Unmarshal(out.Bytes(), &a); err != nil || len(a.SourceTrace) != 2 || len(a.SourceDelays) != 2 {
+		t.Fatal(err, len(a.SourceTrace), len(a.SourceDelays))
+	}
+	for _, source := range a.SourceTrace {
+		if source.DecisionSHA256 != fresh.Record.SHA256 || source.Timing.DecisionInputVerified {
+			t.Fatal("unexpected review binding", source)
+		}
+	}
+	found := false
+	for _, trace := range a.DecisionTrace {
+		if trace.DecisionSHA256 == fresh.Record.SHA256 {
+			found = trace.RowSHA256 == grantRow.SHA256 && trace.OutcomeID == b.OutcomeID && trace.OutcomeStatus == "observed"
+		}
+	}
+	if !found {
+		t.Fatal("catalogue analysis omitted the closed grant or its observed outcome")
+	}
+
 	if err := json.Unmarshal(request("GET", "/v1/allocation-comparisons", nil, 200), &catalog); err != nil {
 		t.Fatal(err)
 	}

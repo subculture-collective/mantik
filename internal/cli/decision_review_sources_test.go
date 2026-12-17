@@ -12,7 +12,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 )
 
-func sourceDecisionReviewHTTP(t *testing.T, request func(string, string, any, int) []byte, clock *ownedDecisionClock, d storage.PaperDecisionRecord) {
+func sourceDecisionReviewHTTP(t testing.TB, request func(string, string, any, int) []byte, clock *ownedDecisionClock, d storage.PaperDecisionRecord) {
 	t.Helper()
 	for _, kind := range []string{"social", "copy"} {
 		clock.at = clock.at.Add(time.Second)
