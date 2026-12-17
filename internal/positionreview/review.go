@@ -7,17 +7,23 @@ import (
 	"time"
 )
 
+// StockUnitsPerShare sets the unit for all stock fills, trims and results.
+// Kalshi quantities count whole contracts.
+const StockUnitsPerShare int64 = 1_000_000_000
+
 // Market identifies the held asset. A Kalshi bid is for the owned outcome.
 type Market struct {
 	Venue, Instrument, Side string
 }
 
 // Plan is the frozen entry decision. Version identifies these exact terms.
-// A zero AllocationBidMicros disables requests for additional exposure.
+// ExitBy and MaxHolding are independent deadlines. At least one is required.
+// Zero TargetMicros or AllocationBidMicros disables that optional threshold.
 type Plan struct {
 	Version, ThesisID                     string
 	Market                                Market
 	StopMicros, TargetMicros              int64
+	ExitBy                                time.Time
 	MaxHolding, MaxQuoteAge, MaxSignalAge time.Duration
 	TrimQuantity, AllocationBidMicros     int64
 }
@@ -106,9 +112,9 @@ func (e Evidence) current(after, at time.Time, maxAge time.Duration) bool {
 // retain a returned protection across reviews, even if the bid recovers.
 func Review(at time.Time, plan Plan, pos Position, bid Quote, signal Signal) Result {
 	if at.IsZero() || strings.TrimSpace(plan.Version) == "" || pos.PlanVersion != plan.Version ||
-		strings.TrimSpace(plan.ThesisID) == "" || plan.MaxHolding <= 0 || plan.MaxQuoteAge <= 0 ||
-		!plan.Market.validPrice(plan.StopMicros) || !plan.Market.validPrice(plan.TargetMicros) ||
-		plan.StopMicros >= plan.TargetMicros {
+		strings.TrimSpace(plan.ThesisID) == "" || plan.MaxHolding < 0 || (plan.MaxHolding == 0 && plan.ExitBy.IsZero()) || plan.MaxQuoteAge <= 0 ||
+		!plan.Market.validPrice(plan.StopMicros) ||
+		(plan.TargetMicros != 0 && (!plan.Market.validPrice(plan.TargetMicros) || plan.StopMicros >= plan.TargetMicros)) {
 		return Result{Action: Unavailable, Reason: "invalid_plan"}
 	}
 	if pos.Entered < 0 || pos.Exited < 0 || pos.Exited > pos.Entered ||
@@ -134,11 +140,12 @@ func Review(at time.Time, plan Plan, pos Position, bid Quote, signal Signal) Res
 		// Already triggered. A later quote or thesis cannot undo it.
 	case "":
 		switch {
-		case !at.Before(pos.FirstFillAt.Add(plan.MaxHolding)):
+		case !plan.ExitBy.IsZero() && !at.Before(plan.ExitBy),
+			plan.MaxHolding > 0 && !at.Before(pos.FirstFillAt.Add(plan.MaxHolding)):
 			due = Deadline
 		case priced && bid.BidMicros <= plan.StopMicros:
 			due = Stop
-		case priced && bid.BidMicros >= plan.TargetMicros:
+		case priced && plan.TargetMicros > 0 && bid.BidMicros >= plan.TargetMicros:
 			due = Target
 		case current && signal.State == "invalidated":
 			due = Invalidation
@@ -173,7 +180,8 @@ func Review(at time.Time, plan Plan, pos Position, bid Quote, signal Signal) Res
 			return Result{Action: Hold, Reason: "exit_pending"}
 		}
 		if plan.AllocationBidMicros != 0 {
-			if !plan.Market.validPrice(plan.AllocationBidMicros) || plan.AllocationBidMicros <= plan.StopMicros || plan.AllocationBidMicros >= plan.TargetMicros {
+			if !plan.Market.validPrice(plan.AllocationBidMicros) || plan.AllocationBidMicros <= plan.StopMicros ||
+				(plan.TargetMicros > 0 && plan.AllocationBidMicros >= plan.TargetMicros) {
 				return Result{Action: Unavailable, Reason: "invalid_allocation_threshold"}
 			}
 			if bid.BidMicros >= plan.AllocationBidMicros {

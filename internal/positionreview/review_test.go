@@ -221,3 +221,37 @@ func TestExitConservation(t *testing.T) {
 		}
 	}
 }
+
+func TestStopWithoutProfitTarget(t *testing.T) {
+	f := stock()
+	f.plan.TargetMicros = 0
+	f.bid.BidMicros = f.plan.StopMicros
+	f.check(t, Result{Action: Exit, Reason: "stop_loss", Protection: Stop, Quantity: f.pos.Entered})
+	f.bid.BidMicros = f.plan.AllocationBidMicros
+	f.check(t, Result{Action: RequestAllocation, Reason: "allocation_threshold"})
+	f.plan.TargetMicros = f.plan.StopMicros
+	f.check(t, Result{Action: Unavailable, Reason: "invalid_plan"})
+}
+
+func TestFractionalPositionAtEntryDeadline(t *testing.T) {
+	f := stock()
+	f.plan.TargetMicros = 0
+	f.plan.ExitBy = f.at
+	f.plan.MaxHolding = 0
+	f.pos.Entered = StockUnitsPerShare / 8
+	f.pos.Exited = 100_000_000
+	f.pos.PendingExit = 24_999_999
+	f.pos.LastFillAt = f.at.Add(-2 * time.Minute)
+	f.plan.ExitBy = f.at.Add(time.Nanosecond)
+	f.check(t, Result{Action: Hold, Reason: "exit_pending"})
+	f.plan.ExitBy = f.at
+	f.check(t, Result{Action: Exit, Reason: "holding_deadline", Protection: Deadline, Quantity: 1})
+	f.plan.MaxHolding = time.Hour
+	f.check(t, Result{Action: Exit, Reason: "holding_deadline", Protection: Deadline, Quantity: 1})
+	f.plan.ExitBy = f.at.Add(time.Hour)
+	f.plan.MaxHolding = f.at.Sub(f.pos.FirstFillAt)
+	f.check(t, Result{Action: Exit, Reason: "holding_deadline", Protection: Deadline, Quantity: 1})
+	f.plan.MaxHolding = 0
+	f.plan.ExitBy = time.Time{}
+	f.check(t, Result{Action: Unavailable, Reason: "invalid_plan"})
+}

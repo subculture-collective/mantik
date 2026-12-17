@@ -8,11 +8,17 @@ workers. A recommendation carries no qualification or performance credit.
 ## Inputs for replay
 
 Keep the original plan version and thesis reference with the position. The
-version must identify the exact market, side, stop, target, maximum holding
-time, evidence age limits and discretionary terms. Supply the same plan by
+version must identify the exact market, side, stop, optional target,
+exit deadline, evidence age limits and discretionary terms. Zero
+`TargetMicros` leaves the profit target unset. Preserve the proposal's
+absolute `ExitBy` when supplied. A positive `MaxHolding` can also limit
+time from the first fill. At least one deadline is required. Supply the same plan by
 value on every review. A partial fill never resets the first fill time.
 
-Use reconciled, cumulative entry and exit fills in whole units. Count only
+Use the same units for cumulative fills, pending exits, trims and results.
+One stock share is `StockUnitsPerShare` (1,000,000,000) units. For example,
+a fill of 0.125 shares contributes 125,000,000 units. Kalshi uses whole
+contracts. Reject unrepresentable quantities before review. Count only
 the outstanding **unfilled** part of working exits in `PendingExit`. Never
 count an unfilled entry. The most a review can newly close is
 `Entered - Exited - PendingExit`. Negative or inconsistent balances, a
@@ -32,7 +38,7 @@ not a signal.
 
 1. Keep a previously triggered protection until the position closes. For
    simultaneous new triggers, the first applicable reason wins in this order.
-   - `holding_deadline` at or after first fill plus maximum holding time.
+   - `holding_deadline` at the earliest applicable deadline or later.
    - `stop_loss` at or below the stop bid.
    - `profit_target` at or above the target bid.
    - `thesis_invalidated` on a current `invalidated` signal.
@@ -49,7 +55,7 @@ not a signal.
    a positive trim size.
 4. An `intact` thesis calls for `hold` unless the bid reaches the optional
    allocation threshold and no exit is outstanding. The threshold must
-   lie strictly between stop and target. Zero disables it. The resulting
+   exceed the stop and stay below any configured target. Zero disables it. The resulting
    `request_allocation` always carries **zero units**. Any increase requires
    a fresh portfolio decision and the usual independent safety checks.
 
@@ -65,7 +71,7 @@ the caller and never constructs one from a last trade, midpoint or opposite
 outcome. Withhold the bid if the venue cannot provide a usable observation.
 A bid alone makes no promise about depth, fill price or execution.
 
-- `stock` accepts long whole shares and positive whole-cent bids
+- `stock` accepts fractional long shares and positive whole-cent bids
   (10,000 microdollars per cent). The
   [stock safety path](owned-allocation-comparisons.md#protective-exits)
   retains its own timers, quote ordering, execution and replacement rules.
