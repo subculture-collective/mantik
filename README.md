@@ -153,7 +153,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   call budget and hash records, independently of trading.
 - **Paper accounts and allocation**: operator-declared paper capital, immutable
   strategy definitions and allocation policies, a synthetic reservation ledger,
-  and paged decision, outcome and allocation history.
+  and paged decision, outcome and allocation history. The offline
+  [portfolio planner](docs/reference/portfolio-allocation.md) compares fresh
+  stock and Kalshi proposals under one paper budget without reserving cash.
 
 Run `mantik help` for the full command list and `mantik COMMAND --help` for
 flags.
