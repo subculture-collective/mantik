@@ -317,7 +317,13 @@ theory's [whole record](theories.md#theory-records).
   history of stocks that survived to today.
 - For an Alpaca cash merger, stock merger or unit split without an `ex_date`, the history check uses
   `effective_date` to locate the unsupported action. Missing or malformed
-  dates and events inside the shared history still block the check.
+  dates block the check. Inside the window, merger holder roles v2 excludes
+  only an existing buyer holding with distinct, explicit parties and a matching
+  record ID. The same row must be available by 09:30 New York on the event
+  date, with a positive cash rate or positive old and new stock rates. Other
+  fields, conflicting revisions and target holdings block the check. A record
+  naming both basket holdings is reviewed for each. No proceeds are applied.
+  The original `GateActions` reader remains available for replay.
   Earlier drops remain recorded. Any authorized correction needs a new
   attempt linked to the original record.
 - A theory on a stock with a spin-off or other in-kind action in the window is
