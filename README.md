@@ -87,6 +87,10 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
 - **Shared paper capital**. The [portfolio snapshot](docs/reference/portfolio-capital.md#reading-retained-paper-books)
   checks one declared budget against two explicitly selected paper books.
   It reports reserved funds and settlement restrictions without placing orders.
+- [Paper position reviews](docs/reference/position-review.md#durable-paper-reviews)
+  retain each prospective plan, actual fills, next deadline and pending
+  reductions across restarts. This internal API runs independently of models
+  and outcome evaluation. It starts no supervisor and submits no orders.
 - **Paper stock orders**: the separate [Alpaca paper adapter](docs/reference/alpaca-paper.md)
   submits once per durable client ID, recovers ambiguous submissions, retains
   raw fills and reports account-position differences. The

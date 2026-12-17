@@ -310,7 +310,7 @@ func (b *NotionalBook) execute(ctx context.Context, store SimulationStore, o Sim
 		return int(c.price - a.price)
 	})
 	posKey := o.MarketTicker + "/" + o.Side
-	if o.Action == "sell" && b.positions[posKey] < o.Contracts {
+	if o.Action == "sell" && !b.coversSale(posKey, o.Contracts) {
 		return nil, errors.New("cannot sell unowned contracts")
 	}
 	fills := []SimFill{}
@@ -420,7 +420,7 @@ func (b *NotionalBook) replayOrder(o SimOrder, at time.Time, fills []SimFill) er
 		return errors.New("recorded fills exceed the order")
 	}
 	posKey := o.MarketTicker + "/" + o.Side
-	if o.Action == "sell" && b.positions[posKey] < o.Contracts {
+	if o.Action == "sell" && !b.coversSale(posKey, o.Contracts) {
 		return errors.New("cannot sell unowned contracts")
 	}
 	if b.cash+delta < b.pendingMakerMicros() || b.cash+delta > 1000000000000000 {
@@ -642,4 +642,9 @@ func validateOfficialSettlement(r storage.KalshiWeatherSettlement) error {
 		return errors.New("settlement must match official binary result")
 	}
 	return nil
+}
+
+// coversSale is shared by simulation, replay and prospective reductions.
+func (b *NotionalBook) coversSale(key string, quantity int64) bool {
+	return quantity > 0 && b.positions[key] >= quantity
 }

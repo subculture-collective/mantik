@@ -535,3 +535,8 @@ var KalshiClaims string
 //
 //go:embed 0150_kalshi_forecast_benchmarks.sql
 var KalshiForecastBenchmarks string
+
+// PositionReviews retains immutable paper position decisions and reviews.
+//
+//go:embed 0151_position_reviews.sql
+var PositionReviews string
