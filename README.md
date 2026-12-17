@@ -84,6 +84,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   New opening IDs reserve the internal `mleg-` prefix to avoid custody collisions.
   Synthetic tests cover recovery and protection; real-paper acceptance evidence
   remains a separate regular-session check.
+- **Shared paper capital**. The [portfolio snapshot](docs/reference/portfolio-capital.md#reading-retained-paper-books)
+  checks one declared budget against two explicitly selected paper books.
+  It reports reserved funds and settlement restrictions without placing orders.
 - **Paper stock orders**: the separate [Alpaca paper adapter](docs/reference/alpaca-paper.md)
   submits once per durable client ID, recovers ambiguous submissions, retains
   raw fills and reports account-position differences. The

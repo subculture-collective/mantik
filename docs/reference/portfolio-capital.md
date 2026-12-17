@@ -72,3 +72,67 @@ Run `GOMAXPROCS=4 mise exec -- go test ./internal/portfolio` to replay the
 example and boundary cases. The package has no live readers, storage writes,
 policy defaults or routing authority. The example provides no qualification
 or performance evidence.
+
+## Reading retained paper books
+
+`service.ReadPortfolioSnapshot` reads the latest capped stock journal and
+Kalshi command log. The caller supplies a trusted read clock and a
+`PortfolioBinding` with the budget, policy version, stock book ID, expected
+Alpaca paper account ID, simulated Kalshi book ID and sleeve ID. No account
+is selected automatically. Both ledgers use USD. The Kalshi book is its
+own settlement account. The policy version identifies the supplied terms.
+This reader does not look up an approval or persist a policy.
+
+This internal read has no broker client or write methods. Keep its result
+private because the binding contains account identifiers. On success it
+returns both statements, cumulative fees, source versions, SHA-256 hashes
+of the retained states and the reconciled capital. The readback hash covers
+the whole result with its own `SHA256` field empty, including the read time
+and policy. Changing the policy changes this hash even if neither book moves.
+Replay with the same retained states, policy and clock to compare identities.
+
+Treat any error as unavailable. A failed read has no capital or readback
+hash. A cash balance of zero is a separate, valid result. The stock state
+must remain unchanged across the Kalshi read. The two reads do not lock
+either book for a later reservation. Recheck the source versions, policy,
+ownership and freshness before using a decision.
+
+### Which funds count
+
+- The stock source must be a dedicated `account_balance` cash book.
+  The reader checks its broker account, rejects incubation and qualification
+  events and excludes books registered to stock or Kalshi forward trials.
+  A scheduled deposit or an owner receipt book cannot serve as this source.
+  The caller must still verify the intended account role before binding it.
+- A held stock or pending order needs a retained mark no older than the
+  shorter of the budget's maximum age and one minute. The stock journal
+  determines settled cash. Buying power, margin and the broker dashboard
+  supply no capital. A stock halt, pause, kill switch or reduce-only state
+  locks the remaining free cash.
+- Stock orders reserve only the unfilled buy quantity at its limit plus
+  remaining fee allowances on open orders. A pending sale releases no
+  position cost. An actual sale releases the corresponding fraction of
+  average entry cost, including entry fees. Net sale proceeds stay
+  unavailable until the capped book settles them.
+- The Kalshi source must contain one explicitly bound promoted sleeve
+  without an automated recipe. Reject trial, rehearsal and mixed books.
+  Unallocated cash stays locked. A paused book also locks its free cash.
+  Active maker reserves remain outstanding until the journal releases them.
+  Kalshi reports remaining reservations by order and filled cost by market
+  and side. These are disjoint amounts. For a partially filled order, only
+  its unfilled remainder contributes to pending cash. The position includes
+  the cost of its filled contracts and entry fees. The simulator supplies actual fills, fees, netting and official settlement
+  cash. No forecast, midpoint or estimated payout enters available funds.
+- Each statement uses integer microdollars. Unsupported or inexact amounts
+  make the read unavailable. Paid fees appear separately for inspection.
+  The cash balances already reflect them.
+
+For a synthetic example, give each book $100, allocate $75 to the Kalshi
+sleeve and declare a single $100 budget with a $10 reserve. A pending buy
+of half a share at $40 with a $0.15 fee reserve leaves $69.85 across
+both venues. Pausing Kalshi locks its remaining $75 while the stock book
+can still use up to $69.85.
+
+Run `mise exec -- go test ./internal/service ./internal/portfolio` to
+exercise the synthetic journals and shared budget checks. This read grants
+no admission, trading authority, reservation or qualification credit.

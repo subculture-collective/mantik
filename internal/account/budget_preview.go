@@ -14,6 +14,12 @@ import (
 // independently of any model's asset universe or frozen feature input. A missing
 // or older-than-one-minute holding/pending mark makes the preview unavailable.
 func CurrentPortfolioMarks(s CappedState, at time.Time) (map[string]string, error) {
+	return PortfolioMarksWithin(s, at, time.Minute)
+}
+
+// PortfolioMarksWithin lets a portfolio require fresher marks without
+// relaxing the capped book's one-minute limit.
+func PortfolioMarksWithin(s CappedState, at time.Time, maxAge time.Duration) (map[string]string, error) {
 	r, err := replay(s)
 	if err != nil {
 		return nil, err
@@ -47,7 +53,7 @@ func CurrentPortfolioMarks(s CappedState, at time.Time) (map[string]string, erro
 		}
 	}
 	for symbol := range required {
-		if clocks[symbol].IsZero() || at.Sub(clocks[symbol]) > time.Minute {
+		if clocks[symbol].IsZero() || at.Sub(clocks[symbol]) > min(maxAge, time.Minute) {
 			return nil, errors.New("current portfolio mark unavailable: " + symbol)
 		}
 	}
