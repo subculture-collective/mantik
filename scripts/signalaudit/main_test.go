@@ -78,7 +78,7 @@ func TestClosedPairs(t *testing.T) {
 		return out.Copy
 	}
 	c := run([]mark{{at, "100"}, {end, "105"}}, buy, sell)
-	if c.ClosedPairs != 1 || c.MatchedPairs != 1 || c.Economics.NetReturn != "0.100000000000" || *c.Economics.MatchedSPYReturn != "0.050000000000" || c.Economics.FeesUSD != "2.000000000000000000" {
+	if c.ClosedPairs != 1 || c.MatchedPairs != 1 || *c.Economics.MatchedExcess != "0.050000000000" || c.Economics.PurchasesUSD != "99.000000000000000000" || c.Economics.ProceedsUSD != "111.000000000000000000" || c.Economics.NetReturn != "0.100000000000" || *c.Economics.MatchedSPYReturn != "0.050000000000" || c.Economics.FeesUSD != "2.000000000000000000" {
 		t.Fatal(c)
 	}
 	if c := run(nil, buy, sell); c.Economics == nil || c.Economics.MatchedSPYReturn != nil {
@@ -91,7 +91,7 @@ func TestClosedPairs(t *testing.T) {
 	half.Quantity = "0.5"
 	rest := half
 	rest.ID = "3"
-	if c := run(nil, buy, half, rest); c.ClosedPairs != 1 || c.Economics.NetReturn != "0.090000000000" {
+	if c := run(nil, buy, half, rest); c.ClosedPairs != 1 || c.PartialExits != 1 || c.ExitFills != 2 || c.Economics.NetReturn != "0.090000000000" {
 		t.Fatal(c)
 	}
 	corrected := sell

@@ -18,7 +18,7 @@ examining returns from it.
 | Filing source | SEC EDGAR Form 4 market-filing records and retained dispatch receipts |
 | Copy evidence | Retained capped-book journals only |
 | Benchmark | SPY marks retained at each attributable pair's first buy and final sale |
-| Report tool | `mise exec -- go run ./scripts/signalaudit` |
+| Report tool | `mise exec -- go run ./scripts/signalaudit -natural` |
 | Reconciliation | Replay the same retained export twice and require identical report counts and source hashes |
 
 X, private posts, broker-account content, new feeds, and retrospective source
@@ -86,3 +86,61 @@ a missing interval result.
 This observation can inform the later decision in #524. It does not replace
 the independent forward qualification required by #108 or the labelled
 rehearsal in #169.
+
+## Run the report
+
+Use the [offline audit input](signal-audit.md#run-the-offline-audit) with
+one additional top-level object named `Window`. Only include natural
+admissions from the authorized programme. Keep rehearsals and fixtures in
+separate exports. The tool cannot authenticate the origin of an export.
+
+| Window field | Meaning |
+| --- | --- |
+| ExportedAt | RFC3339 freeze time at or after the exclusive end and no later than the current time |
+| Complete | Array of source names with uninterrupted, reconciled coverage. Allowed names are Social, Copy, Form4, Books, SPY and Programme |
+| Trials | All retained stock forwardtrial.Trial admissions, including earlier admissions needed for K |
+| Kalshi | All retained forwardtrial.KalshiTrial declarations sharing the programme |
+| Outcomes | Stock forwardtrial.Outcome records corresponding to the supplied admissions |
+
+Omit a source from Complete for any outage, missing export or uncertain
+coverage. Record the outage intervals and raw file hashes in the private
+export manifest. Supply an empty array for a collection with no records.
+After the cutoff run the following inside a private working environment,
+with STOCK_EXPORT pointing to the frozen JSON file outside the repository.
+
+```sh
+umask 077
+report_dir=$(mktemp -d)
+sha256sum "$STOCK_EXPORT" > "$report_dir/input.sha256"
+for run in 1 2; do
+  mise exec -- go run ./scripts/signalaudit -natural < "$STOCK_EXPORT" > "$report_dir/$run.json" || exit 1
+done
+sha256sum -c "$report_dir/input.sha256" && cmp "$report_dir/1.json" "$report_dir/2.json"
+```
+
+Window.Hashes binds each decoded collection using the native JSON hash.
+The separate file digest covers original bytes. A failed command invalidates
+the report. Preserve those inputs privately for investigation.
+
+The report selects social and copy captures by retention and filings by
+processing time. It replays earlier context but counts only in-window
+requests, receipts, admissions, placements and exits linked to that cohort.
+Both the book application time and the economic fill time must be in range.
+OrderStates separates venue status at placement from book transitions.
+Skipped counts proposals without acceptance. MissingAdmission counts
+acceptances without a decision. RejectionReasons counts recorded reasons.
+EntriesFilled and ExitFills count fill events. PartialEntries and PartialExits
+count placements filled in pieces or still short of the required quantity.
+
+Status applies to each source. An unavailable source can retain diagnostic
+counts from its fragment. Never interpret them as whole-window counts.
+A null economics object or matched result means unavailable. Purchases and
+proceeds are gross. Net return uses purchase cost including entry fees.
+MatchedExcess subtracts the SPY return on the same matched basis.
+
+Window.Trials reports admission hashes and deadlines for relevant stock
+trials, including earlier admissions still in scope. A missing outcome is
+distinct from a pending deadline. K is null without a concluded assessment
+and complete programme evidence. With complete coverage the sorted stock
+and Kalshi IDs admitted by the assessment clock must match the recorded
+programme and its size exactly. No trial is inferred from a follow order.

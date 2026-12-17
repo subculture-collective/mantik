@@ -12,6 +12,7 @@ built-in demo runs entirely on a synthetic instrument (`DEMO`) with fixture
 quotes and zero fees or slippage.
 
 See the [offline signal audit](docs/research/signal-audit.md) for social, Form 4 and copy evidence.
+The [prospective stock report](docs/research/natural-stock-coverage.md) adds a fixed observation window and forward-trial reconciliation.
 
 ## Features
 
