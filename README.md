@@ -87,6 +87,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
 - **Shared paper capital**. The [portfolio snapshot](docs/reference/portfolio-capital.md#reading-retained-paper-books)
   checks one declared budget against two explicitly selected paper books.
   It reports reserved funds and settlement restrictions without placing orders.
+  [Portfolio reservations](docs/reference/portfolio-capital.md#reserving-paper-capital)
+  hold each approved amount until the venue book takes over or the unused
+  claim is cancelled or expires before dispatch.
 - [Paper position reviews](docs/reference/position-review.md#durable-paper-reviews)
   retain each prospective plan, actual fills, next deadline and pending
   reductions across restarts. This internal API runs independently of models

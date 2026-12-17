@@ -540,3 +540,9 @@ var KalshiForecastBenchmarks string
 //
 //go:embed 0151_position_reviews.sql
 var PositionReviews string
+
+// PortfolioReservations retains one append-only capital claim history per
+// explicitly bound paper portfolio.
+//
+//go:embed 0152_portfolio_reservations.sql
+var PortfolioReservations string

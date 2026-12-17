@@ -136,3 +136,47 @@ can still use up to $69.85.
 Run `mise exec -- go test ./internal/service ./internal/portfolio` to
 exercise the synthetic journals and shared budget checks. This read grants
 no admission, trading authority, reservation or qualification credit.
+
+### Reserving paper capital
+
+Use `service.ReadReservedPortfolio` for sizing when claims are in use.
+`ReadPortfolioSnapshot` alone sees only the two native books. A reserved
+read also charges each outstanding claim against available venue cash and
+the shared budget. Its two statements can be passed to the
+[allocator](portfolio-allocation.md). Supply exposure attribution for each
+pending commitment, including `claim-` followed by its approval SHA-256.
+
+1. For one finalized opportunity, call `service.ApplyPortfolioReservation`
+   with `reserve`, the readback's reservation version, timestamp and hash,
+   the approval hash, venue, unique native order ID, gross cost including
+   fees in microdollars and exclusive entry deadline. The caller authenticates
+   the approval, binds the order terms and supplies a trusted clock.
+2. The writer locks the portfolio and both books, checks the original
+   snapshot and tests the proposed balance again at the current time.
+   A stale version, changed evidence, expired entry or insufficient cash
+   rejects the append. Read again before reserving another opportunity.
+   The first append fixes the policy, budget and book identities. Neither
+   book can back a second portfolio. Policy changes require a separate
+   migration.
+3. Before any submission, record `dispatch` with the current version and
+   opportunity ID. Only undispatched claims accept `cancel` or, at or
+   after the deadline, `expire`. A timeout after dispatch leaves the full
+   amount held, even after expiry. If a native order never appears, the
+   hold remains unresolved.
+4. Once the bound book records the matching buy with an order time from
+   dispatch up to the exclusive deadline, its journal accounts for the
+   order. A partial fill leaves the unfilled remainder pending. Terminal
+   release, fees and settlement follow the native book rules above. The
+   original claim no longer adds a second charge.
+
+Each command needs a unique ID. An exact retry returns the original
+receipt and grants no permission to submit again. Reusing an ID with
+changed terms fails. Each approval hash, order ID and opportunity can be
+used only once, even after cancellation. Reopening PostgreSQL replays the append-only records
+against the retained books. No worker, broker call or new entry authority
+is enabled by this API.
+
+Run `mise exec -- make test-integration` for the disposable PostgreSQL
+test. Two independent connections compete for the last dollar, one for
+stocks and one for Kalshi. After both close, a new pool must still see
+one claim and zero remaining capacity.

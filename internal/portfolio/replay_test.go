@@ -1,4 +1,4 @@
-package portfolio
+package portfolio_test
 
 import (
 	"testing"
@@ -7,13 +7,16 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
 	"git.subcult.tv/subculture-collective/mantik/internal/kalshi"
 	"git.subcult.tv/subculture-collective/mantik/internal/paperaccount"
+	"git.subcult.tv/subculture-collective/mantik/internal/portfolio"
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 )
 
 // Each independent paper ledger starts with $1. Together they may use only
 // 90 cents of the declared $1, even as the stock reservation fills.
 func TestIndependentLedgerReplay(t *testing.T) {
-	b, _ := fixture()
+	const cent = 10_000
+	clock := time.Date(2026, 1, 5, 15, 0, 0, 0, time.UTC)
+	b := portfolio.Budget{ID: "paper", Currency: "USD", AuthorizedMicros: 100 * cent, ReserveMicros: 10 * cent, StockLimitMicros: 100 * cent, KalshiLimitMicros: 100 * cent, MaxAge: time.Minute}
 	account, err := paperaccount.Create("receiver-portfolio_fixture_01", paperaccount.Config{
 		ID: "stock", Currency: "USD", OpeningCashCents: 100, CapitalLimitCents: 100}, clock)
 	if err != nil {
@@ -55,16 +58,16 @@ func TestIndependentLedgerReplay(t *testing.T) {
 		}
 		r := p.Reservations[0]
 		cash := sim.Report().CashMicros
-		books := []Statement{
-			{Venue: Stocks, AccountID: account.Config.ID, Currency: account.Config.Currency, AsOf: p.Snapshot.AsOf,
-				Balance: &Balance{NetCapitalMicros: account.Config.OpeningCashCents * cent,
+		books := []portfolio.Statement{
+			{Venue: portfolio.Stocks, AccountID: account.Config.ID, Currency: account.Config.Currency, AsOf: p.Snapshot.AsOf,
+				Balance: &portfolio.Balance{NetCapitalMicros: account.Config.OpeningCashCents * cent,
 					SettledMicros: (p.Snapshot.AvailableCashCents + r.ReservedCents) * cent, AvailableMicros: p.Snapshot.AvailableCashCents * cent},
-				Commitments: []Commitment{{ID: r.Proposal.ID, OriginalMicros: r.Proposal.NotionalCents * cent,
+				Commitments: []portfolio.Commitment{{ID: r.Proposal.ID, OriginalMicros: r.Proposal.NotionalCents * cent,
 					PendingMicros: r.ReservedCents * cent, DeployedMicros: r.FilledCents * cent}}},
-			{Venue: Kalshi, AccountID: "contracts", Currency: "USD", AsOf: at,
-				Balance: &Balance{NetCapitalMicros: cash, SettledMicros: cash, AvailableMicros: cash}, Commitments: []Commitment{}},
+			{Venue: portfolio.Kalshi, AccountID: "contracts", Currency: "USD", AsOf: at,
+				Balance: &portfolio.Balance{NetCapitalMicros: cash, SettledMicros: cash, AvailableMicros: cash}, Commitments: []portfolio.Commitment{}},
 		}
-		s, err := Reconcile(b, books, at)
+		s, err := portfolio.Reconcile(b, books, at)
 		want := []int64{0, 20, 60}[i] * cent
 		if err != nil || s.Stocks.DeployedMicros != want || s.Stocks.PendingMicros != 60*cent-want ||
 			s.UncommittedMicros != 30*cent || !s.Fits(0, 30*cent) || !s.Fits(30*cent, 0) ||

@@ -43,11 +43,12 @@ type PortfolioSource struct {
 // PortfolioReadback is private operator evidence. Only a complete read has
 // Capital and a SHA256. Neither grants a reservation or order authority.
 type PortfolioReadback struct {
-	Binding        PortfolioBinding
-	At             time.Time
-	Stocks, Kalshi PortfolioSource
-	Capital        *portfolio.Snapshot
-	SHA256         string
+	ReservationVersion int64 `json:",omitempty"`
+	Binding            PortfolioBinding
+	At                 time.Time
+	Stocks, Kalshi     PortfolioSource
+	Capital            *portfolio.Snapshot
+	SHA256             string
 }
 
 func checkPortfolioRoles(ctx context.Context, store PortfolioReader, b PortfolioBinding) error {
