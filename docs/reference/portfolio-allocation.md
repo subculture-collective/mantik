@@ -71,3 +71,50 @@ only the second pretrade estimate puts it first. Four contracts plus fees
 use $1.70 and the stock gets 0.6 shares. Reversing the inputs changes neither
 decision. Run `mise exec -- go test ./internal/portfolio` to replay the
 fixtures. They provide no performance evidence.
+
+## Shadow reviews
+
+`service.NewShadowCycle(binding)` opens one in-memory observation window.
+Call `Review(ctx, reader, review)` serially with `ShadowEvent` for a delivery
+or `ShadowTimer` for a scheduled review. Both paths use the same source IDs.
+The zero value is disabled. No worker, schedule, account change, reservation
+or order follows from a review.
+
+1. Pass an owner-replayed finalized stock entry and its pinned definition to
+   `ShadowStock`, or a recipe spec and one retained `kalshi.RunRecipe` decision
+   to `ShadowKalshi`. Supply the original `ShadowTerms` on each delivery.
+   The stock key uses receiver and decision ID. The Kalshi key uses canonical
+   recipe identity and intent ID. Keep the original records for inspection.
+   The adapters check their fields but cannot establish custody on their own.
+2. Deliver the signal with its receipt time. Stock quantity, price ceiling,
+   stop and quote age respect the definition. Kalshi quantity, side, limit,
+   book age and expiry respect the recipe and intent. A single post-only buy
+   is deferred with `post_only_requires_maker_model` because it cannot take
+   the ask. The adapter refuses to split multi-leg decisions.
+3. Supply normalized quotes and pretrade costs. Each cost names
+   `signal.Opportunity().ID` and the quote ID and carries the comparison
+   basis, net estimate and fee bound described above. Use immutable IDs.
+   Send only evidence available at the review clock. Future rows are ignored
+   and must be delivered again when available. A cost must be observed at or
+   after the signal and quote availability. The latest observation wins,
+   breaking ties by later availability then lexically greater ID. A price
+   change needs a new quote ID and matching cost. Without that cost an
+   otherwise eligible entry is deferred with `missing_quote_cost`.
+4. Supply current limits and commitment owners. The policy ID and budget
+   must match the binding. Each review reads both books again and allocates
+   from scratch, including on an empty timer tick. The readback includes
+   the snapshot hash, ranked plan and timing by opportunity ID. Subtract
+   source time from earliest receipt to measure delivery delay and receipt
+   from evaluation to measure waiting time. Expiry uses the original window.
+   A delayed delivery at the deadline records `entry_expired`.
+
+Clocks cannot go backward. A review and its window each allow up to 256
+sources, 256 quotes and 256 cost records. Conflicting IDs, overflow or a
+failed snapshot or allocation return no plan and leave the window unchanged.
+Keep the readbacks outside the cycle. To start another window, replay any
+still-open sources with their original receipts and current evidence.
+Deduplication lasts only within the window.
+
+Run `mise exec -- go test ./internal/service -run '^TestShadow'` to replay
+synthetic deliveries, timer retries, repricing and a paused simulated book.
+These observations give no qualification or performance credit.

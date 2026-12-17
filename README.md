@@ -159,6 +159,8 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   and paged decision, outcome and allocation history. The offline
   [portfolio planner](docs/reference/portfolio-allocation.md) compares fresh
   stock and Kalshi proposals under one paper budget without reserving cash.
+  An opt-in [shadow review](docs/reference/portfolio-allocation.md#shadow-reviews)
+  rechecks those proposals on events and timers and records missed entries.
 
 Run `mantik help` for the full command list and `mantik COMMAND --help` for
 flags.
