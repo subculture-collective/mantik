@@ -370,3 +370,17 @@ func jsonOf(v any) string {
 	raw, _ := json.Marshal(v)
 	return string(raw)
 }
+
+func TestHistoryMergerReceipt(t *testing.T) {
+	days := sessions(2)
+	in := input(t, "claude-sonnet-5-5", days, 0.001)
+	in.Pages[0].Records = []alpacarecord.CorporateActionRecord{{Kind: "cash_mergers", SourceID: "m", OriginalJSON: `{"id":"m","acquirer_symbol":"TEST","acquiree_symbol":"ABC","effective_date":"` + days[1] + `","rate":14}`}}
+	if c, _ := check(t, in); c.Status != theory.Dropped || !strings.Contains(c.Reason, "cash merger") {
+		t.Fatal(c.Reason)
+	}
+	at, _ := time.Parse(time.DateOnly, days[0])
+	in.Pages[0].AvailableAt, in.Pages[0].ReceivedAt = at, at
+	if c, _ := check(t, in); c.Status != theory.Lead {
+		t.Fatal(c.Reason)
+	}
+}

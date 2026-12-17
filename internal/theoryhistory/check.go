@@ -57,7 +57,7 @@ const (
 	// session for a backfilled bar; the check does not rewrite them.
 	BarRule = "latest stored revision of each bar, assumed known at 20:15 New York on its session (the " + marketdata.AlpacaSIPDaily2015NY + " clock); stored bars are not changed"
 	// ActionRule says how splits and dividends are read.
-	ActionRule = "Alpaca splits and cash dividends read at check time, known at 09:30 New York on the ex-date (" + backtest.ActionRuleExDateOpen + "); a dividend without a pay date gets one by " + backtest.PayDateRuleMedianLag
+	ActionRule = "Alpaca splits and cash dividends read at check time, known at 09:30 New York on the ex-date (" + backtest.ActionRuleExDateOpen + "); a dividend without a pay date gets one by " + backtest.PayDateRuleMedianLag + ", merger holder roles v2"
 )
 
 // StressCost is the harsher cost the stress run pays: 20 basis points of
@@ -399,7 +399,7 @@ func prepare(in Input, c *theory.Check) (prepared, error) {
 	if len(out.calendar) == 0 {
 		return out, errors.New("no exchange session in the window")
 	}
-	actions, coverage, err := backtest.GateActions(out.calendar, tickers, in.Pages, in.ReadAt)
+	actions, coverage, err := backtest.HistoryActions(out.calendar, tickers, in.Pages, in.ReadAt)
 	if err != nil {
 		return out, fmt.Errorf("corporate actions: %w", err)
 	}
