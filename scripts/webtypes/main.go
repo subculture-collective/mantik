@@ -141,9 +141,11 @@ func run(configPath, outPath string) error {
 	return os.WriteFile(outPath, []byte(b.String()), 0o644)
 }
 
-// webRouteTypes are the answers of mantik web's own routes, which the terminal
-// app does not decode with tuiGet: GET /api/home is overview.Overview.
-var webRouteTypes = []struct{ pkg, name string }{{"./internal/overview", "Overview"}}
+// webRouteTypes are responses the terminal app does not decode with tuiGet.
+var webRouteTypes = []struct{ pkg, name string }{
+	{"./internal/overview", "Overview"},
+	{"./internal/service", "PortfolioOverview"},
+}
 
 // terminalAppTypes returns the web routes' types, the type arguments of every tuiGet[...] call in
 // internal/cli, and the import path prefix of the module's internal packages.

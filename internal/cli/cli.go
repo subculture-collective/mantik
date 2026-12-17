@@ -788,6 +788,8 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 		return errors.New("MANTIK_PAPER_EXECUTION must be empty or on")
 	}
 	options := service.ServiceOptions{
+		PortfolioOverviewFile: os.Getenv("MANTIK_PORTFOLIO_OVERVIEW_FILE"),
+
 		Policy:        policy,
 		Acquisitions:  acquisitions,
 		References:    referenceReader,

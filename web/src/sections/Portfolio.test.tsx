@@ -1,7 +1,8 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { service } from "@/api/types.gen";
 import { App } from "@/App";
 import { forgetBook } from "@/lib/book";
 import type { TableView } from "@/layout/search";
@@ -48,6 +49,70 @@ describe("Portfolio sections", () => {
     cleanup();
     forgetBook();
     vi.unstubAllGlobals();
+  });
+
+  describe("Main portfolio overview", () => {
+    const at = "2026-12-17T12:00:00Z";
+    const stocks: service.OverviewVenue = {
+      Limit: "$100.00", Settled: "$100.00", Locked: "$0.00", Unsettled: "$0.00", BookCash: "$79.85", Ceiling: "$69.85",
+      Pending: "$20.15", Deployed: "$0.00", Deficit: "$0.00", Margin: "Cash only", BuyingPower: "Broker value unavailable",
+      Commitments: [{ Strategy: "signal", Symbol: "TEST", Pending: "$20.15", Deployed: "$0.00" }],
+    };
+    const paired: service.PortfolioOverview = {
+      At: at, Policy: "main-v1", StockBook: "main-stocks", Authorized: "$100.00", Reserve: "$10.00", Committed: "$20.15",
+      Uncommitted: "$69.85", Deficit: "$0.00", Spendable: "Unavailable until shared reservations are reconciled.",
+      Stocks: stocks,
+      Kalshi: { ...stocks, Pending: "$0.00", BookCash: "$75.00", Locked: "$25.00", Commitments: null, Margin: "No borrowing", BuyingPower: "Not applicable" },
+      Strategies: [{ Strategy: "signal", Pending: "$20.15", Deployed: "$0.00" }],
+      AllocationProblem: "",
+      Allocation: { At: at, Idle: "$66.85", Decisions: [
+        { Opportunity: "new", Strategy: "signal", Venue: "alpaca_paper", Symbol: "TEST", Side: "buy", Status: "reduced", Cost: "$3.00", Reasons: ["strategy"] },
+        { Opportunity: "old", Strategy: "signal", Venue: "alpaca_paper", Symbol: "TEST", Side: "buy", Status: "deferred", Cost: "$0.00", Reasons: ["entry_expired"] },
+      ] },
+    };
+
+    it("opens the bound portfolio independently of the selected book and drills into its stock book", async () => {
+      const fetch = serve({ ...bookRoutes(), "/v1/portfolio-overview": () => json(paired) });
+      const pick = vi.fn();
+      renderSection(BookSection, { book: "trial-book" }, pick);
+      await screen.findByRole("article", { name: "Paper book trial-book" });
+      expect(fetch.mock.calls.flat()).not.toContain("/v1/portfolio-overview");
+      fireEvent.click(screen.getByText("Main portfolio overview"));
+      const panel = within(await screen.findByRole("dialog"));
+      expect(await panel.findByText("Authorized")).toBeTruthy();
+      expect(panel.getByText(/Unavailable until shared/)).toBeTruthy();
+      expect(panel.getByText(/reduced.*strategy/)).toBeTruthy();
+      expect(panel.getByText(/deferred.*entry expired/)).toBeTruthy();
+      expect(panel.getByText(/signal · .* pending/)).toBeTruthy();
+      expect(panel.getByText("Broker value unavailable")).toBeTruthy();
+      expect(panel.getByText("Cash only")).toBeTruthy();
+      expect(within(panel.getByRole("region", { name: "Kalshi simulation" })).getByText("$25.00")).toBeTruthy();
+      fireEvent.click(panel.getByText("Commitments (1)"));
+      expect(panel.getByText(/signal TEST · .* pending/)).toBeTruthy();
+      fireEvent.click(panel.getByText("Open paper book main-stocks"));
+      expect(pick).toHaveBeenCalledWith({ book: "main-stocks", row: undefined }, true);
+      expect(fetch.mock.calls.flat()).not.toContain("/v1/broker-account");
+    });
+
+    it("drops earlier decisions after a policy change and hides totals when Kalshi goes offline", async () => {
+      const client = new QueryClient();
+      let response = () => json(paired);
+      const path = "/v1/portfolio-overview";
+      serve({ ...bookRoutes(), [path]: () => response() });
+      render(<QueryClientProvider client={client}><BookSection everySeconds={15} view={{}} setView={() => {}} /></QueryClientProvider>);
+      fireEvent.click(screen.getByText("Main portfolio overview"));
+      await screen.findByText(/entry expired/);
+      response = () => json({ ...paired, Policy: "main-v2", Strategies: null, Allocation: null, AllocationProblem: "Stale plan.",
+        Stocks: { ...stocks, Commitments: [{ Strategy: "", Symbol: "", Pending: "$20.15", Deployed: "$0.00" }] } });
+      await client.invalidateQueries({ queryKey: [path] });
+      await screen.findByText(/main-v2/);
+      expect(screen.getByText("Stale plan.")).toBeTruthy();
+      expect(screen.queryByText(/entry expired/)).toBeNull();
+      response = () => json({ error: "The bound Kalshi simulation is unavailable." }, 503);
+      await client.invalidateQueries({ queryKey: [path] });
+      expect((await screen.findByRole("alert")).textContent).toContain("Kalshi simulation is unavailable");
+      expect(screen.queryByText("Authorized")).toBeNull();
+    });
   });
 
   describe("Holdings and Orders", () => {

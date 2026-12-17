@@ -13,6 +13,11 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
 )
 
+var (
+	errPortfolioStocks = errors.New("stock book unavailable or account binding differs")
+	errPortfolioKalshi = errors.New("selected Kalshi book unavailable or binding differs")
+)
+
 // PortfolioReader deliberately has no broker, command or reservation methods.
 type PortfolioReader interface {
 	CappedBook(context.Context, string) (account.CappedState, error)
@@ -85,7 +90,7 @@ func ReadPortfolioSnapshot(ctx context.Context, store PortfolioReader, b Portfol
 	}
 	s, err := store.CappedBook(ctx, b.StockBookID)
 	if err != nil || s.Config.ID != b.StockBookID || s.Config.BrokerAccountID != b.BrokerAccountID {
-		return r, errors.New("stock book unavailable or account binding differs")
+		return r, errPortfolioStocks
 	}
 	r.Stocks.BookID, r.Stocks.Version = s.Config.ID, s.Version
 	if r.Stocks.StateSHA256, err = strategygate.Hash(s); err != nil {
@@ -93,7 +98,7 @@ func ReadPortfolioSnapshot(ctx context.Context, store PortfolioReader, b Portfol
 	}
 	k, err := store.KalshiBookLog(ctx, b.KalshiBookID)
 	if err != nil || k.Book.ID != b.KalshiBookID {
-		return r, errors.New("selected Kalshi book unavailable or binding differs")
+		return r, errPortfolioKalshi
 	}
 	if err := checkPortfolioRoles(ctx, store, b); err != nil {
 		return r, err

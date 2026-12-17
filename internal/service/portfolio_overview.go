@@ -1,0 +1,284 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
+	"git.subcult.tv/subculture-collective/mantik/internal/portfolio"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/tradeproposal"
+)
+
+// The owner supplies one private document. Never accept account selectors,
+// policy terms or proposed trades from the browser.
+type overviewEvidence struct {
+	Binding    PortfolioBinding
+	Allocation *allocationEvidence
+}
+
+type allocationEvidence struct {
+	StockSHA256, KalshiSHA256 string
+	Owners                    map[string]portfolio.Attribution
+	Plan                      portfolio.Plan
+}
+
+// PortfolioOverview contains only display fields. Dollar strings keep exact
+// microdollars across the browser's safe integer boundary.
+type PortfolioOverview struct {
+	At                                                   time.Time
+	Policy, StockBook, Spendable                         string
+	Authorized, Reserve, Committed, Uncommitted, Deficit string
+	Stocks, Kalshi                                       OverviewVenue
+	Allocation                                           *OverviewAllocation
+	AllocationProblem                                    string
+	Strategies                                           []OverviewStrategy
+}
+
+// OverviewStrategy groups current commitments across both venues.
+type OverviewStrategy struct {
+	Strategy, Pending, Deployed string
+}
+
+// OverviewVenue reports one ledger's restrictions before shared reservations.
+type OverviewVenue struct {
+	Limit, Settled, Unsettled, Locked, BookCash, Ceiling, Deficit string
+	BuyingPower, Margin                                           string
+	Pending, Deployed                                             string
+	Commitments                                                   []OverviewCommitment
+}
+
+// OverviewCommitment omits private native order and account keys.
+type OverviewCommitment struct {
+	Pending, Deployed string
+	Strategy, Symbol  string
+}
+
+// OverviewAllocation describes an offline plan, separate from actual usage.
+type OverviewAllocation struct {
+	At        time.Time
+	Idle      string
+	Decisions []OverviewDecision
+}
+
+// OverviewDecision retains the planner's order and binding reasons.
+type OverviewDecision struct {
+	Opportunity, Strategy, Venue, Symbol, Side, Status, Cost string
+	Reasons                                                  []string
+}
+
+func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token string, clock Clock, path string) {
+	mux.HandleFunc("GET /v1/portfolio-overview", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		// The service middleware verifies the bearer token when configured.
+		if token == "" {
+			write(w, 503, map[string]string{"error": "Owner authentication is not configured."})
+			return
+		}
+		if r.URL.RawQuery != "" || r.URL.ForceQuery {
+			write(w, 400, map[string]string{"error": "Account selection is unavailable."})
+			return
+		}
+		if path == "" {
+			write(w, 404, map[string]string{"code": "portfolio_unbound", "error": "No main paper portfolio is bound."})
+			return
+		}
+		reader, ok := store.(PortfolioReader)
+		e, err := readOverviewEvidence(path)
+		if !ok || err != nil {
+			write(w, 503, map[string]string{"error": "Portfolio binding or evidence unavailable."})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), raceDeadlineScale*5*time.Second)
+		defer cancel()
+		read, err := ReadPortfolioSnapshot(ctx, reader, e.Binding, clock.Now())
+		if err != nil {
+			message := "The paper books could not be reconciled."
+			switch {
+			case errors.Is(err, account.ErrPortfolioMarkUnavailable):
+				message = "Stock marks are stale or missing."
+			case errors.Is(err, errPortfolioStocks):
+				message = "The bound stock book is unavailable."
+			case errors.Is(err, errPortfolioKalshi):
+				message = "The bound Kalshi simulation is unavailable."
+			}
+			write(w, 503, map[string]string{"error": message})
+			return
+		}
+		write(w, 200, overviewFromRead(read, e.Allocation))
+	})
+}
+
+func readOverviewEvidence(path string) (overviewEvidence, error) {
+	// Omitted or null amounts must not silently remove the reserve or
+	// declare a venue limit. Reconcile rejects these negative sentinels.
+	e := overviewEvidence{Binding: PortfolioBinding{Budget: portfolio.Budget{
+		ReserveMicros: -1, StockLimitMicros: -1, KalshiLimitMicros: -1,
+	}}}
+	f, err := os.Open(path)
+	if err != nil {
+		return e, err
+	}
+	defer f.Close()
+	const limit = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(body) > limit {
+		return e, errors.New("unreadable overview evidence")
+	}
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.DisallowUnknownFields()
+	if d.Decode(&e) != nil || d.Decode(new(any)) != io.EOF {
+		return e, errors.New("invalid overview evidence")
+	}
+	return e, nil
+}
+
+func overviewUSD(n int64) string {
+	v := fmt.Sprintf("$%d.%06d", n/1_000_000, n%1_000_000)
+	// Keep cents even for whole dollars.
+	cents := len(v) - 4
+	return v[:cents] + strings.TrimRight(v[cents:], "0")
+}
+
+func overviewFromRead(r PortfolioReadback, e *allocationEvidence) PortfolioOverview {
+	s := r.Capital
+	o := PortfolioOverview{
+		At: r.At, Policy: r.Binding.PolicyVersion,
+		Spendable:  "Unavailable until shared reservations are reconciled.",
+		Authorized: overviewUSD(s.Budget.AuthorizedMicros), Reserve: overviewUSD(s.Budget.ReserveMicros),
+		Committed:   overviewUSD(s.Stocks.PendingMicros + s.Stocks.DeployedMicros + s.Kalshi.PendingMicros + s.Kalshi.DeployedMicros),
+		Uncommitted: overviewUSD(s.UncommittedMicros), Deficit: overviewUSD(s.DeficitMicros),
+	}
+	if r.Binding.StockBookID != r.Binding.BrokerAccountID {
+		o.StockBook = r.Binding.StockBookID
+	}
+	var owners map[string]portfolio.Attribution
+	switch {
+	case e == nil:
+		o.AllocationProblem = "No offline allocation or strategy attribution supplied."
+	case !e.matches(r):
+		o.AllocationProblem = "Allocation evidence is stale or inconsistent with the books or policy. Strategy attribution withheld."
+	default:
+		owners = e.Owners
+		o.Strategies = overviewStrategies(r, owners)
+		a := &OverviewAllocation{At: e.Plan.Snapshot.At, Idle: overviewUSD(e.Plan.IdleMicros)}
+		for _, d := range e.Plan.Decisions {
+			p := d.Check.Proposal.Opportunity
+			a.Decisions = append(a.Decisions, OverviewDecision{
+				Opportunity: p.ID, Strategy: p.StrategyID, Venue: p.Market.Venue,
+				Symbol: p.Market.Instrument, Side: p.Market.Side, Status: d.Status,
+				Cost: overviewUSD(d.CostMicros), Reasons: d.Reasons,
+			})
+		}
+		o.Allocation = a
+	}
+	o.Stocks = overviewVenue(s.Stocks, s.Budget.StockLimitMicros, r.Stocks.Statement.Commitments, owners)
+	o.Kalshi = overviewVenue(s.Kalshi, s.Budget.KalshiLimitMicros, r.Kalshi.Statement.Commitments, owners)
+	o.Stocks.BuyingPower, o.Stocks.Margin = "Broker value unavailable", "Cash only"
+	o.Kalshi.BuyingPower, o.Kalshi.Margin = "Not applicable", "No borrowing"
+	return o
+}
+
+func overviewStrategies(r PortfolioReadback, owners map[string]portfolio.Attribution) []OverviewStrategy {
+	var rows []OverviewStrategy
+	totals := make(map[string]portfolio.Commitment)
+	for _, source := range []PortfolioSource{r.Stocks, r.Kalshi} {
+		for _, c := range source.Statement.Commitments {
+			if c.PendingMicros == 0 && c.DeployedMicros == 0 {
+				continue
+			}
+			id := owners[c.ID].StrategyID
+			sum := totals[id]
+			sum.PendingMicros += c.PendingMicros
+			sum.DeployedMicros += c.DeployedMicros
+			totals[id] = sum
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(totals)) {
+		sum := totals[id]
+		rows = append(rows, OverviewStrategy{Strategy: id, Pending: overviewUSD(sum.PendingMicros), Deployed: overviewUSD(sum.DeployedMicros)})
+	}
+	return rows
+}
+
+func overviewVenue(v portfolio.VenueCapital, limit int64, rows []portfolio.Commitment, owners map[string]portfolio.Attribution) OverviewVenue {
+	b := v.Balance
+	out := OverviewVenue{
+		Limit: overviewUSD(limit), Settled: overviewUSD(b.SettledMicros), Unsettled: overviewUSD(b.UnsettledMicros),
+		Locked: overviewUSD(b.LockedMicros), BookCash: overviewUSD(b.AvailableMicros), Ceiling: overviewUSD(v.CapacityMicros), Deficit: overviewUSD(v.DeficitMicros),
+		Pending: overviewUSD(v.PendingMicros), Deployed: overviewUSD(v.DeployedMicros),
+	}
+	for _, c := range rows {
+		if c.PendingMicros == 0 && c.DeployedMicros == 0 {
+			continue
+		}
+		owner := owners[c.ID]
+		out.Commitments = append(out.Commitments, OverviewCommitment{
+			Pending: overviewUSD(c.PendingMicros), Deployed: overviewUSD(c.DeployedMicros),
+			Strategy: owner.StrategyID, Symbol: owner.Symbol,
+		})
+	}
+	return out
+}
+
+// Check a retained plan without evaluating any new proposal. Both book
+// statements use the read clock, so only those clocks may advance.
+func (e allocationEvidence) matches(r PortfolioReadback) bool {
+	p := e.Plan
+	at := p.Snapshot.At
+	if e.StockSHA256 != r.Stocks.StateSHA256 || e.KalshiSHA256 != r.Kalshi.StateSHA256 ||
+		p.PolicyID != r.Binding.PolicyVersion || at.IsZero() || at.After(r.At) || r.At.Sub(at) > r.Binding.Budget.MaxAge {
+		return false
+	}
+	want := *r.Capital
+	want.At, want.Stocks.AsOf, want.Kalshi.AsOf = at, at, at
+	if p.Snapshot != want || !want.Fits(p.StockMicros, p.KalshiMicros) ||
+		p.IdleMicros != want.UncommittedMicros-p.StockMicros-p.KalshiMicros || p.RemainingRiskMicros < 0 {
+		return false
+	}
+	if len(e.Owners) != len(r.Stocks.Statement.Commitments)+len(r.Kalshi.Statement.Commitments) {
+		return false
+	}
+	for _, source := range []PortfolioSource{r.Stocks, r.Kalshi} {
+		for _, c := range source.Statement.Commitments {
+			a := e.Owners[c.ID]
+			if strings.TrimSpace(a.OpportunityID) == "" || strings.TrimSpace(a.StrategyID) == "" || strings.TrimSpace(a.Symbol) == "" {
+				return false
+			}
+		}
+	}
+	left := map[string]int64{tradeproposal.AlpacaPaper: p.StockMicros, tradeproposal.KalshiSim: p.KalshiMicros}
+	seen := make(map[string]bool)
+	for _, d := range p.Decisions {
+		o := d.Check.Proposal.Opportunity
+		venue := o.Market.Venue
+		if !d.Check.At.Equal(at) || o.ID == "" || seen[o.ID] || len(d.Reasons) == 0 || d.Reasons[0] == "" {
+			return false
+		}
+		seen[o.ID] = true
+		switch d.Status {
+		case "allocated", "reduced":
+			if d.Check.Status != tradeproposal.Eligible || o.StrategyID == "" || o.Market.Instrument == "" || d.CostMicros <= 0 || d.CostMicros > left[venue] {
+				return false
+			}
+			left[venue] -= d.CostMicros
+		case "deferred":
+			if d.CostMicros != 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return left[tradeproposal.AlpacaPaper] == 0 && left[tradeproposal.KalshiSim] == 0
+}

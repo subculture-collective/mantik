@@ -10,6 +10,7 @@ import { shownBook } from "@/lib/book";
 import { plainText } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { Facts } from "@/table/Facts";
+import { PortfolioOverview } from "./PortfolioOverview";
 import { ReadStatus } from "./ReadStatus";
 import { ReadTable, TableSection } from "./TableSection";
 import { bookPage, depositsPane, fillsPane, holdingsPane, ordersPane, type AccountRead, type BookPage } from "./portfolio";
@@ -152,6 +153,7 @@ export function BookSection({ everySeconds, view, setView }: SectionProps) {
   const pick = (id: string) => setView({ book: id, row: undefined }, true);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <PortfolioOverview everySeconds={everySeconds} pick={pick} />
       {choice.ids.length > 1 && <BookPicker ids={choice.ids} current={choice.kind === "ready" ? choice.id : undefined} onPick={pick} />}
       {choice.kind === "ready" ? <BookPageView key={choice.id} id={choice.id} everySeconds={everySeconds} /> : <Notice choice={choice} />}
     </div>

@@ -2,6 +2,7 @@ package account
 
 import (
 	"errors"
+	"fmt"
 	"math/big"
 	"slices"
 	"strings"
@@ -9,6 +10,9 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/allocation"
 )
+
+// ErrPortfolioMarkUnavailable identifies a missing or stale required mark.
+var ErrPortfolioMarkUnavailable = errors.New("current portfolio mark unavailable")
 
 // CurrentPortfolioMarks reads valuation evidence from the trusted book journal,
 // independently of any model's asset universe or frozen feature input. A missing
@@ -54,7 +58,7 @@ func PortfolioMarksWithin(s CappedState, at time.Time, maxAge time.Duration) (ma
 	}
 	for symbol := range required {
 		if clocks[symbol].IsZero() || at.Sub(clocks[symbol]) > min(maxAge, time.Minute) {
-			return nil, errors.New("current portfolio mark unavailable: " + symbol)
+			return nil, fmt.Errorf("%w: %s", ErrPortfolioMarkUnavailable, symbol)
 		}
 	}
 	return prices, nil

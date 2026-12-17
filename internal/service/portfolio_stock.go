@@ -131,6 +131,9 @@ func stockCapital(s account.CappedState, at time.Time, maxAge time.Duration) (po
 		}
 	}
 	marks, err := account.PortfolioMarksWithin(s, at, maxAge)
+	if errors.Is(err, account.ErrPortfolioMarkUnavailable) {
+		return portfolio.Statement{}, 0, account.ErrPortfolioMarkUnavailable
+	}
 	if err != nil {
 		return portfolio.Statement{}, 0, errors.New("stock replay or current marks unavailable")
 	}

@@ -2136,6 +2136,81 @@ export namespace service {
     stocks: storage.LatestClose[] | null;
   }
   /**
+   * PortfolioOverview contains only display fields. Dollar strings keep exact
+   * microdollars across the browser's safe integer boundary.
+   */
+  export interface PortfolioOverview {
+    At: string;
+    Policy: string;
+    StockBook: string;
+    Spendable: string;
+    Authorized: string;
+    Reserve: string;
+    Committed: string;
+    Uncommitted: string;
+    Deficit: string;
+    Stocks: OverviewVenue;
+    Kalshi: OverviewVenue;
+    Allocation: OverviewAllocation | null;
+    AllocationProblem: string;
+    Strategies: OverviewStrategy[] | null;
+  }
+  /**
+   * OverviewStrategy groups current commitments across both venues.
+   */
+  export interface OverviewStrategy {
+    Strategy: string;
+    Pending: string;
+    Deployed: string;
+  }
+  /**
+   * OverviewVenue reports one ledger's restrictions before shared reservations.
+   */
+  export interface OverviewVenue {
+    Limit: string;
+    Settled: string;
+    Unsettled: string;
+    Locked: string;
+    BookCash: string;
+    Ceiling: string;
+    Deficit: string;
+    BuyingPower: string;
+    Margin: string;
+    Pending: string;
+    Deployed: string;
+    Commitments: OverviewCommitment[] | null;
+  }
+  /**
+   * OverviewCommitment omits private native order and account keys.
+   */
+  export interface OverviewCommitment {
+    Pending: string;
+    Deployed: string;
+    Strategy: string;
+    Symbol: string;
+  }
+  /**
+   * OverviewAllocation describes an offline plan, separate from actual usage.
+   */
+  export interface OverviewAllocation {
+    At: string;
+    Idle: string;
+    Decisions: OverviewDecision[] | null;
+  }
+  /**
+   * OverviewDecision retains the planner's order and binding reasons.
+   */
+  export interface OverviewDecision {
+    Opportunity: string;
+    Strategy: string;
+    Venue: string;
+    Symbol: string;
+    Side: string;
+    Status: string;
+    Cost: string;
+    Reasons: string[] | null;
+  }
+  /**
    * SecMarketFilings is what the intake has read lately.
    */
   export interface SecMarketFilings {

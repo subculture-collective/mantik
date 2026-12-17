@@ -517,6 +517,85 @@ is a stock (`A` to `Z` first, then up to 15 capitals, digits or dots, as
 `/stocks/SPY`, the stock's page. An order that spans several stocks, and a
 holding such as `BTC/USD`, have no link.
 
+### Main portfolio overview
+
+Open **Portfolio → Paper book → Main portfolio overview**. The dialog reads
+`GET /v1/portfolio-overview` through the signed-in web session. It follows the
+service's explicit binding even if the page underneath shows a different book.
+Expand a venue's commitments for pending and deployed amounts. **Open paper
+book** goes to the bound stock book. Holdings and Orders continue to identify
+the configured Alpaca paper account and compare it with the selected book.
+The overview never queries the broker, so broker buying power is unavailable.
+The retained stock book is cash only. Simulated Kalshi has no margin.
+
+The service shows one authorized budget. After the protected reserve, pending
+orders and open cost, any surplus is uncommitted and any shortfall is a
+deficit. A venue ceiling is the least of its unlocked settled cash, remaining
+venue limit and uncommitted budget. Both ceilings overlap. Unsettled proceeds,
+cash outside the promoted Kalshi sleeve and cash locked by safety controls
+cannot fund an entry. Shared reservations are not reconciled here. **Spendable
+capacity is unavailable**, even if a book has a positive ceiling.
+
+The offline plan lists proposals in comparison order with the planner's
+decision, cost including its fee bound, and reasons. Its idle amount is what
+would remain after those proposals. No proposal changes actual commitments.
+The overview gives no performance or qualification credit. A failed or stale
+refresh hides the previous figures.
+
+#### Private evidence
+
+`mantik serve` reads the path in `MANTIK_PORTFOLIO_OVERVIEW_FILE` when it
+starts. Leave it unset for an unbound service. A service token is mandatory
+even on loopback. The route accepts no query parameters. It returns 404
+(`portfolio_unbound`) without a path and 503 for missing authentication
+configuration, unreadable evidence or an unreconciled pair. Missing books
+and stale or missing required stock marks have separate messages. The
+response omits the native account and order keys. Dollar strings preserve
+up to six decimal places.
+
+Supply one private JSON document of at most 1 MiB. The service reads it
+on each request. Replace the file atomically and keep it outside Git.
+Use only reviewed, display-safe policy, strategy and opportunity names.
+The following synthetic binding matches the paired test journals. It
+does not create or activate an account.
+
+```json
+{
+  "Binding": {
+    "PolicyVersion": "main-v1",
+    "StockBookID": "main-stocks",
+    "BrokerAccountID": "paper",
+    "KalshiBookID": "contracts",
+    "KalshiSleeveID": "main",
+    "Budget": {
+      "ID": "main",
+      "Currency": "USD",
+      "AuthorizedMicros": 100000000,
+      "ReserveMicros": 10000000,
+      "StockLimitMicros": 100000000,
+      "KalshiLimitMicros": 100000000,
+      "MaxAge": 30000000000
+    }
+  }
+}
+```
+
+Use integer microdollars and a positive `MaxAge` in nanoseconds (30 seconds
+above). The optional sibling `Allocation` holds the following retained
+[offline allocation](portfolio-allocation.md) evidence in Go JSON format.
+
+- `StockSHA256` and `KalshiSHA256` are the two `StateSHA256` values from the
+  [paired readback](portfolio-capital.md#reading-retained-paper-books).
+- `Owners` maps each commitment ID to its original `portfolio.Attribution`.
+- `Plan` is the original `portfolio.Plan`. Its policy ID must equal
+  `Binding.PolicyVersion`.
+
+The service checks source hashes, age, policy, both balances, commitment
+coverage and plan arithmetic. It trusts the supplied attribution and reasons
+and never reruns a proposal. An absent or mismatched plan withholds strategy
+names and decisions while the independently reconciled books remain visible.
+No scheduler supplies this file automatically.
+
 ### Portfolio › Holdings
 
 The account's facts (equity, last move in green or red, cash, buying power,
@@ -1757,8 +1836,8 @@ make web-types-check  # what make verify runs: regenerate to a temporary file an
 What the file holds, and how it is made:
 
 - **Which types.** The type arguments of every `tuiGet[...]` call in
-  `internal/cli`, the answer of each local route (`webRouteTypes` in
-  `scripts/webtypes`; today `overview.Overview` for `GET /api/home`), and every
+  `internal/cli`, the responses listed in `webRouteTypes` in `scripts/webtypes`
+  (`overview.Overview` and `service.PortfolioOverview`), and every
   Go type they reach through a field that
   `encoding/json` writes. `brokerAccountStatus` is an alias, so the file has
   `alpaca.PaperAccountStatus`. A new `tuiGet[T]` adds `T` the next time you run

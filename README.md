@@ -86,7 +86,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   remains a separate regular-session check.
 - **Shared paper capital**. The [portfolio snapshot](docs/reference/portfolio-capital.md#reading-retained-paper-books)
   checks one declared budget against two explicitly selected paper books.
-  It reports reserved funds and settlement restrictions without placing orders.
+  The [read-only web overview](docs/reference/web-app.md#main-portfolio-overview)
+  shows commitments, deficits and retained allocation reasons. It needs an
+  explicit binding and grants no spending authority.
 - **Paper stock orders**: the separate [Alpaca paper adapter](docs/reference/alpaca-paper.md)
   submits once per durable client ID, recovers ambiguous submissions, retains
   raw fills and reports account-position differences. The
