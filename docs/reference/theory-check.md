@@ -328,6 +328,14 @@ theory's [whole record](theories.md#theory-records).
   attempt linked to the original record.
 - A theory on a stock with a spin-off or other in-kind action in the window is
   dropped, not adjusted.
+  The separate `GateActionsWithDistributionProof` review can exclude an event
+  for existing holders of the new symbol only. It requires an issuer notice
+  confirming no entitlement, the exact provider row hash, matching roles and
+  date, and both receipts by the event open and read clock. Conflicting rows,
+  source holders and alternate codes stay blocked. Coverage records the source
+  ID and `existing_new_symbol_unaffected` without creating cash or shares.
+  Frozen checks supply no reviews. The later notices in #517 cannot qualify
+  those attempts or fill missing sessions.
 - The deflated Sharpe counts a theory only once its check record is stored. A
   base run whose process stopped before the record was written is not counted
   until the theory is checked again.

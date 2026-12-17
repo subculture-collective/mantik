@@ -4,10 +4,12 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"slices"
+	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/bluesky"
@@ -19,6 +21,7 @@ import (
 )
 
 type input struct {
+	Window   *window
 	Journal  *socialwatch.Journal
 	Receipts []bluesky.RetainedItem
 	Cases    []domain.SECMarketResearchDispatch
@@ -28,6 +31,11 @@ type input struct {
 }
 
 type channel struct {
+	Status                                                                                                            string
+	DistinctSymbols, TimelyPolicies, Rejected, Skipped, MissingAdmission, MissingBook, EntriesFilled, PartialEntries  int
+	ExitOrders, ExitRetries, ExitFills, PartialExits, MissingSPY                                                      int
+	PolicyLinks, RejectionReasons, OrderStates                                                                        map[string]int
+	symbols                                                                                                           map[string]bool
 	Observations, Posts, Reposts, Edits, Deletions, Duplicates, DuplicateRequests                                     int
 	Tickers, MultiTicker, TextCashtags, UnconfirmedTickers, BeforeRegistration, MissingReceipt, ReceiptAfterRetention int
 	Accepted, ResearchOnly, Admissions, Placements, MissingEntry, MissingExit, Mismatches                             int
@@ -37,6 +45,7 @@ type channel struct {
 }
 
 type report struct {
+	Window              *summary
 	Social, Copy, Form4 channel
 	SyntheticExcluded   int
 }
@@ -44,10 +53,12 @@ type report struct {
 var invalid = errors.New("invalid signal evidence")
 
 func main() {
+	natural := flag.Bool("natural", false, "require the #522 observation manifest")
+	flag.Parse()
 	d := json.NewDecoder(os.Stdin)
 	d.DisallowUnknownFields()
 	var in input
-	if d.Decode(&in) != nil || d.Decode(new(any)) != io.EOF {
+	if d.Decode(&in) != nil || d.Decode(new(any)) != io.EOF || *natural != (in.Window != nil) || flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, invalid)
 		os.Exit(1)
 	}
@@ -59,6 +70,10 @@ func main() {
 }
 
 func audit(in input) (report, error) {
+	return auditAt(in, time.Now())
+}
+
+func auditAt(in input, now time.Time) (report, error) {
 	var out report
 	var cat socialwatch.Catalog
 	if in.Journal != nil {
@@ -67,6 +82,14 @@ func audit(in input) (report, error) {
 		if err != nil {
 			return out, invalid
 		}
+	}
+	if in.Window != nil {
+		var err error
+		out.Window, err = manifest(in, now)
+		if err != nil {
+			return out, err
+		}
+		cat = project(cat)
 	}
 	receipts := map[string]bluesky.RetainedItem{}
 	for _, r := range in.Receipts {
@@ -94,6 +117,9 @@ func audit(in input) (report, error) {
 		if hash != workerplan.Hash(f) || f.Accession == "" || f.Form != "4" && f.Form != "4/A" || f.AcceptedAt.IsZero() || f.ProcessedAt.IsZero() {
 			return out, invalid
 		}
+		if in.Window != nil && !inside(f.ProcessedAt) {
+			continue
+		}
 		c := &out.Form4
 		c.Observations++
 		if prior := seen[f.Accession]; prior != "" {
@@ -113,12 +139,13 @@ func audit(in input) (report, error) {
 			c.AvailabilityMS = append(c.AvailabilityMS, f.ProcessedAt.Sub(f.AcceptedAt).Milliseconds())
 		}
 		if f.Symbol != "" {
+			c.symbol(f.Symbol)
 			c.Tickers++
 		}
 		if f.Outcome == "case_opened" && f.CaseID != "" && f.Symbol != "" {
 			c.Accepted++
 			d, ok := cases[f.CaseID]
-			if !ok {
+			if !ok || in.Window != nil && !inside(d.At) {
 				c.MissingCase++
 				continue
 			}
@@ -140,12 +167,20 @@ func audit(in input) (report, error) {
 		}
 		books[b.Config.ID] = nil
 		for _, e := range b.Events {
+			if in.Window != nil && (!inside(e.At) || e.Fill != nil && !inside(e.Fill.At)) {
+				continue
+			}
 			if e.Kind == "fill" && e.Fill != nil {
 				books[b.Config.ID] = append(books[b.Config.ID], *e.Fill)
 			}
 		}
 	}
-	return outWithPairs(out, cat, captures, books, in.SPY)
+	out, err := outWithPairs(out, cat, captures, books, in.SPY)
+	if in.Window != nil {
+		out.bookStates(cat, captures, in.Books)
+		out.coverage(in.Window)
+	}
+	return out, err
 }
 
 func (out *report) sources(cat socialwatch.Catalog, receipts map[string]bluesky.RetainedItem) map[string]*socialwatch.CaptureRecord {
@@ -207,6 +242,16 @@ func (out *report) sources(cat socialwatch.Catalog, receipts map[string]bluesky.
 			c.Mismatches++
 			continue
 		}
+		if c.PolicyLinks == nil {
+			c.PolicyLinks = map[string]int{}
+		}
+		c.PolicyLinks[p.SHA256]++
+		if !s.OccurredAt.Before(p.RegisteredAt) {
+			c.TimelyPolicies++
+		}
+		for _, sym := range s.Symbols {
+			c.symbol(sym)
+		}
 		c.RegistrationToOccurrenceMS = append(c.RegistrationToOccurrenceMS, s.OccurredAt.Sub(p.RegisteredAt).Milliseconds())
 		if s.OccurredAt.Before(p.RegisteredAt) {
 			c.BeforeRegistration++
@@ -234,7 +279,7 @@ func (out *report) sources(cat socialwatch.Catalog, receipts map[string]bluesky.
 			}
 		}
 		item, ok := receipts[r.SHA256]
-		if !ok || item.ReceivedAt.IsZero() {
+		if !ok || item.ReceivedAt.IsZero() || out.Window != nil && !inside(item.ReceivedAt) {
 			c.MissingReceipt++
 			continue
 		}

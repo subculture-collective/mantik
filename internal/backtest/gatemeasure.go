@@ -62,6 +62,12 @@ const maxUncovered = 10
 // way its reason is recorded. Coverage is complete only when every asset has
 // no uncovered session and no refused record.
 func GateActions(calendar []string, symbols map[string][]string, pages []alpacarecord.CorporateActionSnapshot, asOf time.Time) (map[string][]marketdata.CorporateAction, strategygate.ActionCoverage, error) {
+	return GateActionsWithDistributionProof(calendar, symbols, pages, asOf, nil)
+}
+
+// GateActionsWithDistributionProof accepts independently reviewed evidence for
+// existing holders of a new symbol. Frozen replay supplies no such evidence.
+func GateActionsWithDistributionProof(calendar []string, symbols map[string][]string, pages []alpacarecord.CorporateActionSnapshot, asOf time.Time, proofs map[string]DistributionProof) (map[string][]marketdata.CorporateAction, strategygate.ActionCoverage, error) {
 	out := strategygate.ActionCoverage{Rule: ActionRuleExDateOpen, Complete: true, Assets: []strategygate.AssetAction{}}
 	actions := map[string][]marketdata.CorporateAction{}
 	if len(calendar) == 0 || asOf.IsZero() {
@@ -126,6 +132,10 @@ func GateActions(calendar []string, symbols map[string][]string, pages []alpacar
 			}
 			if v.read.Err != nil {
 				if _, err := time.Parse(time.DateOnly, v.action.ExDate); err != nil || inCalendar {
+					if proof, ok := proofs[v.action.SourceID]; ok && unaffectedDistribution(v.action, tickers, visible, asOf, proof) {
+						review.Excluded = append(review.Excluded, excluded(v.action, "existing_new_symbol_unaffected"))
+						continue
+					}
 					review.Refused = append(review.Refused, excluded(v.action, v.read.Reason))
 				} else {
 					review.Excluded = append(review.Excluded, excluded(v.action, v.read.Reason))

@@ -14,8 +14,8 @@ type mark struct {
 	Price string
 }
 type economics struct {
-	FeesUSD, NetUSD, NetReturn         string
-	MatchedNetReturn, MatchedSPYReturn *string
+	PurchasesUSD, ProceedsUSD, FeesUSD, NetUSD, NetReturn string
+	MatchedExcess, MatchedNetReturn, MatchedSPYReturn     *string
 }
 
 var pricePattern = regexp.MustCompile(`^[0-9]{1,12}(\.[0-9]{1,9})?$`)
@@ -32,12 +32,31 @@ func outWithPairs(out report, cat socialwatch.Catalog, captures map[string]*soci
 		prices[m.At.UTC()] = decimal(m.Price)
 	}
 	c := &out.Copy
+	c.OrderStates = map[string]int{}
+	c.RejectionReasons = map[string]int{}
+	accepted, decided := map[string]bool{}, map[string]bool{}
+	for _, a := range cat.FollowAcceptances {
+		accepted[a.ProposalID] = true
+	}
+	for _, p := range cat.FollowProposals {
+		if captures[p.CaptureID] != nil && !accepted[p.ID] {
+			c.Skipped++
+		}
+	}
 	placed := map[string]bool{}
 	for _, p := range cat.FollowPlacements {
 		placed[p.AdmissionID] = true
 	}
 	for _, a := range cat.FollowAdmissions {
-		if r := captures[a.CaptureID]; r != nil && a.WithinBounds {
+		decided[a.AcceptanceID] = true
+		if r := captures[a.CaptureID]; r != nil {
+			if !a.WithinBounds {
+				c.Rejected++
+				for _, reason := range a.Reasons {
+					c.RejectionReasons[reason]++
+				}
+				continue
+			}
 			c.Admissions++
 			if !placed[a.ID] {
 				c.MissingPlacement++
@@ -45,6 +64,12 @@ func outWithPairs(out report, cat socialwatch.Catalog, captures map[string]*soci
 			c.AdmissionMS = append(c.AdmissionMS, a.RecordedAt.Sub(r.Source.OccurredAt).Milliseconds())
 		}
 	}
+	for _, a := range cat.FollowAcceptances {
+		if captures[a.CaptureID] != nil && !decided[a.ID] {
+			c.MissingAdmission++
+		}
+	}
+	purchases, proceeds := new(big.Rat), new(big.Rat)
 	basis, fees, net := new(big.Rat), new(big.Rat), new(big.Rat)
 	matched, matchedNet, spy := new(big.Rat), new(big.Rat), new(big.Rat)
 	for _, p := range cat.FollowPlacements {
@@ -57,7 +82,36 @@ func outWithPairs(out report, cat socialwatch.Catalog, captures map[string]*soci
 			c.Mismatches++
 			continue
 		}
+		c.OrderStates["entry:"+p.VenueStatus]++
+		for _, x := range cat.FollowExits {
+			if x.PlacementID == p.ID {
+				c.ExitOrders++
+				c.OrderStates["exit:"+x.VenueStatus]++
+				if x.Attempt > 1 {
+					c.ExitRetries++
+				}
+			}
+		}
+		if _, ok := books[p.BookID]; !ok {
+			c.MissingBook++
+			continue
+		}
 		t := pair(p, cat.FollowExits, books[p.BookID])
+		if !t.invalid {
+			c.EntriesFilled += t.buys
+			c.ExitFills += t.sales
+			if t.buys > 1 || t.quantity.Sign() > 0 && t.quantity.Cmp(decimal(p.Quantity)) < 0 {
+				c.PartialEntries++
+			}
+			if t.sales > 1 || t.sold.Sign() > 0 && t.sold.Cmp(&t.quantity) < 0 {
+				c.PartialExits++
+			}
+			if t.sold.Sign() > 0 && t.sold.Cmp(&t.quantity) < 0 {
+				c.Mismatches++
+				c.MissingExit++
+				continue
+			}
+		}
 		switch {
 		case t.invalid:
 			c.Mismatches++
@@ -74,6 +128,8 @@ func outWithPairs(out report, cat socialwatch.Catalog, captures map[string]*soci
 		}
 		c.ClosedPairs++
 		c.EntryMS = append(c.EntryMS, t.start.Sub(r.Source.OccurredAt).Milliseconds())
+		purchases.Add(purchases, &t.purchases)
+		proceeds.Add(proceeds, &t.proceeds)
 		basis.Add(basis, &t.cost)
 		fees.Add(fees, &t.fees)
 		net.Add(net, &t.net)
@@ -87,10 +143,13 @@ func outWithPairs(out report, cat socialwatch.Catalog, captures map[string]*soci
 			spy.Add(spy, change.Mul(change, &t.cost))
 		}
 	}
+	c.MissingSPY = c.ClosedPairs - c.MatchedPairs
 	if c.ClosedPairs > 0 {
-		c.Economics = &economics{FeesUSD: fees.FloatString(18), NetUSD: net.FloatString(18), NetReturn: ratio(net, basis)}
+		c.Economics = &economics{PurchasesUSD: purchases.FloatString(18), ProceedsUSD: proceeds.FloatString(18), FeesUSD: fees.FloatString(18), NetUSD: net.FloatString(18), NetReturn: ratio(net, basis)}
 		if c.MatchedPairs > 0 {
 			own, base := ratio(matchedNet, matched), ratio(spy, matched)
+			excess := ratio(new(big.Rat).Sub(matchedNet, spy), matched)
+			c.Economics.MatchedExcess = &excess
 			c.Economics.MatchedNetReturn = &own
 			c.Economics.MatchedSPYReturn = &base
 		}
@@ -99,9 +158,10 @@ func outWithPairs(out report, cat socialwatch.Catalog, captures map[string]*soci
 }
 
 type trade struct {
-	quantity, sold, cost, fees, net big.Rat
-	start, lastBuy, firstSell, end  time.Time
-	invalid                         bool
+	buys, sales                                          int
+	purchases, proceeds, quantity, sold, cost, fees, net big.Rat
+	start, lastBuy, firstSell, end                       time.Time
+	invalid                                              bool
 }
 
 // Journal replay already binds placement to intent, admission and capture.
@@ -134,6 +194,8 @@ func pair(p socialwatch.FollowPlacement, exits []socialwatch.FollowExit, fills [
 		gross := new(big.Rat).Mul(q, decimal(f.Price))
 		t.fees.Add(&t.fees, fee)
 		if exit {
+			t.sales++
+			t.proceeds.Add(&t.proceeds, gross)
 			t.sold.Add(&t.sold, q)
 			t.net.Add(&t.net, gross)
 			if t.firstSell.IsZero() || f.At.Before(t.firstSell) {
@@ -143,6 +205,8 @@ func pair(p socialwatch.FollowPlacement, exits []socialwatch.FollowExit, fills [
 				t.end = f.At
 			}
 		} else {
+			t.buys++
+			t.purchases.Add(&t.purchases, gross)
 			t.quantity.Add(&t.quantity, q)
 			t.cost.Add(&t.cost, gross)
 			t.cost.Add(&t.cost, fee)

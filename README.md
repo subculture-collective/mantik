@@ -12,6 +12,7 @@ built-in demo runs entirely on a synthetic instrument (`DEMO`) with fixture
 quotes and zero fees or slippage.
 
 See the [offline signal audit](docs/research/signal-audit.md) for social, Form 4 and copy evidence.
+The [prospective stock report](docs/research/natural-stock-coverage.md) adds a fixed observation window and forward-trial reconciliation.
 
 ## Features
 
@@ -318,6 +319,10 @@ The background workers are off by default. Each is a `mantik serve` flag:
 Retention does not cover assessments or decision reviews; they keep their
 working limits. The retention worker grants no admission, execution or
 qualification authority.
+
+History checks refuse in-window spin-offs and unit splits by default. The
+[distribution review](docs/reference/theory-check.md) describes the evidence
+needed to exclude an unaffected holder.
 
 ## Deploy
 
