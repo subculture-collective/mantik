@@ -54,13 +54,27 @@ var invalid = errors.New("invalid signal evidence")
 
 func main() {
 	natural := flag.Bool("natural", false, "require the #522 observation manifest")
+	export := flag.Bool("export", false, "assemble private natural input from natural.sql")
+	bsky := flag.String("bluesky", "", "frozen Bluesky journal copy")
+	sec := flag.String("sec", "", "frozen SEC journal copy")
+	complete := flag.String("complete", "", "comma-separated reconciled sources")
 	flag.Parse()
 	d := json.NewDecoder(os.Stdin)
 	d.DisallowUnknownFields()
 	var in input
-	if d.Decode(&in) != nil || d.Decode(new(any)) != io.EOF || *natural != (in.Window != nil) || flag.NArg() != 0 {
+	exportOptions := *bsky != "" || *sec != "" || *complete != ""
+	if flag.NArg() != 0 || *natural && *export || exportOptions && !*export ||
+		d.Decode(&in) != nil || d.Decode(new(any)) != io.EOF ||
+		(*natural || *export) != (in.Window != nil) {
 		fmt.Fprintln(os.Stderr, invalid)
 		os.Exit(1)
+	}
+	if *export {
+		if assemble(&in, *bsky, *sec, *complete, time.Now()) != nil || json.NewEncoder(os.Stdout).Encode(in) != nil {
+			fmt.Fprintln(os.Stderr, invalid)
+			os.Exit(1)
+		}
+		return
 	}
 	out, err := audit(in)
 	if err != nil || json.NewEncoder(os.Stdout).Encode(out) != nil {

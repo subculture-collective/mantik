@@ -87,6 +87,56 @@ This observation can inform the later decision in #524. It does not replace
 the independent forward qualification required by #108 or the labelled
 rehearsal in #169.
 
+## Assemble the private export
+
+Wait until 2027-01-16T00:00:00Z. Use an authorized snapshot of one natural
+receiver. Check its provenance and freeze time before running the query.
+The query reads **all** capped books and programme records. If the snapshot
+mixes rehearsal and natural records, stop and obtain an isolated extract.
+The transaction timestamp records extraction time. It cannot prove that the
+snapshot spans the window.
+
+Set PG service connection parameters for the snapshot outside the command
+line. Set STOCK_DIR to a new private directory outside Git. Place working
+copies of the Bluesky and SEC journal directories there as bluesky and sec.
+Use absolute paths, owner-only directories (0700) and files (0600). Keep
+journal.json and the original leaf names. The readers can create and lock
+a lock file, so never point them at live journals or immutable originals.
+Keep original hashes and reconcile the separate filesystem and database
+freeze times before declaring coverage.
+
+```sh
+set -eu
+umask 077
+: "${STOCK_DIR:?private snapshot directory required}"
+psql -XqAt -v ON_ERROR_STOP=1 -f scripts/signalaudit/natural.sql > "$STOCK_DIR/database.json"
+STOCK_EXPORT="$STOCK_DIR/stock.json"
+for run in 1 2; do
+  mise exec -- go run ./scripts/signalaudit -export \
+    -bluesky "$STOCK_DIR/bluesky" -sec "$STOCK_DIR/sec" \
+    < "$STOCK_DIR/database.json" > "$STOCK_DIR/export-$run.json"
+done
+cmp "$STOCK_DIR/export-1.json" "$STOCK_DIR/export-2.json"
+cp "$STOCK_DIR/export-1.json" "$STOCK_EXPORT"
+```
+
+Reuse the frozen database.json for both runs. A new query changes ExportedAt.
+The read-only query uses current capped-book heads, reconstructs legacy books by command sequence, joins archived SEC
+dispatches with active routing receipts and includes programme history.
+The assembler reads all retained- markers, including later deletions, and
+all market- summaries in filename order. It emits private input without
+calculating returns. Run the audit below to validate hashes and replay.
+
+The default Complete list is empty. Omit a journal flag for a missing
+source. Add the same `-complete Social,Form4` to both runs only if those
+sources have independently reconciled coverage. Adjust the list to match
+the evidence. The query carries the working social journal and archive mark.
+It does not reconstruct rotated social entries or verify archive chains.
+Leave Social or Copy unavailable when relevant history is missing. No SPY
+series is inferred. If authorized exact marks exist, add the native SPY
+array to a separate frozen copy of database.json and use that copy twice.
+Retain both hashes. Missing marks leave matched results unavailable.
+
 ## Run the report
 
 Use the [offline audit input](signal-audit.md#run-the-offline-audit) with
@@ -144,3 +194,19 @@ distinct from a pending deadline. K is null without a concluded assessment
 and complete programme evidence. With complete coverage the sorted stock
 and Kalshi IDs admitted by the assessment clock must match the recorded
 programme and its size exactly. No trial is inferred from a follow order.
+
+## Test the extractor with synthetic records
+
+Use a fresh disposable PostgreSQL instance. The fixture shadows each source
+with a temporary table. Its abbreviated records test extraction only. The
+Go test separately writes native journals and replays the assembled input.
+
+```sh
+set -o pipefail
+psql -XqAt -v ON_ERROR_STOP=1 -f scripts/signalaudit/natural_test.sql |
+  jq -e '.Cases[0].id=="archived" and .Cases[1].id=="active" and
+    .Books[0].Events[0].ID=="a" and .Books[0].Version==2 and
+    .Books[1].Version==42 and .Window.Trials[0].id=="a" and
+    .Journal.schema=="synthetic"'
+mise exec -- go test ./scripts/signalaudit
+```
