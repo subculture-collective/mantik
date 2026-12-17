@@ -190,7 +190,7 @@ func reviewContracts(t *testing.T, store reviewBooks) {
 		done := when.Add(time.Second)
 		o := kalshi.SimOrder{ID: id, MarketTicker: "TEST", Side: "no", Action: action, At: when, Limit: limit, Contracts: contracts}
 		sha := strings.Repeat("b", 64)
-		f := kalshi.SimFill{OrderID: id, MarketTicker: "TEST", Side: "no", Action: action, At: done, PriceMicros: price, Contracts: filled, SourceSHA256: sha, FeeSourceSHA256: sha + "/" + sha}
+		f := kalshi.SimFill{OrderID: id, MarketTicker: "TEST", Side: "no", Action: action, At: done, PriceMicros: price, Contracts: filled, FeeMicros: 300, SourceSHA256: sha, FeeSourceSHA256: sha + "/" + sha}
 		raw, e := json.Marshal(map[string]any{"order": o, "at": done, "fills": 1})
 		if e != nil {
 			t.Fatal(e)
@@ -209,6 +209,11 @@ func reviewContracts(t *testing.T, store reviewBooks) {
 	trade(r.Request.ID, "sell", "0.4", 400000, 3, 2, at(3))
 	r = review(2, pr.Tick{At: at(4)})
 	if r.Position.Exited != 2 || r.Request.Quantity != 1 || r.Position.PendingExit != 1 {
+		t.Fatal(r)
+	}
+	trade(r.Request.ID, "sell", "0.4", 400000, 1, 1, at(4))
+	r = review(3, pr.Tick{At: at(6)})
+	if r.Position.Exited != 3 || r.Position.PendingExit != 0 {
 		t.Fatal(r)
 	}
 }

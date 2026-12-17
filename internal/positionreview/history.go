@@ -236,16 +236,33 @@ func (s *projection) step(b Binding, seq int, last time.Time, t Tick, effects []
 // Advance replays every recorded input against the authenticated book prefix.
 // Only newly observed owner effects can alter inventory or release a request.
 func (h History) Advance(t Tick, book []Effect) (Record, error) {
+	var s projection
+	last, rest, err := s.replay(h, book)
+	if err != nil {
+		return Record{}, err
+	}
+	return s.step(h.Binding, len(h.Records), last, t, rest)
+}
+
+// Validate checks recorded transitions against a replayed owner book without
+// advancing a timer or creating another request. Later effects may be unreviewed.
+func (h History) Validate(book []Effect) error {
+	var s projection
+	_, _, err := s.replay(h, book)
+	return err
+}
+
+func (s *projection) replay(h History, book []Effect) (time.Time, []Effect, error) {
 	b := h.Binding
 	if !b.valid() {
-		return Record{}, ErrHistory
+		return time.Time{}, nil, ErrHistory
 	}
-	s := projection{seen: map[string]bool{b.Decision.Evidence.ID: true, b.Decision.Quote.ID: true}, pending: map[string]Reduction{}}
+	*s = projection{seen: map[string]bool{b.Decision.Evidence.ID: true, b.Decision.Quote.ID: true}, pending: map[string]Reduction{}}
 	var last time.Time
 	for i, r := range h.Records {
 		n := len(r.Effects)
 		if n > len(book) || !slices.Equal(r.Effects, book[:n]) {
-			return Record{}, ErrHistory
+			return time.Time{}, nil, ErrHistory
 		}
 		got, err := s.step(b, i, last, r.Tick, r.Effects)
 		if r.Deferred && got.Request.ID != "" {
@@ -255,9 +272,9 @@ func (h History) Advance(t Tick, book []Effect) (Record, error) {
 		}
 		if err != nil || got.Deferred != r.Deferred || got.Position != r.Position ||
 			got.Result != r.Result || got.Request != r.Request || got.NextReview != r.NextReview {
-			return Record{}, ErrHistory
+			return time.Time{}, nil, ErrHistory
 		}
 		book, last = book[n:], r.Tick.At
 	}
-	return s.step(b, len(h.Records), last, t, book)
+	return last, book, nil
 }

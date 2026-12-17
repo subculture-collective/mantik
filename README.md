@@ -165,6 +165,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   stock and Kalshi proposals under one paper budget without reserving cash.
   An opt-in [shadow review](docs/reference/portfolio-allocation.md#shadow-reviews)
   rechecks those proposals on events and timers and records missed entries.
+  [Budget feedback](docs/reference/position-review.md#reviewing-future-entry-budgets)
+  uses closed positions to suggest limits for future entries. It cannot
+  raise a limit, change a book or block a protective exit.
 
 Run `mantik help` for the full command list and `mantik COMMAND --help` for
 flags.
