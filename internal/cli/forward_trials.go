@@ -91,7 +91,7 @@ func runForwardTrials(ctx context.Context, args []string, out, errOut io.Writer)
 			return err
 		}
 		programme := service.ForwardProgramme{Rule: forward.ProgrammeRule, Stock: len(trials), Kalshi: len(kalshiTrials), Total: len(trials) + len(kalshiTrials)}
-		return json.NewEncoder(out).Encode(map[string]any{"trials": trials, "runs": runs, "decisions": decisions, "kalshi_trials": kalshiTrials, "kalshi_standings": standings, "programme": programme})
+		return json.NewEncoder(out).Encode(map[string]any{"books": service.ForwardTrialBooks(ctx, store, trials), "trials": trials, "runs": runs, "decisions": decisions, "kalshi_trials": kalshiTrials, "kalshi_standings": standings, "programme": programme})
 	case "admit":
 		if *venue == forwardtrial.VenueKalshi {
 			recipes, err := kalshi.DefaultRecipeRegistry()

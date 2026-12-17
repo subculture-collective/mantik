@@ -129,15 +129,16 @@ func ActiveSleeves(s CappedState) (map[string]bool, error) {
 // in, its orders, what it holds and its last target and budget. It is a
 // readout of the journal, which stays the record itself.
 type SleeveRecord struct {
-	Cycles     int                          `json:"cycles"`
-	FirstCycle time.Time                    `json:"first_cycle"`
-	LastCycle  time.Time                    `json:"last_cycle"`
-	Orders     int                          `json:"orders"`
-	OpenOrders int                          `json:"open_orders"`
-	Fills      int                          `json:"fills"`
-	Holdings   map[string]string            `json:"holdings"`
-	Target     *allocation.TargetDecision   `json:"target,omitempty"`
-	Allocation *allocation.SleeveAllocation `json:"allocation,omitempty"`
+	Attribution *SleeveAttribution           `json:"attribution,omitempty"`
+	Cycles      int                          `json:"cycles"`
+	FirstCycle  time.Time                    `json:"first_cycle"`
+	LastCycle   time.Time                    `json:"last_cycle"`
+	Orders      int                          `json:"orders"`
+	OpenOrders  int                          `json:"open_orders"`
+	Fills       int                          `json:"fills"`
+	Holdings    map[string]string            `json:"holdings"`
+	Target      *allocation.TargetDecision   `json:"target,omitempty"`
+	Allocation  *allocation.SleeveAllocation `json:"allocation,omitempty"`
 }
 
 // SleeveRecords returns every sleeve's record in the book.
@@ -227,5 +228,6 @@ func SleeveRecords(s CappedState) (map[string]SleeveRecord, error) {
 			out[a.SleeveID] = v
 		}
 	}
+	attachAttribution(s, r, out)
 	return out, nil
 }

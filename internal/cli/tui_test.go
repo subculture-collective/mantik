@@ -928,7 +928,7 @@ func TestTUIForwardTrialsShowPromotion(t *testing.T) {
 	listing := testForwardTrials(now)
 	book := listing.Books["trial-book"]
 	book.Standings = map[string]service.TrialStanding{listing.Trials[0].SleeveID: {Status: "passed", Reason: "forward_only_alpha_passed", At: now.Add(-time.Hour),
-		AlphaT: "2.910", CriticalT: "2.394", ProgrammeTotal: 3, Promotion: "promoted", Review: "hold: within_budget", ReviewedAt: now.Add(-30 * time.Minute)}}
+		NetReturn: "0.12", BenchmarkReturn: "0.04", AlphaT: "2.910", CriticalT: "2.394", ProgrammeTotal: 3, Promotion: "promoted", Review: "hold: within_budget", ReviewedAt: now.Add(-30 * time.Minute)}}
 	listing.Books["trial-book"] = book
 	m := testTUI(t, tuiService(t, map[string]any{"/v1/forward-trials": listing}))
 	m.width, m.height = 160, 90
@@ -940,6 +940,6 @@ func TestTUIForwardTrialsShowPromotion(t *testing.T) {
 		}
 	}
 	m.do(m.refresh(true))
-	wantOnScreen(t, m, "qualified", "Assessment", "passed (forward_only_alpha_passed)", "Forward t", "2.910, needed 2.394 with 3 trials in the programme",
+	wantOnScreen(t, m, "qualified", "net 0.12 vs exposure-matched SPY 0.04", "Assessment", "passed (forward_only_alpha_passed)", "Forward t", "2.910, needed 2.394 with 3 trials in the programme",
 		"promoted to a qualified sleeve on the trial book", "hold: within_budget", "forward evidence on paper")
 }

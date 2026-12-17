@@ -139,6 +139,7 @@ export namespace account {
    * readout of the journal, which stays the record itself.
    */
   export interface SleeveRecord {
+    attribution?: SleeveAttribution;
     cycles: number /* int */;
     first_cycle: string;
     last_cycle: string;
@@ -276,6 +277,28 @@ export namespace account {
    * Type selects the account rules. The zero value means Cash.
    */
   export type Type = string;
+  /**
+   * TrialOrder links a reservation to its own rebalance and broker activities.
+   */
+  export interface TrialOrder {
+    order: BookOrder;
+    status: string;
+    filled: string;
+    target?: allocation.TargetDecision;
+    fills: BookFill[] | null;
+  }
+  /**
+   * SleeveAttribution covers the sleeve lifetime, including orders after promotion.
+   */
+  export interface SleeveAttribution {
+    orders: TrialOrder[] | null;
+    fees: string;
+    realized_usd?: string;
+    unrealized_usd?: string;
+    marked_at?: string;
+    marks?: { [key: string]: string};
+    gap?: string;
+  }
   /**
    * ReviewDeclaration freezes an operator-imported historical comparison and a
    * sleeve-specific loss budget before collecting review samples. Hashes bind
@@ -1888,6 +1911,8 @@ export namespace service {
    * profit.
    */
   export interface TrialStanding {
+    net_return?: string;
+    benchmark_return?: string;
     status: string;
     reason: string;
     at: string;

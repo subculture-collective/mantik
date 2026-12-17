@@ -105,7 +105,16 @@ func forwardTrialsPane(e *tuiEnv, r service.ForwardTrialListing, now time.Time) 
 				{"Ends", t.WindowEnd.Local().Format("2 Jan 2006 15:04")}, {"All sold by", t.OutcomeDeadline.Local().Format("2 Jan 2006 15:04")},
 			}, width)...)
 			record := [][2]string{{"Holds", holdingsText(rec.Holdings)}, {"Last target", trialTargetText(rec)}, {"Cycles", strconv.Itoa(rec.Cycles)}, {"Orders", fmt.Sprintf("%d, %d still open, %s", rec.Orders, rec.OpenOrders, plural(rec.Fills, "fill"))}}
+			for _, d := range r.Decisions {
+				if d.TrialID == t.ID && d.StrategyID == t.StrategyID && d.Reason != "" {
+					record = append(record, [2]string{"Admission", plainText(d.Reason)})
+					break
+				}
+			}
 			if rec.Allocation != nil {
+				if rec.Allocation.Reason != "" {
+					record = append(record, [2]string{"Sizing reason", plainText(rec.Allocation.Reason)})
+				}
 				record = append(record, [2]string{"Budget", usd(rec.Allocation.Budget) + " (" + plainText(rec.Allocation.Status) + ")"})
 			}
 			if !rec.LastCycle.IsZero() {
@@ -119,6 +128,9 @@ func forwardTrialsPane(e *tuiEnv, r service.ForwardTrialListing, now time.Time) 
 				out = append(out, headed("Assessment", factLines(trialStandingFacts(standing), width))...)
 			}
 			out = append(out, headed("Records", factLines([][2]string{{"Gate", plainText(t.GateID)}, {"Window", plainText(t.DeclarationID)}, {"Assessment plan", plainText(t.PlanID)}, {"Admission run", plainText(t.RunID)}}, width))...)
+			if book.Unavailable == "" {
+				out = append(out, headed("Paper execution", factLines(trialExecutionFacts(rec.Attribution, standing), width))...)
+			}
 			note := "A trial trades paper money with at most 1% of the trial account. Its record is evidence for a later assessment, not proof that the rule works."
 			if standing.Promotion == "promoted" {
 				note = "A promoted trial trades paper money from the qualified share, up to 20% of the trial account. Its pass is forward evidence on paper, not proof that the rule makes money."
@@ -224,4 +236,36 @@ func trialAdmissionsPane(r service.ForwardTrialListing) tuiPane {
 		}, cells: []tuiCell{timeCell(run.At), textCell(run.BookID), numCell(strconv.Itoa(admitted), float64(admitted)), numCell(strconv.Itoa(skipped), float64(skipped)), numCell(strconv.Itoa(run.Running), float64(run.Running)), numCell(strconv.Itoa(len(run.Symbols)), float64(len(run.Symbols)))}})
 	}
 	return pane
+}
+
+func trialExecutionFacts(a *account.SleeveAttribution, s service.TrialStanding) [][2]string {
+	comparison := "unavailable without assessed returns"
+	if s.NetReturn != "" && s.BenchmarkReturn != "" {
+		comparison = fmt.Sprintf("net %s vs exposure-matched SPY %s (fractions)", trimDecimal(s.NetReturn), trimDecimal(s.BenchmarkReturn))
+	}
+	facts := [][2]string{{"Trial window", comparison}}
+	if a == nil {
+		return append(facts, [2]string{"Execution", "no order detail recorded"})
+	}
+	facts = append(facts, [2]string{"Fill fees", usd(a.Fees)}, [2]string{"Realized", usd(a.Realized)}, [2]string{"Unrealized", usd(a.Unrealized)})
+	if a.Gap != "" {
+		facts = append(facts, [2]string{"P&L gap", plainText(a.Gap)})
+	}
+	if len(a.Marks) > 0 {
+		facts = append(facts, [2]string{"Marks", holdingsText(a.Marks) + " USD at " + a.MarkedAt.Format(time.RFC3339)})
+	}
+	facts = append(facts, [2]string{"Decision", "Recorded target only. No narrative reason retained."})
+	for i := len(a.Orders) - 1; i >= 0; i-- {
+		row := a.Orders[i]
+		o := row.Order
+		target := "unavailable"
+		if row.Target != nil {
+			target = trialTargetText(account.SleeveRecord{Target: row.Target})
+		}
+		facts = append(facts, [2]string{"Order", plainText(o.ID) + " at " + o.At.Format(time.RFC3339)}, [2]string{"Strategy", plainText(o.StrategyID)}, [2]string{"Allocation", plainText(o.AllocationID)}, [2]string{"Target", plainText(target)}, [2]string{"Terms", fmt.Sprintf("%s %s %s at limit %s USD, fee reserve %s USD", o.Side, trimDecimal(o.Quantity), o.Symbol, o.Limit, o.Fee)}, [2]string{"Filled", row.Filled + " (" + row.Status + ")"})
+		for _, f := range row.Fills {
+			facts = append(facts, [2]string{"Fill", fmt.Sprintf("%s at %s USD, fee %s USD, %s (%s)", f.Quantity, f.Price, f.Fee, f.At.Format(time.RFC3339), plainText(f.ID))})
+		}
+	}
+	return facts
 }

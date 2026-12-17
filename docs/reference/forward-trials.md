@@ -677,7 +677,7 @@ mantik trial-collect \
 | `--order-fee` | Fee allowance per order written into the safety policy, in dollars (default `1`) |
 | `--venue` | `stock` (the default) or `kalshi`. With `kalshi`, admit takes only `--book`, a Kalshi paper book, and no Alpaca credentials, journal or safety files |
 
-`--action show` prints every stock trial, the last 30 runs, each lead's
+`--action show` prints every stock trial, its books, the last 30 runs, each lead's
 latest decision, every Kalshi trial (`kalshi_trials`), each concluded Kalshi
 trial's standing (`kalshi_standings`) and the programme (`programme`: rule,
 total, stock and Kalshi counts) as JSON.
@@ -693,6 +693,30 @@ total, stock and Kalshi counts) as JSON.
 | `--stage` | Absolute path of the cycle file the trial supervisor reads as `--input` |
 | `--feed` | Quote feed (default `iex`) |
 | `--order-fee` | Fee allowance per order, in dollars (default `1`) |
+
+## Paper order attribution
+
+In the terminal app, open a stock trial and read **Paper execution**.
+The CLI and HTTP listing expose the same record under
+`books[book_id].sleeves[sleeve_id].attribution`. Each order carries its
+strategy, allocation, time, side, quantity, limit and fee reserve. The target
+comes from that rebalance, when available. The journal retains no narrative
+reason for the signal. An admission or review reason describes a separate
+decision. A closed order can have partial fills. Each fill includes the
+activity ID, venue order ID, execution time, price, quantity, fee and source hash.
+
+Lifetime USD P&L includes post-promotion fills. Average cost includes entry
+fees and realized proceeds deduct exit fees. Book financing and borrow costs
+are unallocated. Open positions use the latest rebalance or risk observation
+marks with their timestamp. These are historical readings. Missing marks or
+marks before the last fill suppress unrealized P&L. No fills or unsupported
+short basis suppress both figures. Read `gap` for the reason. A sleeve
+without reservations has no attribution.
+
+When available, `standings[sleeve_id]` gives the assessed window's
+`net_return` and exposure-matched SPY `benchmark_return` as fractions.
+They use peak invested capital and exclude later trading. Missing returns
+mean the comparison is unavailable.
 
 ## Routes
 

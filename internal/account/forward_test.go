@@ -78,3 +78,28 @@ func TestForwardHoldingOpenedRetainsReceiptChecks(t *testing.T) {
 		t.Fatal(opened, e)
 	}
 }
+
+func TestSleeveAttributionPartialExit(t *testing.T) {
+	at := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	fills := []BookFill{
+		{Symbol: "LEE", Side: "sell", Quantity: "1", Price: "15", Fee: "0.2", At: at},
+		{Symbol: "LEE", Side: "buy", Quantity: "2", Price: "10", Fee: "1", At: at.Add(-time.Minute)},
+	}
+	mark := BookCommand{At: at.Add(time.Minute), Marks: map[string]string{"LEE": "12"}}
+	var a SleeveAttribution
+	a.value(mark, fills)
+	if a.Fees != "1.2" || a.Realized != "4.300000000" || a.Unrealized != "1.500000000" || a.MarkedAt != mark.At {
+		t.Fatal(a)
+	}
+	mark.At = at.Add(-time.Second)
+	var stale SleeveAttribution
+	stale.value(mark, fills)
+	if stale.Realized != a.Realized || stale.Unrealized != "" || stale.Gap != "missing_or_pre_fill_mark" {
+		t.Fatal(stale)
+	}
+	var short SleeveAttribution
+	short.value(mark, fills[1:])
+	if short.Gap != "short_position_or_missing_basis" || short.Realized != "" {
+		t.Fatal(short)
+	}
+}

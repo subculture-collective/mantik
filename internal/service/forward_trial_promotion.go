@@ -228,12 +228,14 @@ func ReviewDeclared(state account.CappedState, sleeve string) bool {
 // qualification event. A pass is forward evidence on paper, not proof of
 // profit.
 type TrialStanding struct {
-	Status         string    `json:"status"`
-	Reason         string    `json:"reason"`
-	At             time.Time `json:"at"`
-	AlphaT         string    `json:"alpha_t,omitempty"`
-	CriticalT      string    `json:"critical_t,omitempty"`
-	ProgrammeTotal int       `json:"programme_total"`
+	NetReturn       string    `json:"net_return,omitempty"`
+	BenchmarkReturn string    `json:"benchmark_return,omitempty"`
+	Status          string    `json:"status"`
+	Reason          string    `json:"reason"`
+	At              time.Time `json:"at"`
+	AlphaT          string    `json:"alpha_t,omitempty"`
+	CriticalT       string    `json:"critical_t,omitempty"`
+	ProgrammeTotal  int       `json:"programme_total"`
 	// Promotion is "promoted" while a pass stands, "demoted" or "retired"
 	// once a review withdrew it, and empty for a trial that did not pass.
 	Promotion string `json:"promotion,omitempty"`
@@ -251,7 +253,7 @@ func TrialStandings(state account.CappedState) map[string]TrialStanding {
 		if e.Kind != "qualification" || q == nil || q.Policy != forward.AssessmentPolicyForwardOnly {
 			continue
 		}
-		out[q.SleeveID] = TrialStanding{Status: q.Status, Reason: q.Reason, At: q.At, AlphaT: q.AlphaT, CriticalT: q.CriticalT, ProgrammeTotal: q.ProgrammeTotal}
+		out[q.SleeveID] = TrialStanding{NetReturn: q.NetReturn, BenchmarkReturn: q.BenchmarkReturn, Status: q.Status, Reason: q.Reason, At: q.At, AlphaT: q.AlphaT, CriticalT: q.CriticalT, ProgrammeTotal: q.ProgrammeTotal}
 	}
 	for sleeve, v := range out {
 		if r := LastReview(state, sleeve); r != nil {

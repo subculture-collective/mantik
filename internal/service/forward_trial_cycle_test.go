@@ -100,6 +100,11 @@ func TestForwardTrialSleeveGetsAtMostOnePercentOfTheBalance(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			records, err := account.SleeveRecords(state)
+			a := records["trial-fixture"].Attribution
+			if err != nil || a == nil || len(a.Orders) != 1 || a.Orders[0].Target == nil || a.Orders[0].Order.StrategyID == "" || a.Gap != "no_fills" {
+				t.Fatalf("attribution %+v: %v", a, err)
+			}
 			roster, err := account.PortfolioRoster(state)
 			if err != nil || roster["trial-fixture"].Stage != "forward_only" || !roster["trial-fixture"].ModelDriven {
 				t.Fatal(roster, err)

@@ -352,6 +352,17 @@ func TestForwardTrialPassPromotesToAQualifiedSleeve(t *testing.T) {
 		t.Fatal("a retry recorded a second outcome", len(outcomes))
 	}
 
+	records, err := account.SleeveRecords(w.b)
+	record := records[w.trial.SleeveID]
+	if err != nil || record.Attribution == nil || len(record.Attribution.Orders) != record.Orders || record.Attribution.Realized == "" || record.Attribution.Unrealized != "0.000000000" {
+		t.Fatalf("closed trial attribution: %v, %v", record.Attribution, err)
+	}
+	for _, row := range record.Attribution.Orders {
+		if row.Order.StrategyID != w.trial.StrategyID || len(row.Fills) == 0 || row.Fills[0].OrderID != row.Order.ID {
+			t.Fatal(row)
+		}
+	}
+
 	roster, err := account.PortfolioRoster(w.b)
 	if err != nil {
 		t.Fatal(err)
@@ -364,7 +375,7 @@ func TestForwardTrialPassPromotesToAQualifiedSleeve(t *testing.T) {
 	if err != nil || len(promoted) != 1 || promoted[w.trial.SleeveID] == nil {
 		t.Fatal(promoted, err)
 	}
-	if s := TrialStandings(w.b)[w.trial.SleeveID]; s.Status != "passed" || s.Promotion != "promoted" || s.ProgrammeTotal != 3 || s.CriticalT != a.CriticalT {
+	if s := TrialStandings(w.b)[w.trial.SleeveID]; s.Status != "passed" || s.Promotion != "promoted" || s.ProgrammeTotal != 3 || s.CriticalT != a.CriticalT || s.NetReturn != a.NetReturn || s.BenchmarkReturn != a.BenchmarkReturn {
 		t.Fatal(s)
 	}
 
