@@ -13,6 +13,81 @@ foundations. The positive evaluated/admitted/funded paper lifecycle and the exac
 complete running release remain unfinished. This source identity is an audit
 baseline, not the future run declaration.
 
+## Readiness on 2026-12-17
+
+No #28 start or #34 acceptance is recorded here. This audit uses main
+`e3bfc2820bb555e438847432d20337f920f2f7b8` (last migration 150).
+On Kvant the running dev container used image ID
+`sha256:06d8cd290728aafe4f8ab0b39e85663f19640674a2262fb0088d355631a01bf5`
+(tag `mantik-local:e3bfc282`). The tag alone proves neither build provenance
+nor the applied schema. The October gate list below is historical.
+
+- [#34](https://github.com/subculture-collective/mantik/issues/34) records
+  the December 11 owner acceptance of #30–#32 as superseding #20/#21/#33.
+  The owner also counted #13, #19, #23, #24, #26 and #27 as accepted.
+  #14 subsequently closed with live deletion evidence. Keep #34 open through
+  #25 acceptance and the complete #28 report.
+- [#25](https://github.com/subculture-collective/mantik/issues/25) remains
+  open. Its funded incubation run recorded four fills and zero catalogue
+  rows. Trace one funded owned decision through comparison, reservation,
+  fill and close to the same catalogue and analysis row. Check cash/passive
+  baselines, source delay and CLI/TUI treatment of missing values.
+- [#169](https://github.com/subculture-collective/mantik/issues/169) names
+  window 2. Its December 11 attempt was missed. The active collector journal
+  instead records one collected cycle each December 14–17 for
+  `rehearsal-window-3` / `rehearsal-plan-3`. The matching local declaration
+  marks the probe as rehearsal on `evidence25-book-2`, from December 14,
+  2026 at 14:30 UTC until June 12, 2027 at 14:30 UTC, with outcomes due
+  July 27 at 14:30 UTC. Check 126 sessions, two independent decisions and
+  the five-day gap limit in assessment v2. Reconcile the retained declaration
+  with the book before reporting. Four collection receipts establish no
+  fills, promotion or qualification. Keep the dry run separate.
+- [#108](https://github.com/subculture-collective/mantik/issues/108) still
+  needs the completed rehearsal and an eligible incubating base strategy.
+  #164 exhausted eight tests without a pass. #304 records the fourth
+  replacement-programme failure on December 12, resolving the pending entry
+  in the December 11 #108 update. No candidate emerged from either programme.
+  Only a separate completed forward assessment can support promotion or
+  rejection. No candidate means no decision.
+
+## Proposed #28 declaration for review
+
+The December 11 owner decision keeps admissions empty. Use the existing
+Alpaca paper book terms ($2,000 with $500 every other Friday). The decision
+names `evidence25-book`. Resolve its relationship to the rehearsal book
+before approval. Bind the intended account, book, opening balances and
+deposit anchor to receipts. Never count rehearsal activity as soak activity.
+
+After #25 acceptance, freeze the approved main SHA and tree, clean binary
+revision, image digest, applied schema, configuration digest, verbatim
+non-secret serve capabilities, registry and entry digests, policy versions,
+`backtest-gate-v3` and forward evaluator identity. Retain release preflight,
+recovery and rollback receipts. Bind enabled feed and instrument lists,
+provider limits and worker deadlines before starting. Later admissions need
+a separate declaration.
+
+Proposed measurement rules, subject to approval:
+
+- Start at the first approved regular New York session open. Observe through
+  the first regular close at or after six calendar months. Freeze the session
+  calendar and UTC bounds beforehand and retain UTC and monotonic readings
+  at both boundaries and across restarts.
+- Require a coverage and reconciliation record for every scheduled session,
+  including idle days. Compare each enabled feed and worker against its frozen
+  cadence. Flag every missed deadline. Retain original arrival times and
+  append corrections without changing what was known at decision time.
+  Missing session records or unresolved coverage gaps leave the run incomplete.
+- Count triggers, decisions, abstentions, deferrals, allocations, fills,
+  outages and recoveries. Stop and report any safety breach, duplicate effect,
+  unexplained balance difference or loss of evidence integrity. Preserve
+  interventions and failed runs. Predeclare any extension separately.
+- Compare time-weighted return and maximum drawdown against cash accruing
+  the three-month bill rate and dividend-adjusted SPY with identical external
+  flows. Use actual paper fills and fees, report slippage against decision
+  quotes once, and mark missing prices unavailable. Report reliability,
+  net economics and statistical sufficiency separately. Require no trades.
+  With zero admitted strategies, strategy qualification remains unevaluable.
+
 ## Development exit gates
 
 1. [#30](https://github.com/subculture-collective/mantik/issues/30) supplies
