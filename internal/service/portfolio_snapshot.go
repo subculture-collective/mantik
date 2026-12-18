@@ -83,41 +83,58 @@ func checkPortfolioRoles(ctx context.Context, store PortfolioReader, b Portfolio
 func ReadPortfolioSnapshot(ctx context.Context, store PortfolioReader, b PortfolioBinding, at time.Time) (PortfolioReadback, error) {
 	at = at.UTC()
 	r := PortfolioReadback{Binding: b, At: at}
+	books, err := r.readBooks(ctx, store)
+	if err != nil {
+		return r, err
+	}
+	return r.reconcileBooks(books)
+}
+
+// History shares the account and trial fences even when marks are too old
+// for a current capital snapshot.
+func (r *PortfolioReadback) readBooks(ctx context.Context, store PortfolioReader) (storage.PositionBook, error) {
+	b, at := r.Binding, r.At
 	if store == nil || at.IsZero() || b.Budget.Currency != "USD" || b.Budget.MaxAge <= 0 ||
 		!paperaccount.ID.MatchString(b.PolicyVersion) || !paperaccount.ID.MatchString(b.StockBookID) ||
 		!paperaccount.ID.MatchString(b.BrokerAccountID) || !paperaccount.ID.MatchString(b.KalshiBookID) ||
 		!paperaccount.ID.MatchString(b.KalshiSleeveID) || b.StockBookID == b.KalshiBookID || b.BrokerAccountID == b.KalshiBookID {
-		return r, errors.New("invalid main paper portfolio binding")
+		return storage.PositionBook{}, errors.New("invalid main paper portfolio binding")
 	}
 	s, err := store.CappedBook(ctx, b.StockBookID)
 	if err != nil || s.Config.ID != b.StockBookID || s.Config.BrokerAccountID != b.BrokerAccountID {
-		return r, errPortfolioStocks
+		return storage.PositionBook{}, errPortfolioStocks
 	}
 	r.Stocks.BookID, r.Stocks.Version = s.Config.ID, s.Version
 	if r.Stocks.StateSHA256, err = strategygate.Hash(s); err != nil {
-		return r, err
+		return storage.PositionBook{}, err
 	}
 	k, err := store.KalshiBookLog(ctx, b.KalshiBookID)
 	if err != nil || k.Book.ID != b.KalshiBookID {
-		return r, errPortfolioKalshi
+		return storage.PositionBook{}, errPortfolioKalshi
 	}
 	if err := checkPortfolioRoles(ctx, store, b); err != nil {
-		return r, err
+		return storage.PositionBook{}, err
 	}
 	// The stock read brackets the atomic Kalshi log read. A concurrent
 	// append would otherwise let us combine two states that never coexisted.
 	latest, err := store.CappedBook(ctx, b.StockBookID)
 	if err != nil {
-		return r, errors.New("stock book unavailable on second read")
+		return storage.PositionBook{}, errors.New("stock book unavailable on second read")
 	}
 	digest, err := strategygate.Hash(latest)
 	if err != nil || digest != r.Stocks.StateSHA256 {
-		return r, errors.New("stock book changed during portfolio read")
+		return storage.PositionBook{}, errors.New("stock book changed during portfolio read")
 	}
 	r.Kalshi.BookID, r.Kalshi.Version = k.Book.ID, k.Version
 	if r.Kalshi.StateSHA256, err = strategygate.Hash(k); err != nil {
-		return r, err
+		return storage.PositionBook{}, err
 	}
+	return storage.PositionBook{Stock: s, Kalshi: k}, nil
+}
+
+func (r PortfolioReadback) reconcileBooks(books storage.PositionBook) (PortfolioReadback, error) {
+	s, k, at, b := books.Stock, books.Kalshi, r.At, r.Binding
+	var err error
 	r.Stocks.Statement, r.Stocks.FeesMicros, err = stockCapital(s, at, b.Budget.MaxAge)
 	if err != nil {
 		return r, err

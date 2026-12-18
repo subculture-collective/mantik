@@ -110,7 +110,9 @@ func netMicros(x *big.Rat) (int64, error) {
 	return n.Int64(), nil
 }
 
-func (s outcomeSource) measure(h pr.History, at time.Time) (PositionOutcome, error) {
+// Return the remaining average-cost basis separately for operator display.
+// Keep it exact even when releasing a fraction of a share.
+func (s outcomeSource) measure(h pr.History, at time.Time) (PositionOutcome, *big.Rat, error) {
 	b := h.Binding
 	entry := b.EntryID()
 	var basis, realized, fees big.Rat
@@ -127,7 +129,7 @@ func (s outcomeSource) measure(h pr.History, at time.Time) (PositionOutcome, err
 			}
 			a, ok := s.fills[f.ID]
 			if !ok {
-				return out, errors.New("missing paper fill costs")
+				return out, nil, errors.New("missing paper fill costs")
 			}
 			fees.Add(&fees, a.fee)
 			if f.OrderID == entry {
@@ -156,7 +158,7 @@ func (s outcomeSource) measure(h pr.History, at time.Time) (PositionOutcome, err
 			value := new(big.Rat).Mul(big.NewRat(held, s.scale), big.NewRat(bid.BidMicros, 1_000_000))
 			mark, err := netMicros(value.Sub(value, &basis))
 			if err != nil {
-				return out, err
+				return out, nil, err
 			}
 			out.MarkedMicros = &mark
 		}
@@ -165,9 +167,9 @@ func (s outcomeSource) measure(h pr.History, at time.Time) (PositionOutcome, err
 	var ok bool
 	out.FeesMicros, ok = stockMicros(&fees)
 	if !ok {
-		return out, errors.New("inexact paper fill fees")
+		return out, nil, errors.New("inexact paper fill fees")
 	}
 	var err error
 	out.RealizedMicros, err = netMicros(&realized)
-	return out, err
+	return out, &basis, err
 }

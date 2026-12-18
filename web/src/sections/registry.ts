@@ -14,6 +14,7 @@ import { KalshiBookSection, KalshiCalibrationSection, KalshiForecastsSection, Ka
 import { LimitsSection } from "./Limits";
 import { AllStocksSection, ScanSection } from "./Market";
 import { BookSection, DepositsSection, FillsSection, HoldingsSection, OrdersSection } from "./Portfolio";
+import { PositionHistorySection } from "./PositionHistory";
 import { ProblemsSection } from "./Problems";
 import { OpenedSection, RecordListsSection } from "./Records";
 import { CasesSection, MethodsSection, NewsCasesSection, QuestionsSection, TrialsSection } from "./ResearchRecords";
@@ -35,6 +36,7 @@ export const sectionViews: Record<string, ComponentType<SectionProps>> = {
   "portfolio/book": BookSection,
   "portfolio/fills": FillsSection,
   "portfolio/deposits": DepositsSection,
+  "portfolio/position-history": PositionHistorySection,
   "social/accounts": AccountsSection,
   "social/posts": PostsSection,
   "social/research": ResearchStartedSection,

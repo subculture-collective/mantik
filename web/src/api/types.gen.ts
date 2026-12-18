@@ -2211,6 +2211,32 @@ export namespace service {
     Reasons: string[] | null;
   }
   /**
+   * PositionHistory contains display facts only. Each source opens independently
+   * with the same original terms and latest reviewed outcome in both clients.
+   */
+  export interface PositionHistory {
+    At: string;
+    Positions: PositionTrace[] | null;
+    Notice: string;
+  }
+  export interface PositionTrace {
+    Opportunity: string;
+    Market: string;
+    State: string;
+    Summary: HistoryFact[] | null;
+    Records: HistoryRecord[] | null;
+  }
+  export interface HistoryRecord {
+    Key: string;
+    Kind: string;
+    At: string;
+    Facts: HistoryFact[] | null;
+  }
+  export interface HistoryFact {
+    Label: string;
+    Value: string;
+  }
+  /**
    * SecMarketFilings is what the intake has read lately.
    */
   export interface SecMarketFilings {

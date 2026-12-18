@@ -482,12 +482,12 @@ the web app's keys. The same fixture, `market-closes.json`, checks it.
 
 ### Portfolio
 
-Five sections, as in the terminal app's Portfolio tab. Holdings and Orders read
+Six sections, as in the terminal app's Portfolio tab. Holdings and Orders read
 the Alpaca paper account (`GET /v1/broker-account`, every 15 seconds). Paper
 book, Fills and Deposits read one of Mantik's own paper books (`GET
 /v1/capped-books/{id}/owner-view`; Paper book every 15 seconds, Fills and
 Deposits every 60). Paper book has the terminal app's keys for changing the
-book; the other four only read.
+book. The other five only read.
 
 Holdings and Orders identify the configured Alpaca paper account as their
 source. Choosing a book changes Paper book, Fills and Deposits. It leaves
@@ -595,6 +595,19 @@ coverage and plan arithmetic. It trusts the supplied attribution and reasons
 and never reruns a proposal. An absent or mismatched plan withholds strategy
 names and decisions while the independently reconciled books remain visible.
 No scheduler supplies this file automatically.
+
+### Portfolio › Position history
+
+Open `/portfolio/position-history` or choose **Position history**. The signed-in
+session reads `GET /v1/position-history` every 15 seconds. Both apps use the
+[main portfolio binding](#private-evidence), regardless of the selected book.
+Filter by opportunity to follow a proposal through its fills and reviews.
+Open a row for the individual record, original terms and last reviewed
+outcome. The URL retains the row selection.
+
+The optional `PositionAllocations` field in the private document supplies
+the original capital decisions. See [operator history](position-review.md#operator-history)
+for the evidence format, expiry rules and missing data.
 
 ### Portfolio › Holdings
 

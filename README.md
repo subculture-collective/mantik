@@ -291,6 +291,9 @@ book changes the book, fills and deposits views.
 The [main portfolio overview](docs/reference/web-app.md#main-portfolio-overview)
 shows commitments, deficits and allocation reasons for a separately configured
 pair of paper books. It grants no spending authority.
+In both the terminal and web apps, [Portfolio › Position history](docs/reference/position-review.md#operator-history)
+opens the plan, allocation, fills, reviews and protective requests for that
+pair. It separates expired entries from realized results.
 
 ### Checks
 

@@ -40,6 +40,7 @@ func tuiTabs() []tuiTab {
 			{id: "book", title: "Paper book", every: quick, load: loadBook, actions: bookActions()},
 			{id: "fills", title: "Fills", every: slow, load: loadFills},
 			{id: "deposits", title: "Deposits", every: slow, load: loadDeposits},
+			{id: "position-history", title: "Position history", every: quick, load: loadPositionHistory},
 		}},
 		{"social", "Social", []*tuiSection{
 			{id: "accounts", title: "Accounts", every: quick, load: loadWatches, actions: watchActions()},

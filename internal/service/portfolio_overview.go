@@ -23,8 +23,9 @@ import (
 // The owner supplies one private document. Never accept account selectors,
 // policy terms or proposed trades from the browser.
 type overviewEvidence struct {
-	Binding    PortfolioBinding
-	Allocation *allocationEvidence
+	Binding             PortfolioBinding
+	Allocation          *allocationEvidence
+	PositionAllocations map[string]portfolio.Allocation
 }
 
 type allocationEvidence struct {
@@ -78,7 +79,7 @@ type OverviewDecision struct {
 }
 
 func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token string, clock Clock, path string) {
-	mux.HandleFunc("GET /v1/portfolio-overview", func(w http.ResponseWriter, r *http.Request) {
+	servePortfolio := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		// The service middleware verifies the bearer token when configured.
 		if token == "" {
@@ -101,7 +102,22 @@ func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token strin
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), raceDeadlineScale*5*time.Second)
 		defer cancel()
-		read, err := ReadPortfolioSnapshot(ctx, reader, e.Binding, clock.Now())
+		at := clock.Now().UTC()
+		if r.Pattern == "GET /v1/position-history" {
+			reviews, ok := store.(storage.PositionReviews)
+			if !ok {
+				write(w, 503, map[string]string{"error": "Position reviews unavailable."})
+				return
+			}
+			view, err := readPositionHistory(ctx, reader, reviews, e, at)
+			if err != nil {
+				write(w, 503, map[string]string{"error": "Position history or bound paper books unavailable."})
+				return
+			}
+			write(w, 200, view)
+			return
+		}
+		read, err := ReadPortfolioSnapshot(ctx, reader, e.Binding, at)
 		if err != nil {
 			message := "The paper books could not be reconciled."
 			switch {
@@ -116,7 +132,9 @@ func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token strin
 			return
 		}
 		write(w, 200, overviewFromRead(read, e.Allocation))
-	})
+	}
+	mux.HandleFunc("GET /v1/portfolio-overview", servePortfolio)
+	mux.HandleFunc("GET /v1/position-history", servePortfolio)
 }
 
 func readOverviewEvidence(path string) (overviewEvidence, error) {
@@ -144,7 +162,12 @@ func readOverviewEvidence(path string) (overviewEvidence, error) {
 }
 
 func overviewUSD(n int64) string {
-	v := fmt.Sprintf("$%d.%06d", n/1_000_000, n%1_000_000)
+	sign := ""
+	whole, fraction := n/1_000_000, n%1_000_000
+	if n < 0 {
+		sign, whole, fraction = "-", -whole, -fraction
+	}
+	v := fmt.Sprintf("%s$%d.%06d", sign, whole, fraction)
 	// Keep cents even for whole dollars.
 	cents := len(v) - 4
 	return v[:cents] + strings.TrimRight(v[cents:], "0")

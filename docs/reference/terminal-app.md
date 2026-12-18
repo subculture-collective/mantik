@@ -23,14 +23,14 @@ loopback service on the port in that file. When output is not a terminal,
 | --- | --- |
 | Home | What needs attention, the account, the paper book, trading windows, markets, posts, background services. The top line says which session the market is in |
 | Stocks | Prices and moves of the stocks the paper account holds, the reviewed universe the service collects daily prices for, the stocks you watch or looked up, SPY and QQQ. One stock opens to a year's chart, numbers, posts, news and corporate actions. The [market scan](market-scan.md) of the latest session: one row per stock, naming every list it is on. All stocks: every stock with stored daily prices, about 13,000, with its latest close, the move from the close before, volume and session; closes are as traded, not adjusted for splits, and the list is read every 10 minutes. Press `/` to find one; it opens to the live view |
-| Portfolio | Account holdings and orders, the paper book's strategies, fills and deposits |
+| Portfolio | Account holdings and orders, the paper book's strategies, fills and deposits, and [Position history](position-review.md#operator-history) for the bound main portfolio |
 | Social | Followed Bluesky accounts, their posts (with the newest page of archived posts), the research they started, retention limits |
 | Trading | Trading windows, [forward trials](forward-trials.md#in-the-terminal-app-and-the-daily-brief) and their admission runs, collector runs, strategy tests and ideas, decisions |
 | Research | Investigations, the [theories](theories.md) they proposed and how they fared, daily briefs, research cases, news cases, questions, trials, methods |
 | System | Readiness, each paper book's safety workers, problems, background services and their logs, kept data, the activity log |
 | Runs | Things to start, the output of what was started, every `mantik` command |
 | Records | Every list the service publishes; any record opens, whatever its shape |
-| Kalshi | The [collected markets](kalshi-data.md), the [weather forecasts](kalshi-weather.md) with their outcomes and Brier scores, each model version's calibration, the [paper book](kalshi-book.md#in-the-service-and-the-terminal-app) by sleeve (positions, intents, fills, settlements) and the [arbitrage log](kalshi-recipes.md). It is the only place Kalshi money appears: never in Portfolio, Home or the SPY comparison, and a rehearsal sleeve is marked as earning no credit. Open it with Tab or `:`, because `1` to `9` stop at Records |
+| Kalshi | The [collected markets](kalshi-data.md), the [weather forecasts](kalshi-weather.md) with their outcomes and Brier scores, each model version's calibration, the [paper book](kalshi-book.md#in-the-service-and-the-terminal-app) by sleeve (positions, intents, fills, settlements) and the [arbitrage log](kalshi-recipes.md). Portfolio can also show the bound promoted sleeve’s reviewed positions. Kalshi stays outside Home and the SPY comparison. Rehearsal sleeves earn no credit. Open it with Tab or `:`, because `1` to `9` stop at Records |
 
 `:` searches everything the app can do, `?` lists the keys of the page, and
 `g`, `i` and `b` look up a stock, investigate one and follow a Bluesky account
@@ -60,6 +60,14 @@ keys, except that Tab and Shift+Tab move the focus there.
 | `:`, Ctrl+K, Ctrl+P | Opens the palette |
 | `?` | Lists the keys and the page's actions |
 | `q`, Ctrl+C | Quits; with runs still going, asks first |
+
+### Portfolio › Position history
+
+Press `:` and choose Position history. Use `/` to filter by opportunity or
+record, then Enter to inspect one source alongside the last reviewed state.
+The app reads `GET /v1/position-history` every 15 seconds while open. The
+[main portfolio binding](web-app.md#private-evidence) selects both books
+independently of `--book`. The service requires its owner token.
 
 ## What it can change
 

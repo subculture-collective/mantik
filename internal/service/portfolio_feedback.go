@@ -102,7 +102,7 @@ func ReviewPaperBudget(at time.Time, p FeedbackPolicy, book storage.PositionBook
 		if h.Records[n-1].Position.Entered == 0 {
 			continue
 		}
-		row, err := source.measure(h, at)
+		row, _, err := source.measure(h, at)
 		if err != nil {
 			return BudgetFeedback{}, err
 		}

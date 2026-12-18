@@ -1,0 +1,456 @@
+{
+  "At": "2026-12-11T15:00:04Z",
+  "Positions": [
+    {
+      "Opportunity": "TEST",
+      "Market": "TEST · Kalshi simulation no",
+      "State": "Partial exit",
+      "Summary": [
+        {
+          "Label": "Strategy",
+          "Value": "alpha · v1"
+        },
+        {
+          "Label": "Thesis",
+          "Value": "thesis"
+        },
+        {
+          "Label": "Entry window",
+          "Value": "2026-12-11T15:00:00Z to 2026-12-11T15:01:00Z"
+        },
+        {
+          "Label": "Invalidate at or below",
+          "Value": "$0.40"
+        },
+        {
+          "Label": "Exit by",
+          "Value": "2026-12-11T16:00:00Z"
+        },
+        {
+          "Label": "Plan",
+          "Value": "v1"
+        },
+        {
+          "Label": "Weakened thesis trim",
+          "Value": "1 contract"
+        },
+        {
+          "Label": "Allocation review bid",
+          "Value": "$0.51"
+        },
+        {
+          "Label": "Maximum hold",
+          "Value": "2m0s"
+        },
+        {
+          "Label": "Capital",
+          "Value": "allocated · $2.0003"
+        },
+        {
+          "Label": "Reviewed through",
+          "Value": "2026-12-11T15:00:04Z"
+        },
+        {
+          "Label": "Entered / exited",
+          "Value": "3 contracts / 2 contracts"
+        },
+        {
+          "Label": "Open at review",
+          "Value": "1 contract"
+        },
+        {
+          "Label": "Pending exit",
+          "Value": "1 contract"
+        },
+        {
+          "Label": "Protection due",
+          "Value": "stop_loss"
+        },
+        {
+          "Label": "Paid fees",
+          "Value": "$0.0006"
+        },
+        {
+          "Label": "Time exposed",
+          "Value": "2s"
+        },
+        {
+          "Label": "Realized net",
+          "Value": "-$0.2005"
+        },
+        {
+          "Label": "Open cost at review",
+          "Value": "$0.5001"
+        },
+        {
+          "Label": "Unrealized",
+          "Value": "Current mark unavailable"
+        }
+      ],
+      "Records": [
+        {
+          "Key": "TEST/0",
+          "Kind": "Proposal",
+          "At": "2026-12-11T15:00:00Z",
+          "Facts": [
+            {
+              "Label": "Evidence",
+              "Value": "thesis-1"
+            },
+            {
+              "Label": "Requested",
+              "Value": "4 contracts"
+            },
+            {
+              "Label": "Price range",
+              "Value": "$0.45 to $0.50"
+            }
+          ]
+        },
+        {
+          "Key": "TEST/1",
+          "Kind": "Evidence",
+          "At": "2026-12-11T15:00:00Z",
+          "Facts": [
+            {
+              "Label": "Source",
+              "Value": "thesis-1"
+            },
+            {
+              "Label": "Available",
+              "Value": "2026-12-11T15:00:00Z"
+            }
+          ]
+        },
+        {
+          "Key": "TEST/2",
+          "Kind": "Quote",
+          "At": "2026-12-11T15:00:00Z",
+          "Facts": [
+            {
+              "Label": "Source",
+              "Value": "quote-1"
+            },
+            {
+              "Label": "Available",
+              "Value": "2026-12-11T15:00:00Z"
+            },
+            {
+              "Label": "Bid / ask",
+              "Value": "$0.49 / $0.50"
+            }
+          ]
+        },
+        {
+          "Key": "TEST/3",
+          "Kind": "Entry check",
+          "At": "2026-12-11T15:00:00Z",
+          "Facts": [
+            {
+              "Label": "Decision",
+              "Value": "eligible · actionable"
+            }
+          ]
+        },
+        {
+          "Key": "TEST/4",
+          "Kind": "Capital decision",
+          "At": "2026-12-11T15:00:00Z",
+          "Facts": [
+            {
+              "Label": "Allocation",
+              "Value": "allocation"
+            },
+            {
+              "Label": "Funded",
+              "Value": "4 contracts"
+            },
+            {
+              "Label": "Fee bound",
+              "Value": "$0.0003"
+            },
+            {
+              "Label": "Reason",
+              "Value": "request met"
+            }
+          ]
+        },
+        {
+          "Key": "TEST/5",
+          "Kind": "Entry fill",
+          "At": "2026-12-11T15:00:02Z",
+          "Facts": [
+            {
+              "Label": "Available",
+              "Value": "2026-12-11T15:00:02Z"
+            },
+            {
+              "Label": "Order reference",
+              "Value": "9f18ca15eb9e6f93c58f71e39c7136cea2fc1e8e21605a9285067b0c43b42cff"
+            },
+            {
+              "Label": "Filled",
+              "Value": "3 contracts"
+            },
+            {
+              "Label": "Source SHA256",
+              "Value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            {
+              "Label": "Price",
+              "Value": "$0.500000000"
+            },
+            {
+              "Label": "Fee",
+              "Value": "$0.000300000"
+            }
+          ]
+        },
+        {
+          "Key": "TEST/6",
+          "Kind": "Review bid",
+          "At": "2026-12-11T15:00:03Z",
+          "Facts": [
+            {
+              "Label": "Source",
+              "Value": "stop"
+            },
+            {
+              "Label": "Available",
+              "Value": "2026-12-11T15:00:03Z"
+            },
+            {
+              "Label": "Bid",
+              "Value": "$0.40"
+            }
+          ]
+        },
+        {
+          "Key": "TEST/7",
+          "Kind": "Review 1",
+          "At": "2026-12-11T15:00:03Z",
+          "Facts": [
+            {
+              "Label": "Action",
+              "Value": "exit"
+            },
+            {
+              "Label": "Reason",
+              "Value": "stop_loss"
+            },
+            {
+              "Label": "Open",
+              "Value": "3 contracts"
+            },
+            {
+              "Label": "Pending exit",
+              "Value": "3 contracts"
+            },
+            {
+              "Label": "Protection",
+              "Value": "stop_loss"
+            }
+          ]
+        },
+        {
+          "Key": "TEST/8",
+          "Kind": "Exit request",
+          "At": "2026-12-11T15:00:03Z",
+          "Facts": [
+            {
+              "Label": "Order reference",
+              "Value": "1864339479f31253bc16854baf34925b4d5405c38959cc33746e1138f913a54d"
+            },
+            {
+              "Label": "Requested",
+              "Value": "3 contracts"
+            },
+            {
+              "Label": "Limit",
+              "Value": "$0.40"
+            },
+            {
+              "Label": "Delivery",
+              "Value": "Unconfirmed by request"
+            }
+          ]
+        },
+        {
+          "Key": "TEST/9",
+          "Kind": "Exit fill",
+          "At": "2026-12-11T15:00:04Z",
+          "Facts": [
+            {
+              "Label": "Available",
+              "Value": "2026-12-11T15:00:04Z"
+            },
+            {
+              "Label": "Order reference",
+              "Value": "1864339479f31253bc16854baf34925b4d5405c38959cc33746e1138f913a54d"
+            },
+            {
+              "Label": "Filled",
+              "Value": "2 contracts"
+            },
+            {
+              "Label": "Source SHA256",
+              "Value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            {
+              "Label": "Price",
+              "Value": "$0.400000000"
+            },
+            {
+              "Label": "Fee",
+              "Value": "$0.000300000"
+            }
+          ]
+        },
+        {
+          "Key": "TEST/10",
+          "Kind": "Exit order ended",
+          "At": "2026-12-11T15:00:04Z",
+          "Facts": [
+            {
+              "Label": "Available",
+              "Value": "2026-12-11T15:00:04Z"
+            },
+            {
+              "Label": "Order reference",
+              "Value": "1864339479f31253bc16854baf34925b4d5405c38959cc33746e1138f913a54d"
+            }
+          ]
+        },
+        {
+          "Key": "TEST/11",
+          "Kind": "Review 2",
+          "At": "2026-12-11T15:00:04Z",
+          "Facts": [
+            {
+              "Label": "Action",
+              "Value": "exit"
+            },
+            {
+              "Label": "Reason",
+              "Value": "stop_loss"
+            },
+            {
+              "Label": "Open",
+              "Value": "1 contract"
+            },
+            {
+              "Label": "Pending exit",
+              "Value": "1 contract"
+            },
+            {
+              "Label": "Protection",
+              "Value": "stop_loss"
+            }
+          ]
+        },
+        {
+          "Key": "TEST/12",
+          "Kind": "Exit request",
+          "At": "2026-12-11T15:00:04Z",
+          "Facts": [
+            {
+              "Label": "Order reference",
+              "Value": "1fd288038eda6c7d39b00d7eeb19aa9ae7ef51c38d4441e920bddc5931434351"
+            },
+            {
+              "Label": "Requested",
+              "Value": "1 contract"
+            },
+            {
+              "Label": "Limit",
+              "Value": "$0.40"
+            },
+            {
+              "Label": "Delivery",
+              "Value": "Unconfirmed by request"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "Opportunity": "missed",
+      "Market": "TEST · Kalshi simulation no",
+      "State": "Expired · missed entry",
+      "Summary": [
+        {
+          "Label": "Strategy",
+          "Value": "alpha · v1"
+        },
+        {
+          "Label": "Thesis",
+          "Value": "thesis"
+        },
+        {
+          "Label": "Entry window",
+          "Value": "2026-12-11T14:59:00Z to 2026-12-11T15:00:00Z"
+        },
+        {
+          "Label": "Invalidate at or below",
+          "Value": "$0.40"
+        },
+        {
+          "Label": "Exit by",
+          "Value": "2026-12-11T16:00:00Z"
+        },
+        {
+          "Label": "Capital",
+          "Value": "Deferred · entry expired"
+        },
+        {
+          "Label": "Outcome",
+          "Value": "No trade"
+        }
+      ],
+      "Records": [
+        {
+          "Key": "missed/0",
+          "Kind": "Proposal",
+          "At": "2026-12-11T14:59:00Z",
+          "Facts": [
+            {
+              "Label": "Evidence",
+              "Value": "thesis-1"
+            },
+            {
+              "Label": "Requested",
+              "Value": "4 contracts"
+            },
+            {
+              "Label": "Price range",
+              "Value": "$0.45 to $0.50"
+            }
+          ]
+        },
+        {
+          "Key": "missed/1",
+          "Kind": "Entry check",
+          "At": "2026-12-11T15:00:00Z",
+          "Facts": [
+            {
+              "Label": "Decision",
+              "Value": "expired · entry_expired"
+            }
+          ]
+        },
+        {
+          "Key": "missed/2",
+          "Kind": "Capital decision",
+          "At": "2026-12-11T15:00:00Z",
+          "Facts": [
+            {
+              "Label": "Decision",
+              "Value": "Deferred · entry expired"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "Notice": ""
+}

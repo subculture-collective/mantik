@@ -8,6 +8,7 @@
   { "tab": "portfolio", "section": "book", "everySeconds": 15, "actions": ["p", "u", "x", "c", "n", "d"] },
   { "tab": "portfolio", "section": "fills", "everySeconds": 60, "actions": [] },
   { "tab": "portfolio", "section": "deposits", "everySeconds": 60, "actions": [] },
+  { "tab": "portfolio", "section": "position-history", "everySeconds": 15, "actions": [] },
   { "tab": "social", "section": "accounts", "everySeconds": 15, "actions": ["b", "e", "a", "p"] },
   { "tab": "social", "section": "posts", "everySeconds": 15, "actions": ["i", "o"] },
   { "tab": "social", "section": "research", "everySeconds": 60, "actions": [] },

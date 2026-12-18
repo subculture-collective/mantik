@@ -205,3 +205,49 @@ restrict reductions or affect independent protection.
 
 Run `mise exec -- go test ./internal/portfolio ./internal/service -run 'Test(FundedUnits|PaperBudgetNativeReplay|BudgetFeedbackRules)'`
 for the synthetic replays. They provide no investment evidence.
+
+## Operator history
+
+In the [terminal](terminal-app.md#portfolio--position-history) or
+[web app](web-app.md#portfolio--position-history), open **Portfolio › Position
+history**. Filter by opportunity. Each row opens one retained record and
+shows the same plan and last reviewed outcome. Times in the detail are UTC.
+Match an exit request to a fill or order ending by its order reference.
+A request records intent only. An order ending releases unfilled quantity.
+Only fills change the reviewed position.
+
+The service reads both native journals and replays finalized reviews through
+the read time. A partial exit shows net realized on the sold quantity, fees
+paid on all fills, remaining average cost, and open and pending units
+separately. Open costs that need fractions of a microdollar are approximate. Pending exits still
+carry risk. A closed loss requires a reviewed flat position and negative net.
+An expired window with no fills is a missed entry. A later book effect awaiting
+review makes current exposure unknown. Missing costs withhold net results.
+A stale or pre-fill bid leaves the mark unavailable. The timestamp above the
+table identifies the last read if a refresh fails.
+
+### Retained inputs
+
+`GET /v1/position-history` requires the service token and accepts no query
+parameters. It uses the [private overview document](web-app.md#private-evidence)
+and the bound stock account and promoted Kalshi sleeve. It excludes forward
+trials. The handler takes no broker or model input and never advances reviews,
+requests orders or changes budgets.
+
+The optional top-level `PositionAllocations` object maps allocation IDs to
+original `portfolio.Allocation` values in Go JSON format. Use the same
+allocation IDs as the position bindings. The service checks the decision and
+funded quantity against the reviewed fills. Missing or inconsistent funding
+leaves the original decision unavailable. A deferred, zero-cost
+`entry_expired` decision can also appear under its own ID without a position.
+The service checks expiry at the recorded decision time. It also reads expired
+rows from the overview's `Allocation.Plan` when that plan matches the current
+books. A stale overview plan cannot hide independent journal history.
+
+Keep only reviewed display identifiers in this document and in proposal,
+plan, quote and signal references. The view includes those references and
+fill source digests. It hashes native order identifiers, filters funding
+reasons and omits account keys, raw source bodies and model text. Both
+clients use the same synthetic HTTP fixture in their tests. To refresh it
+after changing the view, run
+`UPDATE_WEB_FIXTURES=1 mise exec -- go test ./internal/service -run '^TestPositionHistory$'`.

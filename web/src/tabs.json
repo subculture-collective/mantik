@@ -23,7 +23,8 @@
       { "id": "orders", "title": "Orders" },
       { "id": "book", "title": "Paper book" },
       { "id": "fills", "title": "Fills" },
-      { "id": "deposits", "title": "Deposits" }
+      { "id": "deposits", "title": "Deposits" },
+      { "id": "position-history", "title": "Position history" }
     ]
   },
   {

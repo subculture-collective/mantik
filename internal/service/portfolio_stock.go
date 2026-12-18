@@ -114,21 +114,28 @@ func (c *stockClaim) commitment(pending bool) (portfolio.Commitment, error) {
 	return portfolio.Commitment{ID: "stock-" + o.ID, OriginalMicros: total, PendingMicros: held, DeployedMicros: cost, ReleasedMicros: total - held - cost}, nil
 }
 
-func stockCapital(s account.CappedState, at time.Time, maxAge time.Duration) (portfolio.Statement, int64, error) {
+func checkPortfolioStockRole(s account.CappedState) error {
 	if s.Config.FundingMode != account.BalanceFunded {
-		return portfolio.Statement{}, 0, errStockCapital
+		return errStockCapital
 	}
 	for _, c := range s.Events {
 		if account.IsStrategyPlan(c) || c.Qualification != nil || c.ModelFill != nil {
-			return portfolio.Statement{}, 0, errors.New("experimental stock book")
+			return errors.New("experimental stock book")
 		}
 		if c.Kind == "rebalance" && c.Rebalance != nil {
 			for _, sleeve := range c.Rebalance.Sleeves {
 				if sleeve.Stage == "forward_only" || sleeve.Stage == "probe" {
-					return portfolio.Statement{}, 0, errors.New("experimental stock sleeve")
+					return errors.New("experimental stock sleeve")
 				}
 			}
 		}
+	}
+	return nil
+}
+
+func stockCapital(s account.CappedState, at time.Time, maxAge time.Duration) (portfolio.Statement, int64, error) {
+	if err := checkPortfolioStockRole(s); err != nil {
+		return portfolio.Statement{}, 0, err
 	}
 	marks, err := account.PortfolioMarksWithin(s, at, maxAge)
 	if errors.Is(err, account.ErrPortfolioMarkUnavailable) {
