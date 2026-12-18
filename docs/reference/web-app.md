@@ -525,16 +525,31 @@ service's explicit binding even if the page underneath shows a different book.
 Expand a venue's commitments for pending and deployed amounts. **Open paper
 book** goes to the bound stock book. Holdings and Orders continue to identify
 the configured Alpaca paper account and compare it with the selected book.
-The overview never queries the broker, so broker buying power is unavailable.
-The retained stock book is cash only. Simulated Kalshi has no margin.
+
+**Managed capital** shows the service's entry eligibility message, including
+any reason for refusing an entry. Check the observation time under **As of**.
+The capital mode and account framework explain which rules apply. The broker's
+equity, cash and buying power describe the account. **Managed funds** shows
+the equity Mantik manages, settled and unsettled cash, pending amounts, the
+next settlement and its source. **Risk and limits** shows remaining risk,
+risk per trade, daily loss, drawdown and each venue's limit.
+
+The browser reads these figures from the overview without a separate broker
+request. Missing values appear as **Unavailable**. If the service omits the
+managed snapshot, the policy and both books remain visible. Neither a blank
+reason nor a positive balance authorizes a trade. The retained stock book is
+cash only. Simulated Kalshi has no margin.
 
 The service shows one authorized budget. After the protected reserve, pending
 orders and open cost, any surplus is uncommitted and any shortfall is a
 deficit. A venue ceiling is the least of its unlocked settled cash, remaining
 venue limit and uncommitted budget. Both ceilings overlap. Unsettled proceeds,
 cash outside the promoted Kalshi sleeve and cash locked by safety controls
-cannot fund an entry. Shared reservations are not reconciled here. **Spendable
-capacity is unavailable**, even if a book has a positive ceiling.
+cannot fund an entry. A runtime binding includes shared reservations. For managed
+schedules, **Spendable capacity** is an upper bound after the remaining
+risk and standing session limits. A release does not refund session
+turnover. Without a fresh reading or matching approval, that figure is
+unavailable. A static binding alone cannot reconcile shared reservations.
 
 The offline plan lists proposals in comparison order with the planner's
 decision, cost including its fee bound, and reasons. Its idle amount is what
@@ -547,7 +562,7 @@ refresh hides the previous figures.
 `mantik serve` reads the path in `MANTIK_PORTFOLIO_OVERVIEW_FILE` when it
 starts. Leave it unset for an unbound service. A service token is mandatory
 even on loopback. The route accepts no query parameters. It returns 404
-(`portfolio_unbound`) without a path and 503 for missing authentication
+(`portfolio_unbound`) without a path or runtime binding and 503 for missing authentication
 configuration, unreadable evidence or an unreconciled pair. Missing books
 and stale or missing required stock marks have separate messages. The
 response omits the native account and order keys. Dollar strings preserve

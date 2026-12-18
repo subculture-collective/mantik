@@ -22,6 +22,7 @@ type PaperAccountStatus struct {
 	LastEquity               string             `json:"last_equity"`
 	Cash                     string             `json:"cash"`
 	BuyingPower              string             `json:"buying_power"`
+	MaintenanceMargin        string             `json:"-"`
 	NonMarginableBuyingPower string             `json:"-"`
 	EffectiveBuyingPower     *string            `json:"-"`
 	Multiplier               string             `json:"-"`

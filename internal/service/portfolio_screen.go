@@ -462,7 +462,7 @@ func (m *marketScreen) current(ctx context.Context, broker screenBroker, r Portf
 	return ok && updated.Estimate.NetEdgeBPS >= i.Estimate.NetEdgeBPS
 }
 
-func (w *PortfolioRuntime) reviewLimits(ctx context.Context, store PortfolioRuntimeStore, in PortfolioInbox) (portfolio.Policy, error) {
+func (w *PortfolioRuntime) reviewLimits(ctx context.Context, store PortfolioRuntimeStore, in PortfolioInbox, at time.Time, stockCost int64) (portfolio.Policy, error) {
 	s := w.schedule
 	if s.Screen == nil {
 		return w.limits(ctx)
@@ -507,8 +507,8 @@ func (w *PortfolioRuntime) reviewLimits(ctx context.Context, store PortfolioRunt
 		}
 	}
 	s.Policy.Instruments = rules
-	sized, err := w.size(ctx, s)
-	if err != nil || s.Sizing == nil || s.Binding.SharedParent == "" {
+	sized, err := w.screenLimits(ctx, store, s, at, stockCost)
+	if err != nil || s.Managed != nil || s.Sizing == nil || s.Binding.SharedParent == "" {
 		return sized, err
 	}
 	// Every screen entry shares the child's incubation pool. Reducing the

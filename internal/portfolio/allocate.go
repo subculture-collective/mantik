@@ -28,11 +28,20 @@ type InstrumentRule struct {
 // Policy supplies owner limits and a common, versioned comparison method.
 // RemainingRiskMicros is already net of outstanding risk.
 type Policy struct {
+	Entry               *EntryLimits `json:",omitempty"`
 	ID, ComparisonBasis string
 	Budget              Budget
 	RemainingRiskMicros int64
 	Strategies, Groups  map[string]int64
 	Instruments         map[Instrument]InstrumentRule
+}
+
+// EntryLimits is a retained tightening of the owner's policy. Risk and
+// settlement ceilings are gross of existing claims. Allocation charges them
+// using the same snapshot as every other exposure limit.
+type EntryLimits struct {
+	TradeMicros, RiskMicros, SettledMicros int64
+	Reason, StockReason                    string
 }
 
 // Attribution identifies the exposure behind a statement commitment.
@@ -113,6 +122,17 @@ func newLimits(p Policy, s Snapshot, books []Statement, owners map[string]Attrib
 		strategy: make(map[string]*limit), group: make(map[string]*limit),
 		instrument: make(map[Instrument][]*limit), committed: make(map[string]bool),
 	}
+	if e := p.Entry; e != nil {
+		if min(e.TradeMicros, e.RiskMicros, e.SettledMicros) < 0 {
+			return nil, errors.New("invalid managed entry limit")
+		}
+		l.venue[Stocks] = append(l.venue[Stocks], &limit{"settled_cash", max(0, e.SettledMicros-s.Stocks.PendingMicros)})
+		headroom := e.RiskMicros
+		for _, venue := range []VenueCapital{s.Stocks, s.Kalshi} {
+			headroom = max(0, headroom-venue.PendingMicros-venue.DeployedMicros)
+		}
+		l.risk.left = min(l.risk.left, headroom)
+	}
 	for id, n := range p.Strategies {
 		if !named(id) || n < 0 {
 			return nil, errors.New("invalid strategy limit")
@@ -171,6 +191,10 @@ func (l *limits) problem(p Policy, c Candidate, check tradeproposal.Decision) st
 	switch {
 	case check.Status != tradeproposal.Eligible:
 		return check.Reason
+	case p.Entry != nil && p.Entry.Reason != "":
+		return p.Entry.Reason
+	case p.Entry != nil && instrument(o.Market).Venue == Stocks && p.Entry.StockReason != "":
+		return p.Entry.StockReason
 	case l.committed[o.ID]:
 		return "already_committed"
 	case score.Opportunity != o || score.EvidenceID != c.Evidence.ID || score.Basis != p.ComparisonBasis:
@@ -255,6 +279,9 @@ func allocateBatch(at time.Time, p Policy, books []Statement, owners map[string]
 		o := d.Check.Proposal.Opportunity
 		key := instrument(o.Market)
 		caps := []*limit{&l.budget, &l.risk, l.strategy[o.StrategyID]}
+		if p.Entry != nil {
+			caps = append(caps, &limit{"trade_risk", p.Entry.TradeMicros})
+		}
 		caps = append(caps, l.venue[key.Venue]...)
 		caps = append(caps, l.instrument[key]...)
 		step := int64(nanos)

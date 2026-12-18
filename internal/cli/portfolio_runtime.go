@@ -12,7 +12,7 @@ import (
 type portfolioConfig struct {
 	service.PortfolioSchedule
 	InboxFile, GrantFile, CredentialsFile, Journal string
-	StandingFile                                   string
+	StandingFile, BrokerControlsFile               string
 }
 
 func openPortfolioRuntime(path string) (*service.PortfolioRuntime, *alpaca.Journal, error) {
@@ -28,6 +28,9 @@ func openPortfolioRuntime(path string) (*service.PortfolioRuntime, *alpaca.Journ
 	}
 	if c.StandingFile != "" && (c.GrantFile != "" || c.StandingFile == c.InboxFile || c.StandingFile == path || c.StandingFile == c.CredentialsFile) {
 		return nil, nil, errors.New("standing approval requires a separate private file and no manual grant")
+	}
+	if path := c.BrokerControlsFile; path != "" && (c.Managed == nil || c.StandingFile == "" || path == c.StandingFile || path == c.CredentialsFile || path == c.InboxFile) {
+		return nil, nil, errors.New("broker controls require a separate private source and managed schedule")
 	}
 	var inbox func() (service.PortfolioInbox, error)
 	if c.InboxFile != "" {
@@ -70,6 +73,13 @@ func openPortfolioRuntime(path string) (*service.PortfolioRuntime, *alpaca.Journ
 		})
 	} else {
 		runtime, err = service.NewPortfolioRuntime(c.PortfolioSchedule, trader, inbox, grant)
+	}
+	if err == nil && c.BrokerControlsFile != "" {
+		runtime.SetBrokerControls(func() (service.BrokerControls, error) {
+			var controls service.BrokerControls
+			err := readPaperJSON(c.BrokerControlsFile, &controls, true)
+			return controls, err
+		})
 	}
 	if err != nil && journal != nil {
 		return nil, nil, errors.Join(err, journal.Close())

@@ -96,6 +96,12 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   [Portfolio reservations](docs/reference/portfolio-capital.md#reserving-paper-capital)
   hold each approved amount until the venue book takes over or the unused
   claim is cancelled or expires before dispatch.
+- **Managed paper accounts**. A screened schedule can [size entries](docs/reference/managed-capital.md)
+  from broker equity, capped broker equity or a simulated starting balance.
+  [Proportional risk limits](docs/reference/managed-risk.md),
+  [stock account rules](docs/reference/account-compliance.md) and
+  [settlement checks](docs/reference/settlement-reconciliation.md) restrict
+  new entries. The dashboard separates broker balances from managed funds.
 - **Paper stock orders**: the separate [Alpaca paper adapter](docs/reference/alpaca-paper.md)
   submits once per durable client ID, recovers ambiguous submissions, retains
   raw fills and reports account-position differences. The

@@ -91,10 +91,11 @@ func (s screenBookStore) CreateCappedBook(ctx context.Context, c account.CappedC
 }
 
 func TestPortfolioScreenPaperLifecycle(t *testing.T) {
-	for _, mode := range []string{"funded", "shared", "changed quote", "no approval"} {
+	for _, mode := range []string{"funded", "shared", "managed", "managed session", "changed quote", "no approval"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
-			store := screenBookStore{&cycleStore{Memory: storage.NewMemory()}, mode == "shared"}
+			managed := mode == "managed" || mode == "managed session"
+			store := screenBookStore{&cycleStore{Memory: storage.NewMemory()}, mode == "shared" || managed}
 			qty, cash := "0.200000000", "396"
 			if store.shared {
 				qty, cash = "0.189390000", "10000"
@@ -135,6 +136,10 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			policy.Strategies = map[string]int64{id: 5_000_000}
 			policy.Instruments = nil
 			s := PortfolioSchedule{Binding: b, Policy: policy, Start: at.Add(-time.Hour), End: at.Add(10 * 24 * time.Hour), Interval: 10 * time.Second, AutoDispatch: true, Protect: true, Reevaluate: true, Recurrence: &PortfolioRecurrence{Stock: true}, Screen: &PortfolioScreen{Models: []PortfolioModelConfig{c}, StockLimitMicros: 10_000_000}, Sizing: &PortfolioSizing{StockGroup: "stocks", StockStrategies: []string{id}, EquityBPS: 100, CashBPS: 10000, StrategyBPS: 10000, InstrumentBPS: 10000}}
+			if managed {
+				s.Managed = managedFixture()
+				s.Managed.LossLimitsOnly = mode == "managed"
+			}
 			var grant StandingPolicy
 			w, err := NewStandingPortfolioRuntime(s, fixture.Trader, nil, func() (StandingPolicy, error) { return grant, nil })
 			if err != nil {
@@ -163,6 +168,9 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			if mode != "no approval" {
 				grant = StandingPolicy{Schedule: s, Strategies: map[string]StandingRule{id: rule}, MaxSessionMicros: 4_000_000}
 			}
+			if mode == "managed" {
+				grant.MaxSessionMicros = 0
+			}
 			src.quote.ObservedAt = at
 			if mode == "changed quote" {
 				src.quote.AskCents++
@@ -172,6 +180,9 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			retained, err := ReadPortfolioReview(ctx, store, b, screenReviewID(at))
 			if err != nil || len(retained.Inputs) != 1 || !retained.Inputs[0].screenValid(at) || !winningOpportunity(retained.Plan, row.Signal.Proposal.Opportunity.ID) {
 				t.Fatalf("review %v status %+v decisions %+v", err, w.status, retained.Plan.Decisions)
+			}
+			if managed && (retained.Policy.Entry == nil || retained.Policy.Entry.TradeMicros != 5_000_000 || retained.Policy.Entry.SettledMicros != 75_000_000) {
+				t.Fatal("managed policy was not retained", retained.Policy.Entry)
 			}
 			if store.shared && (retained.Policy.Groups["stocks"] != 3_750_000 || retained.Plan.StockMicros != 3_749_922) {
 				t.Fatalf("shared screen group=%d funded=%d", retained.Policy.Groups["stocks"], retained.Plan.StockMicros)
@@ -184,6 +195,16 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			}
 			if posts.Load() != 1 {
 				t.Fatalf("dispatch count %d status %+v", posts.Load(), w.status)
+			}
+			if mode == "managed session" {
+				read := readReserved(t, store, b, at)
+				if left := w.sessionHeadroom(ctx, store, read, at); left != 4_000_000-retained.Plan.StockMicros {
+					t.Fatalf("remaining after dispatch %d", left)
+				}
+				read.ReservationVersion++
+				if w.sessionHeadroom(ctx, store, read, at) >= 0 {
+					t.Fatal("accepted inconsistent reservation count")
+				}
 			}
 			fixture.now = at.Add(time.Second)
 			w.review(ctx, store, fixture.Now)

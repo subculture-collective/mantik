@@ -158,12 +158,20 @@ func (w *PortfolioRuntime) size(ctx context.Context, s PortfolioSchedule) (portf
 	}
 	// The broker timestamps live reads with wall time. Historical portfolio
 	// replay uses the exact reduced policy retained by ReviewPortfolio.
+	account, err := w.capacity(ctx, s)
+	if err != nil {
+		return portfolio.Policy{}, err
+	}
+	return SizedPortfolioPolicy(s.Policy, account, time.Now().UTC(), *s.Sizing)
+}
+
+func (w *PortfolioRuntime) capacity(ctx context.Context, s PortfolioSchedule) (alpaca.PaperAccountStatus, error) {
 	started := time.Now()
 	account, err := w.trader.PortfolioCapacity(ctx)
 	if err != nil || account.AccountID != s.Binding.BrokerAccountID || time.Since(started) > s.Binding.Budget.MaxAge {
-		return portfolio.Policy{}, errRuntime
+		return alpaca.PaperAccountStatus{}, errRuntime
 	}
-	return SizedPortfolioPolicy(s.Policy, account, time.Now().UTC(), *s.Sizing)
+	return account, nil
 }
 
 func (in PortfolioInbox) includes(s PortfolioSignal) bool {

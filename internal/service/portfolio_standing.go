@@ -109,9 +109,23 @@ func (s PortfolioSchedule) entryExpiry(at, expires time.Time, venue string) (tim
 
 func nyseEarlyClose(day time.Time) bool { return exchangecalendar.EarlyClose(day) }
 
+// Omitting a spending cap cannot turn it off. Both independently pinned
+// schedules must explicitly select the managed loss budget.
+func (p StandingPolicy) lossLimitsOnly() bool {
+	return p.Schedule.Managed != nil && p.Schedule.Managed.LossLimitsOnly
+}
+
+func (p StandingPolicy) validSessionLimit() bool {
+	if p.lossLimitsOnly() {
+		return p.MaxSessionMicros == 0 && p.Schedule.Managed.valid(p.Schedule)
+	}
+	return p.MaxSessionMicros > 0 && p.MaxSessionMicros <= p.Schedule.Policy.RemainingRiskMicros
+}
+
 func (p StandingPolicy) permits(s PortfolioSchedule, r PortfolioReview, d PortfolioDispatch) bool {
 	windowStart, windowEnd, active := s.window(r.Snapshot.At, d.Plan.Market.Venue)
-	if !reflect.DeepEqual(p.Schedule, s) || p.MaxSessionMicros <= 0 || p.MaxSessionMicros > s.Policy.RemainingRiskMicros ||
+	if !reflect.DeepEqual(p.Schedule, s) || !p.validSessionLimit() ||
+		s.Managed != nil && r.Policy.Entry == nil ||
 		!active || !winningOpportunity(r.Plan, d.OpportunityID) {
 		return false
 	}
@@ -125,7 +139,7 @@ func (p StandingPolicy) permits(s PortfolioSchedule, r PortfolioReview, d Portfo
 	return ok && rule.StrategyVersion != "" && rule.StrategyVersion == o.StrategyVersion &&
 		rule.Sleeve != "" && rule.Sleeve == d.Sleeve && rule.PlanVersion != "" && rule.PlanVersion == d.Plan.Version &&
 		rule.MinNetEdgeBPS > 0 && a.Comparison.NetEdgeBPS >= rule.MinNetEdgeBPS &&
-		a.CostMicros > 0 && a.CostMicros <= rule.MaxEntryMicros && a.CostMicros <= p.MaxSessionMicros &&
+		a.CostMicros > 0 && a.CostMicros <= rule.MaxEntryMicros && (a.CostMicros <= p.MaxSessionMicros || p.lossLimitsOnly()) &&
 		!proposal.ProposedAt.Before(windowStart) && proposal.ProposedAt.Before(windowEnd) && rule.MaxHolding > 0 && d.Plan.ExitBy.After(r.Snapshot.At) &&
 		d.Plan.ExitBy.Sub(r.Snapshot.At) <= rule.MaxHolding
 }
@@ -174,11 +188,19 @@ func (s standingStore) fits(rows []portfolio.Record) bool {
 	if int64(len(rows)) != s.version || s.cost <= 0 {
 		return false
 	}
+	if s.policy.lossLimitsOnly() {
+		return s.policy.validSessionLimit() && s.cost <= s.policy.Schedule.Policy.RemainingRiskMicros
+	}
+	return s.cost <= s.sessionLeft(rows)
+}
+
+// Released reservations still count against gross spending for the session.
+func (s standingStore) sessionLeft(rows []portfolio.Record) int64 {
 	left := s.policy.MaxSessionMicros
 	start, end := s.policy.Schedule.Start, s.policy.Schedule.End
 	if s.policy.Schedule.Recurrence != nil {
 		if s.at.IsZero() {
-			return false
+			return 0
 		}
 		start, end = portfolioNewYorkDay(s.at)
 	}
@@ -188,11 +210,11 @@ func (s standingStore) fits(rows []portfolio.Record) bool {
 		}
 		amount := r.Command.Terms.AmountMicros
 		if amount <= 0 || amount > left {
-			return false
+			return 0
 		}
 		left -= amount
 	}
-	return s.cost <= left
+	return left
 }
 
 func scheduleVenue(venue portfolio.Venue) string {

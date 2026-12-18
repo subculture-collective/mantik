@@ -2172,6 +2172,7 @@ export namespace service {
    * microdollars across the browser's safe integer boundary.
    */
   export interface PortfolioOverview {
+    Managed?: ManagedOverview;
     At: string;
     Policy: string;
     StockBook: string;
@@ -2186,6 +2187,31 @@ export namespace service {
     Allocation: OverviewAllocation | null;
     AllocationProblem: string;
     Strategies: OverviewStrategy[] | null;
+  }
+  /**
+   * ManagedOverview separates the latest broker limits from the owner's
+   * managed balance. These display fields are never accepted as order inputs.
+   */
+  export interface ManagedOverview {
+    Mode: string;
+    Framework: string;
+    BrokerEquity: string;
+    BrokerCash: string;
+    BuyingPower: string;
+    ManagedEquity: string;
+    Settled: string;
+    Unsettled: string;
+    Pending: string;
+    NextSettlement: string;
+    SettlementSource: string;
+    RemainingRisk: string;
+    DailyLoss: string;
+    Drawdown: string;
+    StockLimit: string;
+    KalshiLimit: string;
+    TradeRisk: string;
+    Reason: string;
+    AsOf: string;
   }
   /**
    * OverviewStrategy groups current commitments across both venues.

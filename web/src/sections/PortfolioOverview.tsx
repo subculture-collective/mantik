@@ -47,6 +47,7 @@ function OverviewRead({ everySeconds, pick }: Props) {
   }
   return (
     <>
+      {data.Managed ? <ManagedCapital capital={data.Managed} /> : <p className="text-tone-dim">Managed capital unavailable.</p>}
       <section>
         <h3 className="font-semibold">Policy {data.Policy} · {data.At}</h3>
         <Facts facts={[
@@ -88,6 +89,57 @@ function OverviewRead({ everySeconds, pick }: Props) {
         ) : <p className="text-tone-warn">{data.AllocationProblem}</p>}
       </section>
     </>
+  );
+}
+
+function ManagedCapital({ capital: m }: { capital: service.ManagedOverview }) {
+  const fact = (label: string, value: string): Fact => ({ label, text: value?.trim() || "Unavailable" });
+  return (
+    <section aria-label="Managed capital" className="space-y-2 border-b pb-3">
+      <h3 className="font-semibold">Managed capital</h3>
+      <Facts facts={[{ ...fact("Entry eligibility", m.Reason), tone: "warn" }]} />
+      <div className="grid gap-3 tabular-nums sm:grid-cols-2">
+        <div>
+          <h4 className="font-medium">Capital policy</h4>
+          <Facts facts={[
+            fact("Capital mode", m.Mode),
+            fact("Account framework", m.Framework),
+            fact("As of", m.AsOf),
+          ]} />
+        </div>
+        <div>
+          <h4 className="font-medium">Broker account</h4>
+          <Facts facts={[
+            fact("Broker equity", m.BrokerEquity),
+            fact("Broker cash", m.BrokerCash),
+            fact("Buying power", m.BuyingPower),
+          ]} />
+        </div>
+        <div>
+          <h4 className="font-medium">Managed funds</h4>
+          <Facts facts={[
+            fact("Managed equity", m.ManagedEquity),
+            fact("Settled cash", m.Settled),
+            fact("Unsettled cash", m.Unsettled),
+            fact("Pending", m.Pending),
+            fact("Next settlement", m.NextSettlement),
+            fact("Settlement source", m.SettlementSource),
+          ]} />
+        </div>
+        <div>
+          <h4 className="font-medium">Risk and limits</h4>
+          <Facts facts={[
+            fact("Remaining risk", m.RemainingRisk),
+            fact("Risk per trade", m.TradeRisk),
+            fact("Daily loss", m.DailyLoss),
+            fact("Drawdown", m.Drawdown),
+            fact("Stock limit", m.StockLimit),
+            fact("Kalshi limit", m.KalshiLimit),
+          ]} />
+        </div>
+      </div>
+      <p className="text-tone-dim">Broker buying power can exceed managed funds. Only settled cash within the portfolio limits can fund new entries.</p>
+    </section>
   );
 }
 

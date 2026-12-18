@@ -71,6 +71,73 @@ describe("Portfolio sections", () => {
         { Opportunity: "old", Strategy: "signal", Venue: "alpaca_paper", Symbol: "TEST", Side: "buy", Status: "deferred", Cost: "$0.00", Reasons: ["entry_expired"] },
       ] },
     };
+    const managed = {
+      Mode: "Capped broker balance", Framework: "Cash account", AsOf: "2026-12-17T11:59:45Z",
+      BrokerEquity: "$28,123.45", BrokerCash: "$22,000.00", BuyingPower: "$21,500.00",
+      ManagedEquity: "$975.123456", Settled: "$425.10", Unsettled: "$85.40", Pending: "$25.30",
+      NextSettlement: "2026-12-18", SettlementSource: "Paper ledger",
+      RemainingRisk: "$42.10", DailyLoss: "$2.90", Drawdown: "2.49%", TradeRisk: "$4.25",
+      StockLimit: "$575.00", KalshiLimit: "$400.00", Reason: "Entry refused because the broker snapshot is stale.",
+    };
+
+    it("separates broker balances from managed cash and risk, including the service's refusal", async () => {
+      const fetch = serve({ ...bookRoutes(), "/v1/portfolio-overview": () => json({ ...paired, Managed: managed }) });
+      renderSection(BookSection, { book: "trial-book" });
+      fireEvent.click(screen.getByText("Main portfolio overview"));
+      const capital = within(await screen.findByRole("region", { name: "Managed capital" }));
+      const value = (label: string) => capital.getByText(label).nextElementSibling?.textContent;
+      expect(value("Capital mode")).toBe(managed.Mode);
+      expect(value("Account framework")).toBe(managed.Framework);
+      expect(value("As of")).toBe(managed.AsOf);
+      expect(value("Entry eligibility")).toBe(managed.Reason);
+      expect(value("Broker equity")).toBe(managed.BrokerEquity);
+      expect(value("Broker cash")).toBe(managed.BrokerCash);
+      expect(value("Buying power")).toBe(managed.BuyingPower);
+      expect(value("Managed equity")).toBe(managed.ManagedEquity);
+      expect(value("Settled cash")).toBe(managed.Settled);
+      expect(value("Unsettled cash")).toBe(managed.Unsettled);
+      expect(value("Pending")).toBe(managed.Pending);
+      expect(value("Next settlement")).toBe(managed.NextSettlement);
+      expect(value("Settlement source")).toBe(managed.SettlementSource);
+      expect(value("Remaining risk")).toBe(managed.RemainingRisk);
+      expect(value("Daily loss")).toBe(managed.DailyLoss);
+      expect(value("Drawdown")).toBe(managed.Drawdown);
+      expect(value("Risk per trade")).toBe(managed.TradeRisk);
+      expect(value("Stock limit")).toBe(managed.StockLimit);
+      expect(value("Kalshi limit")).toBe(managed.KalshiLimit);
+      expect(screen.getByText(/Unavailable until shared/)).toBeTruthy();
+      expect(screen.getByText(/reduced.*strategy/)).toBeTruthy();
+      expect(fetch.mock.calls.flat()).not.toContain("/v1/broker-account");
+    });
+
+    it("does not infer eligibility or substitute broker funds for missing values", async () => {
+      const partial = { ...managed, ManagedEquity: "", Reason: "  ", RemainingRisk: "$0.00", NextSettlement: undefined };
+      serve({ ...bookRoutes(), "/v1/portfolio-overview": () => json({ ...paired, Managed: partial }) });
+      renderSection(BookSection);
+      fireEvent.click(screen.getByText("Main portfolio overview"));
+      const capital = within(await screen.findByRole("region", { name: "Managed capital" }));
+      for (const label of ["Managed equity", "Entry eligibility", "Next settlement"]) {
+        expect(capital.getByText(label).nextElementSibling?.textContent).toBe("Unavailable");
+      }
+      expect(capital.getByText("Remaining risk").nextElementSibling?.textContent).toBe("$0.00");
+    });
+
+    it("removes managed figures on stale reads and handles older responses without Managed", async () => {
+      const client = new QueryClient();
+      const path = "/v1/portfolio-overview";
+      const snapshot = { ...paired, Managed: managed };
+      serve({ ...bookRoutes(), [path]: () => json(snapshot) });
+      render(<QueryClientProvider client={client}><BookSection everySeconds={15} view={{}} setView={() => {}} /></QueryClientProvider>);
+      fireEvent.click(screen.getByText("Main portfolio overview"));
+      await screen.findByText(managed.ManagedEquity);
+      client.setQueryData([path], snapshot, { updatedAt: Date.now() - 60_000 });
+      expect((await screen.findByRole("alert")).textContent).toContain("stale");
+      expect(screen.queryByText(managed.ManagedEquity)).toBeNull();
+      client.setQueryData([path], { ...paired, Managed: undefined });
+      await screen.findByText("Authorized");
+      expect(screen.queryByText(managed.BrokerCash)).toBeNull();
+      expect(screen.getByText("Managed capital unavailable.")).toBeTruthy();
+    });
 
     it("opens the bound portfolio independently of the selected book and drills into its stock book", async () => {
       const fetch = serve({ ...bookRoutes(), "/v1/portfolio-overview": () => json(paired) });
@@ -81,6 +148,7 @@ describe("Portfolio sections", () => {
       fireEvent.click(screen.getByText("Main portfolio overview"));
       const panel = within(await screen.findByRole("dialog"));
       expect(await panel.findByText("Authorized")).toBeTruthy();
+      expect(panel.getByText("Managed capital unavailable.")).toBeTruthy();
       expect(panel.getByText(/Unavailable until shared/)).toBeTruthy();
       expect(panel.getByText(/reduced.*strategy/)).toBeTruthy();
       expect(panel.getByText(/deferred.*entry expired/)).toBeTruthy();

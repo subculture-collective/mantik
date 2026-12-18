@@ -8,6 +8,7 @@ import (
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/portfolio"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
 const testStockMicros = int64(1_000_000)
@@ -96,6 +97,10 @@ func TestStockCapitalSettlesSalesAndRejectsStaleOrInexactSource(t *testing.T) {
 		account.BookCommand{ID: "release-sell", Kind: "release", At: sellAt.Add(time.Second), OrderID: sell.ID, VenueOrderID: sellFill.VenueOrderID},
 	)
 
+	rows, err := managedResults(storage.PositionBook{Stock: s, Kalshi: kalshiCapitalLog(t, at, false)}, "promoted", sellAt.Add(2*time.Second))
+	if err != nil || len(rows) != 1 || rows[0].NetMicros != 490_000 {
+		t.Fatal("managed partial sale", rows, err)
+	}
 	before, fees, err := stockCapital(s, sellAt.Add(2*time.Second), time.Minute)
 	if err != nil {
 		t.Fatal(err)

@@ -345,3 +345,40 @@ func TestAllocatePaperStockStep(t *testing.T) {
 		t.Fatal(plan)
 	}
 }
+
+func TestManagedLimitsReconcileOnce(t *testing.T) {
+	p, books := allocationFixture()
+	p.Entry = &EntryLimits{TradeMicros: 220 * cent, RiskMicros: 300 * cent, SettledMicros: 225 * cent}
+	s := books[0].Balance
+	books[0].Commitments = []Commitment{{ID: "held", OriginalMicros: 100 * cent, PendingMicros: 75 * cent, DeployedMicros: 25 * cent}}
+	s.SettledMicros -= 25 * cent
+	s.AvailableMicros -= 100 * cent
+	owners := map[string]Attribution{"held": {OpportunityID: "old", Symbol: stock.Symbol, StrategyID: "s"}}
+	check := func() Plan {
+		t.Helper()
+		plan, err := AllocatePaper(clock, p, books, owners, []Candidate{entry("stock", stock, 10), entry("contract", contract, 5)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+	got := check()
+	if got.StockMicros > 150*cent || got.StockMicros < 149*cent || got.StockMicros+got.KalshiMicros+got.RemainingRiskMicros != 200*cent {
+		t.Fatalf("unexpected funding %+v", got)
+	}
+	p.Entry.StockReason = "legacy_pdt_limit"
+	got = check()
+	if got.StockMicros != 0 || got.KalshiMicros == 0 {
+		t.Fatal("stock restriction leaked into simulator")
+	}
+	p.Entry.Reason = "daily_loss_limit"
+	got = check()
+	if got.StockMicros+got.KalshiMicros != 0 {
+		t.Fatal("loss limit bypassed")
+	}
+	p.Entry = &EntryLimits{TradeMicros: 150 * cent, SettledMicros: 500 * cent, RiskMicros: 500 * cent}
+	got = check()
+	if got.StockMicros > 150*cent || got.KalshiMicros > 150*cent || got.StockMicros == 0 || got.KalshiMicros == 0 {
+		t.Fatal("per trade limit", got)
+	}
+}

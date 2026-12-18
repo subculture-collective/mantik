@@ -31,6 +31,7 @@ func (p *PaperTrader) PortfolioCapacity(ctx context.Context) (PaperAccountStatus
 		Equity         string  `json:"equity"`
 		Cash           string  `json:"cash"`
 		BuyingPower    string  `json:"buying_power"`
+		Maintenance    string  `json:"maintenance_margin"`
 		NonMarginable  string  `json:"non_marginable_buying_power"`
 		EffectivePower *string `json:"effective_buying_power"`
 		Multiplier     string  `json:"multiplier"`
@@ -42,6 +43,6 @@ func (p *PaperTrader) PortfolioCapacity(ctx context.Context) (PaperAccountStatus
 	}
 	return PaperAccountStatus{
 		AccountID: account.ID, Status: account.Status, Blocked: *account.TradingBlocked || *account.AccountBlocked,
-		Equity: account.Equity, Cash: account.Cash, BuyingPower: account.BuyingPower, NonMarginableBuyingPower: account.NonMarginable, EffectiveBuyingPower: account.EffectivePower, Multiplier: account.Multiplier, TradeSuspended: *account.TradeSuspended, ReadAt: time.Now().UTC(),
+		MaintenanceMargin: account.Maintenance, Equity: account.Equity, Cash: account.Cash, BuyingPower: account.BuyingPower, NonMarginableBuyingPower: account.NonMarginable, EffectiveBuyingPower: account.EffectivePower, Multiplier: account.Multiplier, TradeSuspended: *account.TradeSuspended, ReadAt: time.Now().UTC(),
 	}, nil
 }

@@ -120,6 +120,10 @@ func TestKalshiCapitalSettlementAndExpiry(t *testing.T) {
 		storage.KalshiBookCommand{Seq: 6, Kind: storage.KalshiBookSettlement, Sleeve: "promoted", At: at, Evidence: []string{h},
 			Payload: kalshiCapitalJSON(t, map[string]any{"market_ticker": "KXTEST", "yes": true, "observed_at": at, "settled_at": at, "sha256": h, "at": at})})
 	log.Version = 6
+	rows, err := managedResults(storage.PositionBook{Kalshi: log}, "promoted", at)
+	if err != nil || len(rows) != 1 || rows[0].NetMicros != 1_599_900 {
+		t.Fatal("managed payout", rows, err)
+	}
 	st, fees, err := kalshiCapital(log, "promoted", at)
 	if err != nil || len(st.Commitments) != 0 || fees != 100 || st.Balance.AvailableMicros != 10_599_900 || st.Balance.NetCapitalMicros != 11_599_900 {
 		t.Fatal("expected payout net of entry cost and fee, no open commitments", st, fees, err)

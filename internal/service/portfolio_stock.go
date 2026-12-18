@@ -51,6 +51,10 @@ type stockClaim struct {
 // Apply fills in economic order, including entry fees in open cost. On a
 // sale, release the same fraction of each entry's cost (average basis).
 func stockClaims(events []account.BookCommand) ([]*stockClaim, int64, error) {
+	return replayClaims(events, nil)
+}
+
+func replayClaims(events []account.BookCommand, record func(account.BookFill, *big.Rat) error) ([]*stockClaim, int64, error) {
 	var claims []*stockClaim
 	byID := map[string]*stockClaim{}
 	var fills []account.BookFill
@@ -94,10 +98,23 @@ func stockClaims(events []account.BookCommand) ([]*stockClaim, int64, error) {
 		if pos.Cmp(q) < 0 {
 			return nil, 0, errStockCapital
 		}
+		var released big.Rat
 		left := new(big.Rat).Quo(new(big.Rat).Sub(pos, q), pos)
 		for _, c := range claims {
 			if c.order.Symbol == f.Symbol && c.cost.Sign() > 0 {
+				if record != nil {
+					released.Add(&released, &c.cost)
+				}
 				c.cost.Mul(&c.cost, left)
+				if record != nil {
+					released.Sub(&released, &c.cost)
+				}
+			}
+		}
+		if record != nil {
+			gross.Sub(gross, fee)
+			if err := record(f, gross.Sub(gross, &released)); err != nil {
+				return nil, 0, err
 			}
 		}
 		pos.Sub(pos, q)

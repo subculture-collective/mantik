@@ -37,6 +37,7 @@ type allocationEvidence struct {
 // PortfolioOverview contains only display fields. Dollar strings keep exact
 // microdollars across the browser's safe integer boundary.
 type PortfolioOverview struct {
+	Managed                                              *ManagedOverview `json:",omitempty"`
 	At                                                   time.Time
 	Policy, StockBook, Spendable                         string
 	Authorized, Reserve, Committed, Uncommitted, Deficit string
@@ -44,6 +45,15 @@ type PortfolioOverview struct {
 	Allocation                                           *OverviewAllocation
 	AllocationProblem                                    string
 	Strategies                                           []OverviewStrategy
+}
+
+// ManagedOverview separates the latest broker limits from the owner's
+// managed balance. These display fields are never accepted as order inputs.
+type ManagedOverview struct {
+	Mode, Framework, BrokerEquity, BrokerCash, BuyingPower, ManagedEquity  string
+	Settled, Unsettled, Pending, NextSettlement, SettlementSource          string
+	RemainingRisk, DailyLoss, Drawdown, StockLimit, KalshiLimit, TradeRisk string
+	Reason, AsOf                                                           string
 }
 
 // OverviewStrategy groups current commitments across both venues.
@@ -154,6 +164,15 @@ func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token strin
 		view := overviewFromRead(read, e.Allocation)
 		if runtime != nil {
 			view.Spendable = overviewUSD(read.Capital.UncommittedMicros)
+			if runtime.schedule.Managed != nil {
+				session := runtime.sessionHeadroom(ctx, store.(PortfolioRuntimeStore), read, at)
+				view.Managed = runtime.managedOverview(read, at, session)
+				view.Spendable = view.Managed.RemainingRisk
+				if view.Spendable == "" {
+					view.Spendable = "Unavailable"
+				}
+				view.Stocks.BuyingPower = view.Managed.BuyingPower
+			}
 		}
 		write(w, 200, view)
 	}

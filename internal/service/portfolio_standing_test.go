@@ -84,6 +84,9 @@ func TestStandingSessionLimit(t *testing.T) {
 	}
 	prior := []portfolio.Record{record(start.Add(-time.Second), 100, 0), record(start, 80, 1), {At: start, Command: portfolio.ReservationCommand{Kind: "release"}}}
 	s.version = int64(len(prior))
+	if left := s.sessionLeft(prior); left != 20 {
+		t.Fatalf("displayed headroom %d", left)
+	}
 	s.cost = 21
 	if s.fits(prior) || s.admits(prior, record(start, 21, s.version)) {
 		t.Fatal("released funds replenished session")

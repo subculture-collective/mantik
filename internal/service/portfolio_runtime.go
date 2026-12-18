@@ -27,6 +27,7 @@ type PortfolioRuntimeStore interface {
 // PortfolioSchedule pins one owner and a half-open entry window for the process.
 // Protection, when enabled, runs even outside this window.
 type PortfolioSchedule struct {
+	Managed      *ManagedPolicy       `json:",omitempty"`
 	Screen       *PortfolioScreen     `json:",omitempty"`
 	Recurrence   *PortfolioRecurrence `json:",omitempty"`
 	Binding      PortfolioBinding
@@ -80,6 +81,8 @@ type PortfolioStatus struct {
 // PortfolioRuntime runs a single serial reviewer and an independent protector.
 type PortfolioRuntime struct {
 	screen    *marketScreen
+	evidence  func() (BrokerControls, error)
+	managed   *managedReading
 	schedule  PortfolioSchedule
 	trader    *alpaca.PaperTrader
 	recipes   map[string]kalshi.Recipe
@@ -109,7 +112,7 @@ func NewStandingPortfolioRuntime(s PortfolioSchedule, trader *alpaca.PaperTrader
 
 func newPortfolioRuntime(s PortfolioSchedule, trader *alpaca.PaperTrader, inbox func() (PortfolioInbox, error), grant func() (PortfolioGrant, error), policy func() (StandingPolicy, error)) (*PortfolioRuntime, error) {
 	b := s.Binding
-	if s.Recurrence != nil && (!s.validRecurrence() || !s.AutoDispatch) || s.Screen != nil && (!s.validScreen() || inbox != nil) || s.AutoDispatch && policy == nil || s.Reevaluate && !s.Protect ||
+	if s.Policy.Entry != nil || s.Managed != nil && (s.Screen == nil || !s.Managed.valid(s)) || s.Recurrence != nil && (!s.validRecurrence() || !s.AutoDispatch) || s.Screen != nil && (!s.validScreen() || inbox != nil) || s.AutoDispatch && policy == nil || s.Reevaluate && !s.Protect ||
 		s.Discovery != nil && (inbox != nil || !s.Discovery.valid() || grant != nil || policy != nil && !s.AutoDispatch) ||
 		s.Sizing != nil && (trader == nil || !s.Sizing.valid()) ||
 		!b.valid() || s.Policy.ID != b.PolicyVersion || s.Policy.Budget != b.Budget ||
@@ -235,7 +238,7 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 	if w.lastInbox != digest && (w.inbox != nil || s.Discovery != nil || s.Screen != nil) {
 		trigger = ShadowEvent
 	}
-	limits, err := w.reviewLimits(ctx, source, in)
+	limits, err := w.reviewLimits(ctx, source, in, now().UTC(), 1)
 	if err != nil {
 		return
 	}
@@ -351,7 +354,11 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 			return errRuntime
 		}
 		if s.Sizing != nil {
-			fresh, err := w.reviewLimits(ctx, source, in)
+			stockCost := int64(1)
+			if d.Plan.Market.Venue == "stock" {
+				stockCost = mustAllocation(original.Plan, d.OpportunityID).CostMicros
+			}
+			fresh, err := w.reviewLimits(ctx, source, in, now().UTC(), stockCost)
 			if err != nil || !reflect.DeepEqual(fresh, original.Policy) {
 				return errRuntime
 			}
