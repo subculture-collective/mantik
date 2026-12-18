@@ -120,3 +120,53 @@ Deduplication lasts only within the window.
 Run `mise exec -- go test ./internal/service -run '^TestShadow'` to replay
 synthetic deliveries, timer retries, repricing and a paused simulated book.
 These observations give no qualification or performance credit.
+
+## Retained reviews
+
+`service.ReviewPortfolio` compares pending entries from both venues under
+one explicit policy. It starts no worker and cannot grant trading authority.
+The only writes are to the private review journal. The service lifecycle,
+operator display and any approved dispatch belong to #577.
+
+1. Record each delivery before the first review. `RetainStockSignal` reads a
+   finalized decision and its pinned strategy by decision ID.
+   `RetainKalshiSignal` saves one recipe decision and its version. Supply
+   explicit entry and exit terms and the original receipt time. Redelivery
+   returns the first receipt. A changed proposal under the same ID fails.
+2. Use `RetainPortfolioEstimate` for a pretrade estimate from the owner.
+   Cite the opportunity, evidence and quote IDs. Use the stock execution
+   quote's source SHA-256 or the Kalshi book SHA-256. The owner supplies
+   the common comparison method and net estimate. A fee bound of zero must
+   be explicit. The service derives no edge from prices or outcomes.
+3. Supply a unique review ID, `ShadowEvent` or `ShadowTimer`, the review
+   clock, current policy and recipe implementations keyed by recipe identity.
+   Keep the clock monotonic. The review reads the reserved snapshot under
+   the portfolio and book locks. It attributes orders, holdings and claims
+   from native entries and position bindings. If a commitment cannot be
+   classified, every entry waits. An opportunity with a reservation history
+   cannot compete again, even after release.
+4. A stock quote must match current regular-session coverage and have
+   documented share sizes. A Kalshi decision must replay against the bound
+   sleeve, including fee evidence, depth and market close. Changed Kalshi
+   terms require a new decision. A changed stock quote requires a matching
+   estimate. Missing or incompatible evidence leaves the entry unfunded.
+
+After interruption, run another review against the same journal. It reads
+receipts still pending at the last completed review and any new deliveries.
+An entry that expired in the meantime appears once with `entry_expired`.
+A concurrent append invalidates a stale writer. Retry with fresh inputs.
+If only the acknowledgement was lost, repeat the same ID, clock, trigger
+and policy to retrieve the committed comparison.
+
+`ReadPortfolioReview` checks the retained digest and reruns sizing from the
+saved inputs without querying later evidence. An empty review ID returns
+the latest completed comparison. Inspect `Inputs` for receipt
+times, source references and estimates. Each row in `Plan.Decisions` keeps
+the request in `Check.Proposal.Quantity`, the funded amount in `Quantity`,
+the deadline in `Check.Proposal.ExpiresAt` and the reasons in `Reasons`.
+Keep this account evidence private. A saved plan never refreshes a quote,
+reserves cash or submits an order.
+
+Run `mise exec -- go test ./internal/service -run '^TestPortfolioReview'`
+for the synthetic comparisons and `mise exec -- make test-integration`
+for the disposable PostgreSQL contract.

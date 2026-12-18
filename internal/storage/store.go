@@ -60,6 +60,7 @@ func canonical(o domain.Observation) (domain.Observation, []byte, error) {
 type Memory struct {
 	strategyGates              map[string]strategygate.Record
 	positionReviews            map[string][]byte
+	portfolioReviews           map[string][]PortfolioReviewRow
 	portfolioReservations      map[string]portfolioReservationHistory
 	cappedBooks                map[string]account.CappedState
 	cappedHistory              map[string]map[string]CappedHistoryRecord

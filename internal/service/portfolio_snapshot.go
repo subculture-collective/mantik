@@ -90,14 +90,18 @@ func ReadPortfolioSnapshot(ctx context.Context, store PortfolioReader, b Portfol
 	return r.reconcileBooks(books)
 }
 
+func (b PortfolioBinding) valid() bool {
+	return b.Budget.Currency == "USD" && b.Budget.MaxAge > 0 &&
+		paperaccount.ID.MatchString(b.PolicyVersion) && paperaccount.ID.MatchString(b.StockBookID) &&
+		paperaccount.ID.MatchString(b.BrokerAccountID) && paperaccount.ID.MatchString(b.KalshiBookID) &&
+		paperaccount.ID.MatchString(b.KalshiSleeveID) && b.StockBookID != b.KalshiBookID && b.BrokerAccountID != b.KalshiBookID
+}
+
 // History shares the account and trial fences even when marks are too old
 // for a current capital snapshot.
 func (r *PortfolioReadback) readBooks(ctx context.Context, store PortfolioReader) (storage.PositionBook, error) {
 	b, at := r.Binding, r.At
-	if store == nil || at.IsZero() || b.Budget.Currency != "USD" || b.Budget.MaxAge <= 0 ||
-		!paperaccount.ID.MatchString(b.PolicyVersion) || !paperaccount.ID.MatchString(b.StockBookID) ||
-		!paperaccount.ID.MatchString(b.BrokerAccountID) || !paperaccount.ID.MatchString(b.KalshiBookID) ||
-		!paperaccount.ID.MatchString(b.KalshiSleeveID) || b.StockBookID == b.KalshiBookID || b.BrokerAccountID == b.KalshiBookID {
+	if store == nil || at.IsZero() || !b.valid() {
 		return storage.PositionBook{}, errors.New("invalid main paper portfolio binding")
 	}
 	s, err := store.CappedBook(ctx, b.StockBookID)
