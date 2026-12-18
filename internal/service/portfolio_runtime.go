@@ -27,6 +27,8 @@ type PortfolioRuntimeStore interface {
 // PortfolioSchedule pins one owner and a half-open entry window for the process.
 // Protection, when enabled, runs even outside this window.
 type PortfolioSchedule struct {
+	Screen       *PortfolioScreen     `json:",omitempty"`
+	Recurrence   *PortfolioRecurrence `json:",omitempty"`
 	Binding      PortfolioBinding
 	Policy       portfolio.Policy
 	Interval     time.Duration
@@ -41,6 +43,7 @@ type PortfolioSchedule struct {
 // PortfolioInbox carries references and estimates, never account selectors.
 // Dispatch requests a preview. Only an independent owner policy or grant can authorize it.
 type PortfolioInbox struct {
+	Screen    []PortfolioInput `json:",omitempty"`
 	Stocks    []PortfolioStockSignal
 	Kalshi    []PortfolioKalshiSignal
 	Estimates []PortfolioEstimate
@@ -67,6 +70,7 @@ type PortfolioGrant struct {
 
 // PortfolioStatus omits account identifiers, credentials and raw failure details.
 type PortfolioStatus struct {
+	Screening                 *ScreenStatus `json:",omitempty"`
 	Review, Protection, Entry string
 	ReviewedAt, ProtectedAt   time.Time
 	Preview                   *PortfolioGrant
@@ -75,6 +79,7 @@ type PortfolioStatus struct {
 
 // PortfolioRuntime runs a single serial reviewer and an independent protector.
 type PortfolioRuntime struct {
+	screen    *marketScreen
 	schedule  PortfolioSchedule
 	trader    *alpaca.PaperTrader
 	recipes   map[string]kalshi.Recipe
@@ -104,13 +109,13 @@ func NewStandingPortfolioRuntime(s PortfolioSchedule, trader *alpaca.PaperTrader
 
 func newPortfolioRuntime(s PortfolioSchedule, trader *alpaca.PaperTrader, inbox func() (PortfolioInbox, error), grant func() (PortfolioGrant, error), policy func() (StandingPolicy, error)) (*PortfolioRuntime, error) {
 	b := s.Binding
-	if s.AutoDispatch && policy == nil || s.Reevaluate && !s.Protect ||
+	if s.Recurrence != nil && (!s.validRecurrence() || !s.AutoDispatch) || s.Screen != nil && (!s.validScreen() || inbox != nil) || s.AutoDispatch && policy == nil || s.Reevaluate && !s.Protect ||
 		s.Discovery != nil && (inbox != nil || !s.Discovery.valid() || grant != nil || policy != nil && !s.AutoDispatch) ||
 		s.Sizing != nil && (trader == nil || !s.Sizing.valid()) ||
 		!b.valid() || s.Policy.ID != b.PolicyVersion || s.Policy.Budget != b.Budget ||
 		s.Interval < time.Second || s.Interval > time.Minute || b.Budget.ReserveMicros < 0 || b.Budget.StockLimitMicros < 0 || b.Budget.KalshiLimitMicros < 0 ||
 		trader != nil && (!s.Protect || trader.PaperAccountID() != b.BrokerAccountID) ||
-		(grant != nil || policy != nil) && (!s.Protect || s.Start.IsZero() || !s.End.After(s.Start) || inbox == nil && s.Discovery == nil || b.Budget.StockLimitMicros > 0 && trader == nil) {
+		(grant != nil || policy != nil) && (!s.Protect || s.Start.IsZero() || !s.End.After(s.Start) || inbox == nil && s.Discovery == nil && s.Screen == nil || b.Budget.StockLimitMicros > 0 && trader == nil) {
 		return nil, errRuntime
 	}
 	registry, err := kalshi.DefaultRecipeRegistry()
@@ -125,13 +130,16 @@ func newPortfolioRuntime(s PortfolioSchedule, trader *alpaca.PaperTrader, inbox 
 		}
 		w.recipes[id] = recipe
 	}
+	if s.Screen != nil {
+		w.screen = newMarketScreen(trader)
+	}
 	if s.Protect {
 		w.status.Protection = "starting"
 	}
 	return w, nil
 }
 
-// Run waits for both loops to stop before the database or journal closes.
+// Run waits for every worker to stop before the database or journal closes.
 func (w *PortfolioRuntime) Run(ctx context.Context, store PortfolioRuntimeStore, clock Clock) {
 	var workers sync.WaitGroup
 	loop := func(step func(context.Context, PortfolioRuntimeStore, func() time.Time)) {
@@ -145,7 +153,14 @@ func (w *PortfolioRuntime) Run(ctx context.Context, store PortfolioRuntimeStore,
 	if w.schedule.Protect {
 		workers.Go(func() { loop(w.protect) })
 	}
-	loop(w.review)
+	if w.screen != nil {
+		workers.Go(func() { w.screen.research(ctx, store, w.screen.broker, w.schedule, clock) })
+		workers.Go(func() { w.screen.scan(ctx, w.screen.broker, w.schedule, clock) })
+		workers.Go(func() { w.screen.daily(ctx, store, w.schedule, clock) })
+		w.screen.reviews(ctx, func() { w.review(ctx, store, clock.Now) })
+	} else {
+		loop(w.review)
+	}
 	workers.Wait()
 }
 
@@ -212,18 +227,22 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 		return
 	}
 	trigger := ShadowTimer
-	if w.lastInbox != digest && (w.inbox != nil || s.Discovery != nil) {
+	if w.lastInbox != digest && (w.inbox != nil || s.Discovery != nil || s.Screen != nil) {
 		trigger = ShadowEvent
 	}
-	limits, err := w.limits(ctx)
+	limits, err := w.reviewLimits(ctx, source, in)
 	if err != nil {
 		return
 	}
 	var current *PortfolioInbox
-	if s.Discovery != nil {
+	if s.Discovery != nil || s.Screen != nil {
 		current = &in
 	}
-	r, err := reviewPortfolio(ctx, store, s.Binding, "review-"+rand.Text(), trigger, at, limits, w.recipes, current)
+	id := "review-" + rand.Text()
+	if w.screen != nil {
+		id = screenReviewID(at)
+	}
+	r, err := reviewPortfolio(ctx, store, s.Binding, id, trigger, at, limits, w.recipes, current)
 	if err != nil || r.Problem != "" {
 		return
 	}
@@ -233,7 +252,7 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 	var automatic StandingPolicy
 	if s.AutoDispatch {
 		entry = "paused"
-		if at.Before(s.Start) || !at.Before(s.End) {
+		if _, _, ok := s.window(at, ""); !ok {
 			return
 		}
 		automatic, err = w.standing()
@@ -280,7 +299,7 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 			return
 		}
 		b := s.Binding
-		limited := standingStore{PortfolioRuntimeStore: store, policy: policy, version: r.Snapshot.ReservationVersion, cost: mustAllocation(r.Plan, d.OpportunityID).CostMicros}
+		limited := standingStore{at: at, PortfolioRuntimeStore: store, policy: policy, version: r.Snapshot.ReservationVersion, cost: mustAllocation(r.Plan, d.OpportunityID).CostMicros}
 		rows, err := store.PortfolioReservations(ctx, b.Budget.ID, b.StockBookID, b.KalshiBookID, nil)
 		if err != nil || !limited.fits(rows) {
 			entry = "refused"
@@ -327,7 +346,7 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 			return errRuntime
 		}
 		if s.Sizing != nil {
-			fresh, err := w.limits(ctx)
+			fresh, err := w.reviewLimits(ctx, source, in)
 			if err != nil || !reflect.DeepEqual(fresh, original.Policy) {
 				return errRuntime
 			}
@@ -336,15 +355,19 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 		if err != nil || current != grant {
 			return errRuntime
 		}
+		if w.screen != nil && !w.screen.current(ctx, w.screen.broker, original, d) {
+			return errRuntime
+		}
 		t := now().UTC()
 		if !t.Before(d.Terms.ExpiresAt) {
 			return errRuntime
 		}
 		w.mu.Lock()
 		defer w.mu.Unlock()
+		_, _, open := s.window(t, d.Plan.Market.Venue)
 		age := t.Sub(w.status.ProtectedAt)
 		if w.status.Protection != "healthy" || age < 0 || age > 2*s.Interval ||
-			t.Before(s.Start) || !t.Before(s.End) || t.Before(original.Snapshot.At) || t.Sub(original.Snapshot.At) > s.Binding.Budget.MaxAge {
+			!open || t.Before(original.Snapshot.At) || t.Sub(original.Snapshot.At) > s.Binding.Budget.MaxAge {
 			return errRuntime
 		}
 		return ctx.Err()
@@ -407,6 +430,9 @@ func (w *PortfolioRuntime) register(mux *http.ServeMux, token string, store Port
 		w.mu.Lock()
 		status := w.status
 		w.mu.Unlock()
+		if w.screen != nil {
+			status.Screening = w.screen.status()
+		}
 		if review, err := ReadPortfolioReview(r.Context(), store, w.schedule.Binding, ""); err == nil {
 			status.Allocation = overviewAllocation(review.Plan)
 		}

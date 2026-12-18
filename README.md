@@ -189,6 +189,10 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   can discover finalized signals, size stocks against reported paper capacity,
   prepare the winning order and reassess held positions. Each feature requires
   explicit configuration. Both workers default to off.
+  [Recurring sessions](docs/runbooks/portfolio-service.md#run-a-recurring-market-screen)
+  can screen US equities throughout the regular session and compare fresh
+  candidates with simulated Kalshi proposals. The market screen uses one
+  rule across many symbols and records its inputs in each retained review.
   A [shared paper account](docs/runbooks/portfolio-service.md#share-an-alpaca-paper-account)
   can host a separately capped main book alongside a scheduled cash book.
   The two books keep distinct order journals and symbols.

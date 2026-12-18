@@ -100,13 +100,16 @@ type PaperOrder struct {
 // PaperTrader uses a private, process-locked journal to fence submission retries.
 // Its endpoint is fixed to Alpaca paper; the market-read Client remains read-only.
 type PaperTrader struct {
-	credentials PaperCredentials
-	account     string
-	journal     *Journal
-	http        *http.Client
-	origin      string
-	gate        chan struct{}
-	optionReply *optionPendingReply
+	credentials  PaperCredentials
+	account      string
+	journal      *Journal
+	http         *http.Client
+	origin       string
+	marketOrigin string
+	quoteBudget  portfolioQuoteBudget
+	now          func() time.Time
+	gate         chan struct{}
+	optionReply  *optionPendingReply
 }
 
 // PaperAccountID reports the explicitly bound expected paper account identity.
@@ -257,7 +260,7 @@ func NewPaperTrader(c PaperCredentials, account string, j *Journal) (*PaperTrade
 	if !c.valid() || !paperID.MatchString(account) || j == nil {
 		return nil, errors.New("paper trader requires one credential mode, account ID and journal")
 	}
-	return &PaperTrader{credentials: c, account: account, journal: j, origin: paperOrigin, gate: make(chan struct{}, 1), http: newPaperHTTP()}, nil
+	return &PaperTrader{credentials: c, account: account, journal: j, origin: paperOrigin, marketOrigin: "https://data.alpaca.markets", now: time.Now, gate: make(chan struct{}, 1), http: newPaperHTTP()}, nil
 }
 
 var paperID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)

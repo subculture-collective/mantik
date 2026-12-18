@@ -47,6 +47,14 @@ func winnerInstruction(ctx context.Context, store PortfolioRuntimeStore, row Por
 		MaxHolding: rule.MaxHolding, MaxQuoteAge: p.MaxQuoteAge, MaxSignalAge: p.MaxEvidenceAge}
 	d := PortfolioDispatch{OpportunityID: o.ID, Sleeve: rule.Sleeve, Terms: dispatchTerms(p)}
 	switch {
+	case row.Screen != nil:
+		if !row.screenValid(at) || policy.Schedule.Screen == nil || !policy.Schedule.Screen.approves(*row.Screen) {
+			return PortfolioDispatch{}, errPortfolioDispatch
+		}
+		plan.Market = pr.Market{Venue: "stock", Instrument: o.Market.Instrument, Side: "long"}
+		plan.TargetMicros = row.Screen.target()
+		plan.MaxHolding = min(plan.MaxHolding, row.Screen.Model.MaxHolding, plan.ExitBy.Sub(p.ProposedAt))
+		d.Session = row.Screen.Session
 	case row.Signal.Stock != nil:
 		c := *row.Signal.Stock
 		src, err := store.PaperDecisionSources(ctx, c.ID, evaluateOwnedPaperDecision)
@@ -121,8 +129,19 @@ func portfolioSession(ctx context.Context, store PortfolioRuntimeStore, registra
 }
 
 func (w *PortfolioRuntime) inputs(ctx context.Context, store PortfolioRuntimeStore, at time.Time) (PortfolioInbox, error) {
+	var out PortfolioInbox
 	if d := w.schedule.Discovery; d != nil {
-		return discoverPortfolio(ctx, store, w.schedule, *d, at)
+		var err error
+		out, err = discoverPortfolio(ctx, store, w.schedule, *d, at)
+		if err != nil {
+			return PortfolioInbox{}, err
+		}
+	}
+	if w.screen != nil {
+		out.Screen = w.screen.inputs(at, w.schedule)
+	}
+	if w.schedule.Discovery != nil || w.screen != nil {
+		return out, nil
 	}
 	if w.inbox != nil {
 		return w.inbox()
@@ -131,7 +150,9 @@ func (w *PortfolioRuntime) inputs(ctx context.Context, store PortfolioRuntimeSto
 }
 
 func (w *PortfolioRuntime) limits(ctx context.Context) (portfolio.Policy, error) {
-	s := w.schedule
+	return w.size(ctx, w.schedule)
+}
+func (w *PortfolioRuntime) size(ctx context.Context, s PortfolioSchedule) (portfolio.Policy, error) {
 	if s.Sizing == nil {
 		return s.Policy, nil
 	}
@@ -146,6 +167,9 @@ func (w *PortfolioRuntime) limits(ctx context.Context) (portfolio.Policy, error)
 }
 
 func (in PortfolioInbox) includes(s PortfolioSignal) bool {
+	if slices.ContainsFunc(in.Screen, func(i PortfolioInput) bool { return reflect.DeepEqual(i.Signal, s) }) {
+		return true
+	}
 	if s.Stock != nil {
 		return slices.ContainsFunc(in.Stocks, func(row PortfolioStockSignal) bool { return row.DecisionID == s.Stock.ID })
 	}
@@ -155,5 +179,5 @@ func (in PortfolioInbox) includes(s PortfolioSignal) bool {
 }
 
 func (in PortfolioInbox) includesEstimate(c PortfolioEstimate) bool {
-	return slices.ContainsFunc(in.Estimates, func(e PortfolioEstimate) bool { return reflect.DeepEqual(e, c) })
+	return slices.ContainsFunc(in.Screen, func(i PortfolioInput) bool { return reflect.DeepEqual(i.Estimate, &c) }) || slices.ContainsFunc(in.Estimates, func(e PortfolioEstimate) bool { return reflect.DeepEqual(e, c) })
 }

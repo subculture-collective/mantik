@@ -95,16 +95,28 @@ func dispatchTerms(p tp.Proposal) ShadowTerms {
 
 func dispatchStockReview(ctx context.Context, store PortfolioRuntimeStore, r PortfolioReview, d PortfolioDispatch) (StockReview, error) {
 	in, err := dispatchInput(r, d)
-	if err != nil || in.Signal.Stock == nil {
-		return StockReview{}, errPortfolioDispatch
-	}
-	src, err := store.PaperDecisionSources(ctx, in.Signal.Stock.ID, evaluateOwnedPaperDecision)
 	if err != nil {
 		return StockReview{}, err
 	}
-	signal, err := ShadowStock(src.Decision, src.Basis.Strategy, dispatchTerms(in.Signal.Proposal))
-	if err != nil || signal.proposal != in.Signal.Proposal {
-		return StockReview{}, errPortfolioDispatch
+	result := StockReview{OpportunityID: d.OpportunityID, Sleeve: d.Sleeve, Session: d.Session, Plan: d.Plan}
+	if in.Screen != nil {
+		if !in.screenValid(r.Snapshot.At) || d.Session != in.Screen.Session {
+			return StockReview{}, errPortfolioDispatch
+		}
+		result.screen = &in
+	} else {
+		if in.Signal.Stock == nil {
+			return StockReview{}, errPortfolioDispatch
+		}
+		src, err := store.PaperDecisionSources(ctx, in.Signal.Stock.ID, evaluateOwnedPaperDecision)
+		if err != nil {
+			return StockReview{}, err
+		}
+		signal, err := ShadowStock(src.Decision, src.Basis.Strategy, dispatchTerms(in.Signal.Proposal))
+		if err != nil || signal.proposal != in.Signal.Proposal {
+			return StockReview{}, errPortfolioDispatch
+		}
+		result.Strategy = src.Basis.Strategy
 	}
 	shadow := ShadowReview{Trigger: r.Trigger, At: r.Snapshot.At, Policy: r.Policy, Owners: r.Owners}
 	for _, row := range r.Inputs {
@@ -112,16 +124,13 @@ func dispatchStockReview(ctx context.Context, store PortfolioRuntimeStore, r Por
 			continue
 		}
 		s := ShadowSignal{proposal: row.Signal.Proposal, postOnly: row.Signal.Proposal.PostOnly}
-		if row.Signal.Proposal.Opportunity.ID == d.OpportunityID {
-			s = signal
-		}
 		shadow.Deliveries = append(shadow.Deliveries, ShadowDelivery{Signal: s, ReceivedAt: row.Signal.ReceivedAt})
 		shadow.Quotes = append(shadow.Quotes, row.Quote)
 		shadow.Costs = append(shadow.Costs, ShadowCost{Observation: row.Estimate.Observation, SourceID: row.Estimate.SourceID, QuoteID: row.Estimate.QuoteID,
 			Basis: row.Estimate.Basis, NetEdgeBPS: row.Estimate.NetEdgeBPS, FeeBoundMicros: *row.Estimate.FeeBoundMicros})
 	}
-	return StockReview{ShadowReview: shadow,
-		OpportunityID: d.OpportunityID, Sleeve: d.Sleeve, Strategy: src.Basis.Strategy, Session: d.Session, Plan: d.Plan}, nil
+	result.ShadowReview = shadow
+	return result, nil
 }
 
 // checkDispatchStockCurrent rejects a newer winning quote before either the
@@ -129,6 +138,9 @@ func dispatchStockReview(ctx context.Context, store PortfolioRuntimeStore, r Por
 // hash so a wall-clock change cannot turn one reviewed entry into another.
 func checkDispatchStockCurrent(ctx context.Context, store PortfolioRuntimeStore, r PortfolioReview, d PortfolioDispatch, at time.Time) error {
 	in, err := dispatchInput(r, d)
+	if err == nil && in.Screen != nil && d.authorize != nil && in.screenValid(at) {
+		return nil
+	}
 	if err != nil || in.Signal.Stock == nil || in.Estimate == nil || in.Estimate.FeeBoundMicros == nil {
 		return errPortfolioDispatch
 	}
@@ -184,7 +196,7 @@ func preparePortfolioDispatch(ctx context.Context, store PortfolioRuntimeStore, 
 		return "", err
 	}
 	switch {
-	case in.Signal.Stock != nil:
+	case in.Signal.Stock != nil || in.Screen != nil:
 		if trader == nil || instruction.Session.InputID == "" || instruction.Plan.Market.Venue != "stock" {
 			return "", errPortfolioDispatch
 		}
@@ -238,7 +250,7 @@ func dispatchPortfolio(ctx context.Context, store PortfolioRuntimeStore, review 
 		return err
 	}
 	switch {
-	case in.Signal.Stock != nil:
+	case in.Signal.Stock != nil || in.Screen != nil:
 		s := StockSupervisor{Enabled: true, Store: store, Binding: review.Snapshot.Binding, Trader: trader, Now: now,
 			Current: func(context.Context) (StockReview, error) {
 				return dispatchStockReview(ctx, store, review, instruction)

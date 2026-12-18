@@ -28,6 +28,8 @@ amounts as integer millionths of a dollar.
 | `Binding` | The explicit [budget, policy version and two account bindings](../reference/portfolio-capital.md). Supply the reserve and both venue limits even when zero. Use one promoted Kalshi sleeve without a recipe. Never run the ordinary Kalshi cycle on the same book. |
 | `Policy` | The [allocation policy](../reference/portfolio-allocation.md) with the same budget and version, comparison basis, remaining risk and strategy, group and instrument limits. Instrument keys use venue/symbol. |
 | `Interval` | Between 1 and 60 seconds in nanoseconds. Each loop waits this long after a pass. Choose an interval shorter than the expected entry and quote lifetimes. |
+| `Recurrence` | Optional New York [daily sessions](../reference/portfolio-sessions.md) within the approved outer dates. Requires automatic dispatch. |
+| `Screen` | Optional [market screen](#run-a-recurring-market-screen) with account sizing, automatic dispatch and independent protection every 5–15 seconds. |
 | `InboxFile` | Optional path to the current finalized signals, estimates and one requested dispatch. Omit when using native discovery. |
 | `Discovery` | Optional native source rules for [finalized decisions and forecasts](../reference/portfolio-allocation.md#continuous-discovery). |
 | `Sizing` | Optional [stock limits](../reference/portfolio-capital.md#account-relative-stock-limits) tied to fresh broker equity and available cash. Requires the bound Alpaca paper trader. |
@@ -167,6 +169,68 @@ Retain the approved file privately with the session record.
 The exact-grant procedure below remains available with an inbox and both
 `Discovery` and `AutoDispatch` omitted. Native discovery can also run for
 observation alone with both approval paths and `AutoDispatch` omitted.
+
+## Run a recurring market screen
+
+Use the existing main paper binding. Confirm the stock book, its parent,
+the simulated sleeve, pending orders and cash agree before switching.
+Keep the standing file absent during setup. Removing that file pauses
+new commitments while protection continues.
+
+1. Set the outer `Start` and `End` and enable `Recurrence.stock`.
+   Add `Recurrence.kalshi` and `Discovery.Kalshi` for continuous simulated
+   review of eligible contracts. Use the same comparison basis on both
+   venues. Leave `Discovery.Stocks`, `InboxFile` and `GrantFile` unset.
+2. Set `Protect`, `Reevaluate` and `AutoDispatch` to true. Set `Interval`
+   to 10000000000 for ten seconds between protection passes. Supply
+   `CredentialsFile`, `Journal`, `StandingFile` and the cash-only `Sizing`
+   limits described above. Existing balances and budget fences still apply.
+3. In `Screen.Models`, specify one to four distinct
+   [daily templates](../reference/portfolio-models.md). Declare each
+   strategy ID in both `Policy.Strategies` and the sorted
+   `Sizing.StockStrategies`. The standing rule version is
+   `stock-daily-model-v1`. The owner pins the entire model configuration
+   through the schedule. Use a distinct plan version when changing it.
+4. Supply `Screen.StockLimitMicros` per stock and, when enabled,
+   `Screen.ContractLimitMicros` per contract market. The screen applies
+   stricter instrument restrictions first, then the account-relative
+   ceilings. It screens SPY but leaves its orders to the scheduled book.
+   The request is at most one share. The allocator can reduce it to a
+   fraction on eligible listings. Existing limits and the stock minimum
+   can leave cash idle.
+5. For daily performance reporting, supply one
+   [feedback policy](../../internal/service/portfolio_feedback.go) per
+   strategy in `Screen.Feedback`. Match the books, sleeves and versions,
+   set `DeclaredAt` to the schedule start and keep each feedback cap within
+   its allocation limit. The report is advisory.
+6. Check authenticated `GET /v1/portfolio-runtime` before installing the
+   matching standing policy. Confirm healthy protection and current clocks.
+   `Screening` reports the universe, evaluated and qualified asset counts,
+   last sweep, usable quote count, failed batches and candidates. A closed
+   stock market, missing history, no eligible models and a failed read
+   have distinct statuses. An absent or stale quote cannot authorize entry.
+   `Screening.Daily` reports reviewed results and suggested future caps.
+
+The service refreshes models hourly and again at 09:00 New York time.
+It [reads IEX quotes](../reference/portfolio-market-feed.md) in rotating
+batches during regular hours. Each review compares up to 64 fresh stock
+candidates by net edge with eligible simulated contracts. A new candidate
+wakes the reviewer, with a five-second minimum wait between passes and
+a 30-second timer when quiet. One winner can proceed per review. The
+service rechecks account capacity and the winning stock quote before
+submission. An advancing quote must still support the original ask,
+displayed size, bid and estimated edge. A change in executable price
+requires a new review.
+
+Every completed comparison appends the finalized stock evidence, estimate
+and allocation together. The active candidate set expires in memory.
+Archived comparisons remain addressable by review ID. A restart rebuilds
+the screen from source data and keeps prior claims charged. Each strategy
+can reserve a given asset once per session. Position protection reads
+held bids separately, even when the research worker is unavailable.
+A bid halfway from the entry ask to the stop weakens the thesis and can
+request one cumulative half trim. Stops, targets, deadlines and any
+pending reductions still take priority.
 
 ## Review and release a decision
 

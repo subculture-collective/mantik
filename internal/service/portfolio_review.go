@@ -51,6 +51,7 @@ type PortfolioEstimate struct {
 
 // PortfolioInput is the exact information available for one allocation.
 type PortfolioInput struct {
+	Screen   *ScreenEvidence `json:",omitempty"`
 	Signal   PortfolioSignal
 	Quote    tp.Quote
 	Kalshi   *kalshi.EntryEvidence
@@ -345,6 +346,17 @@ func reviewPortfolio(ctx context.Context, store PortfolioReviewStore, b Portfoli
 			}
 		}
 		r.Inputs = append(r.Inputs, input)
+	}
+	if current != nil {
+		for _, input := range current.Screen {
+			if !input.screenValid(at) {
+				return none, errReview
+			}
+			if claims.ByOpportunity[input.Signal.Proposal.Opportunity.ID].Status != "" {
+				input.Problem = "already_committed"
+			}
+			r.Inputs = append(r.Inputs, input)
+		}
 	}
 	r.Plan, err = r.allocate()
 	if err != nil {

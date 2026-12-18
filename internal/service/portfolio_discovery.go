@@ -202,6 +202,13 @@ func discoverPortfolio(ctx context.Context, store PortfolioRuntimeStore, s Portf
 					continue
 				}
 			}
+			if s.Recurrence != nil {
+				expires, active := s.entryExpiry(at, terms.ExpiresAt, "kalshi")
+				if !active {
+					continue
+				}
+				terms.ExpiresAt = expires
+			}
 			forecast, ok := kalshiDiscoveryForecast(forecasts, row.Decision.Intents[0].Order.MarketTicker, evidence.CloseTime, *d.Kalshi, at)
 			if !ok {
 				continue

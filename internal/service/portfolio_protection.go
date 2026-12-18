@@ -4,13 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
+	"slices"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/kalshi"
 	pr "git.subcult.tv/subculture-collective/mantik/internal/positionreview"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 )
 
 var errPortfolioProtection = errors.New("portfolio protection unavailable")
@@ -39,6 +44,7 @@ func protectPortfolioWithTheses(ctx context.Context, store PortfolioRuntimeStore
 		return err
 	}
 
+	bids := screenBids(ctx, store, b, bindings, trader, now)
 	var failures []error
 	for _, position := range bindings {
 		switch {
@@ -47,7 +53,7 @@ func protectPortfolioWithTheses(ctx context.Context, store PortfolioRuntimeStore
 				failures = append(failures, fmt.Errorf("protect %s: %w", position.ID(), errPortfolioProtection))
 				continue
 			}
-			if err := protectBoundStock(ctx, store, b, trader, now, position, reassess); err != nil {
+			if err := protectBoundStock(ctx, store, b, trader, now, position, reassess, bids); err != nil {
 				failures = append(failures, fmt.Errorf("protect %s: %w", position.ID(), err))
 			}
 		case position.Plan.Market.Venue == "kalshi" && position.Book == b.KalshiBookID && position.Sleeve == b.KalshiSleeveID:
@@ -59,7 +65,7 @@ func protectPortfolioWithTheses(ctx context.Context, store PortfolioRuntimeStore
 	return errors.Join(failures...)
 }
 
-func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, trader *alpaca.PaperTrader, now func() time.Time, position pr.Binding, reassess bool) error {
+func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, trader *alpaca.PaperTrader, now func() time.Time, position pr.Binding, reassess bool, bids map[string]pr.Quote) error {
 	supervisor := StockSupervisor{Store: store, Binding: b, Trader: trader, Now: now}
 	at := now().UTC()
 	history, err := store.ReviewPosition(ctx, position, 0, nil)
@@ -69,13 +75,29 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 	if history.Binding != position || len(history.Records) == 0 {
 		return pr.ErrHistory
 	}
-	bid, hasBid := latestStockProtectionBid(ctx, store, b, position, at)
+	screen := strings.HasPrefix(position.ID(), "screen-")
+	pos := history.Records[len(history.Records)-1].Position
+	if screen && pos.Open() == 0 && pos.Entered == position.StockNanos {
+		return nil
+	}
+	bid, hasBid := bids[position.Plan.Market.Instrument]
+	if !screen {
+		bid, hasBid = latestStockProtectionBid(ctx, store, b, position, at)
+	}
 	marks := protectionMarks(position, bid, hasBid)
 	if !hasBid {
 		// A retained mark is enough to reconcile the native journal and cancel
 		// a stale entry; it is never passed as executable sale pricing.
 		stale, found := retainedProtectionBid(history)
 		marks = protectionMarks(position, stale, found)
+	}
+	if len(bids) > 0 {
+		if marks == nil {
+			marks = map[string]string{}
+		}
+		for _, q := range bids {
+			marks[q.Market.Instrument] = big.NewRat(q.BidMicros, 1_000_000).FloatString(6)
+		}
 	}
 	_, syncErr := supervisor.Sync(ctx, position, marks)
 	history, err = store.ReviewPosition(ctx, position, 0, nil)
@@ -90,7 +112,12 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 	// while this review supplies the latest retained bid to turn a due stop,
 	// target, invalidation, or deadline into a covered request.
 	tick := protectionTick(history, bid, now().UTC())
-	if reassess {
+	if reassess && screen && tick.Bid.ID != "" {
+		signal := screenThesis(position, tick.Bid)
+		if freshThesisSignal(history, signal, tick.At) {
+			tick.Signal = signal
+		}
+	} else if reassess && !screen {
 		if signal, ok := latestStockThesisSignal(ctx, store, b, position, tick.At); ok && freshThesisSignal(history, signal, tick.At) {
 			tick.Signal = signal
 		}
@@ -106,6 +133,16 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 		return errors.Join(syncErr, err)
 	}
 	_, err = supervisor.Protect(ctx, position, marks, func(ctx context.Context) (pr.Quote, error) {
+		if screen {
+			fresh, ok := screenBids(ctx, store, b, []pr.Binding{position}, trader, now)[position.Plan.Market.Instrument]
+			if !ok {
+				return pr.Quote{}, errStockProtection
+			}
+			if fresh.ID == bid.ID {
+				return bid, nil
+			}
+			return fresh, nil
+		}
 		fresh, ok := latestStockProtectionBid(ctx, store, b, position, now().UTC())
 		if !ok {
 			return pr.Quote{}, errStockProtection
@@ -329,4 +366,58 @@ func protectionMarks(position pr.Binding, bid pr.Quote, available bool) map[stri
 		return nil
 	}
 	return map[string]string{position.Plan.Market.Instrument: new(big.Rat).SetFrac(big.NewInt(bid.BidMicros), big.NewInt(1_000_000)).FloatString(6)}
+}
+
+// Fetch held-side quotes independently from research, ranking and entry
+// authority. A down scanner cannot suppress cancellation or protective exits.
+func screenBids(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, positions []pr.Binding, broker screenBroker, now func() time.Time) map[string]pr.Quote {
+	wanted := map[string]pr.Binding{}
+	for _, p := range positions {
+		if p.Book != b.StockBookID || !strings.HasPrefix(p.ID(), "screen-") || p.Plan.Market.Venue != "stock" {
+			continue
+		}
+		h, err := store.ReviewPosition(ctx, p, 0, nil)
+		if err != nil || len(h.Records) == 0 {
+			continue
+		}
+		pos := h.Records[len(h.Records)-1].Position
+		if pos.Open() > 0 || pos.Entered < p.StockNanos {
+			wanted[p.Plan.Market.Instrument] = p
+		}
+	}
+	bids := map[string]pr.Quote{}
+	if trader, ok := broker.(*alpaca.PaperTrader); broker == nil || ok && trader == nil {
+		return bids
+	}
+	local := exchangecalendar.NewYork(now())
+	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
+	if len(wanted) == 0 || exchangecalendar.PhaseAt(now()) != exchangecalendar.Regular || nyseEarlyClose(day) && local.Hour() >= 13 {
+		return bids
+	}
+	for batch := range slices.Chunk(slices.Sorted(maps.Keys(wanted)), alpaca.MaxPortfolioQuoteSymbols) {
+		quotes, err := broker.PortfolioQuotes(ctx, batch)
+		if err != nil {
+			continue
+		}
+		for _, q := range quotes {
+			p, ok := wanted[q.Symbol]
+			at := now().UTC()
+			if !ok || q.ReceivedAt.After(at) || q.ObservedAt.After(q.ReceivedAt) || at.Sub(q.ObservedAt) > p.Plan.MaxQuoteAge || q.BidCents <= 0 {
+				continue
+			}
+			id := workerplan.Hash([]any{q.Symbol, q.ObservedAt, q.BidCents, q.BidSize})
+			bids[q.Symbol] = pr.Quote{Market: p.Plan.Market, BidMicros: q.BidCents * 10000, Evidence: pr.Evidence{ID: id, ObservedAt: q.ObservedAt, AvailableAt: q.ReceivedAt}}
+		}
+	}
+	return bids
+}
+
+func screenThesis(p pr.Binding, q pr.Quote) pr.Signal {
+	state := "intact"
+	if q.BidMicros <= p.Plan.StopMicros {
+		state = "invalidated"
+	} else if q.BidMicros <= p.Plan.StopMicros+(p.Decision.Quote.AskMicros-p.Plan.StopMicros)/2 {
+		state = "weakened"
+	}
+	return pr.Signal{Evidence: pr.Evidence{ID: "thesis-" + q.ID, ObservedAt: q.ObservedAt, AvailableAt: q.AvailableAt}, PlanVersion: p.Plan.Version, ThesisID: p.Plan.ThesisID, State: state}
 }

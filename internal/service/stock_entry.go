@@ -23,6 +23,7 @@ var errStockEntry = errors.New("stock entry disabled, stale or inconsistent")
 // At pins the evaluation being authorized. Deliveries come from ShadowStock
 // or ShadowKalshi. Session is the retained exchange session, including early close.
 type StockReview struct {
+	screen *PortfolioInput
 	ShadowReview
 	OpportunityID, Sleeve string
 	Strategy              paperstrategy.Record
@@ -44,7 +45,7 @@ type StockEntry struct {
 func (r StockReview) entry(read PortfolioReadback, journal string, now time.Time) (StockEntry, error) {
 	b := read.Binding
 	if r.At.UTC() != read.At || r.At.After(now) || r.Policy.ID != b.PolicyVersion || r.Policy.Budget != b.Budget ||
-		(r.Trigger != ShadowEvent && r.Trigger != ShadowTimer) || r.Strategy.Validate() != nil || !paperaccount.ID.MatchString(r.Sleeve) ||
+		(r.Trigger != ShadowEvent && r.Trigger != ShadowTimer) || !paperaccount.ID.MatchString(r.Sleeve) ||
 		len(r.Deliveries) > maxShadowRows || len(r.Quotes) > maxShadowRows || len(r.Costs) > maxShadowRows {
 		return StockEntry{}, errStockEntry
 	}
@@ -67,12 +68,17 @@ func (r StockReview) entry(read PortfolioReadback, journal string, now time.Time
 	d := plan.Decisions[i]
 	p := d.Check.Proposal
 	def := r.Strategy.Command.Definition
+	valid := r.Strategy.Validate() == nil && p.Opportunity.StrategyVersion == r.Strategy.SHA256 && def.ID == p.Opportunity.StrategyID && def.Symbol == p.Opportunity.Market.Instrument &&
+		r.Plan.MaxHolding <= time.Duration(def.Safety.MaxHoldingSeconds)*time.Second && r.Plan.TargetMicros == def.Safety.TargetCents*10_000
+	if i := r.screen; i != nil {
+		valid = i.screenValid(now) && i.Signal.Proposal == p && i.Quote == d.Check.Quote && i.Screen.Session == r.Session &&
+			r.Plan.TargetMicros == i.Screen.target() && r.Plan.MaxHolding <= i.Screen.Model.MaxHolding && dispatchPlanMatches(p, r.Plan)
+	}
 	cost := timing[r.OpportunityID].Cost
 	if (d.Status != "allocated" && d.Status != "reduced") || p.Opportunity.Market.Venue != tradeproposal.AlpacaPaper ||
-		p.Opportunity.StrategyVersion != r.Strategy.SHA256 || def.ID != p.Opportunity.StrategyID || def.Symbol != p.Opportunity.Market.Instrument ||
+		!valid ||
 		cost.ID == "" || cost.AvailableAt.After(read.At) || timing[r.OpportunityID].ReceivedAt.After(read.At) ||
-		r.Plan.MaxHolding <= 0 || r.Plan.MaxHolding > time.Duration(def.Safety.MaxHoldingSeconds)*time.Second ||
-		r.Plan.TargetMicros != def.Safety.TargetCents*10_000 {
+		r.Plan.MaxHolding <= 0 {
 		return StockEntry{}, errStockEntry
 	}
 	// Policy.Instruments has struct keys. Preserve both dimensions in
