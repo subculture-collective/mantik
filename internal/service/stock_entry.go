@@ -89,10 +89,13 @@ func (r StockReview) entry(read PortfolioReadback, journal string, now time.Time
 	if err != nil {
 		return StockEntry{}, err
 	}
-	p.Quantity = d.Quantity
+	funded, ok := d.FundedUnits(d.Check)
+	if !ok {
+		return StockEntry{}, errStockEntry
+	}
 	r.Plan.ExitBy = r.Plan.ExitBy.UTC()
 	position := pr.Binding{Book: b.StockBookID, Sleeve: r.Sleeve, Allocation: journal + "-" + id,
-		Decision: tradeproposal.Evaluate(read.At, p, d.Check.Evidence, d.Check.Quote), Plan: r.Plan}
+		Decision: d.Check, StockNanos: funded, Plan: r.Plan}
 	if _, err := (pr.History{Binding: position}).Advance(pr.Tick{At: read.At}, nil); err != nil {
 		return StockEntry{}, err
 	}
@@ -122,8 +125,7 @@ func (e StockEntry) current(now time.Time, maxAge time.Duration) error {
 func (e StockEntry) order(at time.Time) (account.BookOrder, error) {
 	b := e.Position
 	d := b.Decision
-	q := d.Proposal.Quantity
-	quantity := big.NewRat(q.Units*pr.StockUnitsPerShare+q.Nanos, pr.StockUnitsPerShare)
+	quantity := big.NewRat(b.StockNanos, pr.StockUnitsPerShare)
 	price := big.NewRat(d.Quote.AskMicros, 1_000_000)
 	amount, exact := stockMicros(new(big.Rat).Mul(quantity, price))
 	if !exact || amount != e.Funding.CostMicros-e.Funding.FeeBoundMicros {

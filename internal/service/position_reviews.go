@@ -143,6 +143,10 @@ func stockEffects(h pr.History, s account.CappedState, at time.Time) ([]pr.Effec
 		return nil, pr.ErrHistory
 	}
 	entry := b.EntryID()
+	funded := b.StockNanos
+	if funded == 0 {
+		funded = p.Quantity.Units*pr.StockUnitsPerShare + p.Quantity.Nanos
+	}
 	exits := map[string]account.BookOrder{}
 	for _, r := range h.Records {
 		if r.Request.ID != "" {
@@ -165,7 +169,7 @@ func stockEffects(h pr.History, s account.CappedState, at time.Time) ([]pr.Effec
 				if len(h.Records) == 0 || err != nil || le != nil ||
 					o.Side != "buy" || o.ReduceOnly || o.SleeveID != b.Sleeve ||
 					o.StrategyID != p.Opportunity.StrategyID || o.AllocationID != b.Allocation ||
-					o.Symbol != b.Plan.Market.Instrument || qty != p.Quantity.Units*pr.StockUnitsPerShare+p.Quantity.Nanos ||
+					o.Symbol != b.Plan.Market.Instrument || qty != funded ||
 					!entryTerms(b, o.At, limit) {
 					return nil, pr.ErrHistory
 				}
@@ -183,13 +187,15 @@ func stockEffects(h pr.History, s account.CappedState, at time.Time) ([]pr.Effec
 				return nil, pr.ErrHistory
 			}
 			sources[f.SourceSHA256] = true
+			belowFloor := false
 			if f.OrderID == entry {
 				price, err := scaledDecimal(f.Price, 1_000_000_000)
-				if err != nil || price < p.MinPriceMicros*1000 || price > p.MaxPriceMicros*1000 {
+				belowFloor = price < p.MinPriceMicros*1000
+				if err != nil || belowFloor && b.StockNanos == 0 || price > p.MaxPriceMicros*1000 {
 					return nil, pr.ErrHistory
 				}
 			}
-			effects = append(effects, pr.Effect{ID: f.ID, OrderID: f.OrderID, At: f.At, AvailableAt: c.At, Quantity: qty, Source: f.SourceSHA256})
+			effects = append(effects, pr.Effect{ID: f.ID, OrderID: f.OrderID, At: f.At, AvailableAt: c.At, Quantity: qty, Source: f.SourceSHA256, BelowFloor: belowFloor})
 		case "release", "reject":
 			if _, ok := exits[c.OrderID]; ok {
 				effects = append(effects, pr.Effect{ID: c.ID, OrderID: c.OrderID, At: c.At, AvailableAt: c.At, Terminal: true, Source: c.Kind})

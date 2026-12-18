@@ -38,6 +38,8 @@ type stockFixture struct {
 	journal                 *alpaca.Journal
 	posts, requests, filled atomic.Int32
 	lost, wrongAccount      atomic.Bool
+	fillDelay               time.Duration
+	fillPrice               string
 }
 
 func (f *stockFixture) open(t *testing.T) {
@@ -101,7 +103,7 @@ func newStockFixture(t *testing.T, store stockTestStore) *stockFixture {
 		ShadowReview: ShadowReview{At: at, Trigger: ShadowEvent, Deliveries: []ShadowDelivery{{Signal: signal, ReceivedAt: source}}, Quotes: []tp.Quote{q}, Costs: []ShadowCost{cost},
 			Policy: portfolio.Policy{ID: b.PolicyVersion, Budget: b.Budget, ComparisonBasis: "v1", RemainingRiskMicros: 5_000_000, Strategies: map[string]int64{o.StrategyID: 5_000_000},
 				Instruments: map[portfolio.Instrument]portfolio.InstrumentRule{{Venue: portfolio.Stocks, Symbol: "TEST"}: {LimitMicros: 10_000_000, EntryAllowed: true, Groups: []string{}}}}}}
-	f := &stockFixture{review: r, now: at, root: filepath.Join(t.TempDir(), "paper")}
+	f := &stockFixture{fillPrice: "2", review: r, now: at, root: filepath.Join(t.TempDir(), "paper")}
 	f.Store, f.Binding, f.Enabled = store, b, true
 	f.Now = func() time.Time { return f.now }
 	f.Current = func(context.Context) (StockReview, error) { return f.review, nil }
@@ -138,7 +140,7 @@ func newStockFixture(t *testing.T, store stockTestStore) *stockFixture {
 				if i > 0 {
 					reply(",")
 				}
-				reply(`{"id":"fill-%d","order_id":"venue","symbol":"TEST","qty":"1","price":"2","side":"buy","transaction_time":%q}`, i, at.Add(time.Duration(i+1)*time.Second).Format(time.RFC3339Nano))
+				reply(`{"id":"fill-%d","order_id":"venue","symbol":"TEST","qty":"1","price":%q,"side":"buy","transaction_time":%q}`, i, f.fillPrice, at.Add(f.fillDelay+time.Duration(i+1)*time.Second).Format(time.RFC3339Nano))
 			}
 			reply("]")
 		case "/v2/orders", "/v2/orders:by_client_order_id":
@@ -245,6 +247,9 @@ func stockRecovery(t *testing.T, m stockTestStore) {
 	if err != nil || len(bindings) != 1 {
 		t.Fatal(err, bindings)
 	}
+	if units, ok := f.entry.Funding.FundedUnits(bindings[0].Decision); !ok || units != 2*pr.StockUnitsPerShare || bindings[0].Decision.Proposal.Quantity.Units != 3 {
+		t.Fatal("original proposal and two-share allocation cannot be replayed together")
+	}
 	wrong := f.StockSupervisor
 	journal, err := alpaca.OpenJournal(filepath.Join(t.TempDir(), "wrong"))
 	if err != nil {
@@ -269,6 +274,19 @@ func stockRecovery(t *testing.T, m stockTestStore) {
 		h, err := f.Sync(ctx, bindings[0], map[string]string{"TEST": "2"})
 		if err != nil || len(h.Records) != int(n)+1 || h.Records[n].Position.Entered != int64(n)*pr.StockUnitsPerShare {
 			t.Fatal(err, h)
+		}
+		b := bindings[0]
+		state, err := m.CappedBook(ctx, b.Book)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := feedbackPolicy(portfolio.Stocks)
+		o := b.Decision.Proposal.Opportunity
+		p.DeclaredAt, p.Book, p.Sleeve = b.Decision.At, b.Book, b.Sleeve
+		p.StrategyID, p.StrategyVersion = o.StrategyID, o.StrategyVersion
+		got, err := ReviewPaperBudget(f.now, p, storage.PositionBook{Stock: state}, []pr.History{h}, map[string]portfolio.Allocation{b.Allocation: f.entry.Funding})
+		if err != nil || len(got.Positions) != 1 || got.Closed != 0 {
+			t.Fatal("reduced position did not match original allocation", err, got)
 		}
 		c := readReserved(t, m, f.Binding, f.now).Capital.Stocks
 		if c.DeployedMicros != int64(n)*2_000_000 || c.PendingMicros != []int64{0, 2_001_000, 0}[n] || f.posts.Load() != 1 {
@@ -380,5 +398,44 @@ func TestStockSupervisorOutstandingClaimReducesSize(t *testing.T) {
 	}
 	if _, err = f.Route(t.Context()); err == nil || f.requests.Load() != 0 {
 		t.Fatal("reused prior approval", err)
+	}
+}
+
+func TestStockSupervisorOutsidePlan(t *testing.T) {
+	for _, tc := range []struct {
+		name, price string
+		delay       time.Duration
+	}{{"at expiry", "2", 14 * time.Second}, {"below floor", "1.49", 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			stockOutsidePlan(t, tc.price, tc.delay)
+		})
+	}
+}
+
+func stockOutsidePlan(t *testing.T, price string, delay time.Duration) {
+	m := storage.NewMemory()
+	f := newStockFixture(t, m)
+	f.fillDelay, f.fillPrice = delay, price
+	ctx := t.Context()
+	if _, err := f.Route(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.Enabled = false
+	f.filled.Store(1)
+	f.now = f.now.Add(17 * time.Second)
+	b := f.entry.Position
+	marks := map[string]string{"TEST": "2"}
+	h, err := f.Sync(ctx, b, marks)
+	if err != nil || len(h.Records) != 2 {
+		t.Fatal("lost a late broker fill", err)
+	}
+	r := h.Records[1]
+	if r.Position.Entered != pr.StockUnitsPerShare || r.Position.Triggered != pr.EntryOutsidePlan || r.Request.ID != "" {
+		t.Fatal("late fill needs protection without assuming a bid", r)
+	}
+	q := pr.Quote{Market: b.Plan.Market, BidMicros: 1990000, Evidence: pr.Evidence{ID: "updated", ObservedAt: f.now, AvailableAt: f.now}}
+	h, err = ReviewPaperPosition(ctx, m, b, 2, pr.Tick{At: f.now, Bid: q}, marks)
+	if err != nil || h.Records[2].Request.Quantity != pr.StockUnitsPerShare || f.posts.Load() != 1 {
+		t.Fatal("missing covered reduction or duplicate submission", err, h)
 	}
 }

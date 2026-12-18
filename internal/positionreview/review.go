@@ -62,10 +62,11 @@ type Signal struct {
 type Protection string
 
 const (
-	Deadline     Protection = "holding_deadline"
-	Stop         Protection = "stop_loss"
-	Target       Protection = "profit_target"
-	Invalidation Protection = "thesis_invalidated"
+	EntryOutsidePlan Protection = "entry_outside_plan"
+	Deadline         Protection = "holding_deadline"
+	Stop             Protection = "stop_loss"
+	Target           Protection = "profit_target"
+	Invalidation     Protection = "thesis_invalidated"
 )
 
 // Action is a recommendation only.
@@ -136,6 +137,11 @@ func Review(at time.Time, plan Plan, pos Position, bid Quote, signal Signal) Res
 
 	due := pos.Triggered
 	switch due {
+	case EntryOutsidePlan:
+		if plan.Market.Venue != "stock" {
+			return Result{Action: Unavailable, Reason: "invalid_protection"}
+		}
+		priced = priced && !bid.ObservedAt.Before(pos.LastFillAt)
 	case Deadline, Stop, Target, Invalidation:
 		// Already triggered. A later quote or thesis cannot undo it.
 	case "":
