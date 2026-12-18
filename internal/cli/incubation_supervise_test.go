@@ -73,7 +73,7 @@ func TestIncubationSupervisionKeepsSafetyRunningAfterCycleRefusal(t *testing.T) 
 			if available {
 				privateSupervisionJSON(t, quotesPath, quotes)
 			}
-			privateSupervisionJSON(t, configPath, incubationSafetyInput{QuotesFile: quotesPath, Symbols: []string{"SPY"}, Fees: map[string]string{"SPY": "1"}, MaximumHoldingSeconds: 3600, IntervalSeconds: 1})
+			privateSupervisionJSON(t, configPath, incubationSafetyInput{QuotesFile: quotesPath, Symbols: []string{"SPY", "BWET"}, Fees: map[string]string{"SPY": "1", "BWET": "1"}, MaximumHoldingSeconds: 3600, IntervalSeconds: 1})
 			cfg := library.Default(library.Trend)
 			privateSupervisionJSON(t, cyclePath, incubationInput{ID: "refused-cycle", DecidedAt: at.Add(-time.Second), ExecuteAt: at, Quotes: quotes, Strategies: []incubationStrategyInput{{SleeveID: "trend", GateID: "missing-gate", Library: &cfg, Assets: []string{"SPY"}}}})
 			store := &supervisionStore{Memory: storage.NewMemory()}
@@ -114,8 +114,8 @@ func TestIncubationSupervisionKeepsSafetyRunningAfterCycleRefusal(t *testing.T) 
 				if store.gateReads.Load() != 1 || cycles != 1 || broker.fills.Load() < 2 {
 					t.Fatal("entry refusal stopped safety or replayed unchanged input", events, store.gateReads.Load(), broker.fills.Load())
 				}
-			} else if store.gateReads.Load() != 0 || cycles != 0 || broker.fills.Load() != 0 {
-				t.Fatal("missing safety data reached entry or reconciliation", events)
+			} else if store.gateReads.Load() != 0 || cycles != 0 || broker.fills.Load() == 0 {
+				t.Fatal("missing safety data allowed entry or prevented reconciliation", events)
 			}
 		})
 	}

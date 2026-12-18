@@ -115,6 +115,21 @@ func incubationMarks(quotes map[string]account.IncubationQuote) map[string]strin
 	return out
 }
 
+// incubationProtectiveMarks combines fresh execution marks with immutable
+// historical accounting marks for other held owners. Callers use it only for a
+// protective request: a missing fresh quote never becomes eligible to price or
+// submit an order, because the order's own symbol must still be present in and
+// validated from the request plan.
+func incubationProtectiveMarks(state account.CappedState, quotes map[string]account.IncubationQuote) map[string]string {
+	marks := incubationMarks(quotes)
+	for symbol, mark := range incubationSafetyRetainedMarks(state) {
+		if _, current := marks[symbol]; !current {
+			marks[symbol] = mark
+		}
+	}
+	return marks
+}
+
 // Run records decisions before sizing and submission. An already reserved ID is
 // recovered by GET only; a crash or ambiguous POST can never cause another POST.
 // A later invocation needs a fresh cycle ID and quote clock.
@@ -443,6 +458,9 @@ func (r IncubationRunner) Run(ctx context.Context, req IncubationRequest) (Incub
 	client.Broker = submission
 	out.Plan = *plan
 	marks := incubationMarks(plan.Quotes)
+	if req.Protective {
+		marks = incubationProtectiveMarks(state, plan.Quotes)
+	}
 	dist, e := client.Rebalance(ctx, plan.Rebalance, marks)
 	if e != nil {
 		return out, e

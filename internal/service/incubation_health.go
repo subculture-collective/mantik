@@ -323,6 +323,9 @@ func (r IncubationRunner) checkHealthSubmission(ctx context.Context, o alpaca.St
 		return fmt.Errorf("health submission has no retained reservation")
 	}
 	marks := incubationMarks(plan.Quotes)
+	if req.Protective {
+		marks = incubationProtectiveMarks(state, plan.Quotes)
+	}
 	var report workhealth.Report
 	if !order.ReduceOnly {
 		at := r.clockNow()

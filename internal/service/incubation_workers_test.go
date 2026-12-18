@@ -9,6 +9,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/risk"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,47 @@ type incubationSafetyFixture struct {
 	step    time.Duration
 	fail    bool
 	stop    func()
+}
+
+// selectiveIncubationSafetySource makes every requested symbol observable so
+// tests can prove the safety worker asks for retained exposure, not the whole
+// configured universe.
+type selectiveIncubationSafetySource struct {
+	at      time.Time
+	step    time.Duration
+	blocked map[string]error
+	calls   [][]string
+}
+
+func (s *selectiveIncubationSafetySource) Now() time.Time { return s.at }
+func (s *selectiveIncubationSafetySource) Wait(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.at = s.at.Add(d)
+	return nil
+}
+func (s *selectiveIncubationSafetySource) Quotes(_ context.Context, symbols []string, _ time.Time) (map[string]account.IncubationQuote, error) {
+	s.calls = append(s.calls, slices.Clone(symbols))
+	if len(symbols) != 1 {
+		return nil, errors.New("safety source must receive one isolated symbol")
+	}
+	s.at = s.at.Add(s.step)
+	symbol := symbols[0]
+	if err := s.blocked[symbol]; err != nil {
+		return nil, err
+	}
+	return map[string]account.IncubationQuote{symbol: {
+		Symbol:        symbol,
+		Bid:           "99.99",
+		Ask:           "100.01",
+		BidQuantity:   "100",
+		AskQuantity:   "100",
+		SourceSHA256:  incubationDigest("selective-safety-" + symbol),
+		EvidenceClass: "prospective_market_unqualified",
+		OccurredAt:    s.at,
+		ReceivedAt:    s.at,
+	}}, nil
 }
 
 func (f *incubationSafetyFixture) Now() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.at }
@@ -253,6 +295,10 @@ func TestIncubationSafetyWorkerActuallyDeliversAndReconcilesExit(t *testing.T) {
 			if snap.Positions["SPY"] != "0.000000000" || snap.Risk.Kill != (name == "owner-kill") || b.posts != 2 || strat.calls != 1 {
 				t.Fatal("exit not reconciled or owner controls lost", snap, b.posts, strat.calls)
 			}
+			// A fixed-time inspection cannot consume a later synthetic quote.
+			clock.mu.Lock()
+			clock.step = 0
+			clock.mu.Unlock()
 			if check := r.Safety.coverage(r.Store, state, clock.Now(), incubationMarks(req.Quotes)); !check.Ready {
 				t.Fatal(check)
 			}
@@ -262,6 +308,117 @@ func TestIncubationSafetyWorkerActuallyDeliversAndReconcilesExit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A symbol can remain configured after every position in it has closed. Its
+// bad collector data must not prevent monitoring the retained SPY position.
+func TestIncubationSafetyIgnoresUnheldInvalidConfiguredSymbol(t *testing.T) {
+	ctx := context.Background()
+	r, req, _, b := incubationFixture(t, false)
+	out, err := r.Run(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := out.Distribution.Orders[0]
+	filled := req.ExecuteAt.Add(time.Second)
+	b.fill(t, entry.ID, "safety-isolation-entry", entry.Quantity, "100", "0", filled, true)
+	if _, err := r.Sync(ctx, filled.Add(time.Second), req.Quotes); err != nil {
+		t.Fatal(err)
+	}
+	r.Safety.source.(*incubationSafetyFixture).stop()
+	at := filled.Add(2 * time.Second)
+	source := &selectiveIncubationSafetySource{at: at, blocked: map[string]error{"BWET": errors.New("crossed quote")}}
+	worker, err := NewIncubationSafetyWorker(r, source, IncubationSafetyPolicy{
+		Symbols:        []string{"SPY", "BWET"},
+		MaximumHolding: time.Hour,
+		Fees:           map[string]string{"SPY": "1", "BWET": "1"},
+	}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Safety = worker
+	_, scope, err := worker.cycleScope(ctx, fixedHealthClock{at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(source.calls) != 1 || len(source.calls[0]) != 1 || source.calls[0][0] != "SPY" {
+		t.Fatalf("safety quote requests = %#v, want only held SPY", source.calls)
+	}
+	if len(scope.covered) != 1 || scope.covered[0] != "SPY" || len(scope.uncovered) != 0 {
+		t.Fatalf("safety scope = %#v, want SPY covered only", scope)
+	}
+}
+
+// An unavailable quote for one actually held sleeve must remain an explicit
+// protective obligation without preventing a fresh, independently held sleeve
+// from receiving its own reduce-only paper exit.
+func TestIncubationSafetyProtectsCoveredHoldingWhenOtherHeldSymbolIsUnavailable(t *testing.T) {
+	ctx := context.Background()
+	r, req, broker := twoSleeveSafetyFixtureWithSymbol(t, false, "QQQ")
+	r.Safety = startIncubationTestSafetyWithPolicy(t, r, req.DecidedAt, IncubationSafetyPolicy{
+		Symbols:        []string{"SPY", "QQQ"},
+		MaximumHolding: 3 * time.Second,
+		Fees:           map[string]string{"SPY": "1", "QQQ": "1"},
+	})
+	out, err := r.Run(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders := sleeveOrderIDs(t, r)
+	trend, stale := orders["trend"], orders["stale"]
+	if trend.Symbol != "SPY" || stale.Symbol != "QQQ" || len(out.Distribution.Orders) != 2 {
+		t.Fatalf("entry orders = %#v", orders)
+	}
+	trendFill := req.ExecuteAt.Add(time.Second)
+	staleFill := trendFill.Add(3 * time.Second)
+	broker.fill(t, trend.ID, "mixed-trend-fill", trend.Quantity, "100", "0", trendFill, true)
+	broker.fill(t, stale.ID, "mixed-stale-fill", stale.Quantity, "100", "0", staleFill, true)
+	if _, err := r.Sync(ctx, staleFill.Add(time.Second), req.Quotes); err != nil {
+		t.Fatal(err)
+	}
+	r.Safety.source.(*incubationSafetyFixture).stop()
+	source := &selectiveIncubationSafetySource{
+		at:      trendFill.Add(4 * time.Second),
+		step:    time.Millisecond,
+		blocked: map[string]error{"QQQ": errors.New("quote crossed")},
+	}
+	worker, err := NewIncubationSafetyWorker(r, source, IncubationSafetyPolicy{
+		Symbols:        []string{"SPY", "QQQ"},
+		MaximumHolding: 3 * time.Second,
+		Fees:           map[string]string{"SPY": "1", "QQQ": "1"},
+	}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Safety = worker
+	posts := broker.posts
+	_, scope, err := worker.cycleScope(ctx, source)
+	if err == nil || !slices.Contains(scope.covered, "SPY") || !slices.Contains(scope.uncovered, "QQQ") {
+		t.Fatalf("cycle err=%v scope=%#v, want SPY covered and QQQ uncovered", err, scope)
+	}
+	refs, _ := failureRefs(err)
+	if !slices.Contains(refs, "symbol:QQQ") {
+		t.Fatalf("failure refs = %v, want symbol:QQQ", refs)
+	}
+	if broker.posts != posts+1 {
+		t.Fatalf("paper posts = %d, want exactly one covered protective sale after %d; cycle error: %v", broker.posts, posts, err)
+	}
+	state, err := r.Store.CappedBook(ctx, r.BookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exits := map[string]int{}
+	for _, event := range state.Events {
+		if event.Order != nil && event.Order.ReduceOnly {
+			exits[event.Order.Symbol]++
+		}
+	}
+	if exits["SPY"] != 1 || exits["QQQ"] != 0 {
+		t.Fatalf("protective exits = %v, want one SPY and no QQQ", exits)
+	}
+	if _, _, err := worker.cycleScope(ctx, source); err == nil || broker.posts != posts+1 {
+		t.Fatalf("repeat safety cycle duplicated delivery: posts=%d err=%v", broker.posts, err)
 	}
 }
 
@@ -280,10 +437,19 @@ func TestIncubationSafetyWorkerRejectsInvalidPolicy(t *testing.T) {
 // declaration whose outcome window has already ended by entry time. The
 // trend sleeve carries the live exposure.
 func twoSleeveSafetyFixture(t *testing.T, staleFlat bool) (IncubationRunner, IncubationRequest, *incubationTestBroker) {
+	return twoSleeveSafetyFixtureWithSymbol(t, staleFlat, "SPY")
+}
+
+func twoSleeveSafetyFixtureWithSymbol(t *testing.T, staleFlat bool, staleSymbol string) (IncubationRunner, IncubationRequest, *incubationTestBroker) {
 	t.Helper()
 	ctx := context.Background()
 	r, req, _, b := incubationFixture(t, false)
 	stale := &incubationTestStrategy{name: "incubation-fixture-stale"}
+	if staleSymbol != "SPY" {
+		stale.decide = func(strategy.View) (strategy.Decision, error) {
+			return strategy.Decision{Targets: []strategy.Target{{Asset: staleSymbol, Weight: "1"}}, State: []byte("next")}, nil
+		}
+	}
 	if staleFlat {
 		stale.decide = func(strategy.View) (strategy.Decision, error) {
 			return strategy.Decision{State: []byte("flat")}, nil
@@ -295,7 +461,7 @@ func twoSleeveSafetyFixture(t *testing.T, staleFlat bool) (IncubationRunner, Inc
 		m := r.Store.(*storage.Memory)
 		rawStale, _ := json.Marshal(stale.Spec())
 		costRaw, _ := json.Marshal(engine.DefaultCost)
-		gd := strategygate.Declaration{Assets: []string{"SPY"}, ID: "stale-gate", Family: "incubation-fixture", Account: "cash", Spec: rawStale, BaseCost: costRaw, Balance: "2000", Minimum: "1", Policy: "backtest-gate-v1", Benchmark: "cash", DataSHA256: strings.Repeat("a", 64)}
+		gd := strategygate.Declaration{Assets: []string{staleSymbol}, ID: "stale-gate", Family: "incubation-fixture", Account: "cash", Spec: rawStale, BaseCost: costRaw, Balance: "2000", Minimum: "1", Policy: "backtest-gate-v1", Benchmark: "cash", DataSHA256: strings.Repeat("a", 64)}
 		sidStale, e2 := stale.Spec().ID()
 		if e2 != nil {
 			t.Fatal(e2)
@@ -339,9 +505,18 @@ func twoSleeveSafetyFixture(t *testing.T, staleFlat bool) (IncubationRunner, Inc
 	}
 	req.Strategies = append(req.Strategies, IncubatingStrategy{
 		SleeveID: "stale", GateID: "stale-gate", Risk: "0.02",
-		Strategy: stale, Source: incubationTestSource{}, Assets: []string{"SPY"},
+		Strategy: stale, Source: incubationTestSource{}, Assets: []string{staleSymbol},
 		ForwardDeclarationID: d.ID,
 	})
+	if staleSymbol != "SPY" {
+		quote := req.Quotes["SPY"]
+		quote.Symbol = staleSymbol
+		quote.SourceSHA256 = incubationDigest("fixture-quote-" + staleSymbol)
+		quote.BidQuantity, quote.AskQuantity = "1000", "1000"
+		req.Quotes[staleSymbol] = quote
+		req.Limits[staleSymbol] = "101"
+		req.Fees[staleSymbol] = "1"
+	}
 	return r, req, b
 }
 
@@ -586,5 +761,29 @@ func replayPartialExit(t *testing.T, r IncubationRunner, b *incubationTestBroker
 		} else if snap.Cash != "2500.000000000" || snap.Positions["SPY"] != "0.000000000" || len(snap.Pending) != 0 {
 			t.Fatal(i, snap)
 		}
+	}
+}
+
+func TestIncubationSafetyIndependentQuoteClock(t *testing.T) {
+	r, req, _, _ := incubationFixture(t, false)
+	state, err := r.Store.CappedBook(t.Context(), r.BookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := r.Safety.source.(*incubationSafetyFixture)
+	at := req.ExecuteAt
+	marks := incubationMarks(req.Quotes)
+	set := func(now time.Time) {
+		clock.mu.Lock()
+		clock.at = now
+		clock.mu.Unlock()
+	}
+	set(at.Add(time.Second))
+	if c := r.Safety.coverage(r.Store, state, at, marks); c.Ready || c.Code != "book_safety_quote_unavailable" {
+		t.Fatal(c)
+	}
+	set(at.Add(-59 * time.Second))
+	if c := r.Safety.coverage(r.Store, state, at, marks); !c.Ready || !c.ExpiresAt.Equal(at.Add(time.Second+time.Nanosecond)) {
+		t.Fatal(c)
 	}
 }

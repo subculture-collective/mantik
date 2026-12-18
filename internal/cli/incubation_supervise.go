@@ -170,7 +170,17 @@ func runIncubationSupervision(ctx context.Context, runner service.IncubationRunn
 	var lastInput, lastHealth string
 	for ctx.Err() == nil {
 		at := time.Now().UTC()
-		quotes, readErr := source.Quotes(ctx, cfg.Symbols, at)
+		// The worker supervises outstanding obligations independently of the
+		// staged file. Check the symbols requested by this cycle. The worker
+		// separately enforces the configured universe and book ownership.
+		var input incubationInput
+		inputErr := readGateJSON(cyclePath, &input, 32<<20)
+		requested := make([]string, 0, len(input.Quotes))
+		for symbol := range input.Quotes {
+			requested = append(requested, symbol)
+		}
+		slices.Sort(requested)
+		quotes, readErr := source.Quotes(ctx, requested, at)
 		marks := make(map[string]string, len(quotes))
 		for symbol, q := range quotes {
 			marks[symbol] = q.Bid
@@ -189,8 +199,7 @@ func runIncubationSupervision(ctx context.Context, runner service.IncubationRunn
 			lastHealth = key
 		}
 		if health.Ready {
-			var input incubationInput
-			err := readGateJSON(cyclePath, &input, 32<<20)
+			err := inputErr
 			var req service.IncubationRequest
 			if err == nil {
 				var h string
