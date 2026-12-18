@@ -295,3 +295,29 @@ func TestAllocateNoImplicitLimits(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestFundedUnits(t *testing.T) {
+	p, books := allocationFixture()
+	a, b := entry("a", stock, 10), entry("b", contract, 20)
+	b.FeeBoundMicros = 10 * cent
+	got := allocate(t, p, books, a, b)
+	for i, want := range []int64{4, 600_000_000} {
+		d := got.Decisions[i]
+		if n, ok := d.FundedUnits(d.Check); !ok || n != want {
+			t.Fatal(d, n, ok)
+		}
+		for _, change := range []func(*Allocation){
+			func(a *Allocation) { a.Status = "deferred" },
+			func(a *Allocation) { a.CostMicros++ },
+			func(a *Allocation) { a.Comparison.EvidenceID = "other" },
+			func(a *Allocation) { a.FeeQuoteID = "" },
+			func(a *Allocation) { a.Quantity.Nanos++ },
+		} {
+			bad := d
+			change(&bad)
+			if _, ok := bad.FundedUnits(d.Check); ok {
+				t.Fatal(bad)
+			}
+		}
+	}
+}

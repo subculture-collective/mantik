@@ -137,3 +137,71 @@ windows and qualification rules stay unchanged.
 Run `GOMAXPROCS=4 mise exec -- go test ./internal/service -run 'Test(PositionReviewBooks|ReviewRejectsChangedTermsAndUnrelatedEffects|ReviewThesisAndPendingProtection)'`
 for synthetic replay. `make test-integration` runs the book lifecycle against
 disposable PostgreSQL.
+
+## Reviewing future entry budgets
+
+`service.ReviewPaperBudget` is a read-only replay for one strategy version,
+venue, book and sleeve. Supply the review clock, a frozen `FeedbackPolicy`,
+the detached owner book, the complete position histories and the original
+[allocation rows](portfolio-allocation.md) keyed by each binding's allocation
+reference. The caller retains these inputs and owns their completeness,
+authenticity and the original policy declaration. The function starts no
+worker and writes no decisions.
+
+The policy needs an ID, declaration time, scope, current and reduced entry
+caps, minimum closed count, two drawdown thresholds and two streak lengths.
+All counts and amounts must be positive. The reduced cap must be smaller
+than the current cap and retirement must require a larger drawdown than
+reduction. There are no default thresholds. Only decisions at or after the
+declaration enter the replay. Keep the same declaration and full history
+for each review so a later recovery cannot erase a previous restriction.
+
+### Evidence and results
+
+The replay cuts both journals at the supplied clock. It checks each
+in-scope review against the native fills and the original funded quantity,
+decision, quote, fees and sizing arithmetic. It does not repeat the ranking
+or prove the allocation's origin. A missing allocation, duplicate opportunity,
+inconsistent review or missing fill cost fails the review without a usable
+recommendation. A recorded zero fee is valid. The allocator's fee bound
+never substitutes for the actual charge.
+
+Each row reports elapsed time from first fill to last closing fill, or to
+the review clock while open. Fees include both sides. Entry fees join the
+average cost of inventory. A partial sale realizes its proceeds less its
+own fees and proportional cost. A fresh held-side bid observed at or after
+the latest fill marks only the remaining units, less their remaining cost.
+A missing or stale bid leaves the mark absent. A mark assumes no future
+sale fee. Results round down once to whole USD millionths. Total fees must
+be exactly representable in those units.
+
+Only a reviewed flat position enters the strategy total. A fill awaiting
+review, an open position's partial result or mark, a deposit and an unrelated
+trade earn no credit. The supported paths are long cash stocks and simulated
+Kalshi taker fills. A settlement or maker fill cannot stand in for a reviewed
+sale. The existing SPY comparison stays stock-only and separate from this
+calculation. Neither venue earns qualification credit.
+
+### Decision rules
+
+Replay closes in order of the review that first recorded closure, breaking
+ties by opportunity ID. Drawdown is the drop from the highest cumulative
+closed net result, starting at zero. It does not measure intraday equity.
+Each threshold includes equality. Apply the strongest rule reached so far.
+
+1. Retire at the retirement drawdown. The future entry cap stays zero.
+2. Suspend after the declared number of consecutive net losses. The future
+   entry cap stays zero even after a recovery.
+3. Reduce to the declared smaller cap at the lower drawdown threshold.
+4. Otherwise keep the original ceiling. Report `insufficient_evidence`
+   until the minimum number of closes, then `hold`.
+
+A flat result breaks both streaks. After reduction or suspension, reaching
+the minimum sample, recovering to the peak and recording the required
+consecutive net wins together flag a recovery review. That flag restores
+no capacity. Retirement is terminal. Every recommendation applies only to
+future entries. It cannot authorize a trade, change a prior decision,
+restrict reductions or affect independent protection.
+
+Run `mise exec -- go test ./internal/portfolio ./internal/service -run 'Test(FundedUnits|PaperBudgetNativeReplay|BudgetFeedbackRules)'`
+for the synthetic replays. They provide no investment evidence.
