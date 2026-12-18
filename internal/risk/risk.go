@@ -257,11 +257,16 @@ func Check(s State, v OrderView) ([]string, error) {
 	if c.Cmp(cashFloor) < 0 {
 		reasons = append(reasons, "risk_cash_reserve")
 	}
-	if incubation.Cmp(new(big.Rat).Mul(e, big.NewRat(5, 100))) > 0 {
+	if incubation.Cmp(IncubationLimit(e)) > 0 {
 		reasons = append(reasons, "risk_incubation_pool")
 	}
 	if version.Cmp(new(big.Rat).Mul(e, big.NewRat(1, 100))) > 0 {
 		reasons = append(reasons, "risk_model_version_limit")
 	}
 	return reasons, nil
+}
+
+// IncubationLimit is the aggregate allowance for unpromoted sleeves.
+func IncubationLimit(equity *big.Rat) *big.Rat {
+	return new(big.Rat).Mul(equity, big.NewRat(5, 100))
 }

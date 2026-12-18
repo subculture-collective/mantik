@@ -140,3 +140,47 @@ func TestStockCapitalExcludesOtherFundingAndLocksHaltedCash(t *testing.T) {
 		t.Fatal("halt", st, err)
 	}
 }
+
+func TestStockCapitalSubMicroFillRemainders(t *testing.T) {
+	at := time.Date(2026, 12, 17, 16, 0, 0, 0, time.UTC)
+	buy := stockOrder("buy", "buy", "1", "10", "0", at)
+	first := stockFill("first", buy.ID, "venue-buy", "buy", "0.333333333", "10", "0", at)
+	marks := map[string]string{"SPY": "10"}
+	s := applyStock(t, stockBook(t, at),
+		account.BookCommand{ID: "reserve-buy", Kind: "reserve", At: at, Order: &buy, Marks: marks},
+		account.BookCommand{ID: "bind-buy", Kind: "bind", At: at, OrderID: buy.ID, VenueOrderID: first.VenueOrderID},
+		account.BookCommand{ID: first.ID, Kind: "fill", At: at, Fill: &first, Marks: marks})
+	check := func(available, pending, deployed, released int64) {
+		t.Helper()
+		st, fees, err := stockCapital(s, at, time.Minute)
+		if err != nil || fees != 0 || len(st.Commitments) != 1 {
+			t.Fatal(err, fees, st.Commitments)
+		}
+		c := st.Commitments[0]
+		if c.OriginalMicros != 10_000_000 || c.PendingMicros != pending || c.DeployedMicros != deployed || c.ReleasedMicros != released || st.Balance.AvailableMicros != available || st.Balance.SettledMicros != available+pending {
+			t.Fatalf("claim=%+v balance=%+v", c, st.Balance)
+		}
+	}
+	check(89_999_999, 6_666_667, 3_333_333, 0)
+	last := stockFill("last", buy.ID, first.VenueOrderID, "buy", "0.666666667", "9.999", "0", at)
+	s = applyStock(t, s, account.BookCommand{ID: last.ID, Kind: "fill", At: at, Fill: &last, Marks: marks})
+	check(90_000_666, 0, 9_999_334, 666)
+}
+
+func TestStockMicrosBounds(t *testing.T) {
+	for _, amount := range []string{"-0.000000001", "9223372036854.775808"} {
+		if _, ok := stockMicrosFloor(stockDecimal(amount)); ok {
+			t.Fatal(amount)
+		}
+		if _, ok := stockMicrosCeil(stockDecimal(amount)); ok {
+			t.Fatal(amount)
+		}
+	}
+	v := stockDecimal("9223372036854.775807001")
+	if _, ok := stockMicrosCeil(v); ok {
+		t.Fatal("ceiling overflow")
+	}
+	if n, ok := stockMicrosFloor(v); !ok || n != 1<<63-1 {
+		t.Fatal(n, ok)
+	}
+}

@@ -75,9 +75,11 @@ func newStockFixture(t *testing.T, store stockTestStore) *stockFixture {
 func stockFixtureWithBroker(t *testing.T, store stockTestStore, broker func(*stockFixture, http.ResponseWriter, *http.Request) bool) *stockFixture {
 	t.Helper()
 	b, first := reservationFixture(t, store)
-	if _, ok := store.(sharedFixtureStore); ok {
-		b.SharedParent = "scheduled"
+	created, err := store.CappedBook(t.Context(), b.StockBookID)
+	if err != nil {
+		t.Fatal(err)
 	}
+	b.SharedParent = created.Config.SharedParent
 	day, ok := exchangecalendar.NextOpen(first.Add(24 * time.Hour))
 	if !ok {
 		t.Fatal("no synthetic session")

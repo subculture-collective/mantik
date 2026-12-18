@@ -59,7 +59,7 @@ func sharedCashFloor(parent, child account.CappedState, order account.BookOrder,
 				return 0, errStockEntry
 			}
 		}
-		snap, err := account.SnapshotCapped(book, marks, at)
+		snap, cash, _, err := account.SnapshotCappedExact(book, marks, at)
 		if err != nil || snap.Halted || snap.Risk.Kill || snap.Risk.Paused || snap.Risk.ReduceOnly {
 			return 0, errStockEntry
 		}
@@ -81,7 +81,6 @@ func sharedCashFloor(parent, child account.CappedState, order account.BookOrder,
 			}
 			positions[symbol] = qty
 		}
-		cash := stockDecimal(snap.Cash)
 		if cash == nil || cash.Sign() < 0 {
 			return 0, errStockEntry
 		}
@@ -94,7 +93,7 @@ func sharedCashFloor(parent, child account.CappedState, order account.BookOrder,
 			total.Add(&total, stockDecimal(d.Amount))
 		}
 	}
-	micros, ok := stockMicros(&total)
+	micros, ok := stockMicrosCeil(&total)
 	if !ok || micros <= 0 {
 		return 0, errStockEntry
 	}

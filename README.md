@@ -91,6 +91,8 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
 - **Shared paper capital**. The [portfolio snapshot](docs/reference/portfolio-capital.md#reading-retained-paper-books)
   checks one declared budget against two explicitly selected paper books.
   It reports reserved funds and settlement restrictions without placing orders.
+  Fractional stock fills retain their exact ledger values. The supervisor
+  rounds required broker cash up and spendable cash down to microdollars.
   [Portfolio reservations](docs/reference/portfolio-capital.md#reserving-paper-capital)
   hold each approved amount until the venue book takes over or the unused
   claim is cancelled or expires before dispatch.

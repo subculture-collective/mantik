@@ -24,6 +24,25 @@ func stockMicros(v *big.Rat) (int64, bool) {
 	return m.Num().Int64(), m.Sign() >= 0 && m.IsInt() && m.Num().IsInt64()
 }
 
+// Only round amounts derived from fills. Authorized limits, original
+// reservations and fees must remain exactly representable.
+func stockMicrosFloor(v *big.Rat) (int64, bool) {
+	return roundedStockMicros(v, false)
+}
+
+func stockMicrosCeil(v *big.Rat) (int64, bool) {
+	return roundedStockMicros(v, true)
+}
+
+func roundedStockMicros(v *big.Rat, up bool) (int64, bool) {
+	m := new(big.Rat).Mul(v, big.NewRat(1_000_000, 1))
+	n := new(big.Int).Quo(m.Num(), m.Denom())
+	if up && !m.IsInt() {
+		n.Add(n, big.NewInt(1))
+	}
+	return n.Int64(), v.Sign() >= 0 && n.IsInt64()
+}
+
 type stockClaim struct {
 	order              account.BookOrder
 	filled, paid, cost big.Rat
@@ -52,7 +71,7 @@ func stockClaims(events []account.BookCommand) ([]*stockClaim, int64, error) {
 		claim := byID[f.OrderID]
 		q, fee := stockDecimal(f.Quantity), stockDecimal(f.Fee)
 		gross := new(big.Rat).Mul(q, stockDecimal(f.Price))
-		if _, ok := stockMicros(gross); !ok {
+		if _, ok := stockMicrosCeil(gross); !ok {
 			return nil, 0, errStockCapital
 		}
 		if _, ok := stockMicros(fee); !ok {
@@ -106,12 +125,15 @@ func (c *stockClaim) commitment(pending bool) (portfolio.Commitment, error) {
 		}
 	}
 	total, ok := stockMicros(original)
-	held, exact := stockMicros(&remainder)
-	cost, valid := stockMicros(&c.cost)
-	if !ok || !exact || !valid || held > total || cost > total-held {
+	// Round the outstanding claim once, assigning any shared microdollar
+	// to pending cash. Rounding both sides up could exceed the original
+	// reservation on a partial fill at the limit.
+	held, supported := stockMicrosCeil(&remainder)
+	used, valid := stockMicrosCeil(new(big.Rat).Add(&remainder, &c.cost))
+	if !ok || !supported || !valid || used > total || held > used || c.cost.Sign() < 0 {
 		return portfolio.Commitment{}, errStockCapital
 	}
-	return portfolio.Commitment{ID: "stock-" + o.ID, OriginalMicros: total, PendingMicros: held, DeployedMicros: cost, ReleasedMicros: total - held - cost}, nil
+	return portfolio.Commitment{ID: "stock-" + o.ID, OriginalMicros: total, PendingMicros: held, DeployedMicros: used - held, ReleasedMicros: total - used}, nil
 }
 
 func checkPortfolioStockRole(s account.CappedState) error {
@@ -144,7 +166,7 @@ func stockCapital(s account.CappedState, at time.Time, maxAge time.Duration) (po
 	if err != nil {
 		return portfolio.Statement{}, 0, errors.New("stock replay or current marks unavailable")
 	}
-	snap, err := account.SnapshotCapped(s, marks, at)
+	snap, balance, settledCash, err := account.SnapshotCappedExact(s, marks, at)
 	if err != nil {
 		return portfolio.Statement{}, 0, errors.New("stock snapshot unavailable")
 	}
@@ -152,9 +174,9 @@ func stockCapital(s account.CappedState, at time.Time, maxAge time.Duration) (po
 	if err != nil {
 		return portfolio.Statement{}, 0, err
 	}
-	total, ok := stockMicros(stockDecimal(snap.Cash))
-	settled, exact := stockMicros(stockDecimal(snap.SettledCash))
-	if !ok || !exact || settled > total {
+	total, ok := stockMicrosFloor(balance)
+	settled, valid := stockMicrosFloor(settledCash)
+	if _, exact := stockMicros(stockDecimal(s.Config.OpeningCash)); !exact || !ok || !valid || settledCash.Cmp(balance) > 0 {
 		return portfolio.Statement{}, 0, errStockCapital
 	}
 	cash := &portfolio.Balance{SettledMicros: settled, AvailableMicros: settled, UnsettledMicros: total - settled, NetCapitalMicros: total}

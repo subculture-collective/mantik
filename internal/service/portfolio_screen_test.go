@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/portfolio"
@@ -76,27 +77,50 @@ func screenSource(t *testing.T, at time.Time, session alpaca.Session) *screenFix
 	return f
 }
 
+type screenBookStore struct {
+	*cycleStore
+	shared bool
+}
+
+func (s screenBookStore) CreateCappedBook(ctx context.Context, c account.CappedConfig) (account.CappedState, error) {
+	if !s.shared {
+		return s.Memory.CreateCappedBook(ctx, c)
+	}
+	c.OpeningCash = "75"
+	return sharedFixtureStore{s.Memory}.CreateCappedBook(ctx, c)
+}
+
 func TestPortfolioScreenPaperLifecycle(t *testing.T) {
-	for _, mode := range []string{"funded", "changed quote", "no approval"} {
+	for _, mode := range []string{"funded", "shared", "changed quote", "no approval"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
-			store := &cycleStore{Memory: storage.NewMemory()}
+			store := screenBookStore{&cycleStore{Memory: storage.NewMemory()}, mode == "shared"}
+			qty, cash := "0.200000000", "396"
+			if store.shared {
+				qty, cash = "0.189390000", "10000"
+			}
 			var posts atomic.Int32
 			fixture := stockFixtureWithBroker(t, store, func(f *stockFixture, w http.ResponseWriter, r *http.Request) bool {
 				switch r.URL.Path {
 				case "/v2/account":
-					_, _ = fmt.Fprintf(w, `{"id":%q,"status":"ACTIVE","currency":"USD","multiplier":"4","equity":"396","cash":"396","buying_power":"1584","effective_buying_power":"1584","non_marginable_buying_power":"396","account_blocked":false,"trading_blocked":false,"trade_suspended_by_user":false}`, f.Binding.BrokerAccountID)
+					_, _ = fmt.Fprintf(w, `{"id":%q,"status":"ACTIVE","currency":"USD","multiplier":"4","equity":"396","cash":%q,"buying_power":"1584","effective_buying_power":"1584","non_marginable_buying_power":"396","account_blocked":false,"trading_blocked":false,"trade_suspended_by_user":false}`, f.Binding.BrokerAccountID, cash)
+				case "/v2/positions":
+					_, _ = w.Write([]byte("[]"))
 				case "/v2/orders", "/v2/orders:by_client_order_id":
+					if r.URL.Query().Get("status") == "open" {
+						_, _ = w.Write([]byte("[]"))
+						return true
+					}
 					id := r.URL.Query().Get("client_order_id")
 					if r.Method == http.MethodPost {
 						var order alpaca.StockOrder
-						if json.NewDecoder(r.Body).Decode(&order) != nil || order.Side != "buy" || order.Symbol != "TEST" || order.Qty != "0.200000000" || order.LimitPrice != "19.800000" {
+						if json.NewDecoder(r.Body).Decode(&order) != nil || order.Side != "buy" || order.Symbol != "TEST" || order.Qty != qty || order.LimitPrice != "19.800000" {
 							t.Error("wrong order", order)
 						}
 						id = order.ClientOrderID
 						posts.Add(1)
 					}
-					_, _ = fmt.Fprintf(w, `{"id":"venue","client_order_id":%q,"symbol":"TEST","qty":"0.2","side":"buy","type":"limit","time_in_force":"day","limit_price":"19.80","filled_qty":"0","status":"new"}`, id)
+					_, _ = fmt.Fprintf(w, `{"id":"venue","client_order_id":%q,"symbol":"TEST","qty":%q,"side":"buy","type":"limit","time_in_force":"day","limit_price":"19.80","filled_qty":"0","status":"new"}`, id, qty)
 				default:
 					return false
 				}
@@ -149,7 +173,10 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			if err != nil || len(retained.Inputs) != 1 || !retained.Inputs[0].screenValid(at) || !winningOpportunity(retained.Plan, row.Signal.Proposal.Opportunity.ID) {
 				t.Fatalf("review %v status %+v decisions %+v", err, w.status, retained.Plan.Decisions)
 			}
-			if mode != "funded" {
+			if store.shared && (retained.Policy.Groups["stocks"] != 3_750_000 || retained.Plan.StockMicros != 3_749_922) {
+				t.Fatalf("shared screen group=%d funded=%d", retained.Policy.Groups["stocks"], retained.Plan.StockMicros)
+			}
+			if mode != "funded" && !store.shared {
 				if posts.Load() != 0 || readReserved(t, store, b, at).ReservationVersion != 0 {
 					t.Fatal("unapproved order")
 				}

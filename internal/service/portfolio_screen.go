@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/portfolio"
@@ -506,5 +507,25 @@ func (w *PortfolioRuntime) reviewLimits(ctx context.Context, store PortfolioRunt
 		}
 	}
 	s.Policy.Instruments = rules
-	return w.size(ctx, s)
+	sized, err := w.size(ctx, s)
+	if err != nil || s.Sizing == nil || s.Binding.SharedParent == "" {
+		return sized, err
+	}
+	// Every screen entry shares the child's incubation pool. Reducing the
+	// stock group charges existing commitments before sizing any new order.
+	book, err := store.CappedBook(ctx, s.Binding.StockBookID)
+	if err != nil || book.Config.ID != s.Binding.StockBookID || book.Config.BrokerAccountID != s.Binding.BrokerAccountID || book.Config.SharedParent != s.Binding.SharedParent {
+		return portfolio.Policy{}, errPortfolioSizing
+	}
+	limit, err := account.SharedScreenLimit(book)
+	if err != nil {
+		return portfolio.Policy{}, errPortfolioSizing
+	}
+	capMicros, ok := stockMicrosFloor(limit)
+	if !ok {
+		return portfolio.Policy{}, errPortfolioSizing
+	}
+	group := s.Sizing.StockGroup
+	sized.Groups[group] = min(sized.Groups[group], capMicros)
+	return sized, nil
 }

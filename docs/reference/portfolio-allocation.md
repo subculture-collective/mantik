@@ -61,6 +61,14 @@ units otherwise. It checks the $1 stock minimum on exact notional before
 rounding cost up to microdollars.
 
 Shadow reviews, retained reviews and both paper routes use `AllocatePaper`.
+When an automatic screen uses account-relative sizing on a shared Alpaca
+paper account, the stock group also respects the child book's incubation
+limit. It takes 5% of the child's trade-date cash as a conservative ceiling
+for the whole group, including pending and deployed commitments. A $75 child
+can therefore allocate at most $3.75 including fees on its first order, even
+when the per-symbol ceiling is $5. The supervisor still checks marked equity,
+sleeve exposure, settlement and broker balances before submission.
+
 For fractional stocks it rounds the quantity down to the largest size
 whose limit cost is an exact number of microdollars. The reason
 `stock_cost_precision` records this adjustment. The $1 minimum still applies

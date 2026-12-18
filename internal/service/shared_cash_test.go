@@ -109,3 +109,35 @@ func TestSharedCashFloor(t *testing.T) {
 		t.Fatal("parent symbol allowed")
 	}
 }
+
+// The native book displays nine decimals. At these prices the exact cash
+// lies on either side of a microdollar even though both displays match.
+func TestSharedCashFractionalFills(t *testing.T) {
+	at := time.Date(2026, 12, 17, 16, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		qty  string
+		want int64
+	}{
+		{"0.999999999", 199_900_001}, {"1.000000001", 199_900_000}, {"1.000000000", 199_900_000},
+	} {
+		parent := stockBook(t, at)
+		buy := stockOrder("buy", "buy", tc.qty, "0.1", "0", at)
+		fill := stockFill("fill-buy", buy.ID, "venue-buy", "buy", buy.Quantity, buy.Limit, "0", at)
+		parent = applyStock(t, parent,
+			account.BookCommand{ID: "reserve-buy", Kind: "reserve", At: at, Order: &buy, Marks: map[string]string{"SPY": "0.1"}},
+			account.BookCommand{ID: "bind-buy", Kind: "bind", At: at, OrderID: buy.ID, VenueOrderID: fill.VenueOrderID},
+			account.BookCommand{ID: fill.ID, Kind: "fill", At: at, Fill: &fill, Marks: map[string]string{"SPY": buy.Limit}},
+		)
+		cfg := parent.Config
+		cfg.ID = "child"
+		child, err := account.NewCappedState(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		positions := map[string]string{}
+		got, err := sharedCashFloor(parent, child, account.BookOrder{ID: "entry-new", Symbol: "TEST"}, at, positions)
+		if err != nil || got != tc.want || positions["SPY"] != buy.Quantity {
+			t.Fatalf("quantity %s: floor=%d err=%v positions=%v", tc.qty, got, err, positions)
+		}
+	}
+}

@@ -393,3 +393,22 @@ func checkPortfolioRisk(cfg CappedConfig, r *bookReplay, order BookOrder, prices
 	}
 	return nil
 }
+
+// SharedScreenLimit sizes against the child's trade-date cash, a conservative
+// lower bound on equity in a long-only book. The independent order check
+// still uses marked equity, pending orders and the actual sleeve roster.
+func SharedScreenLimit(s CappedState) (*big.Rat, error) {
+	if s.Config.SharedParent == "" || s.Config.Type != Cash || s.Config.FundingMode != BalanceFunded {
+		return nil, errors.New("expected shared cash book")
+	}
+	r, err := replay(s)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range r.positions {
+		if q.Sign() < 0 {
+			return nil, errors.New("short position in shared cash book")
+		}
+	}
+	return risk.IncubationLimit(r.funds.Cash()), nil
+}

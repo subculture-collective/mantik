@@ -148,9 +148,17 @@ ownership and freshness before using a decision.
   its unfilled remainder contributes to pending cash. The position includes
   the cost of its filled contracts and entry fees. The simulator supplies actual fills, fees, netting and official settlement
   cash. No forecast, midpoint or estimated payout enters available funds.
-- Each statement uses integer microdollars. Unsupported or inexact amounts
-  make the read unavailable. Paid fees appear separately for inspection.
-  The cash balances already reflect them.
+- Each statement uses integer microdollars. Stock opening cash, original
+  reservations and fees must fit exactly. Fractional fills can land between
+  microdollars. The adapter uses the exact replay balances before display
+  formatting. It rounds cash and settled cash down, and each outstanding
+  claim and its pending portion up. The remainder of the rounded claim
+  represents deployed cost. This keeps a partial fill at the limit within
+  its original reservation. Paid fees already reduce cash.
+- For shared Alpaca accounts the supervisor sums both exact cash balances
+  and upcoming deposits, then rounds the required broker cash up once.
+  The parent contributes no spendable funds. Neither calculation changes
+  the journal, order quantity or execution price.
 
 For a synthetic example, give each book $100, allocate $75 to the Kalshi
 sleeve and declare a single $100 budget with a $10 reserve. A pending buy

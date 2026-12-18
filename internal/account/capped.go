@@ -724,12 +724,20 @@ func sharedBookCommand(c BookCommand) bool {
 
 // SnapshotCapped marks only this book's owned positions and advances settlement.
 func SnapshotCapped(s CappedState, prices map[string]string, at time.Time) (CappedSnapshot, error) {
+	snap, _, _, err := SnapshotCappedExact(s, prices, at)
+	return snap, err
+}
+
+// SnapshotCappedExact also returns detached trade-date and settled cash before
+// formatting. Fractional fills can straddle a money boundary hidden by the
+// nine-decimal display. Both balances come from the same replay as the snapshot.
+func SnapshotCappedExact(s CappedState, prices map[string]string, at time.Time) (CappedSnapshot, *big.Rat, *big.Rat, error) {
 	r, e := replay(s)
 	if e != nil {
-		return CappedSnapshot{}, e
+		return CappedSnapshot{}, nil, nil, e
 	}
 	if at.Before(s.Config.OpenedAt) || len(s.Events) > 0 && at.Before(s.Events[len(s.Events)-1].At) {
-		return CappedSnapshot{}, errors.New("snapshot precedes book history")
+		return CappedSnapshot{}, nil, nil, errors.New("snapshot precedes book history")
 	}
 	// Borrow accrual through the snapshot clock (detached replay only; the
 	// journal is unchanged). r is rebuilt per snapshot call.
@@ -743,9 +751,10 @@ func SnapshotCapped(s CappedState, prices map[string]string, at time.Time) (Capp
 	r.funds.Advance(civil(at))
 	ps, e := marks(r.positions, prices)
 	if e != nil {
-		return CappedSnapshot{}, e
+		return CappedSnapshot{}, nil, nil, e
 	}
-	out := CappedSnapshot{Cash: r.funds.Cash().FloatString(9), SettledCash: r.funds.Settled().FloatString(9), Equity: r.funds.Status(ps).Equity.FloatString(9), Positions: map[string]string{}, Pending: []BookOrder{}, Deposits: r.deposits, Halted: r.halted}
+	cash, settled := r.funds.Cash(), r.funds.Settled()
+	out := CappedSnapshot{Cash: cash.FloatString(9), SettledCash: settled.FloatString(9), Equity: r.funds.Status(ps).Equity.FloatString(9), Positions: map[string]string{}, Pending: []BookOrder{}, Deposits: r.deposits, Halted: r.halted}
 	if r.borrowFees != nil && r.borrowFees.Sign() > 0 {
 		out.BorrowFees = r.borrowFees.FloatString(9)
 		out.BorrowFeesBySymbol = map[string]string{}
@@ -778,7 +787,7 @@ func SnapshotCapped(s CappedState, prices map[string]string, at time.Time) (Capp
 			out.Pending = append(out.Pending, o.order)
 		}
 	}
-	return out, nil
+	return out, cash, settled, nil
 }
 
 // DueDeposits uses the same Friday 06:00 Chicago schedule as daily replay.
