@@ -37,6 +37,9 @@ A skipped PostgreSQL test in an ordinary unit run supplies no rehearsal evidence
 All prices, limits and the clock in the table are synthetic. Never copy the
 test budget or approval into an installed service.
 
+The [December 18 observation record](portfolio-observation-2026-12-18.md)
+separates the disposable recovery results from the first shared-account review.
+
 ## Cut over with entries disabled
 
 1. Record the merged revision, running image, CLI revision, Compose inputs,
