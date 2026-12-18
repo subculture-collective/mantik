@@ -34,6 +34,31 @@ match both the original thesis and the plan version. Its state records the
 result of checking that thesis against evidence. Free-form model text is
 not a signal.
 
+## Native thesis reassessment
+
+`service.protectPortfolioTheses` is an opt-in extension of the normal
+protection pass. It reads only retained records and cannot authorize an entry,
+increase an allocation or change the frozen plan. Its conclusions are added
+only when their evidence is newer than the latest fill and than every earlier
+signal in the position journal. Repeated evidence is ignored, so it cannot
+block a later fresh stop quote.
+
+For a stock position, the pass considers only a newer finalized paper decision
+that replays under the same receiver, strategy ID, strategy version and symbol
+as the retained entry. A current `entry_candidate` affirms the thesis. A
+replayed `price_at_or_below_stop` conclusion invalidates it. Silence,
+unrelated decisions, stale source data and ordinary abstentions carry no
+position instruction.
+
+For a Kalshi longshot, the pass reruns the registered rule from a retained
+market, order-book and event snapshot. It temporarily removes the held market
+from its local sleeve view to avoid confusing `position_held` with a thesis
+result. The same side is intact, an opposite-side recommendation invalidates
+the thesis, and `no_longshot` weakens it for the plan's existing cumulative
+trim rule. Missing data, stale data, a closed market, a one-sided book and a
+fee margin that merely changed are not exit signals. The journal records the
+retained source hashes, rather than a new clock-generated identity.
+
 ## Decisions in order
 
 1. Keep a previously triggered protection until the position closes. For

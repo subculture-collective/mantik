@@ -19,6 +19,18 @@ var errPortfolioProtection = errors.New("portfolio protection unavailable")
 // bound to a portfolio. It deliberately has no entry, allocation, or
 // policy-authorization path.
 func protectPortfolio(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, trader *alpaca.PaperTrader, now func() time.Time) error {
+	return protectPortfolioWithTheses(ctx, store, b, trader, now, false)
+}
+
+// protectPortfolioTheses adds a read-only reassessment of retained native
+// evidence to the normal protective loop. It has no entry or allocation path.
+// An unavailable or inconclusive thesis source is deliberately ignored. The
+// normal quote, stop, target, and deadline protections keep running.
+func protectPortfolioTheses(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, trader *alpaca.PaperTrader, now func() time.Time) error {
+	return protectPortfolioWithTheses(ctx, store, b, trader, now, true)
+}
+
+func protectPortfolioWithTheses(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, trader *alpaca.PaperTrader, now func() time.Time, reassess bool) error {
 	if store == nil || now == nil {
 		return errPortfolioProtection
 	}
@@ -35,11 +47,11 @@ func protectPortfolio(ctx context.Context, store PortfolioRuntimeStore, b Portfo
 				failures = append(failures, fmt.Errorf("protect %s: %w", position.ID(), errPortfolioProtection))
 				continue
 			}
-			if err := protectBoundStock(ctx, store, b, trader, now, position); err != nil {
+			if err := protectBoundStock(ctx, store, b, trader, now, position, reassess); err != nil {
 				failures = append(failures, fmt.Errorf("protect %s: %w", position.ID(), err))
 			}
 		case position.Plan.Market.Venue == "kalshi" && position.Book == b.KalshiBookID && position.Sleeve == b.KalshiSleeveID:
-			if err := protectBoundKalshi(ctx, store, now, position); err != nil {
+			if err := protectBoundKalshi(ctx, store, now, position, reassess); err != nil {
 				failures = append(failures, fmt.Errorf("protect %s: %w", position.ID(), err))
 			}
 		}
@@ -47,7 +59,7 @@ func protectPortfolio(ctx context.Context, store PortfolioRuntimeStore, b Portfo
 	return errors.Join(failures...)
 }
 
-func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, trader *alpaca.PaperTrader, now func() time.Time, position pr.Binding) error {
+func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, trader *alpaca.PaperTrader, now func() time.Time, position pr.Binding, reassess bool) error {
 	supervisor := StockSupervisor{Store: store, Binding: b, Trader: trader, Now: now}
 	at := now().UTC()
 	history, err := store.ReviewPosition(ctx, position, 0, nil)
@@ -77,7 +89,13 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 	// This is intentionally separate from Sync: Sync catches native fills,
 	// while this review supplies the latest retained bid to turn a due stop,
 	// target, invalidation, or deadline into a covered request.
-	if _, err = ReviewPaperPosition(ctx, store, position, len(history.Records), protectionTick(history, bid, now().UTC()), marks); err != nil && !errors.Is(err, pr.ErrIdle) {
+	tick := protectionTick(history, bid, now().UTC())
+	if reassess {
+		if signal, ok := latestStockThesisSignal(ctx, store, b, position, tick.At); ok && freshThesisSignal(history, signal, tick.At) {
+			tick.Signal = signal
+		}
+	}
+	if _, err = ReviewPaperPosition(ctx, store, position, len(history.Records), tick, marks); err != nil && !errors.Is(err, pr.ErrIdle) {
 		return errors.Join(syncErr, err)
 	}
 	if !hasBid {
@@ -97,7 +115,7 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 	return errors.Join(syncErr, err)
 }
 
-func protectBoundKalshi(ctx context.Context, store PortfolioRuntimeStore, now func() time.Time, position pr.Binding) error {
+func protectBoundKalshi(ctx context.Context, store PortfolioRuntimeStore, now func() time.Time, position pr.Binding, reassess bool) error {
 	history, err := store.ReviewPosition(ctx, position, 0, nil)
 	if err != nil {
 		return err
@@ -115,7 +133,12 @@ func protectBoundKalshi(ctx context.Context, store PortfolioRuntimeStore, now fu
 	}
 	bid := latestKalshiProtectionBid(ctx, store, position, at)
 	tick := protectionTick(history, bid, at)
-	if tick.Bid.ID != "" {
+	if reassess {
+		if signal, ok := latestKalshiThesisSignal(ctx, store, position, at); ok && freshThesisSignal(history, signal, at) {
+			tick.Signal = signal
+		}
+	}
+	if tick.Bid.ID != "" || tick.Signal.ID != "" {
 		if _, err = ReviewPaperPosition(ctx, store, position, len(history.Records), tick, nil); err != nil {
 			return err
 		}
@@ -125,6 +148,52 @@ func protectBoundKalshi(ctx context.Context, store PortfolioRuntimeStore, now fu
 		return errPortfolioProtection
 	}
 	return err
+}
+
+// freshThesisSignal prevents an unchanged retained assessment from becoming
+// a duplicate review input. A conclusion recorded before the latest fill
+// cannot govern exposure that was not yet held.
+func freshThesisSignal(history pr.History, signal pr.Signal, at time.Time) bool {
+	if len(history.Records) == 0 || signal.ID == "" || signal.ObservedAt.IsZero() || signal.AvailableAt.Before(signal.ObservedAt) ||
+		signal.AvailableAt.After(at) || signal.PlanVersion != history.Binding.Plan.Version || signal.ThesisID != history.Binding.Plan.ThesisID ||
+		history.Binding.Plan.MaxSignalAge <= 0 || signal.ObservedAt.Before(at.Add(-history.Binding.Plan.MaxSignalAge)) {
+		return false
+	}
+	position := history.Records[len(history.Records)-1].Position
+	if position.Entered == 0 {
+		if history.Binding.StockNanos <= 0 || signal.State != "invalidated" || !signal.ObservedAt.After(history.Binding.Decision.At) {
+			return false
+		}
+	} else if position.Open() == 0 || !signal.ObservedAt.After(position.LastFillAt) {
+		return false
+	}
+	for _, record := range history.Records {
+		previous := record.Tick.Signal
+		if previous.ID == signal.ID || previous.ObservedAt.After(signal.ObservedAt) ||
+			previous.ObservedAt.Equal(signal.ObservedAt) || previous.AvailableAt.After(signal.AvailableAt) {
+			return false
+		}
+	}
+	return true
+}
+
+func latestKalshiThesisSignal(ctx context.Context, store PortfolioRuntimeStore, position pr.Binding, at time.Time) (pr.Signal, bool) {
+	if position.Decision.Proposal.Opportunity.StrategyID != kalshi.LongshotRecipeName {
+		return pr.Signal{}, false
+	}
+	source, ok := any(store).(kalshi.PortfolioSource)
+	if !ok {
+		return pr.Signal{}, false
+	}
+	book, err := kalshi.OpenPaperBook(ctx, store, position.Book)
+	if err != nil {
+		return pr.Signal{}, false
+	}
+	thesis, ok, err := kalshi.PortfolioLongshotThesis(ctx, source, book, position.Sleeve, position.Plan.Market.Instrument, position.Plan.Market.Side, at)
+	if err != nil || !ok || thesis.RecipeID != position.Decision.Proposal.Opportunity.StrategyVersion {
+		return pr.Signal{}, false
+	}
+	return pr.Signal{Evidence: pr.Evidence{ID: thesis.ID, ObservedAt: thesis.ObservedAt, AvailableAt: thesis.AvailableAt}, PlanVersion: position.Plan.Version, ThesisID: position.Plan.ThesisID, State: thesis.State}, true
 }
 
 // Empty ticks still advance timers. The quote consumed by an entry or fill
@@ -186,6 +255,63 @@ func latestStockProtectionBid(ctx context.Context, store PortfolioRuntimeStore, 
 		return pr.Quote{}, false
 	}
 	return pr.Quote{Evidence: pr.Evidence{ID: input.Quote.ID, ObservedAt: input.Quote.ObservedAt, AvailableAt: input.Quote.AvailableAt}, Market: position.Plan.Market, BidMicros: input.Quote.BidMicros}, true
+}
+
+// latestStockThesisSignal considers only a newer, replayable paper decision
+// for the exact receiver, strategy version, and symbol that opened the
+// position. Silence, an unrelated decision, and an ordinary abstention carry
+// no position instruction. A new entry candidate affirms the thesis. The one
+// explicit price-at-stop conclusion becomes an invalidation because it records
+// the same frozen safety condition, not an inference from a missing entry.
+func latestStockThesisSignal(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, position pr.Binding, at time.Time) (pr.Signal, bool) {
+	decisions, ok := any(store).(interface {
+		PaperDecisions(context.Context, storage.PaperDecisionEvaluator) (storage.PaperDecisionCatalog, error)
+	})
+	if !ok {
+		return pr.Signal{}, false
+	}
+	rows, _, err := readReviewEntries(ctx, store, b, "signal/"+position.Decision.Proposal.Opportunity.ID)
+	if err != nil || len(rows) != 1 || rows[0].Signal == nil || rows[0].Signal.Stock == nil {
+		return pr.Signal{}, false
+	}
+	original, err := store.PaperDecisionSources(ctx, rows[0].Signal.Stock.ID, evaluateOwnedPaperDecision)
+	if err != nil {
+		return pr.Signal{}, false
+	}
+	all, err := decisions.PaperDecisions(ctx, evaluateOwnedPaperDecision)
+	if err != nil {
+		return pr.Signal{}, false
+	}
+	var latest storage.PaperDecisionRecord
+	for _, candidate := range all.Records {
+		if !candidate.FinalizedAt.After(original.Decision.FinalizedAt) || candidate.FinalizedAt.After(at) ||
+			candidate.Command.ReceiverID != original.Decision.Command.ReceiverID ||
+			candidate.Command.RegistrationID != original.Decision.Command.RegistrationID ||
+			candidate.Command.StrategyID != original.Decision.Command.StrategyID ||
+			candidate.Command.StrategySHA256 != original.Decision.Command.StrategySHA256 {
+			continue
+		}
+		if latest.FinalizedAt.Before(candidate.FinalizedAt) {
+			latest = candidate
+		}
+	}
+	if latest.FinalizedAt.IsZero() {
+		return pr.Signal{}, false
+	}
+	source, err := store.PaperDecisionSources(ctx, latest.Command.ID, evaluateOwnedPaperDecision)
+	if err != nil || source.Decision.SHA256 != latest.SHA256 || source.Basis.Strategy.Command.Definition.Symbol != position.Plan.Market.Instrument {
+		return pr.Signal{}, false
+	}
+	signal := pr.Signal{Evidence: pr.Evidence{ID: latest.SHA256, ObservedAt: latest.FinalizedAt, AvailableAt: latest.FinalizedAt}, PlanVersion: position.Plan.Version, ThesisID: position.Plan.ThesisID}
+	switch {
+	case latest.Evaluation.Action == "entry_candidate" && latest.Evaluation.Signal:
+		signal.State = "intact"
+	case latest.Evaluation.Action == "abstain" && latest.Evaluation.ReasonCode == "price_at_or_below_stop" && latest.Evaluation.PriceCents*10_000 <= position.Plan.StopMicros:
+		signal.State = "invalidated"
+	default:
+		return pr.Signal{}, false
+	}
+	return signal, true
 }
 
 func retainedProtectionBid(h pr.History) (pr.Quote, bool) {

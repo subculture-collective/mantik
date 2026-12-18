@@ -185,7 +185,10 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   The [paper portfolio service](docs/runbooks/portfolio-service.md) runs
   reviews and protection independently. An owner can approve each winning
   allocation or [authorize a bounded session](docs/runbooks/portfolio-service.md#approve-a-paper-session)
-  for specific strategy versions. Both workers default to off.
+  for specific strategy versions. [Automatic paper operation](docs/runbooks/portfolio-service.md#run-an-automatic-paper-session)
+  can discover finalized signals, size stocks against reported paper capacity,
+  prepare the winning order and reassess held positions. Each feature requires
+  explicit configuration. Both workers default to off.
   A [shared paper account](docs/runbooks/portfolio-service.md#share-an-alpaca-paper-account)
   can host a separately capped main book alongside a scheduled cash book.
   The two books keep distinct order journals and symbols.

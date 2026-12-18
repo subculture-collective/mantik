@@ -15,19 +15,23 @@ import (
 // venue's decimal strings; an amount the venue left out is empty. It is not
 // evidence for a decision, a fill or qualification.
 type PaperAccountStatus struct {
-	AccountID   string             `json:"account_id"`
-	Status      string             `json:"status"`
-	Blocked     bool               `json:"blocked"`
-	Equity      string             `json:"equity"`
-	LastEquity  string             `json:"last_equity"`
-	Cash        string             `json:"cash"`
-	BuyingPower string             `json:"buying_power"`
-	MarketOpen  bool               `json:"market_open"`
-	NextOpen    time.Time          `json:"next_open"`
-	NextClose   time.Time          `json:"next_close"`
-	Positions   []PaperHolding     `json:"positions"`
-	Orders      []PaperOrderStatus `json:"orders"` // newest first, at most 20
-	ReadAt      time.Time          `json:"read_at"`
+	AccountID                string             `json:"account_id"`
+	Status                   string             `json:"status"`
+	Blocked                  bool               `json:"blocked"`
+	Equity                   string             `json:"equity"`
+	LastEquity               string             `json:"last_equity"`
+	Cash                     string             `json:"cash"`
+	BuyingPower              string             `json:"buying_power"`
+	NonMarginableBuyingPower string             `json:"-"`
+	EffectiveBuyingPower     *string            `json:"-"`
+	Multiplier               string             `json:"-"`
+	TradeSuspended           bool               `json:"-"`
+	MarketOpen               bool               `json:"market_open"`
+	NextOpen                 time.Time          `json:"next_open"`
+	NextClose                time.Time          `json:"next_close"`
+	Positions                []PaperHolding     `json:"positions"`
+	Orders                   []PaperOrderStatus `json:"orders"` // newest first, at most 20
+	ReadAt                   time.Time          `json:"read_at"`
 }
 
 // PaperHolding is one open position as the venue values it.
@@ -70,14 +74,18 @@ func NewPaperAccountReader(c PaperCredentials, account string) (*PaperAccountRea
 // PaperAccount reads the account, market clock, positions and latest orders.
 func (r *PaperAccountReader) PaperAccount(ctx context.Context) (PaperAccountStatus, error) {
 	var account struct {
-		ID             string `json:"id"`
-		Status         string `json:"status"`
-		TradingBlocked bool   `json:"trading_blocked"`
-		AccountBlocked bool   `json:"account_blocked"`
-		Equity         string `json:"equity"`
-		LastEquity     string `json:"last_equity"`
-		Cash           string `json:"cash"`
-		BuyingPower    string `json:"buying_power"`
+		ID             string  `json:"id"`
+		Status         string  `json:"status"`
+		TradingBlocked bool    `json:"trading_blocked"`
+		AccountBlocked bool    `json:"account_blocked"`
+		Equity         string  `json:"equity"`
+		LastEquity     string  `json:"last_equity"`
+		Cash           string  `json:"cash"`
+		BuyingPower    string  `json:"buying_power"`
+		NonMarginable  string  `json:"non_marginable_buying_power"`
+		EffectivePower *string `json:"effective_buying_power"`
+		Multiplier     string  `json:"multiplier"`
+		TradeSuspended bool    `json:"trade_suspended_by_user"`
 	}
 	if err := r.get(ctx, "/v2/account", &account); err != nil {
 		return PaperAccountStatus{}, err
@@ -116,6 +124,7 @@ func (r *PaperAccountReader) PaperAccount(ctx context.Context) (PaperAccountStat
 	return PaperAccountStatus{
 		AccountID: account.ID, Status: account.Status, Blocked: account.TradingBlocked || account.AccountBlocked,
 		Equity: account.Equity, LastEquity: account.LastEquity, Cash: account.Cash, BuyingPower: account.BuyingPower,
+		NonMarginableBuyingPower: account.NonMarginable, EffectiveBuyingPower: account.EffectivePower, Multiplier: account.Multiplier, TradeSuspended: account.TradeSuspended,
 		MarketOpen: clock.IsOpen, NextOpen: clock.NextOpen, NextClose: clock.NextClose,
 		Positions: positions, Orders: orders, ReadAt: time.Now().UTC(),
 	}, nil

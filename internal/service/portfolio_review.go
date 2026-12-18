@@ -250,6 +250,10 @@ func replayReview(entries []reviewEntry, b PortfolioBinding, id string) (Portfol
 // ReviewPortfolio handles an event or timer with one reserved snapshot.
 // Recipe implementations are supplied on startup, keyed by RecipeIdentity.
 func ReviewPortfolio(ctx context.Context, store PortfolioReviewStore, b PortfolioBinding, id string, trigger ShadowTrigger, at time.Time, policy portfolio.Policy, recipes map[string]kalshi.Recipe) (PortfolioReview, error) {
+	return reviewPortfolio(ctx, store, b, id, trigger, at, policy, recipes, nil)
+}
+
+func reviewPortfolio(ctx context.Context, store PortfolioReviewStore, b PortfolioBinding, id string, trigger ShadowTrigger, at time.Time, policy portfolio.Policy, recipes map[string]kalshi.Recipe, current *PortfolioInbox) (PortfolioReview, error) {
 	var none PortfolioReview
 	at = at.UTC()
 	if store == nil || !paperaccount.ID.MatchString(id) || trigger != ShadowTimer && trigger != ShadowEvent || policy.ID != b.PolicyVersion || policy.Budget != b.Budget {
@@ -305,10 +309,10 @@ func ReviewPortfolio(ctx context.Context, store PortfolioReviewStore, b Portfoli
 	signals := map[string]PortfolioSignal{}
 	costs := map[string][]*PortfolioEstimate{}
 	for _, e := range entries {
-		if e.Signal != nil {
+		if e.Signal != nil && (current == nil || current.includes(*e.Signal)) {
 			signals[e.Signal.Proposal.Opportunity.ID] = *e.Signal
 		}
-		if e.Estimate != nil {
+		if e.Estimate != nil && (current == nil || current.includesEstimate(*e.Estimate)) {
 			costs[e.Estimate.SourceID] = append(costs[e.Estimate.SourceID], e.Estimate)
 		}
 	}

@@ -217,6 +217,15 @@ func RouteKalshiEntry(ctx context.Context, store KalshiRouteStore, b PortfolioBi
 		if err := r.authorize(); err != nil {
 			return pos, err
 		}
+		// The authorization callback can wait on evidence or broker reads.
+		// Refuse a stale simulator order even after a successful permission check.
+		latest := clock().UTC()
+		if latest.Before(dispatch.At) || !latest.Before(f.DispatchBefore) {
+			return pos, errKalshiRoute
+		}
+		if err := f.Sources.CheckCurrent(ctx, store, pos.Plan.Market.Instrument, latest); err != nil {
+			return pos, err
+		}
 	}
 	if err := book.PlaceIntent(pos.Sleeve, in, q.MarketSHA256, q.EventSHA256, q.BookSHA256); err != nil {
 		return pos, err

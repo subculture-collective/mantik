@@ -28,7 +28,11 @@ amounts as integer millionths of a dollar.
 | `Binding` | The explicit [budget, policy version and two account bindings](../reference/portfolio-capital.md). Supply the reserve and both venue limits even when zero. Use one promoted Kalshi sleeve without a recipe. Never run the ordinary Kalshi cycle on the same book. |
 | `Policy` | The [allocation policy](../reference/portfolio-allocation.md) with the same budget and version, comparison basis, remaining risk and strategy, group and instrument limits. Instrument keys use venue/symbol. |
 | `Interval` | Between 1 and 60 seconds in nanoseconds. Each loop waits this long after a pass. Choose an interval shorter than the expected entry and quote lifetimes. |
-| `InboxFile` | Optional path to the current finalized signals, estimates and one requested dispatch. Without it the service reviews only previously retained inputs. |
+| `InboxFile` | Optional path to the current finalized signals, estimates and one requested dispatch. Omit when using native discovery. |
+| `Discovery` | Optional native source rules for [finalized decisions and forecasts](../reference/portfolio-allocation.md#continuous-discovery). |
+| `Sizing` | Optional [stock limits](../reference/portfolio-capital.md#account-relative-stock-limits) tied to fresh broker equity and available cash. Requires the bound Alpaca paper trader. |
+| `AutoDispatch` | Derive the highest-ranked funded order from its original evidence. Requires a standing policy and protection. |
+| `Reevaluate` | Reassess open positions during protective reviews. Requires protection. |
 | `Protect` | Enable maintenance, cancellation, fill reconciliation and protective delivery. Leave false for observation alone. |
 | `CredentialsFile`, `Journal` | Paper credentials for the bound account and the main book’s own journal directory for stock protection. Required together when authorizing stock exposure. |
 | `GrantFile`, `Start`, `End` | Opt into checking exact approvals with protection enabled. The entry window includes its start and excludes its end. Omit both authorization paths to prevent all new entries. |
@@ -96,8 +100,9 @@ producer must have no write access to it. Set `StandingFile` instead of
 `GrantFile`, enable protection and set an explicit start and end. The
 [standing policy](../../internal/service/portfolio_standing.go) has three fields.
 
-- `Schedule` exactly matches the startup `Binding`, `Policy`, `Interval`,
-  `Protect`, `Start` and `End`. Keep paths and credentials out of it.
+- `Schedule` exactly matches all fields of the startup `PortfolioSchedule`,
+  including any discovery, sizing and automation settings. Keep paths and
+  credentials out of it.
 - `Strategies` maps each allowed strategy ID to its exact `StrategyVersion`,
   `Sleeve`, `PlanVersion`, positive `MinNetEdgeBPS`, fee-inclusive
   `MaxEntryMicros` and `MaxHolding` in nanoseconds. The plan exit deadline
@@ -109,7 +114,7 @@ producer must have no write access to it. Set `StandingFile` instead of
   Restarting does not reset the allowance. This bounds new commitments.
   Monitor losses and pre-existing positions separately.
 
-The producer still supplies the evidence, estimate and requested dispatch
+By default a producer supplies the evidence, estimate and requested dispatch
 in steps 1 and 2 below. Only the first funded winner can proceed. The
 service generates its exact grant for that review, rechecks the policy and
 inbox before submission and checks cumulative spend under the reservation
@@ -117,6 +122,51 @@ lock. A missing policy pauses entries. An unlisted strategy, a signal from
 before the window or changed limits cannot use the old approval. Remove
 the file to revoke authority. Protection and reconciliation continue.
 Retain the approved file privately with the session record.
+
+## Run an automatic paper session
+
+1. Start with entries disabled. Set `Protect` and `Reevaluate` to true. Check
+   recent successful review and protection times and reconcile both paper books.
+   Keep the original broker journal available through restarts and after expiry.
+2. Choose exactly one source. Supply an `InboxFile` with signals and estimates
+   but no `Dispatch`, or configure `Discovery` and omit the file. With neither
+   source the worker can only review earlier receipts. Use the same
+   `ComparisonBasis` for all competing estimates.
+   - For stocks, use `Discovery.Stocks` with one
+     [rule per configured strategy version](../../internal/service/portfolio_discovery.go).
+     Use the saved strategy hash and a documented prospective success assumption
+     in basis points. Keep `Terms.ExpiresAt` and `Terms.Plan.ExitBy` unset.
+     `Lifetime` and `MaxHolding` start at finalization. Set a target no higher
+     than the registered target and a failure price at or below the stop.
+     The [automatic decision worker](../reference/owned-paper-decisions.md#automatic-decisions)
+     needs a matching registered feed, strategy and evaluation declaration.
+   - For the promoted Kalshi simulator sleeve, set `Discovery.Kalshi` with
+     `ModelVersion`, `Basis`, `MaxForecastAge`, `UncertaintyBPS` and
+     `ExtraFeeMicros`. Only registered longshot decisions with a current
+     matching weather forecast can receive an estimate. A resting order
+     still requires separate fill evidence.
+3. To use account sizing, give `Sizing.StockGroup` a new name and list
+   stock-only strategy IDs in sorted order in `StockStrategies`. Set
+   `EquityBPS` and `CashBPS` against the paper account. `StrategyBPS` and
+   `InstrumentBPS` apply to the resulting stock ceiling. Every percentage
+   is between 1 and 10,000 basis points. Existing book, instrument, risk
+   and session limits still apply.
+4. Set `AutoDispatch` to true only with an explicit session window and
+   `StandingFile`. Keep `GrantFile` unset. The service takes the approved
+   sleeve, plan version and holding limit from the standing rule. It copies
+   the stop, thesis and exit deadline from the proposal. Stocks use the
+   strategy target and the retained exchange calendar. A weakened thesis
+   may trim up to half the funded quantity, rounded down to whole contracts
+   or billionths of a share. A single contract cannot be halved.
+5. Verify `GET /v1/portfolio-runtime`. An automatic session with no funded
+   winner reports `idle`. A missing policy or a closed window pauses
+   entry. A refused first choice never promotes a runner-up on that pass.
+   Removing the standing file revokes new entries. Monitor position history
+   and keep protection running until all obligations are reconciled.
+
+The exact-grant procedure below remains available with an inbox and both
+`Discovery` and `AutoDispatch` omitted. Native discovery can also run for
+observation alone with both approval paths and `AutoDispatch` omitted.
 
 ## Review and release a decision
 

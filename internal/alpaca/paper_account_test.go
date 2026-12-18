@@ -40,7 +40,7 @@ func paperAccountFixture(t *testing.T, replies map[string]string) *PaperAccountR
 
 func paperAccountReplies() map[string]string {
 	return map[string]string{
-		"/v2/account":   `{"id":"account-1","status":"ACTIVE","equity":"100.50","last_equity":"99","cash":"75.25","buying_power":"301"}`,
+		"/v2/account":   `{"id":"account-1","status":"ACTIVE","equity":"100.50","last_equity":"99","cash":"75.25","buying_power":"301","non_marginable_buying_power":"75.25","effective_buying_power":"75.25"}`,
 		"/v2/clock":     `{"is_open":true,"next_open":"2026-01-06T09:30:00-05:00","next_close":"2026-01-05T16:00:00-05:00"}`,
 		"/v2/positions": `[{"symbol":"TEST","qty":"0.5","current_price":null,"market_value":"25.25","unrealized_pl":"-0.1"}]`,
 		"/v2/orders":    `[{"symbol":"TEST","side":"buy","qty":"0.5","filled_qty":"0","filled_avg_price":null,"status":"new","submitted_at":"2026-01-05T15:00:00Z"}]`,
@@ -52,7 +52,7 @@ func TestPaperAccountReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Equity != "100.50" || s.Cash != "75.25" || !s.MarketOpen || s.Blocked || s.ReadAt.IsZero() ||
+	if s.Equity != "100.50" || s.Cash != "75.25" || s.NonMarginableBuyingPower != "75.25" || s.EffectiveBuyingPower == nil || *s.EffectiveBuyingPower != "75.25" || !s.MarketOpen || s.Blocked || s.ReadAt.IsZero() ||
 		len(s.Positions) != 1 || s.Positions[0].CurrentPrice != "" || s.Positions[0].Qty != "0.5" ||
 		len(s.Orders) != 1 || s.Orders[0].Status != "new" || s.Orders[0].FilledAvgPrice != "" {
 		t.Fatalf("%+v", s)

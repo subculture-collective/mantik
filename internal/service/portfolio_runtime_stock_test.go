@@ -18,16 +18,32 @@ import (
 // Reuse the loopback-only broker but give the runtime a real finalized
 // decision, a current feed registration and a stock priced at $99.
 func TestPortfolioRuntimeStock(t *testing.T) {
-	t.Run("exact grant", func(t *testing.T) { stockRuntimeApproval(t, false) })
-	t.Run("standing policy", func(t *testing.T) { stockRuntimeApproval(t, true) })
+	t.Run("discover size and route", func(t *testing.T) { stockRuntimeApproval(t, "automatic") })
+	t.Run("lost capacity", func(t *testing.T) { stockRuntimeApproval(t, "capacity loss") })
+	t.Run("exact grant", func(t *testing.T) { stockRuntimeApproval(t, "grant") })
+	t.Run("standing policy", func(t *testing.T) { stockRuntimeApproval(t, "standing") })
 }
 
-func stockRuntimeApproval(t *testing.T, standing bool) {
+func stockRuntimeApproval(t *testing.T, mode string) {
+	standing := mode != "grant"
+	automatic := mode == "automatic" || mode == "capacity loss"
+	var reads atomic.Int32
 	ctx := t.Context()
 	store := &cycleStore{Memory: storage.NewMemory()}
 	var posts atomic.Int32
 	venue := func(f *stockFixture, w http.ResponseWriter, r *http.Request) bool {
 		switch r.URL.Path {
+		case "/v2/account":
+			if !automatic {
+				return false
+			}
+			equity := "396"
+			if reads.Add(1) > 1 && mode == "capacity loss" {
+				equity = "100"
+			}
+			if _, err := fmt.Fprintf(w, `{"id":%q,"status":"ACTIVE","currency":"USD","multiplier":"2","equity":%q,"cash":"396","buying_power":"792","effective_buying_power":"792","non_marginable_buying_power":"396","account_blocked":false,"trading_blocked":false,"trade_suspended_by_user":false}`, f.Binding.BrokerAccountID, equity); err != nil {
+				t.Error(err)
+			}
 		case "/v2/assets/SPY":
 			if _, err := fmt.Fprint(w, `{"symbol":"SPY","class":"us_equity","tradable":true}`); err != nil {
 				t.Error(err)
@@ -57,9 +73,26 @@ func stockRuntimeApproval(t *testing.T, standing bool) {
 	feed.quote("stock-entry", 9900)
 	in, policy := stockRuntimeInbox(t, store, feed, b, f.review.Session)
 	s := PortfolioSchedule{Binding: b, Policy: policy, Interval: time.Second, Start: at, End: at.Add(time.Minute), Protect: true}
+	if automatic {
+		s.AutoDispatch, s.Reevaluate = true, true
+		// The owner allows $50 per instrument, but 1% of the actual $396
+		// equity allows just $3.96 despite $792 of reported buying power.
+		key := portfolio.Instrument{Venue: portfolio.Stocks, Symbol: "SPY"}
+		rule := policy.Instruments[key]
+		rule.LimitMicros = 50_000_000
+		policy.Instruments[key] = rule
+		s.Sizing = &PortfolioSizing{EquityBPS: 100, CashBPS: 10_000, StrategyBPS: 10_000, InstrumentBPS: 10_000, StockGroup: "stocks", StockStrategies: []string{feed.definition.ID}}
+		terms := in.Stocks[0].Terms
+		terms.ExpiresAt = time.Time{}
+		terms.Plan.ExitBy = time.Time{}
+		s.Discovery = &PortfolioDiscovery{Stocks: []StockDiscoveryRule{{StrategyID: feed.definition.ID, StrategyVersion: feed.strategy.Record.SHA256, Basis: policy.ComparisonBasis, Terms: terms, Lifetime: 15 * time.Second, MaxHolding: time.Hour, SuccessBPS: 6_000, TargetMicros: 110_000_000, FailureMicros: 95_000_000, SpreadPenaltyMicros: 10_000}}}
+	}
 	var g PortfolioGrant
 	start := func() *PortfolioRuntime {
 		inbox := func() (PortfolioInbox, error) { return in, nil }
+		if automatic {
+			inbox = nil
+		}
 		var w *PortfolioRuntime
 		var err error
 		if standing {
@@ -88,8 +121,20 @@ func stockRuntimeApproval(t *testing.T, standing bool) {
 		f.now = at.Add(time.Second)
 		w.review(ctx, store, f.Now)
 	}
+	if mode == "capacity loss" {
+		if posts.Load() != 0 || reads.Load() < 2 || w.status.Entry != "paused" || readReserved(t, store, b, at).ReservationVersion != 0 {
+			t.Fatal(posts.Load(), reads.Load(), w.status)
+		}
+		return
+	}
 	if posts.Load() != 1 || w.status.Entry != "dispatched" {
 		t.Fatal(posts.Load(), w.status, f.requests.Load(), readReserved(t, store, b, f.now).ReservationVersion)
+	}
+	if automatic {
+		bindings, err := store.PositionBindings(ctx)
+		if err != nil || len(bindings) != 1 || bindings[0].Plan.TrimQuantity != 20_000_000 || bindings[0].Plan.TargetMicros != 110_000_000 || bindings[0].Plan.StopMicros != 95_000_000 {
+			t.Fatal(bindings, err)
+		}
 	}
 	now := f.now.Add(time.Second)
 	w = start()

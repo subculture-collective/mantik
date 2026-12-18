@@ -70,6 +70,27 @@ func TestOpenPortfolioRuntime(t *testing.T) {
 	if w, _, err := openPortfolioRuntime(path); err != nil || w == nil {
 		t.Fatal("missing standing file stopped protection", err)
 	}
+	c.AutoDispatch, c.Reevaluate = true, true
+	c.Discovery = &service.PortfolioDiscovery{Kalshi: &service.KalshiDiscoveryRule{ModelVersion: "model", Basis: "test", MaxForecastAge: time.Hour}}
+	write()
+	if _, _, err := openPortfolioRuntime(path); err == nil {
+		t.Fatal("mixed native and private sources")
+	}
+	c.InboxFile = ""
+	write()
+	if w, _, err := openPortfolioRuntime(path); err != nil || w == nil {
+		t.Fatal("native automatic intake", err)
+	}
+	c.StandingFile = ""
+	write()
+	if _, _, err := openPortfolioRuntime(path); err == nil {
+		t.Fatal("automatic mode without standing policy")
+	}
+	c.AutoDispatch = false
+	write()
+	if w, _, err := openPortfolioRuntime(path); err != nil || w == nil {
+		t.Fatal("native observation", err)
+	}
 	if err := os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}

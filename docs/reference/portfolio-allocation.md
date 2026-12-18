@@ -180,3 +180,45 @@ reserves cash or submits an order.
 Run `mise exec -- go test ./internal/service -run '^TestPortfolioReview'`
 for the synthetic comparisons and `mise exec -- make test-integration`
 for the disposable PostgreSQL contract.
+
+## Continuous discovery
+
+`service.PortfolioDiscovery` is an opt-in, read-only source producer for the
+portfolio runtime. It never creates an approval, reservation, order or
+position. The runtime still retains each returned signal and estimate before
+it allocates any capital.
+
+Stock rules name one immutable strategy version and a prospective payoff
+assumption. They set the entry lifetime and maximum holding interval relative
+to the finalized decision. At each review discovery reads the native decision
+catalogue, keeps only the newest decision for each strategy version and source
+registration, and replays it through the pinned strategy. A newer abstention
+therefore removes an older candidate. Discovery accepts only the current
+regular-session execution quote selected from retained coverage. It calculates
+the net edge from the configured success rate, target, failure price, spread
+allowance and conservative fee bound. The resulting estimate cites the final
+decision and exact quote. A missing quote, stale decision, invalid payoff or
+nonpositive net edge produces no entry.
+
+The Kalshi producer reproduces current longshot decisions from the bound
+promoted sleeve. Its explicit rule names one retained weather-forecast model,
+a maximum forecast age, an uncertainty deduction and a conservative extra fee
+per contract. It accepts only a prediction recorded before the review and the
+market close, tied to the decision's ticker and close time. It uses the current
+replayed bid limit for a post-only order or the ask for an immediate purchase.
+The recipe fee bound stays on the order. The extra allowance reduces estimated
+edge only. A missing, stale or wrong-version forecast, an unavailable quote or
+a nonpositive fee-adjusted edge produces no entry. The producer retains one
+opportunity per recipe, market, side and unchanged book, so a timer tick cannot
+create a second candidate from the same retained book. A changed book is a new
+quote and must pass the complete forecast and fee check again. Discovery never
+uses a later outcome or treats a market price as a probability estimate.
+
+The forecast estimates the settlement payout. A protective sale can happen
+earlier, so this estimate cannot predict the price of that sale. The plan
+exits by the earlier of market close and five minutes after entry expiry.
+Allow for early exit costs in `ExtraFeeMicros` and assess actual fills
+separately.
+
+Run `mise exec -- go test ./internal/service -run 'Test(DiscoverPortfolio|NativeAutomaticMaker|PortfolioRuntimeStock)'`
+to verify the synthetic retained-decision and quote path.

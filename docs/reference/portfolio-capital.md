@@ -1,5 +1,25 @@
 # Shared paper capital
 
+## Account-relative stock limits
+
+`PortfolioSizing` is an opt-in stock-only reduction of an already approved
+portfolio policy. It reads a fresh Alpaca paper-account status and applies the
+smaller of the owner stock ceiling, an equity percentage and a cash percentage.
+It then reduces explicitly declared stock-only strategy limits and every stock
+instrument limit. Percentages are basis points and cannot increase an owner
+limit.
+
+Cash and reported buying power, including non-marginable capacity and
+effective capacity when present, can lower that ceiling further. The reported
+multiplier must be valid. The calculation never multiplies equity or borrows.
+The allocator applies the new stock group limit to existing commitments and
+competing proposals together. Alpaca cash cannot fund Kalshi. The owner’s
+shared groups and cross-venue strategy limits keep their original values.
+The retained review includes the reduced limits. Before dispatch the service
+reads the broker again and stops if the resulting limits have changed.
+
+## Reconcile the two books
+
 `portfolio.Reconcile` checks a declared USD budget against one stock statement
 and one simulated Kalshi statement. The budget limits combined commitments.
 Each venue pays for its own entries from its own settled cash. Neither venue

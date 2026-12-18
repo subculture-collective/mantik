@@ -27,11 +27,15 @@ type PortfolioRuntimeStore interface {
 // PortfolioSchedule pins one owner and a half-open entry window for the process.
 // Protection, when enabled, runs even outside this window.
 type PortfolioSchedule struct {
-	Binding    PortfolioBinding
-	Policy     portfolio.Policy
-	Interval   time.Duration
-	Protect    bool
-	Start, End time.Time
+	Binding      PortfolioBinding
+	Policy       portfolio.Policy
+	Interval     time.Duration
+	Protect      bool
+	Start, End   time.Time
+	Discovery    *PortfolioDiscovery `json:",omitempty"`
+	Sizing       *PortfolioSizing    `json:",omitempty"`
+	AutoDispatch bool                `json:",omitempty"`
+	Reevaluate   bool                `json:",omitempty"`
 }
 
 // PortfolioInbox carries references and estimates, never account selectors.
@@ -100,10 +104,13 @@ func NewStandingPortfolioRuntime(s PortfolioSchedule, trader *alpaca.PaperTrader
 
 func newPortfolioRuntime(s PortfolioSchedule, trader *alpaca.PaperTrader, inbox func() (PortfolioInbox, error), grant func() (PortfolioGrant, error), policy func() (StandingPolicy, error)) (*PortfolioRuntime, error) {
 	b := s.Binding
-	if !b.valid() || s.Policy.ID != b.PolicyVersion || s.Policy.Budget != b.Budget ||
+	if s.AutoDispatch && policy == nil || s.Reevaluate && !s.Protect ||
+		s.Discovery != nil && (inbox != nil || !s.Discovery.valid() || grant != nil || policy != nil && !s.AutoDispatch) ||
+		s.Sizing != nil && (trader == nil || !s.Sizing.valid()) ||
+		!b.valid() || s.Policy.ID != b.PolicyVersion || s.Policy.Budget != b.Budget ||
 		s.Interval < time.Second || s.Interval > time.Minute || b.Budget.ReserveMicros < 0 || b.Budget.StockLimitMicros < 0 || b.Budget.KalshiLimitMicros < 0 ||
 		trader != nil && (!s.Protect || trader.PaperAccountID() != b.BrokerAccountID) ||
-		(grant != nil || policy != nil) && (!s.Protect || s.Start.IsZero() || !s.End.After(s.Start) || inbox == nil || b.Budget.StockLimitMicros > 0 && trader == nil) {
+		(grant != nil || policy != nil) && (!s.Protect || s.Start.IsZero() || !s.End.After(s.Start) || inbox == nil && s.Discovery == nil || b.Budget.StockLimitMicros > 0 && trader == nil) {
 		return nil, errRuntime
 	}
 	registry, err := kalshi.DefaultRecipeRegistry()
@@ -146,7 +153,11 @@ func (w *PortfolioRuntime) protect(ctx context.Context, store PortfolioRuntimeSt
 	// Never run a sleeve recipe behind the allocator. Process existing
 	// simulator orders only, even when entry authority has been withdrawn.
 	err := maintainPortfolioSimulator(ctx, store, w.schedule.Binding, now().UTC())
-	err = errors.Join(err, protectPortfolio(ctx, store, w.schedule.Binding, w.trader, now))
+	protect := protectPortfolio
+	if w.schedule.Reevaluate {
+		protect = protectPortfolioTheses
+	}
+	err = errors.Join(err, protect(ctx, store, w.schedule.Binding, w.trader, now))
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.status.ProtectedAt = now().UTC()
@@ -190,33 +201,60 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 		w.status.Review, w.status.Entry, w.status.Preview = state, entry, preview
 		w.status.ReviewedAt = at
 	}()
-	var in PortfolioInbox
-	var err error
-	if w.inbox != nil {
-		in, err = w.inbox()
-		if err != nil || w.receive(ctx, store, in, at) != nil {
-			return
-		}
+	s := w.schedule
+	source := store
+	in, err := w.inputs(ctx, source, at)
+	if err != nil || s.AutoDispatch && in.Dispatch != nil || w.receive(ctx, store, in, at) != nil {
+		return
 	}
 	digest, err := strategygate.Hash(in)
 	if err != nil {
 		return
 	}
 	trigger := ShadowTimer
-	if w.lastInbox != digest && w.inbox != nil {
+	if w.lastInbox != digest && (w.inbox != nil || s.Discovery != nil) {
 		trigger = ShadowEvent
 	}
-	s := w.schedule
-	r, err := ReviewPortfolio(ctx, store, s.Binding, "review-"+rand.Text(), trigger, at, s.Policy, w.recipes)
+	limits, err := w.limits(ctx)
+	if err != nil {
+		return
+	}
+	var current *PortfolioInbox
+	if s.Discovery != nil {
+		current = &in
+	}
+	r, err := reviewPortfolio(ctx, store, s.Binding, "review-"+rand.Text(), trigger, at, limits, w.recipes, current)
 	if err != nil || r.Problem != "" {
 		return
 	}
 	w.lastInbox = digest
 	state, entry = "healthy", "disabled"
-	if in.Dispatch == nil {
-		return
+	var d PortfolioDispatch
+	var automatic StandingPolicy
+	if s.AutoDispatch {
+		entry = "paused"
+		if at.Before(s.Start) || !at.Before(s.End) {
+			return
+		}
+		automatic, err = w.standing()
+		if err != nil || !reflect.DeepEqual(automatic.Schedule, s) {
+			return
+		}
+		d, err = automaticDispatch(ctx, source, r, in, automatic)
+		if err != nil {
+			entry = "refused"
+			return
+		}
+		if d.OpportunityID == "" {
+			entry = "idle"
+			return
+		}
+	} else {
+		if in.Dispatch == nil {
+			return
+		}
+		d = *in.Dispatch
 	}
-	d := *in.Dispatch
 	if d.ReviewID != "" || d.ApprovalSHA256 != "" || !winningOpportunity(r.Plan, d.OpportunityID) {
 		entry = "refused"
 		return
@@ -237,7 +275,7 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 		if err != nil {
 			return
 		}
-		if !policy.permits(s, r, d) {
+		if s.AutoDispatch && !reflect.DeepEqual(automatic, policy) || !policy.permits(s, r, d) {
 			entry = "refused"
 			return
 		}
@@ -282,15 +320,26 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 	}
 	d.ApprovalSHA256 = approval
 	d.authorize = func() error {
+		// Rebuild the same cut from native sources or reread the private
+		// inbox. The stock and simulator dispatchers also recheck current quotes.
+		latest, err := w.inputs(ctx, source, at)
+		if err != nil || !reflect.DeepEqual(latest, in) {
+			return errRuntime
+		}
+		if s.Sizing != nil {
+			fresh, err := w.limits(ctx)
+			if err != nil || !reflect.DeepEqual(fresh, original.Policy) {
+				return errRuntime
+			}
+		}
 		current, err := readGrant()
 		if err != nil || current != grant {
 			return errRuntime
 		}
-		latest, err := w.inbox()
-		if err != nil || !reflect.DeepEqual(latest, in) {
+		t := now().UTC()
+		if !t.Before(d.Terms.ExpiresAt) {
 			return errRuntime
 		}
-		t := now().UTC()
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		age := t.Sub(w.status.ProtectedAt)
