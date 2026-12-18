@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 	_ "time/tzdata"
 
@@ -27,7 +28,10 @@ var (
 // CappedConfig binds this ledger to one expected paper account. Opening capital
 // and the deposit schedule belong to this book, independently of broker cash.
 type CappedConfig struct {
-	ID, BrokerAccountID        string
+	ID, BrokerAccountID string
+	// SharedParent makes this a deliberately bounded logical cash slice of a
+	// pre-existing paper account book. Storage verifies that parent separately.
+	SharedParent               string `json:",omitempty"`
 	Type                       Type
 	OpenedAt                   time.Time
 	OpeningCash, DepositAmount string
@@ -179,7 +183,7 @@ const BalanceFunded = "account_balance"
 func (c CappedConfig) Equal(other CappedConfig) bool {
 	return c.ID == other.ID && c.BrokerAccountID == other.BrokerAccountID && c.Type == other.Type &&
 		c.OpenedAt.Equal(other.OpenedAt) && c.OpeningCash == other.OpeningCash && c.DepositAmount == other.DepositAmount &&
-		c.EveryWeeks == other.EveryWeeks && c.FundingMode == other.FundingMode && maps.Equal(c.BorrowRates, other.BorrowRates) &&
+		c.EveryWeeks == other.EveryWeeks && c.FundingMode == other.FundingMode && c.SharedParent == other.SharedParent && maps.Equal(c.BorrowRates, other.BorrowRates) &&
 		c.FinancingRate == other.FinancingRate && c.MaxGrossLeverage == other.MaxGrossLeverage
 }
 
@@ -191,6 +195,9 @@ func (c CappedConfig) validate() error {
 		return errors.New("owner receipt book requires fixed 2000 opening cash and 500 biweekly terms")
 	}
 	balance := c.FundingMode == BalanceFunded
+	if c.SharedParent != "" && (!balance || c.SharedParent == c.ID || !bookID.MatchString(c.SharedParent)) {
+		return errors.New("shared paper book requires a distinct account balance parent")
+	}
 	if balance && (c.Type != Cash || c.DepositAmount != "0" || c.EveryWeeks != 0 || c.MaxGrossLeverage != "" || c.FinancingRate != "" || len(c.BorrowRates) > 0) {
 		return errors.New("account balance book requires a cash book with no deposits, leverage, financing or borrowing")
 	}
@@ -629,6 +636,9 @@ var hashText = regexp.MustCompile(`^[a-f0-9]{64}$`)
 // that projection are idempotent; the durable store checks archived originals
 // before calling this function. A failed command never changes the input.
 func ApplyCappedCommand(s CappedState, c BookCommand) (CappedState, error) {
+	if s.Config.SharedParent != "" && (!sharedBookCommand(c) || c.ModelFill != nil) {
+		return s, errors.New("shared paper book accepts only portfolio entry and protection commands")
+	}
 	// A checkpoint is a replay artifact, never a caller-supplied risk grant.
 	if c.Kind == "risk_checkpoint" || c.RiskCheckpoint != nil {
 		return s, errors.New("risk checkpoint is not a command")
@@ -687,6 +697,29 @@ func ApplyCappedCommand(s CappedState, c BookCommand) (CappedState, error) {
 		return s, e
 	}
 	return out, nil
+}
+
+// sharedBookCommand keeps a shared Alpaca account slice from becoming a
+// second general-purpose allocator. The stock supervisor issues the two
+// reservation forms below and its normal reconciliation and protection events.
+func sharedBookCommand(c BookCommand) bool {
+	switch c.Kind {
+	case "risk_observe", "bind", "reject", "fill", "release", "halt", "risk_control":
+		return true
+	case "reserve":
+		if c.Order == nil || c.Order.AllocationID == "" || c.Order.SleeveID == "" || c.Order.StrategyID == "" {
+			return false
+		}
+		if strings.HasPrefix(c.Order.ID, "entry-") {
+			return c.Order.Side == "buy" && !c.Order.ReduceOnly
+		}
+		if strings.HasPrefix(c.Order.ID, "exit-") {
+			return c.Order.Side == "sell" && c.Order.ReduceOnly
+		}
+		return false
+	default:
+		return false
+	}
 }
 
 // SnapshotCapped marks only this book's owned positions and advances settlement.

@@ -185,6 +185,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   The [paper portfolio service](docs/runbooks/portfolio-service.md) runs
   reviews and protection independently. New entries require a separate
   approval for the exact winning allocation. Both workers default to off.
+  A [shared paper account](docs/runbooks/portfolio-service.md#share-an-alpaca-paper-account)
+  can host a separately capped main book alongside a scheduled cash book.
+  The two books keep distinct order journals and symbols.
   [Budget feedback](docs/reference/position-review.md#reviewing-future-entry-budgets)
   uses closed positions to suggest limits for future entries. It cannot
   raise a limit, change a book or block a protective exit.

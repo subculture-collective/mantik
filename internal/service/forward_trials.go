@@ -63,7 +63,7 @@ func AdmitForwardTrials(ctx context.Context, store ForwardTrialAdmissionStore, b
 	if err != nil {
 		return forwardtrial.Run{}, false, err
 	}
-	if state.Config.FundingMode != account.BalanceFunded || state.Config.Type != account.Cash {
+	if state.Config.SharedParent != "" || state.Config.FundingMode != account.BalanceFunded || state.Config.Type != account.Cash {
 		return forwardtrial.Run{}, false, forwardtrial.ErrBook
 	}
 	active, err := account.ActiveSleeves(state)

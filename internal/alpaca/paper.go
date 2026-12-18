@@ -112,6 +112,108 @@ type PaperTrader struct {
 // PaperAccountID reports the explicitly bound expected paper account identity.
 func (p *PaperTrader) PaperAccountID() string { return p.account }
 
+// InspectSharedCash verifies the whole paper account before any shared-cash
+// preflight has staged its intent. It acquires the trader gate itself.
+func (p *PaperTrader) InspectSharedCash(ctx context.Context, symbol string, floorMicros int64, expected map[string]string) error {
+	if err := p.enter(); err != nil {
+		return err
+	}
+	defer func() { <-p.gate }()
+	return p.CheckSharedCash(ctx, symbol, floorMicros, expected)
+}
+
+// CheckSharedCash verifies the whole paper account before a separately
+// journaled cash slice opens a new position. It uses cash, never buying
+// power, and refuses to place the slice beside an unaccounted order or a
+// position in the requested symbol. Call it from SubmitChecked's beforePost
+// callback while the trader gate is held.
+func (p *PaperTrader) CheckSharedCash(ctx context.Context, symbol string, floorMicros int64, expected map[string]string) error {
+	if !symbolPattern.MatchString(symbol) || floorMicros < 0 || expected == nil {
+		return errors.New("invalid shared paper cash check")
+	}
+	for held, quantity := range expected {
+		if !symbolPattern.MatchString(held) || !positivePaperDecimal(quantity) {
+			return errors.New("invalid expected shared paper positions")
+		}
+	}
+
+	raw, status, err := p.request(ctx, http.MethodGet, "/v2/account", nil)
+	if err != nil {
+		return err
+	}
+	var account struct {
+		ID             string `json:"id"`
+		Status         string `json:"status"`
+		Currency       string `json:"currency"`
+		Cash           string `json:"cash"`
+		TradingBlocked *bool  `json:"trading_blocked"`
+		AccountBlocked *bool  `json:"account_blocked"`
+		TradeSuspended *bool  `json:"trade_suspended_by_user"`
+	}
+	if status != http.StatusOK || json.Unmarshal(raw, &account) != nil || account.ID != p.account ||
+		account.Status != "ACTIVE" || account.Currency != "USD" || account.TradingBlocked == nil || *account.TradingBlocked || account.AccountBlocked == nil || *account.AccountBlocked || account.TradeSuspended == nil || *account.TradeSuspended ||
+		!atLeastMicros(account.Cash, floorMicros) {
+		return errors.New("shared paper account is unavailable or lacks cash")
+	}
+
+	raw, status, err = p.request(ctx, http.MethodGet, "/v2/positions", nil)
+	if err != nil {
+		return err
+	}
+	var positions []struct {
+		Symbol string `json:"symbol"`
+		Qty    string `json:"qty"`
+		Side   string `json:"side"`
+	}
+	if status != http.StatusOK || json.Unmarshal(raw, &positions) != nil || positions == nil {
+		return errors.New("shared paper positions unavailable")
+	}
+	seen := map[string]string{}
+	for _, position := range positions {
+		if !symbolPattern.MatchString(position.Symbol) || !positivePaperDecimal(position.Qty) || position.Side != "long" || seen[position.Symbol] != "" {
+			return errors.New("shared paper positions are unavailable")
+		}
+		seen[position.Symbol] = position.Qty
+	}
+	if seen[symbol] != "" {
+		return errors.New("shared paper account already holds the symbol")
+	}
+	if len(seen) != len(expected) {
+		return errors.New("shared paper positions do not match the book")
+	}
+	for held, quantity := range expected {
+		actual, ok := seen[held]
+		if !ok || !samePaperDecimal(actual, quantity) {
+			return errors.New("shared paper positions do not match the book")
+		}
+	}
+
+	raw, status, err = p.request(ctx, http.MethodGet, "/v2/orders?status=open&limit=500", nil)
+	if err != nil {
+		return err
+	}
+	var orders []json.RawMessage
+	if status != http.StatusOK || json.Unmarshal(raw, &orders) != nil || orders == nil || len(orders) != 0 {
+		return errors.New("shared paper account has open orders")
+	}
+	return nil
+}
+
+func atLeastMicros(cash string, floorMicros int64) bool {
+	if !paperDecimal.MatchString(cash) {
+		return false
+	}
+	value, ok := new(big.Rat).SetString(cash)
+	if !ok || value.Sign() < 0 {
+		return false
+	}
+	value.Mul(value, big.NewRat(1_000_000, 1))
+	if value.Denom().Cmp(big.NewInt(1)) != 0 {
+		return false
+	}
+	return value.Num().Cmp(big.NewInt(floorMicros)) >= 0
+}
+
 // Order recovers an already-journaled intent by its original client ID. It
 // never POSTs, including when a capped reservation predates adapter submission.
 func (p *PaperTrader) Order(ctx context.Context, clientID string) (PaperOrder, error) {

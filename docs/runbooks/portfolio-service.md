@@ -30,7 +30,7 @@ amounts as integer millionths of a dollar.
 | `Interval` | Between 1 and 60 seconds in nanoseconds. Each loop waits this long after a pass. Choose an interval shorter than the expected entry and quote lifetimes. |
 | `InboxFile` | Optional path to the current finalized signals, estimates and one requested dispatch. Without it the service reviews only previously retained inputs. |
 | `Protect` | Enable maintenance, cancellation, fill reconciliation and protective delivery. Leave false for observation alone. |
-| `CredentialsFile`, `Journal` | Dedicated paper credentials and original journal directory for stock protection. Required together when authorizing stock exposure. |
+| `CredentialsFile`, `Journal` | Paper credentials for the bound account and the main book’s own journal directory for stock protection. Required together when authorizing stock exposure. |
 | `GrantFile`, `Start`, `End` | Opt into checking exact approvals with protection enabled. The entry window includes its start and excludes its end. Omit the grant path to prevent all new entries. |
 
 With protection enabled the service can cancel open entries and sell covered
@@ -39,6 +39,50 @@ original journal and binding across restarts. A review failure, unavailable
 model or unreadable inbox leaves protection running. The simulator's
 maintenance cycle has an empty recipe registry. It can fill, expire and settle
 existing orders but cannot originate a new trade.
+
+## Share an Alpaca paper account
+
+To keep an existing scheduled cash book on the same paper account, create
+one main stock book with `incubation --action init`. Use funding mode
+`account_balance`, type `cash`, the same verified `BrokerAccountID`, and
+`SharedParent` equal to the scheduled book ID. Set `OpeningCash` to the
+approved slice, `DepositAmount` to `"0"` and `EveryWeeks` to zero.
+Specify that same `SharedParent` in the portfolio binding. Keep a separate
+order journal. Leave the original book, journal and supervisor in place.
+Existing books retain their original funding terms.
+
+Only a scheduled cash book outside forward trials can serve as parent.
+One account can have at most one parent and one child. The child can
+reserve portfolio entries and covered exits. It cannot add deposits or
+run a second rebalance. A symbol previously reserved by one of the books
+is unavailable for new purchases by the other.
+
+Before staging and again just before a purchase, the supervisor compares
+the combined long positions with the paper broker. It requires no other
+pending orders, an active USD account and enough broker cash for the two
+ledgers, including unsettled proceeds and scheduled deposits due within
+24 hours. Position marks used to replay cash confer no purchasing power.
+A mismatch stops new purchases. Keep protective exits running. Broker
+reads are separate requests, so avoid manual trades on the account during
+a session. The allocation view reports ledger capacity. Broker permission
+is checked separately at submission.
+
+## Supply retained Kalshi proposals
+
+With the private database URL in the environment, run
+`mise exec -- go run ./scripts/portfolio-inbox --book main-sim --sleeve main`
+for a book and sleeve named `main-sim` and `main`. The command opens a
+read-only database connection and evaluates the registered longshot recipe
+at the current UTC clock. Capture successful output in a private file and
+rename it atomically to the inbox path. Never publish partial output.
+A controller combining stock and simulated contract inputs must assemble
+one inbox before replacing it.
+
+This producer supplies no return estimate, dispatch instruction or grant.
+A maker bid does not establish an executable ask. A possible payout does
+not establish an expected gain. Keep deferrals and quiet periods in the
+session record. A funded entry requires independently verified, current
+price and cost evidence and the exact authorization below.
 
 ## Review and release a decision
 

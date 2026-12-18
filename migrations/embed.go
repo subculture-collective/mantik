@@ -551,3 +551,8 @@ var PortfolioReservations string
 //
 //go:embed 0153_portfolio_reviews.sql
 var PortfolioReviews string
+
+// SharedPaperBooks permits one explicitly bounded logical paper-book slice.
+//
+//go:embed 0154_shared_paper_books.sql
+var SharedPaperBooks string

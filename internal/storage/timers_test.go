@@ -19,7 +19,7 @@ import (
 )
 
 // expectedSchemaVersion tracks the complete registered migration chain.
-const expectedSchemaVersion = 153
+const expectedSchemaVersion = 154
 
 type timerBackend interface {
 	Store

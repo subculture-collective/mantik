@@ -103,6 +103,11 @@ ownership and freshness before using a decision.
   The reader checks its broker account, rejects incubation and qualification
   events and excludes books registered to stock or Kalshi forward trials.
   A scheduled deposit or an owner receipt book cannot serve as this source.
+  When a main book shares an Alpaca paper account, set `SharedParent`
+  on both its stock configuration and the portfolio binding. The portfolio
+  counts only the child's cash and commitments. Before submission the
+  [stock supervisor](../runbooks/portfolio-service.md#share-an-alpaca-paper-account)
+  also verifies the parent, combined inventory and cash at the broker.
   The caller must still verify the intended account role before binding it.
 - A held stock or pending order needs a retained mark no older than the
   shorter of the budget's maximum age and one minute. The stock journal

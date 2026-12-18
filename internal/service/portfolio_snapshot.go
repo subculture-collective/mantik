@@ -33,6 +33,7 @@ type PortfolioBinding struct {
 	PolicyVersion                string
 	StockBookID, BrokerAccountID string
 	KalshiBookID, KalshiSleeveID string
+	SharedParent                 string `json:",omitempty"`
 }
 
 // PortfolioSource identifies the complete native replay, including marks,
@@ -62,7 +63,7 @@ func checkPortfolioRoles(ctx context.Context, store PortfolioReader, b Portfolio
 		return errors.New("stock trial ownership unavailable")
 	}
 	for _, t := range stocks {
-		if t.BookID == b.StockBookID {
+		if t.BookID == b.StockBookID || b.SharedParent != "" && t.BookID == b.SharedParent {
 			return errors.New("stock book belongs to a forward trial")
 		}
 	}
@@ -91,7 +92,8 @@ func ReadPortfolioSnapshot(ctx context.Context, store PortfolioReader, b Portfol
 }
 
 func (b PortfolioBinding) valid() bool {
-	return b.Budget.Currency == "USD" && b.Budget.MaxAge > 0 &&
+	return (b.SharedParent == "" || paperaccount.ID.MatchString(b.SharedParent) && b.SharedParent != b.StockBookID) &&
+		b.Budget.Currency == "USD" && b.Budget.MaxAge > 0 &&
 		paperaccount.ID.MatchString(b.PolicyVersion) && paperaccount.ID.MatchString(b.StockBookID) &&
 		paperaccount.ID.MatchString(b.BrokerAccountID) && paperaccount.ID.MatchString(b.KalshiBookID) &&
 		paperaccount.ID.MatchString(b.KalshiSleeveID) && b.StockBookID != b.KalshiBookID && b.BrokerAccountID != b.KalshiBookID
@@ -105,7 +107,7 @@ func (r *PortfolioReadback) readBooks(ctx context.Context, store PortfolioReader
 		return storage.PositionBook{}, errors.New("invalid main paper portfolio binding")
 	}
 	s, err := store.CappedBook(ctx, b.StockBookID)
-	if err != nil || s.Config.ID != b.StockBookID || s.Config.BrokerAccountID != b.BrokerAccountID {
+	if err != nil || s.Config.ID != b.StockBookID || s.Config.BrokerAccountID != b.BrokerAccountID || s.Config.SharedParent != b.SharedParent {
 		return storage.PositionBook{}, errPortfolioStocks
 	}
 	r.Stocks.BookID, r.Stocks.Version = s.Config.ID, s.Version

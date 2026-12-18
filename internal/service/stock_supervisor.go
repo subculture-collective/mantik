@@ -64,7 +64,7 @@ func (s StockSupervisor) owned(ctx context.Context, b pr.Binding) error {
 // SyncState reads every working order. Never let a fresh journal turn
 // another supervisor's missing intent into proof of non-submission.
 func (s StockSupervisor) sameBook(state account.CappedState) bool {
-	if state.Config.Type != account.Cash || state.Config.BrokerAccountID != s.Binding.BrokerAccountID {
+	if state.Config.Type != account.Cash || state.Config.BrokerAccountID != s.Binding.BrokerAccountID || state.Config.SharedParent != s.Binding.SharedParent {
 		return false
 	}
 	for _, c := range state.Events {
@@ -134,6 +134,9 @@ func (s StockSupervisor) Route(ctx context.Context) (alpaca.PaperOrder, error) {
 	if state.Version != read.Stocks.Version || !s.sameBook(state) {
 		return none, errStockEntry
 	}
+	if err = s.checkSharedEntry(ctx, state, o, false); err != nil {
+		return none, err
+	}
 	marks, err := account.PortfolioMarksWithin(state, at, s.Binding.Budget.MaxAge)
 	if err != nil {
 		return none, err
@@ -202,6 +205,15 @@ func (s StockSupervisor) preflight(ctx context.Context, e StockEntry, read Portf
 	state, err := s.Store.CappedBook(ctx, e.Position.Book)
 	if err != nil {
 		return err
+	}
+	if state.Config.SharedParent != "" {
+		if err = s.checkSharedEntry(ctx, state, o, true); err != nil {
+			return err
+		}
+		// Broker reads can outlive a grant or the underlying quote.
+		if err = s.Authorize(ctx, e.SHA256); err != nil {
+			return err
+		}
 	}
 	// SubmitReserved adds exactly a risk observation and this reservation.
 	// Any intervening fill, release or control invalidates the comparison.

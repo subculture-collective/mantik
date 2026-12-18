@@ -52,8 +52,8 @@ test budget or approval into an installed service.
    [Kalshi](../research/natural-kalshi-coverage.md) observation windows to
    the pre-upgrade record. Leave #169, #28 and #514 isolated. Do not open a
    qualification window, change a cutoff, replay a source or score early.
-4. For #560 the owner must identify a dedicated paper cash account, stock
-   book, sleeves, simulation book, broker journal, permitted strategies and
+4. For #560 the owner must identify the paper account, any [shared parent](portfolio-service.md#share-an-alpaca-paper-account),
+   stock book, sleeves, simulation book, broker journal, permitted strategies and
    policy version. Record available capital, both venue ceilings, protected
    reserve, drawdown and loss limits, per-instrument, group and strategy limits,
    evidence source, clock, session bounds, cadence and who can abort. Keep

@@ -101,6 +101,91 @@ func cappedContracts(t *testing.T, s CappedBookStore) {
 
 }
 func TestMemoryCappedBook(t *testing.T) { cappedContracts(t, NewMemory()) }
+
+func sharedBookContracts(t *testing.T, s CappedBookStore) {
+	t.Helper()
+	ctx := context.Background()
+	at := time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC)
+	parent := account.DefaultCappedConfig("shared-parent", "shared-paper", account.Cash, at)
+	if _, err := s.CreateCappedBook(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	child := account.CappedConfig{ID: "main-portfolio", SharedParent: parent.ID, BrokerAccountID: parent.BrokerAccountID, Type: account.Cash, OpenedAt: at, OpeningCash: "1000", DepositAmount: "0", FundingMode: account.BalanceFunded}
+	state, err := s.CreateCappedBook(ctx, child)
+	if err != nil || state.Config.SharedParent != parent.ID {
+		t.Fatal(state, err)
+	}
+	if _, err = s.CreateCappedBook(ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	second := child
+	second.ID = "second-main-portfolio"
+	if _, err = s.CreateCappedBook(ctx, second); !errors.Is(err, account.ErrBookConflict) {
+		t.Fatal("second shared slice", err)
+	}
+	bad := child
+	bad.SharedParent = "missing"
+	bad.ID = "bad-parent"
+	if _, err = s.CreateCappedBook(ctx, bad); !errors.Is(err, account.ErrBookConflict) {
+		t.Fatal("missing parent", err)
+	}
+	if _, err = s.ApplyCappedBook(ctx, child.ID, state.Version, account.BookCommand{ID: "rebalance", Kind: "rebalance", At: at}); err == nil {
+		t.Fatal("shared book accepted generic rebalance")
+	}
+	parentState, err := s.CappedBook(ctx, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childOrder := account.BookOrder{ID: "entry-concurrent", AllocationID: "allocation-concurrent", SleeveID: "main", StrategyID: "strategy-main", Symbol: "DIA", Quantity: "1", Limit: "100", Side: "buy", Fee: "0", At: at}
+	parentOrder := account.BookOrder{ID: "parent-concurrent", Symbol: "DIA", Quantity: "1", Limit: "100", Side: "buy", Fee: "0", At: at}
+	var wait sync.WaitGroup
+	errs := make(chan error, 2)
+	wait.Go(func() {
+		_, e := s.ApplyCappedBook(ctx, child.ID, state.Version, account.BookCommand{ID: "reserve-entry-concurrent", Kind: "reserve", At: at, Order: &childOrder, Marks: map[string]string{"DIA": "100"}})
+		errs <- e
+	})
+	wait.Go(func() {
+		_, e := s.ApplyCappedBook(ctx, parent.ID, parentState.Version, account.BookCommand{ID: "reserve-parent-concurrent", Kind: "reserve", At: at, Order: &parentOrder, Marks: map[string]string{"DIA": "100"}})
+		errs <- e
+	})
+	wait.Wait()
+	close(errs)
+	succeeded := 0
+	for e := range errs {
+		if e == nil {
+			succeeded++
+		}
+	}
+	if succeeded != 1 {
+		t.Fatal("shared concurrent buys", succeeded)
+	}
+	state, err = s.CappedBook(ctx, child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := account.BookOrder{ID: "entry-main", AllocationID: "allocation-main", SleeveID: "main", StrategyID: "strategy-main", Symbol: "QQQ", Quantity: "1", Limit: "100", Side: "buy", Fee: "0", At: at}
+	state, err = s.ApplyCappedBook(ctx, child.ID, state.Version, account.BookCommand{ID: "reserve-entry-main", Kind: "reserve", At: at, Order: &order, Marks: map[string]string{"QQQ": "100", "DIA": "100"}})
+	if err != nil || state.Version < 1 {
+		t.Fatal(state, err)
+	}
+	parentState, err = s.CappedBook(ctx, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentOrder = account.BookOrder{ID: "parent-qqq", Symbol: "QQQ", Quantity: "1", Limit: "100", Side: "buy", Fee: "0", At: at}
+	if _, err = s.ApplyCappedBook(ctx, parent.ID, parentState.Version, account.BookCommand{ID: "reserve-parent-qqq", Kind: "reserve", At: at, Order: &parentOrder, Marks: map[string]string{"QQQ": "100", "DIA": "100"}}); err == nil {
+		t.Fatal("parent reserved child symbol")
+	}
+	parentOrder.ID, parentOrder.Symbol = order.ID, "IWM"
+	if _, err = s.ApplyCappedBook(ctx, parent.ID, parentState.Version, account.BookCommand{ID: "reserve-parent-client", Kind: "reserve", At: at, Order: &parentOrder, Marks: map[string]string{"IWM": "100", "DIA": "100"}}); err == nil {
+		t.Fatal("parent reused child client order")
+	}
+	if _, err = s.ApplyCappedBook(ctx, child.ID, state.Version, account.BookCommand{ID: "observe-entry-main", Kind: "risk_observe", At: at.Add(time.Second), Marks: map[string]string{"QQQ": "100", "DIA": "100"}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMemorySharedCappedBook(t *testing.T) { sharedBookContracts(t, NewMemory()) }
 func TestPostgresContractsCappedBook(t *testing.T) {
 	p := timerPostgres(t, "capped_book")
 	cappedContracts(t, p)
@@ -123,5 +208,22 @@ func TestPostgresContractsCappedBook(t *testing.T) {
 	state, e := reopened.CappedBook(ctx, "book")
 	if e != nil || state.Version != 1 {
 		t.Fatal("restart lost book", state, e)
+	}
+}
+
+func TestPostgresContractsSharedCappedBook(t *testing.T) {
+	p := timerPostgres(t, "shared_capped_book")
+	sharedBookContracts(t, p)
+	ctx := context.Background()
+	reader, err := OpenReadOnlyPostgres(ctx, p.pool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if _, err := reader.CappedBook(ctx, "main-portfolio"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.pool.Exec(ctx, "CREATE TABLE forbidden_write (id int)"); err == nil {
+		t.Fatal("report connection accepted a write")
 	}
 }

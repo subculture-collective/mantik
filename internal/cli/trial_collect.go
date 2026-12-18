@@ -108,7 +108,7 @@ func collectTrialCycle(ctx context.Context, c trialCollectConfig, rec *service.T
 	if err != nil {
 		return "", nil, err
 	}
-	if state.Config.FundingMode != account.BalanceFunded {
+	if state.Config.SharedParent != "" || state.Config.FundingMode != account.BalanceFunded {
 		return "", nil, errors.New("trial-collect needs a book funded from its account balance")
 	}
 	all, err := store.ForwardTrials(ctx)

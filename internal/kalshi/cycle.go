@@ -32,11 +32,7 @@ const (
 // forecasts and official results, and the result watches it writes. It
 // never reaches Kalshi or a model.
 type CycleStore interface {
-	SimulationStore
-	WeatherHistory
-	ResultReader
-	TradeReader
-	KalshiEventAsOf(context.Context, string, time.Time) (storage.KalshiEvent, bool, error)
+	PortfolioSource
 	WatchKalshiResults(context.Context, []storage.KalshiResultWatch) (int, error)
 }
 
@@ -426,7 +422,7 @@ func heldOrQuoted(book *PaperBook, sleeve string) []string {
 // readCycleSnapshot reads one as-of view for every recipe: the open markets
 // in their scopes, each market's newest book, each event's newest terms, and
 // the forecasts and outcomes when a recipe reads forecasts.
-func readCycleSnapshot(ctx context.Context, store CycleStore, recipes []Recipe, all map[string]storage.KalshiMarket, now time.Time) (*cycleSnapshot, error) {
+func readCycleSnapshot(ctx context.Context, store PortfolioSource, recipes []Recipe, all map[string]storage.KalshiMarket, now time.Time) (*cycleSnapshot, error) {
 	snap := &cycleSnapshot{all: all, books: map[string]storage.KalshiOrderBook{}, events: map[string]SnapshotEvent{}, base: RecipeSnapshot{AsOf: now}}
 	if len(recipes) == 0 {
 		return snap, nil
