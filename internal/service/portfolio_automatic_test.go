@@ -103,10 +103,23 @@ func (s *automaticWeatherStore) KalshiWeatherPredictions(context.Context, time.T
 }
 
 func TestNativeAutomaticMaker(t *testing.T) {
+	t.Run("default", func(t *testing.T) { nativeAutomaticMaker(t, false) })
+	t.Run("small book", func(t *testing.T) { nativeAutomaticMaker(t, true) })
+}
+
+func nativeAutomaticMaker(t *testing.T, single bool) {
 	ctx := t.Context()
 	store := &automaticWeatherStore{cycleStore: &cycleStore{Memory: storage.NewMemory()}}
-	b, at, k, _, s := runtimeInputs(t, store)
-	version, err := kalshi.DefaultLongshotRecipe()
+	initial, sleeve := int64(100_000_000), int64(1_000_000)
+	if single {
+		initial, sleeve = 25_000_000, 25_000_000
+	}
+	b, at := reservationFixtureWithCapital(t, store, initial, sleeve)
+	b.Budget.StockLimitMicros = 0
+	recordLongshotMarket(t, store, at)
+	k := routeReview(t, store, b, at, "taker", 1_000_000)
+	s := PortfolioSchedule{Binding: b, Policy: k.Policy, Interval: time.Second, Protect: true, Start: at, End: at.Add(time.Minute)}
+	version, err := kalshi.PortfolioLongshotRecipe(single)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +127,7 @@ func TestNativeAutomaticMaker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Discovery = &PortfolioDiscovery{Kalshi: &KalshiDiscoveryRule{ModelVersion: kalshi.WeatherModelVersion, Basis: "test", MaxForecastAge: time.Hour, UncertaintyBPS: 50, ExtraFeeMicros: 100}}
+	s.Discovery = &PortfolioDiscovery{Kalshi: &KalshiDiscoveryRule{SingleContract: single, ModelVersion: kalshi.WeatherModelVersion, Basis: "test", MaxForecastAge: time.Hour, UncertaintyBPS: 50, ExtraFeeMicros: 100}}
 	s.AutoDispatch = true
 	s.Reevaluate = true
 	policy := StandingPolicy{Schedule: s, MaxSessionMicros: 1_000_000, Strategies: map[string]StandingRule{
@@ -132,6 +145,15 @@ func TestNativeAutomaticMaker(t *testing.T) {
 	}
 	store.forecasts = []storage.KalshiWeatherPrediction{{ID: "prediction", ModelVersion: kalshi.WeatherModelVersion, MarketTicker: k.Decision.Subject, AsOf: at.Add(-time.Minute), RecordedAt: at, CloseTime: at.Add(6 * time.Hour).Truncate(time.Second), Probability: .005}}
 	at = at.Add(time.Second)
+	if single {
+		// The same evidence is insufficient to authorize an oversized intent.
+		original := *s.Discovery.Kalshi
+		original.SingleContract = false
+		in, err := discoverPortfolio(ctx, store, s, PortfolioDiscovery{Kalshi: &original}, at)
+		if err != nil || len(in.Kalshi) != 0 {
+			t.Fatal("oversized proposal admitted", err)
+		}
+	}
 	w.review(ctx, store, now)
 	r, err := ReadPortfolioReview(ctx, store, b, "")
 	if err != nil || len(r.Inputs) != 1 || r.Inputs[0].Problem != "" || !r.Inputs[0].Signal.Proposal.PostOnly || w.status.Entry != "dispatched" {
@@ -141,8 +163,68 @@ func TestNativeAutomaticMaker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if single {
+		proposal := r.Inputs[0].Signal.Proposal
+		if proposal.Opportunity.StrategyVersion != id || proposal.Quantity.Units != 1 {
+			t.Fatal("single-contract order lost its original identity or quantity")
+		}
+		thesis, ok, err := version.PortfolioThesis(ctx, store, book, b.KalshiSleeveID, k.Decision.Subject, "no", at)
+		if err != nil || !ok || thesis.RecipeID != id {
+			t.Fatal("thesis replay", ok, err)
+		}
+	}
 	state, err := book.SleeveState(b.KalshiSleeveID)
 	if err != nil || len(state.Resting) != 1 || len(state.Positions) != 0 {
 		t.Fatal(err, state)
+	}
+}
+
+func TestPortfolioOriginalIntentBookCap(t *testing.T) {
+	ctx := t.Context()
+	store := &cycleStore{Memory: storage.NewMemory()}
+	b, at := reservationFixtureWithCapital(t, store, 25_000_000, 25_000_000)
+	recordLongshotMarket(t, store, at)
+	book, err := kalshi.OpenPaperBook(ctx, store, b.KalshiBookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	small, err := kalshi.PortfolioLongshotRecipe(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int64{10, 2, 1} {
+		params := kalshi.DefaultLongshotParameters()
+		params.MaxContracts = n
+		recipe, err := kalshi.NewLongshotRecipe(params, small.Spec().Scope, kalshi.DefaultLongshotSafety(), kalshi.ProspectiveKalshiEventEvaluation())
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := recipe.PortfolioDecisions(ctx, store, book, b.KalshiSleeveID, at)
+		if err != nil || len(rows) != 1 {
+			t.Fatal(n, err)
+		}
+		row := rows[0]
+		if row.Decision.Intents[0].Order.Contracts != n || (row.RecipeID == small.Identity()) != (n == 1) {
+			t.Fatal("incorrect order or recipe", n)
+		}
+		terms, err := longshotDiscoveryTerms(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shadow, err := ShadowKalshi(recipe.Spec(), row.Decision, terms)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := PortfolioInput{Signal: PortfolioSignal{Proposal: shadow.proposal, Kalshi: &row.Decision}}
+		i.kalshiQuote(ctx, store, book, b, recipe, at)
+		if n > 1 && i.Problem != "kalshi_book_cap" || n == 1 && i.Problem != "" {
+			t.Fatal(n, i.Problem)
+		}
+		if n > 1 {
+			i.kalshiQuote(ctx, store, book, b, small, at)
+			if i.Problem != "unverified_kalshi_decision" {
+				t.Fatal("recipe substitution", i.Problem)
+			}
+		}
 	}
 }

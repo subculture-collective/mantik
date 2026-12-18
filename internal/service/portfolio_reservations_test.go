@@ -21,12 +21,17 @@ type reservationTestStore interface {
 
 func reservationFixture(t *testing.T, store reservationTestStore) (PortfolioBinding, time.Time) {
 	t.Helper()
+	return reservationFixtureWithCapital(t, store, 100_000_000, 1_000_000)
+}
+
+func reservationFixtureWithCapital(t *testing.T, store reservationTestStore, initial, sleeve int64) (PortfolioBinding, time.Time) {
+	t.Helper()
 	ctx := t.Context()
 	binding := PortfolioBinding{
 		Budget:        portfolio.Budget{ID: "portfolio-main", Currency: "USD", AuthorizedMicros: 100_000_000, StockLimitMicros: 100_000_000, KalshiLimitMicros: 100_000_000, MaxAge: time.Minute},
 		PolicyVersion: "policy-v1", StockBookID: "stock-book", BrokerAccountID: "stock-account", KalshiBookID: "kalshi-book", KalshiSleeveID: "promoted",
 	}
-	k, err := store.CreateKalshiBook(ctx, storage.KalshiBook{ID: binding.KalshiBookID, InitialMicros: 100_000_000})
+	k, err := store.CreateKalshiBook(ctx, storage.KalshiBook{ID: binding.KalshiBookID, InitialMicros: initial})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +40,7 @@ func reservationFixture(t *testing.T, store reservationTestStore) (PortfolioBind
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = book.OpenSleeve(binding.KalshiSleeveID, storage.KalshiSleevePromoted, 1_000_000, at); err != nil {
+	if err = book.OpenSleeve(binding.KalshiSleeveID, storage.KalshiSleevePromoted, sleeve, at); err != nil {
 		t.Fatal(err)
 	}
 	if err = book.Save(ctx, store); err != nil {

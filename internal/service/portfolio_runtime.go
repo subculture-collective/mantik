@@ -130,6 +130,11 @@ func newPortfolioRuntime(s PortfolioSchedule, trader *alpaca.PaperTrader, inbox 
 		}
 		w.recipes[id] = recipe
 	}
+	single, err := kalshi.PortfolioLongshotRecipe(true)
+	if err != nil {
+		return nil, err
+	}
+	w.recipes[single.Identity()] = single
 	if s.Screen != nil {
 		w.screen = newMarketScreen(trader)
 	}

@@ -25,18 +25,20 @@ type PortfolioThesis struct {
 // position. It neither writes the book nor treats its normal position_held
 // abstention as evidence.
 func PortfolioLongshotThesis(ctx context.Context, store PortfolioSource, book *PaperBook, sleeve, ticker, side string, at time.Time) (PortfolioThesis, bool, error) {
-	if store == nil || book == nil || sleeve == "" || ticker == "" || (side != "yes" && side != "no") || at.IsZero() {
-		return PortfolioThesis{}, false, nil
-	}
-	at = at.UTC()
-	registry, err := DefaultRecipeRegistry()
+	recipe, err := DefaultLongshotRecipe()
 	if err != nil {
 		return PortfolioThesis{}, false, err
 	}
-	recipe, identity, ok := registry.LookupLabel("kalshi-longshot-v1")
-	if !ok || recipe == nil {
+	return recipe.PortfolioThesis(ctx, store, book, sleeve, ticker, side, at)
+}
+
+// PortfolioThesis replays the position's original sizing variant.
+func (recipe *LongshotRecipe) PortfolioThesis(ctx context.Context, store PortfolioSource, book *PaperBook, sleeve, ticker, side string, at time.Time) (PortfolioThesis, bool, error) {
+	if recipe == nil || store == nil || book == nil || sleeve == "" || ticker == "" || (side != "yes" && side != "no") || at.IsZero() {
 		return PortfolioThesis{}, false, nil
 	}
+	at = at.UTC()
+	identity := recipe.identity
 	markets, err := store.KalshiMarketsAsOf(ctx, at)
 	if err != nil {
 		return PortfolioThesis{}, false, err

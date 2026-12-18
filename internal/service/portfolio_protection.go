@@ -226,7 +226,17 @@ func latestKalshiThesisSignal(ctx context.Context, store PortfolioRuntimeStore, 
 	if err != nil {
 		return pr.Signal{}, false
 	}
-	thesis, ok, err := kalshi.PortfolioLongshotThesis(ctx, source, book, position.Sleeve, position.Plan.Market.Instrument, position.Plan.Market.Side, at)
+	recipe, err := kalshi.PortfolioLongshotRecipe(true)
+	if err != nil {
+		return pr.Signal{}, false
+	}
+	if recipe.Identity() != position.Decision.Proposal.Opportunity.StrategyVersion {
+		recipe, err = kalshi.DefaultLongshotRecipe()
+		if err != nil {
+			return pr.Signal{}, false
+		}
+	}
+	thesis, ok, err := recipe.PortfolioThesis(ctx, source, book, position.Sleeve, position.Plan.Market.Instrument, position.Plan.Market.Side, at)
 	if err != nil || !ok || thesis.RecipeID != position.Decision.Proposal.Opportunity.StrategyVersion {
 		return pr.Signal{}, false
 	}

@@ -28,6 +28,7 @@ type PortfolioDiscovery struct {
 // from the selected YES or NO probability before fee-adjusted edge is scored.
 // There are no implicit model, fee or probability defaults.
 type KalshiDiscoveryRule struct {
+	SingleContract      bool `json:",omitempty"`
 	ModelVersion, Basis string
 	MaxForecastAge      time.Duration
 	UncertaintyBPS      int64
@@ -161,11 +162,11 @@ func discoverPortfolio(ctx context.Context, store PortfolioRuntimeStore, s Portf
 		if err != nil {
 			return PortfolioInbox{}, err
 		}
-		rows, err := kalshi.PortfolioLongshot(ctx, store, book, s.Binding.KalshiSleeveID, at)
+		recipe, err := kalshi.PortfolioLongshotRecipe(d.Kalshi.SingleContract)
 		if err != nil {
 			return PortfolioInbox{}, err
 		}
-		registry, err := kalshi.DefaultRecipeRegistry()
+		rows, err := recipe.PortfolioDecisions(ctx, store, book, s.Binding.KalshiSleeveID, at)
 		if err != nil {
 			return PortfolioInbox{}, err
 		}
@@ -185,8 +186,7 @@ func discoverPortfolio(ctx context.Context, store PortfolioRuntimeStore, s Portf
 			if err != nil {
 				continue
 			}
-			recipe, ok := registry.Lookup(row.RecipeID)
-			if !ok || len(row.Decision.Intents) != 1 {
+			if len(row.Decision.Intents) != 1 {
 				continue
 			}
 			evidence, err := book.CheckPortfolioEntry(ctx, store, s.Binding.KalshiSleeveID, recipe, row.Decision, at)

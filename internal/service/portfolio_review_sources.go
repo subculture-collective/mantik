@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/kalshi"
@@ -52,6 +53,9 @@ func (i *PortfolioInput) kalshiQuote(ctx context.Context, store kalshi.CycleStor
 	}
 	src, err := book.CheckPortfolioEntry(ctx, store, b.KalshiSleeveID, recipe, *i.Signal.Kalshi, at)
 	if err != nil {
+		if errors.Is(err, kalshi.ErrPortfolioBookCap) {
+			i.Problem = "kalshi_book_cap"
+		}
 		return
 	}
 	i.Kalshi = &src

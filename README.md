@@ -187,6 +187,7 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   allocation or [authorize a bounded session](docs/runbooks/portfolio-service.md#approve-a-paper-session)
   for specific strategy versions. [Automatic paper operation](docs/runbooks/portfolio-service.md#run-an-automatic-paper-session)
   can discover finalized signals, size stocks against reported paper capacity,
+  generate single-contract Kalshi proposals for small simulated books,
   prepare the winning order and reassess held positions. Each feature requires
   explicit configuration. Both workers default to off.
   [Recurring sessions](docs/runbooks/portfolio-service.md#run-a-recurring-market-screen)

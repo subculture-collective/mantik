@@ -28,23 +28,38 @@ type PortfolioLongshotDecision struct {
 	CloseAt  time.Time
 }
 
+// PortfolioLongshotRecipe pins the order size before the decision is hashed.
+// A separate identity keeps small-book orders distinct from ordinary trials.
+func PortfolioLongshotRecipe(singleContract bool) (*LongshotRecipe, error) {
+	if !singleContract {
+		return DefaultLongshotRecipe()
+	}
+	params := DefaultLongshotParameters()
+	params.MaxContracts = 1
+	return NewLongshotRecipe(params, RecipeScope{Series: WeatherSeries(WeatherModelVersion)}, DefaultLongshotSafety(), ProspectiveKalshiEventEvaluation())
+}
+
+// Identity is the immutable recipe key used by discovery and position review.
+func (recipe *LongshotRecipe) Identity() string { return recipe.identity }
+
 // PortfolioLongshot reads one current retained cut for a promoted sleeve. It
 // never changes the paper book or retained source rows. A stale source,
 // multi-leg decision, or conflicting inventory yields no proposal. Keep
 // post-only intents so the runtime can explicitly defer them.
 func PortfolioLongshot(ctx context.Context, store PortfolioSource, book *PaperBook, sleeve string, at time.Time) ([]PortfolioLongshotDecision, error) {
-	if store == nil || book == nil || sleeve == "" || at.IsZero() {
-		return nil, errors.New("invalid portfolio longshot source")
-	}
-	at = at.UTC()
-	registry, err := DefaultRecipeRegistry()
+	recipe, err := DefaultLongshotRecipe()
 	if err != nil {
 		return nil, err
 	}
-	recipe, identity, ok := registry.LookupLabel("kalshi-longshot-v1")
-	if !ok || recipe == nil || identity == "" {
-		return nil, errors.New("registered longshot recipe unavailable")
+	return recipe.PortfolioDecisions(ctx, store, book, sleeve, at)
+}
+
+// PortfolioDecisions generates intents with exactly the recipe used for replay.
+func (recipe *LongshotRecipe) PortfolioDecisions(ctx context.Context, store PortfolioSource, book *PaperBook, sleeve string, at time.Time) ([]PortfolioLongshotDecision, error) {
+	if recipe == nil || store == nil || book == nil || sleeve == "" || at.IsZero() {
+		return nil, errors.New("invalid portfolio longshot source")
 	}
+	at = at.UTC()
 	markets, err := store.KalshiMarketsAsOf(ctx, at)
 	if err != nil {
 		return nil, err
@@ -81,7 +96,7 @@ func PortfolioLongshot(ctx context.Context, store PortfolioSource, book *PaperBo
 		if err != nil || !closeAt.After(decision.Intents[0].ExpiresAt) {
 			continue
 		}
-		out = append(out, PortfolioLongshotDecision{Decision: decision, RecipeID: identity, CloseAt: closeAt})
+		out = append(out, PortfolioLongshotDecision{Decision: decision, RecipeID: recipe.identity, CloseAt: closeAt})
 	}
 	return out, nil
 }

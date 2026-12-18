@@ -21,6 +21,10 @@ type EntryEvidence struct {
 
 var errEntry = errors.New("invalid or stale Kalshi portfolio entry")
 
+// ErrPortfolioBookCap distinguishes a replayable intent that exceeds the
+// simulator's native exposure ceiling from missing or stale market data.
+var ErrPortfolioBookCap = fmt.Errorf("%w: book_cap", errEntry)
+
 // CheckPortfolioEntry replays a single recipe decision against the bound
 // sleeve. Only a promoted sleeve without an automatic recipe can use it.
 func (p *PaperBook) CheckPortfolioEntry(ctx context.Context, store CycleStore, sleeve string, recipe Recipe, d RecipeDecision, at time.Time) (EntryEvidence, error) {
@@ -75,6 +79,9 @@ func (p *PaperBook) CheckPortfolioEntry(ctx context.Context, store CycleStore, s
 	x := newCycleExposure(all)
 	x.addState(sleeve, state)
 	if reason := x.refuse(sleeve, spec.Safety, int64(float64(p.initial)*DefaultBookRiskFraction), d.Intents); reason != "" {
+		if reason == "book_cap" {
+			return none, ErrPortfolioBookCap
+		}
 		return none, fmt.Errorf("%w: %s", errEntry, reason)
 	}
 	zone, err := time.LoadLocation("America/New_York")

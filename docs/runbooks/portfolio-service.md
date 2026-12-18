@@ -147,6 +147,19 @@ Retain the approved file privately with the session record.
      `ExtraFeeMicros`. Only registered longshot decisions with a current
      matching weather forecast can receive an estimate. A resting order
      still requires separate fill evidence.
+     For a small simulated book, set `Discovery.Kalshi.SingleContract` to
+     `true` and pin the identity of `kalshi.PortfolioLongshotRecipe(true)`
+     in the standing rule and any feedback policy. Record a new plan version
+     and confirm the schedule matches before granting entry. The default
+     recipe keeps its ten-contract maximum. Changing the option cannot
+     resize an old intent or authorize it under a different identity.
+
+     The simulator checks the original request before portfolio allocation.
+     On a $25 book its 5% limit is $1.25. Each buy consumes at least $1 per
+     contract against this limit. Two contracts exceed it even with $2 of
+     portfolio capacity. A single contract still needs sufficient remaining
+     book capacity, source evidence, forecast edge and independent approval.
+     Retained reviews distinguish `kalshi_book_cap` from unverified decisions.
 3. To use account sizing, give `Sizing.StockGroup` a new name and list
    stock-only strategy IDs in sorted order in `StockStrategies`. Set
    `EquityBPS` and `CashBPS` against the paper account. `StrategyBPS` and
@@ -169,6 +182,23 @@ Retain the approved file privately with the session record.
 The exact-grant procedure below remains available with an inbox and both
 `Discovery` and `AutoDispatch` omitted. Native discovery can also run for
 observation alone with both approval paths and `AutoDispatch` omitted.
+
+## Hand off a completed observation
+
+Stop the sampler and check its end time, exit status and last receipt.
+Keep the original inbox and receipt unchanged. For a nonempty observation,
+match the receipt digest to the bytes, the signal to the bound journal and
+the final deferral to its expired entry deadline. Reject any dispatch,
+unexpected signal, unaccounted allocation or mismatched book. Reconcile
+broker activity, both books, holds, order journal and protective exits.
+An expired timestamp alone cannot clear an obligation.
+
+When flat, stage the new discovery configuration without `InboxFile` or
+`GrantFile`. Keep its standing file absent. Confirm the previous source is
+detached, the current decision set excludes expired inputs and independent
+protection is healthy. Require a fresh complete sweep and current account
+checks before enabling the new policy. Preserve the previous configuration
+for rollback and never replay the expired input as a new opportunity.
 
 ## Run a recurring market screen
 
