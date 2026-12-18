@@ -61,3 +61,16 @@ describe("healthPane", () => {
     expect(healthPane(empty, true, new Date()).rows).toEqual([]);
   });
 });
+
+it("keeps unresolved session failures visible and separates uncovered positions", () => {
+  const b = ops.book_workers!.find((r) => r.readiness.status === "degraded")!;
+  const at = "2026-12-18T20:59:00Z";
+  const session = { date: "2026-12-18", successful: 350, failed: 3, missed: 1, last_failure_at: at, last_review_at: at };
+  const worker = { ...b.worker, session, covered_symbols: ["AAPL", "CRM"], uncovered_symbols: ["REGN"] };
+  const row = healthPane({ ...ops, book_workers: [{ ...b, worker, degraded_since: at }] }, false, new Date("2026-12-18T21:12:00Z")).rows.find((r) => r.key.startsWith("book:"));
+  expect(row?.cells[1]).toEqual({ text: "review failed", tone: "bad" });
+  expect(row?.cells[2].text).toContain("REGN");
+  expect(row?.detail?.parts[0]).toMatchObject({
+    facts: expect.arrayContaining([["Session 2026-12-18", "350 successful, 3 failed, 1 missed"], ["Covered", "AAPL, CRM"], ["Uncovered", "REGN"]]),
+  });
+});

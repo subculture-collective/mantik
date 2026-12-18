@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 )
 
 // Scopes are independently inspectable; fixture readiness excludes real feeds.
-var Scopes = []string{"process", "daily_bars", "storage", "feed_coverage", "action_delivery", "protective_monitoring", "paper_outcome_collection", "paper_evaluation_assessment", "social_research_dispatch", "social_bluesky_intake", "sec_copy_intake", "sec_market_intake", "copy_follow_exit", "market_scan", "theory_check", "kalshi_weather", "kalshi_claims", "kalshi_collection", "kalshi_cycle", "paper_execution", "paper_decision", "paper_retention", "fixture_operation"}
+var Scopes = []string{"process", "daily_bars", "storage", "feed_coverage", "action_delivery", "protective_monitoring", "book_protective_monitoring", "paper_outcome_collection", "paper_evaluation_assessment", "social_research_dispatch", "social_bluesky_intake", "sec_copy_intake", "sec_market_intake", "copy_follow_exit", "market_scan", "theory_check", "kalshi_weather", "kalshi_claims", "kalshi_collection", "kalshi_cycle", "paper_execution", "paper_decision", "paper_retention", "fixture_operation"}
 
 // Readiness derives current availability without mutating persisted evidence.
 func Readiness(state domain.State, now time.Time, storageOK bool, scope string) domain.ReadinessReport {
@@ -79,6 +80,7 @@ func Readiness(state domain.State, now time.Time, storageOK bool, scope string) 
 			report.Capabilities[name] = value
 		}
 	}
+	report.Capabilities["book_protective_monitoring"] = bookProtectionReadiness(state, now, storageOK)
 	report.Capabilities["fixture_operation"] = cap(report.Capabilities["storage"].Ready && report.Capabilities["action_delivery"].Ready && report.Capabilities["protective_monitoring"].Ready, "ready", "fixture_capabilities_available")
 	if !report.Capabilities["fixture_operation"].Ready {
 		report.Capabilities["fixture_operation"] = cap(false, "degraded", "fixture_capability_unavailable")
@@ -89,6 +91,62 @@ func Readiness(state domain.State, now time.Time, storageOK bool, scope string) 
 		report.Status = "ready"
 	}
 	return report
+}
+
+// bookProtectionReadiness is deliberately distinct from the service worker.
+// Include books reporting from ten minutes before the open so a worker
+// that stops at the bell still counts. Operators must separately check
+// configured books that never report.
+func bookProtectionReadiness(state domain.State, now time.Time, storageOK bool) domain.CapabilityReadiness {
+	cap := func(ready bool, status, code string, refs ...string) domain.CapabilityReadiness {
+		return domain.CapabilityReadiness{Ready: ready, Status: status, Code: code, EvidenceRefs: refs}
+	}
+	open, close, inSession := exchangecalendar.RegularWindow(now)
+	if !inSession || now.Before(open) || !now.Before(close) {
+		return cap(false, "not_applicable", "regular_session_closed")
+	}
+	if !storageOK {
+		return cap(false, "unknown", "storage_unavailable")
+	}
+	if state.Operations == nil {
+		return cap(false, "not_configured", "book_worker_not_observed")
+	}
+	books := map[string]bool{}
+	for _, w := range state.Operations.BookWorkers {
+		if w.Book == "" || (w.Capability != "protective_monitoring" && w.Capability != "action_delivery") {
+			continue
+		}
+		if !w.At.Before(open.Add(-10 * time.Minute)) {
+			books[w.Book] = true
+		}
+	}
+	if len(books) == 0 {
+		return cap(false, "not_configured", "book_worker_not_observed")
+	}
+	names := make([]string, 0, len(books))
+	for book := range books {
+		names = append(names, book)
+	}
+	slices.Sort(names)
+	for _, book := range names {
+		for _, capability := range []string{"protective_monitoring", "action_delivery"} {
+			w, ok := state.Operations.BookWorkers[BookWorkerKey(book, capability)]
+			if !ok {
+				return cap(false, "degraded", "book_worker_not_observed", "book:"+book, "capability:"+capability)
+			}
+			ready := WorkerReadiness(w, now)
+			if !ready.Ready {
+				return cap(false, "degraded", ready.Code, "book:"+book, "worker:"+w.WorkerID)
+			}
+			if w.LastSuccessAt.Before(open) {
+				return cap(false, "degraded", "book_worker_not_started", "book:"+book, "worker:"+w.WorkerID)
+			}
+			if capability == "protective_monitoring" && len(w.UncoveredSymbols) > 0 {
+				return cap(false, "degraded", "protected_symbol_uncovered", "book:"+book, "worker:"+w.WorkerID)
+			}
+		}
+	}
+	return cap(true, "ready", "book_safety_cycles_observed")
 }
 
 // WorkerReadiness derives what one persisted worker record shows at now.
@@ -118,7 +176,15 @@ func Inspect(state domain.State, now time.Time) domain.OperationsSnapshot {
 	if state.Operations != nil {
 		workers = state.Operations.Workers
 		for _, w := range state.Operations.BookWorkers {
-			books = append(books, domain.BookWorkerStatus{Book: w.Book, Capability: w.Capability, Readiness: WorkerReadiness(w, now), Worker: w})
+			w.Session = bookSessionAt(w, now)
+			ready := WorkerReadiness(w, now)
+			status := domain.BookWorkerStatus{Book: w.Book, Capability: w.Capability, Readiness: ready, Worker: w}
+			if !ready.Ready && !w.FailureSince.IsZero() && !now.Before(w.FailureSince) {
+				status.DegradedSince = w.FailureSince
+				status.DegradedForMillis = now.Sub(w.FailureSince).Milliseconds()
+				status.AffectedSymbols = failedSymbols(w.LastFailureRefs)
+			}
+			books = append(books, status)
 		}
 	}
 	slices.SortFunc(books, func(a, b domain.BookWorkerStatus) int {
@@ -143,4 +209,30 @@ func Inspect(state domain.State, now time.Time) domain.OperationsSnapshot {
 		return 0
 	})
 	return domain.OperationsSnapshot{Readiness: Readiness(state, now, true, "storage"), Workers: workers, BookWorkers: books, Exceptions: exceptions}
+}
+
+// failedSymbols returns only explicit, bounded symbol references retained by a
+// safety worker. All other references stay on WorkerHealth for inspection.
+func failedSymbols(refs []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, ref := range refs {
+		symbol, ok := strings.CutPrefix(ref, "symbol:")
+		if !ok || symbol == "" || len(symbol) > 16 || seen[symbol] {
+			continue
+		}
+		valid := true
+		for _, c := range symbol {
+			if (c < 'A' || c > 'Z') && c != '.' && c != '-' {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			seen[symbol] = true
+			out = append(out, symbol)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

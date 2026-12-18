@@ -492,3 +492,24 @@ func TestIsStatus(t *testing.T) {
 		t.Error("IsStatus")
 	}
 }
+
+func TestBookSafetyAttention(t *testing.T) {
+	f := healthy()
+	b := domain.BookWorkerStatus{Book: "trial", Capability: "protective_monitoring", Readiness: domain.CapabilityReadiness{Status: "degraded", Code: "quote_unavailable"}, Worker: domain.WorkerHealth{UncoveredSymbols: []string{"REGN"}, LastSuccessAt: testNow.Add(-6 * time.Minute)}, DegradedSince: testNow.Add(-5 * time.Minute)}
+	d := b
+	d.Capability = "action_delivery"
+	f.answers["/v1/operations"] = domain.OperationsSnapshot{BookWorkers: []domain.BookWorkerStatus{b, d}}
+	o := gather(f, Options{})
+	n := 0
+	for _, a := range o.Attention {
+		if strings.Contains(a.Text, "Paper safety for trial") {
+			n++
+			if a.Tone != Bad || a.Where.Section != "Health" || !strings.Contains(a.Text, "REGN, started 5m ago, last worked 6m ago") {
+				t.Fatal(a)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatal(o.Attention)
+	}
+}

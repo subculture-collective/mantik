@@ -213,6 +213,9 @@ var FeedNames = [][2]string{{"daily_bars", "Daily stock prices"}, {"social_blues
 
 // CapabilityName turns a readiness capability into words.
 func CapabilityName(name string) string {
+	if name == "book_protective_monitoring" {
+		return "Paper book protection"
+	}
 	for _, f := range FeedNames {
 		if f[0] == name {
 			return f[1]

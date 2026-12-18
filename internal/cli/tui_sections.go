@@ -968,6 +968,8 @@ func healthPane(ops domain.OperationsSnapshot, phase exchangecalendar.Phase) tui
 		switch {
 		case c.Ready:
 			state, t = "working", toneGood
+		case c.Status == "not_applicable":
+			state, t = "market closed", toneDim
 		case c.Status == "not_configured":
 			state, t = "off", toneDim
 		}
@@ -984,14 +986,37 @@ func healthPane(ops domain.OperationsSnapshot, phase exchangecalendar.Phase) tui
 			return out
 		}})
 	}
-	// Each paper book's safety worker keeps its own records. They do not change
-	// the service's readiness above, so they never raise an alert.
+	// The server's exchange calendar also accounts for early closes.
+	if ops.Readiness.Capabilities["book_protective_monitoring"].Status == "not_applicable" {
+		phase = exchangecalendar.Closed
+	}
 	for _, b := range ops.BookWorkers {
 		c := b.Readiness
 		state, t := bookWorkerState(c, phase)
+		if t == toneDim && overview.SessionFailed(b.Worker.Session) {
+			state, t = "review failed", toneBad
+		}
 		name := capabilityName(b.Capability) + ", " + b.Book
-		pane.rows = append(pane.rows, tuiRow{key: "book:" + b.Book + "/" + b.Capability, cells: []tuiCell{textCell(name), toneCell(state, t), textCell(strings.ReplaceAll(c.Code, "_", " ")), timeCell(b.Worker.LastSuccessAt)}, detail: func(width int) []string {
-			out := append([]string{titleLine(name)}, structLines(c, width)...)
+		pane.rows = append(pane.rows, tuiRow{key: "book:" + b.Book + "/" + b.Capability, cells: []tuiCell{textCell(name), toneCell(state, t), textCell(overview.BookWorkerReason(b)), timeCell(b.Worker.LastSuccessAt)}, detail: func(width int) []string {
+			out := []string{titleLine(name)}
+			var facts [][2]string
+			if s := b.Worker.Session; s != nil {
+				facts = append(facts, [2]string{"Session " + s.Date, fmt.Sprintf("%d successful, %d failed, %d missed", s.Successful, s.Failed, s.Missed)})
+				if !s.LastReviewAt.IsZero() {
+					facts = append(facts, [2]string{"Last session review", shortTime(s.LastReviewAt)})
+				}
+			}
+			if !b.DegradedSince.IsZero() {
+				facts = append(facts, [2]string{"Degraded since", shortTime(b.DegradedSince)})
+			}
+			if len(b.Worker.CoveredSymbols) > 0 {
+				facts = append(facts, [2]string{"Covered", strings.Join(b.Worker.CoveredSymbols, ", ")})
+			}
+			if len(b.Worker.UncoveredSymbols) > 0 {
+				facts = append(facts, [2]string{"Uncovered", strings.Join(b.Worker.UncoveredSymbols, ", ")})
+			}
+			out = append(out, factLines(facts, width)...)
+			out = append(out, structLines(c, width)...)
 			return append(out, headed("Worker", structLines(b.Worker, width))...)
 		}})
 	}

@@ -215,3 +215,28 @@ func goodFriday(y int) time.Time {
 	m := (a + 11*h + 22*l) / 451
 	return utcDate(y, time.Month((h+l-7*m+114)/31), (h+l-7*m+114)%31+1).AddDate(0, 0, -2)
 }
+
+// EarlyClose covers the regularly published 13:00 New York closes. Full
+// holidays remain excluded by exchangecalendar.Session.
+func EarlyClose(day time.Time) bool {
+	if day.Month() == time.December && day.Day() == 24 || day.Month() == time.July && day.Day() == 3 {
+		return true
+	}
+	return day.Month() == time.November && day.Weekday() == time.Friday && day.Day() >= 23 && day.Day() <= 29
+}
+
+// RegularWindow returns the scheduled regular session for the New York
+// civil date containing at. It is a reporting clock, never an order grant.
+func RegularWindow(at time.Time) (open, close time.Time, ok bool) {
+	local := NewYork(at)
+	y, m, d := local.Date()
+	day := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	if !At(at).Session(day) {
+		return time.Time{}, time.Time{}, false
+	}
+	hour := 16
+	if EarlyClose(day) {
+		hour = 13
+	}
+	return time.Date(y, m, d, 9, 30, 0, 0, local.Location()).UTC(), time.Date(y, m, d, hour, 0, 0, 0, local.Location()).UTC(), true
+}

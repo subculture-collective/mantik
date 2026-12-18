@@ -2,6 +2,7 @@ package operational_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -299,5 +300,97 @@ func TestBookWorkersKeepTheirOwnRecords(t *testing.T) {
 		if _, err := operational.Report(&s, bad); err == nil || errors.Is(err, routing.ErrClockBackwards) {
 			t.Fatal("invalid book report accepted", bad.Book, bad.Capability, err)
 		}
+	}
+}
+
+func TestBookWorkerRetainsCycleAndFailureEvidence(t *testing.T) {
+	s := workflow.InitialState()
+	at := time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC)
+	good := bookReport("trial", "protective_monitoring", at, "")
+	if _, err := operational.Report(&s, good); err != nil {
+		t.Fatal(err)
+	}
+	bad := bookReport("trial", "protective_monitoring", at.Add(time.Minute), "quote_unavailable")
+	bad.EvidenceRefs = []string{"symbol:REGN", "symbol:BWET", "symbol:unsafe/value"}
+	bad.FailureCount = 3
+	if _, err := operational.Report(&s, bad); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := operational.Inspect(s, at.Add(3*time.Minute))
+	if len(snapshot.BookWorkers) != 1 {
+		t.Fatal(snapshot.BookWorkers)
+	}
+	status := snapshot.BookWorkers[0]
+	if status.Worker.SuccessfulCycles != 1 || status.Worker.FailedCycles != 1 || !status.Worker.LastFailureAt.Equal(bad.At) || status.Worker.LastFailureCode != bad.ErrorCode || status.Worker.LastFailureCount != 3 {
+		t.Fatal(status.Worker)
+	}
+	if !status.DegradedSince.Equal(bad.At) || status.DegradedForMillis != 2*time.Minute.Milliseconds() || !slices.Equal(status.AffectedSymbols, []string{"BWET", "REGN"}) {
+		t.Fatal(status)
+	}
+
+	recovered := bookReport("trial", "protective_monitoring", at.Add(4*time.Minute), "")
+	if _, err := operational.Report(&s, recovered); err != nil {
+		t.Fatal(err)
+	}
+	status = operational.Inspect(s, at.Add(4*time.Minute)).BookWorkers[0]
+	if !status.Readiness.Ready || status.Worker.SuccessfulCycles != 2 || status.Worker.FailedCycles != 1 || status.DegradedForMillis != 0 || !slices.Equal(status.Worker.LastFailureRefs, bad.EvidenceRefs) {
+		t.Fatal(status)
+	}
+}
+
+func TestBookProtectionReadinessUsesCurrentSessionOnly(t *testing.T) {
+	s := workflow.InitialState()
+	at := time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC)
+	for _, r := range []domain.WorkerReport{
+		bookReport("trial", "protective_monitoring", at, ""),
+		bookReport("trial", "action_delivery", at, ""),
+	} {
+		if _, err := operational.Report(&s, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ready := operational.Readiness(s, at.Add(2*time.Second), true, "book_protective_monitoring")
+	if !ready.Ready || ready.Capabilities["book_protective_monitoring"].Code != "book_safety_cycles_observed" {
+		t.Fatal(ready.Capabilities["book_protective_monitoring"])
+	}
+	storageDown := operational.Readiness(s, at.Add(2*time.Second), false, "book_protective_monitoring")
+	if storageDown.Ready || storageDown.Capabilities["book_protective_monitoring"].Code != "storage_unavailable" {
+		t.Fatal(storageDown.Capabilities["book_protective_monitoring"])
+	}
+	bad := bookReport("trial", "protective_monitoring", at.Add(4*time.Second), "quote_unavailable")
+	bad.UncoveredSymbols = []string{"BWET"}
+	if _, err := operational.Report(&s, bad); err != nil {
+		t.Fatal(err)
+	}
+	ready = operational.Readiness(s, at.Add(5*time.Second), true, "book_protective_monitoring")
+	if ready.Ready || ready.Capabilities["book_protective_monitoring"].Code != "quote_unavailable" {
+		t.Fatal(ready.Capabilities["book_protective_monitoring"])
+	}
+	closed := operational.Readiness(s, time.Date(2026, 12, 18, 22, 0, 0, 0, time.UTC), true, "book_protective_monitoring")
+	if closed.Ready || closed.Capabilities["book_protective_monitoring"].Code != "regular_session_closed" {
+		t.Fatal(closed.Capabilities["book_protective_monitoring"])
+	}
+}
+
+func TestBookWorkerPendingFailureIsCountedOnceAndStopIsNotFailure(t *testing.T) {
+	s := workflow.InitialState()
+	at := time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC)
+	r := bookReport("trial", "protective_monitoring", at, "quote_unavailable")
+	r.PriorFailureAt, r.PriorErrorCode = at, "quote_unavailable"
+	if _, err := operational.Report(&s, r); err != nil {
+		t.Fatal(err)
+	}
+	w := s.Operations.BookWorkers[operational.BookWorkerKey("trial", "protective_monitoring")]
+	if w.FailedCycles != 1 || !w.FailureSince.Equal(at) {
+		t.Fatal(w)
+	}
+	stopped := bookReport("trial", "protective_monitoring", at.Add(time.Second), "")
+	stopped.Stopped = true
+	if _, err := operational.Report(&s, stopped); err != nil {
+		t.Fatal(err)
+	}
+	w = s.Operations.BookWorkers[operational.BookWorkerKey("trial", "protective_monitoring")]
+	if w.FailedCycles != 1 || w.SuccessfulCycles != 0 {
+		t.Fatal(w)
 	}
 }

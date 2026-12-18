@@ -107,14 +107,7 @@ func (s PortfolioSchedule) entryExpiry(at, expires time.Time, venue string) (tim
 	return expires, expires.After(at)
 }
 
-// nyseEarlyClose covers the regularly published 13:00 New York closes. Full
-// holidays remain excluded by exchangecalendar.Session.
-func nyseEarlyClose(day time.Time) bool {
-	if day.Month() == time.December && day.Day() == 24 || day.Month() == time.July && day.Day() == 3 {
-		return true
-	}
-	return day.Month() == time.November && day.Weekday() == time.Friday && day.Day() >= 23 && day.Day() <= 29
-}
+func nyseEarlyClose(day time.Time) bool { return exchangecalendar.EarlyClose(day) }
 
 func (p StandingPolicy) permits(s PortfolioSchedule, r PortfolioReview, d PortfolioDispatch) bool {
 	windowStart, windowEnd, active := s.window(r.Snapshot.At, d.Plan.Market.Venue)

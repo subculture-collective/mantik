@@ -608,6 +608,20 @@ export namespace domain {
     event: Event;
   }
   /**
+   * BookReviewSession counts persisted safety observations in one regular
+   * session. Missed counts expected intervals without a completed report.
+   * A failed review is a completed observation, never a successful review.
+   */
+  export interface BookReviewSession {
+    date: string;
+    successful: number /* int */;
+    failed: number /* int */;
+    missed: number /* int */;
+    last_review_at?: string;
+    last_success_at?: string;
+    last_failure_at?: string;
+  }
+  /**
    * CaseCatalog is a current-state readback, separate from the audit event history.
    */
   export interface CaseCatalog {
@@ -757,6 +771,16 @@ export namespace domain {
     failure_count?: number /* int */;
     error_code?: string;
     stopped: boolean;
+    successful_cycles?: number /* int64 */;
+    failed_cycles?: number /* int64 */;
+    last_failure_at?: string;
+    failure_since?: string;
+    last_failure_code?: string;
+    last_failure_refs?: string[];
+    last_failure_count?: number /* int */;
+    session?: BookReviewSession;
+    covered_symbols?: string[];
+    uncovered_symbols?: string[];
   }
   /**
    * RecoveryAttempt retains one immutable operator request and its bounded result.
@@ -806,6 +830,9 @@ export namespace domain {
     capability: string;
     readiness: CapabilityReadiness;
     worker: WorkerHealth;
+    degraded_since?: string;
+    degraded_for_millis?: number /* int64 */;
+    affected_symbols?: string[];
   }
   export interface Condition {
     kind: string;

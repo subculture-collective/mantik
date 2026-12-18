@@ -250,20 +250,55 @@ func Report(s *domain.State, r domain.WorkerReport) ([]domain.Event, error) {
 		if r.PriorFailureAt.After(r.At) {
 			return nil, errors.New("worker failure is after report")
 		}
-		prior := r.WorkerHealth
-		prior.At, prior.ErrorCode = r.PriorFailureAt, r.PriorErrorCode
-		records[key] = prior
-		events = append(events, Sync(s, r.At)...)
+		previous := records[key]
+		if r.PriorFailureAt.Before(r.At) && r.PriorFailureAt.After(previous.At) {
+			prior := previous
+			prior.Capability, prior.WorkerID, prior.Book = r.Capability, r.WorkerID, r.Book
+			prior.At, prior.IntervalMillis, prior.ErrorCode, prior.Stopped = r.PriorFailureAt, r.IntervalMillis, r.PriorErrorCode, false
+			prior.EvidenceRef, prior.EvidenceRefs, prior.FailureCount = "", nil, 0
+			prior.FailedCycles++
+			prior.LastFailureAt, prior.FailureSince, prior.LastFailureCode = prior.At, prior.At, prior.ErrorCode
+			if previous.ErrorCode != "" && !previous.FailureSince.IsZero() {
+				prior.FailureSince = previous.FailureSince
+			}
+			prior.LastFailureRefs, prior.LastFailureCount = nil, 0
+			updateBookSession(&prior, previous)
+			records[key] = prior
+			events = append(events, Sync(s, r.At)...)
+		}
 	}
 	previous := records[key]
 	w := r.WorkerHealth
 	w.LastSuccessAt = previous.LastSuccessAt
+	w.SuccessfulCycles = previous.SuccessfulCycles
+	w.FailedCycles = previous.FailedCycles
+	w.LastFailureAt = previous.LastFailureAt
+	w.FailureSince = previous.FailureSince
+	w.LastFailureCode = previous.LastFailureCode
+	w.LastFailureRefs = slices.Clone(previous.LastFailureRefs)
+	w.LastFailureCount = previous.LastFailureCount
 	if w.Stopped && w.ErrorCode == "" {
 		w.ErrorCode = previous.ErrorCode
 	}
 	if w.ErrorCode == "" && !w.Stopped {
 		w.LastSuccessAt = w.At
+		if w.At.After(previous.At) {
+			w.SuccessfulCycles++
+		}
+		w.FailureSince = time.Time{}
+	} else if !w.Stopped {
+		if w.At.After(previous.At) {
+			w.FailedCycles++
+		}
+		w.LastFailureAt = w.At
+		if w.FailureSince.IsZero() || previous.ErrorCode == "" {
+			w.FailureSince = w.At
+		}
+		w.LastFailureCode = w.ErrorCode
+		w.LastFailureRefs = slices.Clone(w.EvidenceRefs)
+		w.LastFailureCount = w.FailureCount
 	}
+	updateBookSession(&w, previous)
 	records[key] = w
 	if r.At.After(s.Operations.LastClock) {
 		s.Operations.LastClock = r.At.UTC()

@@ -154,3 +154,66 @@ func TestWorkerRetainsUnrecordableOutage(t *testing.T) {
 		}
 	}
 }
+
+func TestBookProtectionReadinessAndCoverageAPI(t *testing.T) {
+	ctx := t.Context()
+	store := storage.NewQueuedMemory()
+	now := time.Date(2026, 12, 18, 14, 30, 10, 0, time.UTC)
+	clock := newFakeClock(now)
+	handler := HandlerWithClock(store, "operator-token", clock)
+	get := func(path string, status int, out any) {
+		t.Helper()
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Authorization", "Bearer operator-token")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), out) != nil {
+			t.Fatalf("unexpected response to %s (%d)", path, w.Code)
+		}
+	}
+	const path = "/readyz?scope=book_protective_monitoring"
+	var ready domain.ReadinessReport
+	report := func(failed bool) {
+		t.Helper()
+		var fault error
+		var uncovered []string
+		if failed {
+			fault = &workerFailure{ref: "symbol:REGN", cause: errors.New("quote stale")}
+			uncovered = []string{"REGN"}
+		}
+		for _, capability := range []string{"protective_monitoring", "action_delivery"} {
+			recordBookWorkerCycleCoverage(ctx, store, "trial", capability, clock, time.Minute, fault, false, []string{"AAPL"}, uncovered, &pendingFailure{})
+		}
+	}
+	report(true)
+	get(path, 503, &ready)
+	if ready.Ready || !ready.Capabilities["storage"].Ready {
+		t.Fatal(ready)
+	}
+	var ops domain.OperationsSnapshot
+	get("/v1/operations", 200, &ops)
+	if len(ops.BookWorkers) != 2 {
+		t.Fatal(ops.BookWorkers)
+	}
+	for _, b := range ops.BookWorkers {
+		w := b.Worker
+		if b.Readiness.Ready || len(b.AffectedSymbols) != 1 || b.AffectedSymbols[0] != "REGN" || len(w.CoveredSymbols) != 1 || w.CoveredSymbols[0] != "AAPL" || w.Session == nil || w.Session.Failed != 1 || w.FailedCycles != 1 {
+			t.Fatal(b)
+		}
+	}
+	clock.mu.Lock()
+	clock.at = now.Add(time.Minute)
+	clock.mu.Unlock()
+	report(false)
+	get(path, 200, &ready)
+	if !ready.Ready {
+		t.Fatal(ready)
+	}
+	ops = domain.OperationsSnapshot{}
+	get("/v1/operations", 200, &ops)
+	for _, b := range ops.BookWorkers {
+		if !b.Readiness.Ready || b.Worker.Session == nil || b.Worker.Session.Failed != 1 || b.Worker.Session.Successful != 1 || len(b.Worker.UncoveredSymbols) > 0 || !b.Worker.LastFailureAt.Equal(now) {
+			t.Fatal(b)
+		}
+	}
+}

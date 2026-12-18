@@ -23,10 +23,20 @@ type WorkerHealth struct {
 	EvidenceRef    string    `json:"evidence_ref,omitempty"`
 	// EvidenceRefs names what a failed cycle failed on, up to a bound.
 	// FailureCount counts all of them, including any past the bound.
-	EvidenceRefs []string `json:"evidence_refs,omitempty"`
-	FailureCount int      `json:"failure_count,omitempty"`
-	ErrorCode    string   `json:"error_code,omitempty"`
-	Stopped      bool     `json:"stopped"`
+	EvidenceRefs     []string           `json:"evidence_refs,omitempty"`
+	FailureCount     int                `json:"failure_count,omitempty"`
+	ErrorCode        string             `json:"error_code,omitempty"`
+	Stopped          bool               `json:"stopped"`
+	SuccessfulCycles int64              `json:"successful_cycles,omitempty"`
+	FailedCycles     int64              `json:"failed_cycles,omitempty"`
+	LastFailureAt    time.Time          `json:"last_failure_at,omitzero"`
+	FailureSince     time.Time          `json:"failure_since,omitzero"`
+	LastFailureCode  string             `json:"last_failure_code,omitempty"`
+	LastFailureRefs  []string           `json:"last_failure_refs,omitempty"`
+	LastFailureCount int                `json:"last_failure_count,omitempty"`
+	Session          *BookReviewSession `json:"session,omitempty"`
+	CoveredSymbols   []string           `json:"covered_symbols,omitempty"`
+	UncoveredSymbols []string           `json:"uncovered_symbols,omitempty"`
 }
 
 // WorkerReport includes a locally retained failure if storage was unavailable.
@@ -81,8 +91,11 @@ type OperationsSnapshot struct {
 // BookWorkerStatus is one paper book's own safety worker record and what it
 // currently shows. It does not change the service's readiness.
 type BookWorkerStatus struct {
-	Book       string              `json:"book"`
-	Capability string              `json:"capability"`
-	Readiness  CapabilityReadiness `json:"readiness"`
-	Worker     WorkerHealth        `json:"worker"`
+	Book              string              `json:"book"`
+	Capability        string              `json:"capability"`
+	Readiness         CapabilityReadiness `json:"readiness"`
+	Worker            WorkerHealth        `json:"worker"`
+	DegradedSince     time.Time           `json:"degraded_since,omitzero"`
+	DegradedForMillis int64               `json:"degraded_for_millis,omitempty"`
+	AffectedSymbols   []string            `json:"affected_symbols,omitempty"`
 }

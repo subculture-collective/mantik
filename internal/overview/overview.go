@@ -23,6 +23,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/domain"
+	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/hostinfo"
 	"git.subcult.tv/subculture-collective/mantik/internal/service"
 	"git.subcult.tv/subculture-collective/mantik/internal/socialwatch"
@@ -374,9 +375,32 @@ func Gather(ctx context.Context, src Source, opt Options) Overview {
 		if open > 0 {
 			alert(Bad, words.Plural(open, "problem")+" still open.", "System", "Problems")
 		}
+		start, end, tradingDay := exchangecalendar.RegularWindow(o.At)
+		regular := tradingDay && !o.At.Before(start) && o.At.Before(end)
+		seen := map[string]bool{}
+		for _, b := range v.BookWorkers {
+			if b.Readiness.Ready || !regular && b.Readiness.Status == "degraded" && !SessionFailed(b.Worker.Session) {
+				continue
+			}
+			// Monitoring and delivery can describe the same failed safety cycle.
+			why := BookWorkerReason(b)
+			key := b.Book + "/" + why
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			detail := ""
+			if !b.DegradedSince.IsZero() {
+				detail = ", started " + words.Ago(o.At.Sub(b.DegradedSince))
+			}
+			if !b.Worker.LastSuccessAt.IsZero() {
+				detail += ", last worked " + words.Ago(o.At.Sub(b.Worker.LastSuccessAt))
+			}
+			alert(Bad, "Paper safety for "+b.Book+" needs attention ("+why+detail+").", "System", "Health")
+		}
 		for _, name := range slices.Sorted(maps.Keys(v.Readiness.Capabilities)) {
 			c := v.Readiness.Capabilities[name]
-			if !c.Ready && c.Status != "not_configured" {
+			if !c.Ready && c.Status != "not_configured" && c.Status != "not_applicable" {
 				alert(Warn, CapabilityName(name)+" is not working ("+strings.ReplaceAll(c.Code, "_", " ")+").", "System", "Health")
 			}
 		}
@@ -486,4 +510,23 @@ func Gather(ctx context.Context, src Source, opt Options) Overview {
 		o.Notes = append(o.Notes, Note{At: n.At, Symbol: words.Plain(n.Symbol), Text: words.Plain(text)})
 	}
 	return o
+}
+
+// SessionFailed keeps the last unresolved regular-session failure visible
+// after the market closes. Ordinary overnight quote gaps do not qualify.
+func SessionFailed(s *domain.BookReviewSession) bool {
+	return s != nil && s.LastFailureAt.After(s.LastSuccessAt)
+}
+
+// BookWorkerReason names the affected positions beside the failure.
+func BookWorkerReason(b domain.BookWorkerStatus) string {
+	why := strings.ReplaceAll(b.Readiness.Code, "_", " ")
+	symbols := b.AffectedSymbols
+	if len(b.Worker.UncoveredSymbols) > 0 {
+		symbols = b.Worker.UncoveredSymbols
+	}
+	if len(symbols) > 0 {
+		why += " · " + strings.Join(symbols, ", ")
+	}
+	return why
 }

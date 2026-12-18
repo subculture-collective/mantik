@@ -4,7 +4,7 @@
 // to testdata/health.json, and health.test.ts expects the same rows here.
 import type { domain } from "@/api/types.gen";
 import { shortTime, unixSeconds } from "@/lib/time";
-import type { Cell, Pane, Row, Tone } from "@/table/pane";
+import type { Cell, Pane, Part, Row, Tone } from "@/table/pane";
 
 // FeedNames in internal/overview/parts.go.
 const feedNames: Record<string, string> = {
@@ -17,6 +17,7 @@ const feedNames: Record<string, string> = {
 };
 
 export function capabilityName(name: string): string {
+  if (name === "book_protective_monitoring") return "Paper book protection";
   if (feedNames[name]) return feedNames[name];
   const text = name.replaceAll("_", " ");
   return text.slice(0, 1).toUpperCase() + text.slice(1);
@@ -48,6 +49,7 @@ export function healthPane(ops: domain.OperationsSnapshot, regularHours: boolean
     let state = words(c.status);
     let tone: Tone = "bad";
     if (c.ready) [state, tone] = ["working", "good"];
+    else if (c.status === "not_applicable") [state, tone] = ["market closed", "dim"];
     else if (c.status === "not_configured") [state, tone] = ["off", "dim"];
     const worker = ops.workers?.[name];
     rows.push({
@@ -56,15 +58,30 @@ export function healthPane(ops: domain.OperationsSnapshot, regularHours: boolean
       detail: { title: capabilityName(name), parts: worker ? [{ value: c }, { heading: "Worker", value: worker }] : [{ value: c }] },
     });
   }
-  // Each paper book's safety worker keeps its own records. They do not change
-  // the service's readiness above, so they never raise an alert.
+  const sessionOpen = regularHours && capabilities.book_protective_monitoring?.status !== "not_applicable";
   for (const b of ops.book_workers ?? []) {
-    const [state, tone] = bookWorkerState(b.readiness, regularHours);
+    let [state, tone] = bookWorkerState(b.readiness, sessionOpen);
+    const { session, covered_symbols: covered, uncovered_symbols: uncovered } = b.worker;
+    const facts: [string, string][] = [];
+    if (session) {
+      if (tone === "dim" && session.last_failure_at && (!session.last_success_at || Date.parse(session.last_failure_at) > Date.parse(session.last_success_at))) {
+        [state, tone] = ["review failed", "bad"];
+      }
+      facts.push([`Session ${session.date}`, `${session.successful} successful, ${session.failed} failed, ${session.missed} missed`]);
+      if (session.last_review_at) facts.push(["Last session review", shortTime(new Date(session.last_review_at), now)]);
+    }
+    if (b.degraded_since) facts.push(["Degraded since", shortTime(new Date(b.degraded_since), now)]);
+    if (covered?.length) facts.push(["Covered", covered.join(", ")]);
+    if (uncovered?.length) facts.push(["Uncovered", uncovered.join(", ")]);
+    const symbols = uncovered?.length ? uncovered : b.affected_symbols;
+    const why = words(b.readiness.code) + (symbols?.length ? " · " + symbols.join(", ") : "");
+    const parts: Part[] = facts.length ? [{ facts }] : [];
+    parts.push({ value: b.readiness }, { heading: "Worker", value: b.worker });
     const name = `${capabilityName(b.capability)}, ${b.book}`;
     rows.push({
       key: `book:${b.book}/${b.capability}`,
-      cells: [{ text: name }, { text: state, tone }, { text: words(b.readiness.code) }, timeCell(b.worker.last_success_at, now)],
-      detail: { title: name, parts: [{ value: b.readiness }, { heading: "Worker", value: b.worker }] },
+      cells: [{ text: name }, { text: state, tone }, { text: why }, timeCell(b.worker.last_success_at, now)],
+      detail: { title: name, parts },
     });
   }
   // A stable sort, as Go's slices.SortStableFunc.
