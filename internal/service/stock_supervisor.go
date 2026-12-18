@@ -68,7 +68,7 @@ func (s StockSupervisor) sameBook(state account.CappedState) bool {
 		return false
 	}
 	for _, c := range state.Events {
-		if c.Kind == "reserve" && strings.HasPrefix(c.Order.ID, "entry-") && !strings.HasPrefix(c.Order.AllocationID, s.Trader.PaperJournalID()+"-") {
+		if c.Kind == "reserve" && (strings.HasPrefix(c.Order.ID, "entry-") || strings.HasPrefix(c.Order.ID, "exit-")) && !strings.HasPrefix(c.Order.AllocationID, s.Trader.PaperJournalID()+"-") {
 			return false
 		}
 	}
@@ -223,6 +223,14 @@ func (s StockSupervisor) preflight(ctx context.Context, e StockEntry, read Portf
 		live.Kalshi.StateSHA256 != read.Kalshi.StateSHA256 || live.Capital.DeficitMicros != 0 || live.Capital.Stocks.DeficitMicros != 0 {
 		return errStockEntry
 	}
+	// A stop or invalidation may have arrived after the entry was bound.
+	h, err := s.Store.ReviewPosition(ctx, e.Position, 0, nil)
+	if err != nil {
+		return err
+	}
+	if h.Binding != e.Position || len(h.Records) != 1 {
+		return errStockEntry
+	}
 	now := s.Now().UTC()
 	if now.Before(o.At) {
 		return errStockEntry
@@ -233,51 +241,69 @@ func (s StockSupervisor) preflight(ctx context.Context, e StockEntry, read Portf
 // Sync never submits or requires entry authority. Use a retained position
 // binding and current marks even when the original entry window has closed.
 func (s StockSupervisor) Sync(ctx context.Context, b pr.Binding, marks map[string]string) (pr.History, error) {
+	h, _, err := s.stockOwner(ctx, b)
+	if err != nil {
+		return pr.History{}, err
+	}
+	next, _, err := s.syncStock(ctx, h, marks)
+	return next, err
+}
+
+func (s StockSupervisor) stockOwner(ctx context.Context, b pr.Binding) (pr.History, account.CappedState, error) {
 	var empty pr.History
 	if !s.bound() {
-		return empty, errStockEntry
+		return empty, account.CappedState{}, errStockEntry
 	}
 	if err := s.owned(ctx, b); err != nil {
-		return empty, err
+		return empty, account.CappedState{}, err
 	}
 	h, err := s.Store.ReviewPosition(ctx, b, 0, nil)
 	if err != nil {
-		return empty, err
+		return empty, account.CappedState{}, err
 	}
 	if h.Binding != b || len(h.Records) == 0 {
-		return empty, pr.ErrHistory
+		return empty, account.CappedState{}, pr.ErrHistory
 	}
 	cfg := s.Binding
 	hash, err := strategygate.Hash(cfg)
 	if err != nil {
-		return empty, err
+		return empty, account.CappedState{}, err
 	}
 	rows, err := s.Store.PortfolioReservations(ctx, cfg.Budget.ID, b.Book, cfg.KalshiBookID, nil)
 	if err != nil {
-		return empty, err
+		return empty, account.CappedState{}, err
 	}
 	j, err := portfolio.ReplayReservations(cfg.Budget.ID, cfg.PolicyVersion, hash, rows)
 	if err != nil {
-		return empty, err
+		return empty, account.CappedState{}, err
 	}
 	claim := j.ByOpportunity[b.ID()]
 	if claim.Status != "dispatched" || claim.OrderID != b.EntryID() || claim.Venue != portfolio.Stocks {
-		return empty, portfolio.ErrReservation
+		return empty, account.CappedState{}, portfolio.ErrReservation
 	}
 	state, err := s.Store.CappedBook(ctx, b.Book)
 	if err != nil {
-		return empty, err
+		return empty, account.CappedState{}, err
 	}
 	if !s.sameBook(state) || !slices.ContainsFunc(state.Events, func(c account.BookCommand) bool { return c.Kind == "reserve" && c.Order.ID == claim.OrderID }) {
-		return empty, alpaca.ErrSubmissionUnknown
+		return empty, account.CappedState{}, alpaca.ErrSubmissionUnknown
 	}
+	effects, err := stockEffects(h, state, s.Now().UTC())
+	if err != nil || h.Validate(effects) != nil {
+		return empty, account.CappedState{}, pr.ErrHistory
+	}
+	return h, state, nil
+}
+
+func (s StockSupervisor) syncStock(ctx context.Context, h pr.History, marks map[string]string) (pr.History, account.CappedState, error) {
+	b := h.Binding
 	at := s.Now().UTC()
 	client := cappedbook.Client{Store: s.Store, BookID: b.Book, Broker: s.Trader}
-	_, syncErr := client.SyncState(ctx, at, marks)
+	state, syncErr := client.SyncState(ctx, at, marks)
 	// Even an incomplete terminal fill page can already have committed fills.
 	next, err := ReviewPaperPosition(ctx, s.Store, b, len(h.Records), pr.Tick{At: at}, marks)
 	if errors.Is(err, pr.ErrIdle) {
-		return h, syncErr
+		return h, state, syncErr
 	}
-	return next, errors.Join(syncErr, err)
+	return next, state, errors.Join(syncErr, err)
 }

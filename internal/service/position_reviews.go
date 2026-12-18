@@ -101,7 +101,7 @@ func stockCovered(s account.CappedState, h pr.History, x pr.Reduction) bool {
 	}
 	needed := x.Quantity
 	for _, r := range h.Records {
-		if !reserved[r.Request.ID] {
+		if r.Request.ID != x.ID && !reserved[r.Request.ID] {
 			needed += r.Request.Quantity
 		}
 	}
@@ -174,8 +174,15 @@ func stockEffects(h pr.History, s account.CappedState, at time.Time) ([]pr.Effec
 					return nil, pr.ErrHistory
 				}
 				reserved = true
-			} else if x, ok := exits[o.ID]; ok && x != o {
-				return nil, pr.ErrHistory
+			} else if x, ok := exits[o.ID]; ok {
+				// A retained request can be dispatched later, including after
+				// restart. Only its native reservation clock may advance.
+				if b.StockNanos > 0 && o.At.After(x.At) {
+					x.At = o.At
+				}
+				if x != o {
+					return nil, pr.ErrHistory
+				}
 			}
 		case "fill":
 			f := c.Fill

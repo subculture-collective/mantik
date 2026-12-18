@@ -434,6 +434,10 @@ func samePaperDecimal(a, b string) bool {
 	return ok && ok2 && x.Cmp(y) == 0
 }
 
+// Funded supervisor orders carry a binding digest. An ambiguous entry
+// or covered sale stays charged until an explicit resolution or venue proof.
+var supervisorID = regexp.MustCompile(`^(entry-[a-f0-9]{32}|exit-[a-f0-9]{32}-[0-9]+)$`)
+
 func (p *PaperTrader) lookup(ctx context.Context, o StockOrder) (PaperOrder, error) {
 	order, status, err := p.lookupStatus(ctx, o)
 	if err == nil {
@@ -442,6 +446,9 @@ func (p *PaperTrader) lookup(ctx context.Context, o StockOrder) (PaperOrder, err
 	if status == http.StatusNotFound {
 		if _, readErr := p.journal.read("paper-rejected-"+o.ClientOrderID+".json", MaxBytes); readErr == nil {
 			return PaperOrder{}, ErrPaperRejected
+		}
+		if supervisorID.MatchString(o.ClientOrderID) {
+			return PaperOrder{}, ErrSubmissionUnknown
 		}
 		// An intent the venue still cannot find after AbsentAfter was never
 		// accepted. Fence it, so its reservation is released without an operator.
@@ -472,6 +479,16 @@ func (p *PaperTrader) lookupStatus(ctx context.Context, o StockOrder) (PaperOrde
 
 // Cancel cancels only an order previously declared in this journal.
 func (p *PaperTrader) Cancel(ctx context.Context, clientID string) error {
+	return p.cancel(ctx, clientID, "", false)
+}
+
+// CancelEntry refuses a different venue binding and never cancels a sale.
+// A lost submission response can leave the original venue ID unknown.
+func (p *PaperTrader) CancelEntry(ctx context.Context, clientID, venueID string) error {
+	return p.cancel(ctx, clientID, venueID, true)
+}
+
+func (p *PaperTrader) cancel(ctx context.Context, clientID, venueID string, entry bool) error {
 	if !paperID.MatchString(clientID) {
 		return errors.New("invalid client order ID")
 	}
@@ -490,12 +507,20 @@ func (p *PaperTrader) Cancel(ctx context.Context, clientID string) error {
 		return err
 	}
 	var intent StockOrder
-	if json.Unmarshal(raw, &intent) != nil {
+	if json.Unmarshal(raw, &intent) != nil || intent.ClientOrderID != clientID || intent.validate() != nil {
 		return errors.New("invalid retained order")
 	}
 	o, err := p.lookup(ctx, intent)
 	if err != nil {
 		return err
+	}
+	if entry {
+		if intent.Side != "buy" || !paperID.MatchString(o.ID) || venueID != "" && venueID != o.ID {
+			return ErrSubmissionUnknown
+		}
+		if slices.Contains([]string{"filled", "canceled", "expired", "rejected", "pending_cancel"}, o.Status) {
+			return nil
+		}
 	}
 	_, status, err := p.request(ctx, http.MethodDelete, "/v2/orders/"+url.PathEscape(o.ID), nil)
 	if err != nil {

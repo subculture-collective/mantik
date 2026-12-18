@@ -103,7 +103,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   exposure, cash, loss and emergency-control checks before submission.
   The disabled [main paper stock supervisor](docs/reference/stock-supervisor.md)
   binds one independently approved entry to shared capital and its position
-  plan. It uses the same capped book and paper adapter.
+  plan. Its separate protection call cancels expired or invalidated buys
+  and delivers covered sell requests through the capped book and paper
+  adapter, even with new entries paused. No worker calls it by default.
   The opt-in [incubation runner](docs/reference/incubation.md), including a
   supervised terminal mode with a separate owner-configured safety source, runs eligible
   strategies on retained prospective quotes and reports the worse venue/model

@@ -123,6 +123,13 @@ quantity and entry terms. It uses the sleeve's available shares and
 other holdings when needed by that check. A refusal records `Deferred`
 without adding pending quantity. A fresh event can retry protection.
 
+For [funded stock entries](stock-supervisor.md#cancellation-and-covered-sales),
+a stop bid or invalidated thesis observed after the decision can trigger
+cancellation before any fill. The reviewer retains the trigger with zero
+inventory. A late activity can arrive out of execution order. Receipt
+times stay ordered and the holding clock starts at the earliest fill.
+The supervisor delivers retained requests separately from review.
+
 For Kalshi, the service replays the paper book and checks the selected
 sleeve's owned contracts with the simulator's sale guard. Taker execution
 ends the unfilled balance even when it filled no contracts. For a

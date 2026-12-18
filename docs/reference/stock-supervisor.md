@@ -63,8 +63,38 @@ the proposal floor, or after a previous partial exit left the position flat
 records the exposure and triggers `entry_outside_plan`. The reviewer keeps
 this obligation until closure. A fresh bid observed at or after the fill
 allows a covered reduction request. No second entry is authorized.
-Earlier bindings keep their existing replay rules. This API does not
-schedule cancellation or deliver protective orders.
+Earlier bindings keep their existing replay rules.
+
+## Cancellation and covered sales
+
+Call `Protect` with the retained binding, current marks and a trusted bid
+reader. No scheduler calls it yet. It needs the original dispatch record,
+native book and paper journal. It can run with `Enabled` false and without
+`Current`, `Authorize`, a model or an allocation run.
+
+1. Pass new observations to [position review](position-review.md). A
+   stop bid or invalidated thesis after the decision can stop a working
+   buy even before its first fill. A review recorded during entry
+   preparation also blocks the final buy check.
+2. At expiry or on a protective trigger, `Protect` asks the venue to cancel
+   the remaining buy by its original identity. It checks orders and fills
+   even after a failed DELETE. A nil bid reader allows this step. Retry
+   incomplete activity pages and unresolved cancellations. A successful
+   DELETE alone releases nothing. A fill before expiry can remain under
+   its original plan. An invalidation survives a racing fill and restart.
+3. Supply a fresh held-side bid to the reviewer for uncovered shares.
+   `Protect` delivers at most one retained request per call, using its
+   client ID, quantity and day limit. The reservation time can advance
+   after restart. The adapter checks the paper account, tradable equity
+   and available long shares. Immediately before POST the supervisor
+   reads the bid again, checks its age and exact price, and repeats the
+   ownership, book, sleeve and independent risk checks. A refused check
+   fences the unsent ID. Reconcile and review a fresh bid to retry.
+4. After an ambiguous POST, reopen the same journal and repeat `Protect`
+   or `Sync`. An old 404 alone cannot release a supervisor order. Only
+   confirmed fills reduce inventory. A working partial sale reserves its
+   remainder. Once a terminal result reconciles, review may issue a new
+   ID for only the unsold shares. Continue until the book records closure.
 
 Run `mise exec -- go test ./internal/service ./internal/alpaca` for
 synthetic and loopback checks. `mise exec -- make test-integration` runs

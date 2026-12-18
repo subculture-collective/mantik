@@ -69,6 +69,11 @@ type stockTestStore interface {
 
 func newStockFixture(t *testing.T, store stockTestStore) *stockFixture {
 	t.Helper()
+	return stockFixtureWithBroker(t, store, nil)
+}
+
+func stockFixtureWithBroker(t *testing.T, store stockTestStore, broker func(*stockFixture, http.ResponseWriter, *http.Request) bool) *stockFixture {
+	t.Helper()
 	b, first := reservationFixture(t, store)
 	day, ok := exchangecalendar.NextOpen(first.Add(24 * time.Hour))
 	if !ok {
@@ -120,6 +125,9 @@ func newStockFixture(t *testing.T, store stockTestStore) *stockFixture {
 	}
 	server := httptest.NewServer(loopbacktest.GoClientOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.requests.Add(1)
+		if broker != nil && broker(f, w, r) {
+			return
+		}
 		reply := func(format string, args ...any) {
 			if _, err := fmt.Fprintf(w, format, args...); err != nil {
 				t.Error(err)
