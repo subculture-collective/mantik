@@ -71,20 +71,38 @@ func ReviewPaperPosition(ctx context.Context, store storage.PositionReviews, b p
 		if err != nil {
 			return pr.Record{}, err
 		}
-		effects, err := kalshiEffects(h, k, book.Kalshi, t.At)
-		if err != nil {
-			return pr.Record{}, err
-		}
-		r, err := h.Advance(t, effects)
-		m := b.Plan.Market
-		if err == nil && r.Request.ID != "" {
-			_, _, _, exists := k.TakerExecution(b.Sleeve, r.Request.ID)
-			if exists || !k.CoversSale(b.Sleeve, m.Instrument, m.Side, r.Position.PendingExit) {
-				return r.DeferReduction(), nil
+		return reviewKalshiPosition(h, k, book.Kalshi, t)
+	})
+}
+
+func reviewKalshiPosition(h pr.History, k *kalshi.PaperBook, log storage.KalshiBookLog, t pr.Tick) (pr.Record, error) {
+	b := h.Binding
+	effects, err := kalshiEffects(h, k, log, t.At)
+	if err != nil {
+		return pr.Record{}, err
+	}
+	r, err := h.Advance(t, effects)
+	m := b.Plan.Market
+	if err == nil && r.Request.ID != "" {
+		// A funded taker releases its entire unfilled balance. Do not
+		// immediately reprice that balance from the same pre-sale quote.
+		if b.KalshiContracts > 0 {
+			bid := t.Bid
+			for i := len(h.Records) - 1; bid.ID == "" && i >= 0; i-- {
+				bid = h.Records[i].Tick.Bid
+			}
+			for _, f := range effects {
+				if f.Terminal && bid.ObservedAt.Before(f.AvailableAt) {
+					return r.DeferReduction(), nil
+				}
 			}
 		}
-		return r, err
-	})
+		_, _, _, exists := k.TakerExecution(b.Sleeve, r.Request.ID)
+		if exists || !k.CoversSale(b.Sleeve, m.Instrument, m.Side, r.Position.PendingExit) {
+			return r.DeferReduction(), nil
+		}
+	}
+	return r, err
 }
 
 // The account already subtracts working sells. Include earlier requests
@@ -228,6 +246,7 @@ func kalshiEffects(h pr.History, k *kalshi.PaperBook, log storage.KalshiBookLog,
 	if contracts == 0 {
 		contracts = b.Decision.Proposal.Quantity.Units
 	}
+	var held int64
 	opened, resting := false, false
 	for _, c := range log.Commands {
 		if c.Kind == storage.KalshiBookOpen && c.Sleeve == b.Sleeve && !c.At.After(b.Decision.At) {
@@ -235,6 +254,19 @@ func kalshiEffects(h pr.History, k *kalshi.PaperBook, log storage.KalshiBookLog,
 		}
 		if c.At.After(at) {
 			return nil, pr.ErrHistory
+		}
+		if held > 0 && c.Kind == storage.KalshiBookSettlement && c.Sleeve == b.Sleeve {
+			var result struct {
+				MarketTicker string `json:"market_ticker"`
+				At           time.Time
+			}
+			if err := json.Unmarshal(c.Payload, &result); err != nil || result.At.After(at) || !result.At.Truncate(time.Microsecond).Equal(c.At) {
+				return nil, pr.ErrHistory
+			}
+			if result.MarketTicker == m.Instrument {
+				effects = append(effects, pr.Effect{ID: b.EntryID() + "/settled", Source: c.Evidence[0], At: result.At, AvailableAt: result.At, Terminal: true, Settlement: true})
+				held = 0
+			}
 		}
 		if resting && c.Kind == storage.KalshiBookFill && c.Sleeve == b.Sleeve {
 			var row struct {
@@ -248,6 +280,7 @@ func kalshiEffects(h pr.History, k *kalshi.PaperBook, log storage.KalshiBookLog,
 					return nil, pr.ErrHistory
 				}
 				// A cycle may first observe an eligible print after expiry.
+				held += f.Contracts
 				print := f.Prints[len(f.Prints)-1]
 				effects = append(effects, pr.Effect{ID: fmt.Sprintf("%s/print/%d", f.OrderID, c.Seq), OrderID: f.OrderID, Source: print.PageSHA256, Quantity: f.Contracts, At: print.CreatedAt, AvailableAt: f.At})
 			}
@@ -297,6 +330,11 @@ func kalshiEffects(h pr.History, k *kalshi.PaperBook, log storage.KalshiBookLog,
 			}
 		}
 		for j, f := range fills {
+			if exit {
+				held -= f.Contracts
+			} else {
+				held += f.Contracts
+			}
 			if f.Maker || !exit && f.PriceMicros < b.Decision.Proposal.MinPriceMicros {
 				return nil, pr.ErrHistory
 			}

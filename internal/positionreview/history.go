@@ -89,6 +89,7 @@ type Effect struct {
 	Quantity            int64
 	Terminal            bool
 	BelowFloor          bool `json:",omitempty"`
+	Settlement          bool `json:",omitempty"`
 }
 
 // Tick is an injected review clock and optional new observations. An empty
@@ -149,7 +150,7 @@ type projection struct {
 }
 
 func (s *projection) fill(b Binding, f Effect, at time.Time) error {
-	if !identifier(f.ID) || s.seen[f.ID] || !identifier(f.Source) || f.At.IsZero() ||
+	if s.Settled != 0 || !identifier(f.ID) || s.seen[f.ID] || !identifier(f.Source) || f.At.IsZero() ||
 		b.StockNanos == 0 && f.At.Before(s.LastFillAt) || f.AvailableAt.Before(s.available) ||
 		f.AvailableAt.Before(f.At) || f.AvailableAt.After(at) {
 		return ErrHistory
@@ -158,6 +159,15 @@ func (s *projection) fill(b Binding, f Effect, at time.Time) error {
 	s.available = f.AvailableAt
 	if f.BelowFloor && (b.StockNanos == 0 || f.OrderID != b.EntryID()) {
 		return ErrHistory
+	}
+	if f.Settlement {
+		if b.Plan.Market.Venue != "kalshi" || f.OrderID != "" || !f.Terminal || f.Quantity != 0 || s.Entered <= s.Exited {
+			return ErrHistory
+		}
+		s.Settled = s.Entered - s.Exited
+		s.PendingExit = 0
+		clear(s.pending)
+		return nil
 	}
 	if f.OrderID == b.EntryID() {
 		if f.Terminal || f.Quantity <= 0 || f.Quantity > b.capacity()-s.Entered ||
@@ -263,7 +273,7 @@ func (s *projection) step(b Binding, seq int, last time.Time, t Tick, effects []
 		r.Result = Result{Action: Unavailable, Reason: "no_position", Protection: s.Triggered}
 		return r, nil
 	}
-	if s.Entered == 0 || s.Entered == s.Exited && (t.Bid != (Quote{}) || t.Signal != (Signal{})) {
+	if s.Entered == 0 || s.Open() == 0 && (t.Bid != (Quote{}) || t.Signal != (Signal{})) {
 		return Record{}, ErrHistory
 	}
 	if err := s.observe(b.Plan, t); err != nil {
@@ -279,7 +289,7 @@ func (s *projection) step(b Binding, seq int, last time.Time, t Tick, effects []
 		s.pending[id] = r.Request
 		s.PendingExit += q
 	}
-	if s.Entered > s.Exited && s.Triggered == "" {
+	if s.Open() > 0 && s.Triggered == "" {
 		r.NextReview = b.Plan.ExitBy
 		if h := b.Plan.MaxHolding; h > 0 && s.FirstFillAt.Add(h).Before(r.NextReview) {
 			r.NextReview = s.FirstFillAt.Add(h)

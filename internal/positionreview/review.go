@@ -34,9 +34,14 @@ type Position struct {
 	PlanVersion                  string
 	FirstFillAt, LastFillAt      time.Time
 	Entered, Exited, PendingExit int64
+	// Settled counts contracts retired by an official result, separately from sales.
+	Settled int64 `json:",omitempty"`
 	// Triggered retains a prior protective obligation until fully closed.
 	Triggered Protection
 }
+
+// Open counts units still held, including pending exits.
+func (p Position) Open() int64 { return p.Entered - p.Exited - p.Settled }
 
 // Evidence identifies a source and when its observation became knowable.
 type Evidence struct {
@@ -119,17 +124,18 @@ func Review(at time.Time, plan Plan, pos Position, bid Quote, signal Signal) Res
 		return Result{Action: Unavailable, Reason: "invalid_plan"}
 	}
 	if pos.Entered < 0 || pos.Exited < 0 || pos.Exited > pos.Entered ||
-		pos.PendingExit < 0 || pos.PendingExit > pos.Entered-pos.Exited {
+		pos.Settled < 0 || pos.Settled != 0 && (plan.Market.Venue != "kalshi" || pos.Settled != pos.Entered-pos.Exited) ||
+		pos.PendingExit < 0 || pos.PendingExit > pos.Open() {
 		return Result{Action: Unavailable, Reason: "invalid_quantity"}
 	}
-	if pos.Entered == pos.Exited {
+	if pos.Open() == 0 {
 		return Result{Action: Unavailable, Reason: "no_position"}
 	}
 	if pos.FirstFillAt.IsZero() || pos.LastFillAt.Before(pos.FirstFillAt) || pos.LastFillAt.After(at) {
 		return Result{Action: Unavailable, Reason: "invalid_fill_time"}
 	}
 
-	free := pos.Entered - pos.Exited - pos.PendingExit
+	free := pos.Open() - pos.PendingExit
 	priced := bid.Market == plan.Market && plan.Market.validPrice(bid.BidMicros) &&
 		bid.current(pos.FirstFillAt, at, plan.MaxQuoteAge)
 	current := signal.PlanVersion == plan.Version && signal.ThesisID == plan.ThesisID &&

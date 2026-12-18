@@ -196,7 +196,7 @@ func (s *ShadowCycle) Review(ctx context.Context, store PortfolioReader, r Shado
 	}
 	batch, timing := next.candidates(r.At)
 	books := []portfolio.Statement{read.Stocks.Statement, read.Kalshi.Statement}
-	plan, err := portfolio.Allocate(r.At, r.Policy, books, r.Owners, batch)
+	plan, err := portfolio.AllocatePaper(r.At, r.Policy, books, r.Owners, batch)
 	if err != nil {
 		return ShadowReadback{}, err
 	}

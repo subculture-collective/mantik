@@ -99,7 +99,8 @@ func ReviewPaperBudget(at time.Time, p FeedbackPolicy, book storage.PositionBook
 		if err = h.Validate(effects); err != nil {
 			return BudgetFeedback{}, err
 		}
-		if h.Records[n-1].Position.Entered == 0 {
+		// Official payouts are not reviewed sales.
+		if pos := h.Records[n-1].Position; pos.Entered == 0 || pos.Settled != 0 {
 			continue
 		}
 		row, _, err := source.measure(h, at)

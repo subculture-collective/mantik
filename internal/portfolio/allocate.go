@@ -192,6 +192,16 @@ func (l *limits) problem(p Policy, c Candidate, check tradeproposal.Decision) st
 // Allocate reconciles one snapshot and rechecks every proposal at the same
 // instant. Only comparable, actionable entries compete for shared capacity.
 func Allocate(at time.Time, p Policy, books []Statement, owners map[string]Attribution, candidates []Candidate) (Plan, error) {
+	return allocateBatch(at, p, books, owners, candidates, false)
+}
+
+// AllocatePaper keeps stock limit notionals exactly representable by the
+// paper book. Both venues must use the same steps when ranking competitors.
+func AllocatePaper(at time.Time, p Policy, books []Statement, owners map[string]Attribution, candidates []Candidate) (Plan, error) {
+	return allocateBatch(at, p, books, owners, candidates, true)
+}
+
+func allocateBatch(at time.Time, p Policy, books []Statement, owners map[string]Attribution, candidates []Candidate, exactStock bool) (Plan, error) {
 	s, err := Reconcile(p.Budget, books, at)
 	if err != nil {
 		return Plan{}, err
@@ -247,7 +257,17 @@ func Allocate(at time.Time, p Policy, books []Statement, owners map[string]Attri
 		caps := []*limit{&l.budget, &l.risk, l.strategy[o.StrategyID]}
 		caps = append(caps, l.venue[key.Venue]...)
 		caps = append(caps, l.instrument[key]...)
-		d.size(caps, depth[o.Market], key.Venue == Stocks && p.Instruments[key].Fractionable)
+		step := int64(nanos)
+		if key.Venue == Stocks && p.Instruments[key].Fractionable {
+			step = 1
+			if exactStock {
+				// Quantity in billionths times price in microdollars must
+				// divide evenly by one billion.
+				gcd := new(big.Int).GCD(nil, nil, big.NewInt(nanos), big.NewInt(d.Check.Quote.AskMicros))
+				step = nanos / gcd.Int64()
+			}
+		}
+		d.size(caps, depth[o.Market], step)
 		depth[o.Market].Sub(depth[o.Market], big.NewInt(quantityNanos(d.Quantity)))
 		for _, cap := range caps {
 			cap.left -= d.CostMicros
@@ -271,7 +291,7 @@ func quantityNanos(q tradeproposal.Quantity) int64 { return q.Units*nanos + q.Na
 
 // size floors quantity to the venue step, then charges the ceiling of
 // notional. Intermediate products can exceed int64 even for valid inputs.
-func (d *Allocation) size(caps []*limit, depth *big.Int, fractional bool) {
+func (d *Allocation) size(caps []*limit, depth *big.Int, step int64) {
 	room := caps[0].left
 	for _, c := range caps {
 		room = min(room, c.left)
@@ -298,9 +318,10 @@ func (d *Allocation) size(caps []*limit, depth *big.Int, fractional bool) {
 	if q < request && depth.Cmp(big.NewInt(q)) == 0 {
 		d.Reasons = append(d.Reasons, "shared_depth")
 	}
-	if !fractional {
-		q -= q % nanos
+	if step > 1 && step < nanos && q%step != 0 {
+		d.Reasons = append(d.Reasons, "stock_cost_precision")
 	}
+	q -= q % step
 	notional := new(big.Int).Mul(big.NewInt(q), ask)
 	if q == 0 {
 		d.Status = "deferred"

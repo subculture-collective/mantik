@@ -147,7 +147,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   safety checks, with taker fills, expiry and settlement, and no model.
   The opt-in [portfolio simulation](docs/reference/kalshi-portfolio-routing.md)
   can fund a single maker or taker entry on a recipe-free sleeve.
-  No worker invokes this route.
+  A separate [protective sale](docs/reference/kalshi-portfolio-routing.md#deliver-a-protective-sale)
+  can reduce held contracts even while entries are paused.
+  No worker invokes either route.
   The terminal app's Kalshi tab and the `/v1/kalshi/` routes show the markets,
   forecasts, calibration, book by sleeve and arbitrage log, apart from the stock
   portfolio and the SPY comparison.
@@ -176,6 +178,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   stock and Kalshi proposals under one paper budget without reserving cash.
   An opt-in [shadow review](docs/reference/portfolio-allocation.md#shadow-reviews)
   rechecks those proposals on events and timers and records missed entries.
+  The [retained review](docs/reference/portfolio-allocation.md#retained-reviews)
+  checks both venues against outstanding claims and saves the original
+  requests, funded sizes and reasons for replay after restart.
   [Budget feedback](docs/reference/position-review.md#reviewing-future-entry-budgets)
   uses closed positions to suggest limits for future entries. It cannot
   raise a limit, change a book or block a protective exit.

@@ -22,10 +22,12 @@ func (a Allocation) FundedUnits(d tradeproposal.Decision) (int64, bool) {
 	// minimum order and rounding rules. This does not re-rank the proposals.
 	check := Allocation{Check: d, FeeBoundMicros: a.FeeBoundMicros}
 	units := quantityNanos(q)
-	stock := o.Market.Venue == tradeproposal.AlpacaPaper
-	check.size([]*limit{{name: "funded", left: a.CostMicros}}, big.NewInt(units), stock)
-	if !stock {
+	depth := big.NewInt(units)
+	step := int64(1)
+	if o.Market.Venue != tradeproposal.AlpacaPaper {
+		step = nanos
 		units = q.Units
 	}
+	check.size([]*limit{{name: "funded", left: a.CostMicros}}, depth, step)
 	return units, check.Status == a.Status && check.Quantity == q && check.CostMicros == a.CostMicros
 }

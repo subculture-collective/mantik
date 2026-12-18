@@ -107,7 +107,7 @@ func PrepareKalshiEntry(ctx context.Context, store KalshiRouteStore, b Portfolio
 		Comparison: portfolio.Comparison{Opportunity: o, EvidenceID: p.EvidenceID, Basis: c.Basis, NetEdgeBPS: c.NetEdgeBPS},
 		FeeQuoteID: c.QuoteID, FeeBoundMicros: c.FeeBoundMicros,
 	}
-	plan, err := portfolio.Allocate(at, r.Policy, []portfolio.Statement{snap.Stocks.Statement, snap.Kalshi.Statement}, r.Owners, append([]portfolio.Candidate{candidate}, r.Others...))
+	plan, err := portfolio.AllocatePaper(at, r.Policy, []portfolio.Statement{snap.Stocks.Statement, snap.Kalshi.Statement}, r.Owners, append([]portfolio.Candidate{candidate}, r.Others...))
 	if err != nil {
 		return none, err
 	}

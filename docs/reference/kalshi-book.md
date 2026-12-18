@@ -48,9 +48,12 @@ respects its limit and carries its order's evidence hashes. The hashes name
 the retained market, book, event and settlement records, so a fill can be
 checked against its sources later.
 
-A paused book refuses new orders and maker quotes. Cancels, expiry,
-settlement and maker fills of quotes already resting still apply, so a pause
-never strands risk. A maker fill command carries the whole fill (prints, fee
+A paused book refuses ordinary orders and new maker quotes. Cancels, expiry,
+settlement and maker fills of quotes already resting still apply. The separate
+[protective sale](kalshi-portfolio-routing.md#deliver-a-protective-sale)
+path can sell covered contracts during a pause.
+
+A maker fill command carries the whole fill (prints, fee
 terms, queue ahead and the stated limit); replay checks it against its
 resting order, recomputes its fee from the recorded fee terms and its netting
 from the book, and applies it with the same arithmetic.

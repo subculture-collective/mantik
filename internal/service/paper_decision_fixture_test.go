@@ -65,13 +65,18 @@ func (f *quoteFixture) quote(id string, cents int) {
 
 func newQuoteFixture(t *testing.T) *quoteFixture {
 	t.Helper()
-	store := storage.NewMemory()
+	zone, _ := time.LoadLocation("America/New_York")
+	return newQuoteFixtureAt(t, storage.NewMemory(), time.Date(2026, 11, 9, 10, 0, 0, 0, zone).UTC())
+}
+
+func newQuoteFixtureAt(t *testing.T, store *storage.Memory, at time.Time) *quoteFixture {
+	t.Helper()
 	snapshot, err := store.FeedCollectors(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	zone, _ := time.LoadLocation("America/New_York")
-	f := &quoteFixture{store: store, owner: snapshot.ReceiverID, at: time.Date(2026, 11, 9, 10, 0, 0, 0, zone).UTC(), t: t}
+	f := &quoteFixture{store: store, owner: snapshot.ReceiverID, at: at, t: t}
 	f.reg = feedcollector.Registration{ID: "window-feed", Provider: "alpaca", Feed: "iex", Symbol: "SPY", EvidenceClass: "prospective_market_unqualified", JournalID: "window-journal", AccessRef: "window-access", LeaseSeconds: 300}
 	for _, c := range []feedcollector.Command{{RequestID: "register", Operation: "register", RegistrationID: f.reg.ID, Registration: &f.reg}, {RequestID: "claim", Operation: "claim", RegistrationID: f.reg.ID, OwnerID: "worker"}} {
 		if _, err := store.FeedCollectorCommand(t.Context(), f.owner, c, f.now); err != nil {

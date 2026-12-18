@@ -546,3 +546,8 @@ var PositionReviews string
 //
 //go:embed 0152_portfolio_reservations.sql
 var PortfolioReservations string
+
+// PortfolioReviews retains source receipts and completed comparisons.
+//
+//go:embed 0153_portfolio_reviews.sql
+var PortfolioReviews string
