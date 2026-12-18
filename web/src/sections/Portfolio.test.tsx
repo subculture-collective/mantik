@@ -9,6 +9,7 @@ import type { TableView } from "@/layout/search";
 import { makeRouter } from "@/router";
 import { BookSection, DepositsSection, FillsSection, HoldingsSection, OrdersSection } from "./Portfolio";
 import input from "./testdata/portfolio-input.json";
+import history from "./testdata/position-history.json";
 import type { SectionProps } from "./types";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -371,6 +372,16 @@ describe("Portfolio in the app", () => {
     expect(screen.queryByRole("link", { name: /^Open / })).toBeNull();
   });
 
+  it("opens an individual main portfolio fill with a trial book selected", async () => {
+    const fetch = serve({ "/v1/position-history": () => json(history) });
+    const router = renderAt("/portfolio/position-history?book=trial-book");
+    (await screen.findByText("Exit fill")).click();
+    const detail = await screen.findByRole("region", { name: /TEST.*Partial exit/ });
+    expect(within(detail).getByText("-$0.2005")).toBeTruthy();
+    expect(router.state.location.search).toMatchObject({ book: "trial-book", row: "TEST/9" });
+    expect(fetch.mock.calls.flat()).toContain("/v1/position-history");
+  });
+
   it("carries the chosen book to the other Portfolio sections, and only there", async () => {
     serve(bookRoutes());
     const router = renderAt("/portfolio/book");
@@ -385,6 +396,7 @@ describe("Portfolio in the app", () => {
       "/portfolio/book?book=trial-book",
       "/portfolio/fills?book=trial-book",
       "/portfolio/deposits?book=trial-book",
+      "/portfolio/position-history?book=trial-book",
     ]);
     within(sections).getByRole("link", { name: "Fills" }).click();
     expect(await screen.findByText("The paper book has traded nothing yet.")).toBeTruthy();
