@@ -123,7 +123,7 @@ func (s *kalshiRouteFixture) route(t *testing.T) pr.Binding {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pos != s.funding.Position || s.funding.Allocation.Status != "reduced" || pos.Decision.Proposal.Quantity.Units != 3 {
+	if pos != s.funding.Position || s.funding.Allocation.Status != "reduced" || pos.Decision != s.funding.Allocation.Check || pos.Decision.Proposal.Quantity.Units != 4 || pos.KalshiContracts != 3 {
 		t.Fatal(pos)
 	}
 	s.check(t, s.at, s.funding.Allocation.CostMicros, 0)

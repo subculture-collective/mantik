@@ -26,7 +26,9 @@ stay outside the stock benchmark and earn no qualification credit.
    `service.RouteKalshiEntry` call requires that exact digest, original
    review clock and a trusted current clock. It rebuilds the funding record
    and rejects changes or expiry. The entry ID derives from the finalized
-   position binding. The native journal also records the recipe order ID.
+   position binding. The binding keeps the original proposal and records
+   the funded size separately in `KalshiContracts`. The native journal
+   also records the recipe order ID.
 
 Both sides use whole contracts. The selected ask is one dollar less the
 opposite bid. The entire request must fit the displayed depth after the

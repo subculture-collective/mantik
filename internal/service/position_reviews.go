@@ -211,6 +211,10 @@ func kalshiEffects(h pr.History, k *kalshi.PaperBook, log storage.KalshiBookLog,
 			exits[r.Request.ID] = r.Request
 		}
 	}
+	contracts := b.KalshiContracts
+	if contracts == 0 {
+		contracts = b.Decision.Proposal.Quantity.Units
+	}
 	opened, resting := false, false
 	for _, c := range log.Commands {
 		if c.Kind == storage.KalshiBookOpen && c.Sleeve == b.Sleeve && !c.At.After(b.Decision.At) {
@@ -255,7 +259,7 @@ func kalshiEffects(h pr.History, k *kalshi.PaperBook, log storage.KalshiBookLog,
 			o, p := q.Order, b.Decision.Proposal
 			limit, err := kalshi.DollarsMicros(o.Limit)
 			if err != nil || exit || resting || len(h.Records) == 0 || q.PortfolioApproval == "" || q.BookSHA256 != b.Decision.Quote.ID ||
-				q.PostOnly != p.PostOnly || o.MarketTicker != m.Instrument || o.Side != m.Side || o.Action != "buy" || o.Contracts != p.Quantity.Units ||
+				q.PostOnly != p.PostOnly || o.MarketTicker != m.Instrument || o.Side != m.Side || o.Action != "buy" || o.Contracts != contracts ||
 				!entryTerms(b, o.At, limit) || limit != p.MaxPriceMicros || !q.ExpiresAt.Equal(p.ExpiresAt) {
 				return nil, pr.ErrHistory
 			}
@@ -263,7 +267,7 @@ func kalshiEffects(h pr.History, k *kalshi.PaperBook, log storage.KalshiBookLog,
 			continue
 		}
 		o, done, fills, ok := k.TakerExecution(b.Sleeve, id)
-		if !ok || !exit && b.Decision.Proposal.PostOnly || !done.Truncate(time.Microsecond).Equal(c.At) {
+		if !ok || !exit && (b.Decision.Proposal.PostOnly || b.KalshiContracts != 0 && !resting) || !done.Truncate(time.Microsecond).Equal(c.At) {
 			return nil, pr.ErrHistory
 		}
 		limit, err := kalshi.DollarsMicros(o.Limit)
@@ -271,7 +275,7 @@ func kalshiEffects(h pr.History, k *kalshi.PaperBook, log storage.KalshiBookLog,
 			return nil, pr.ErrHistory
 		}
 		if !exit {
-			if o.Action != "buy" || o.Contracts != b.Decision.Proposal.Quantity.Units || !entryTerms(b, o.At, limit) {
+			if o.Action != "buy" || o.Contracts != contracts || !entryTerms(b, o.At, limit) {
 				return nil, pr.ErrHistory
 			}
 		} else {

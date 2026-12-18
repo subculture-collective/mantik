@@ -115,12 +115,11 @@ func PrepareKalshiEntry(ctx context.Context, store KalshiRouteStore, b Portfolio
 		if a.Check.Proposal.Opportunity != o || a.Quantity.Units <= 0 {
 			continue
 		}
-		p.Quantity = a.Quantity
 		hash, err := strategygate.Hash(a)
 		if err != nil {
 			return none, err
 		}
-		pos := pr.Binding{Book: b.KalshiBookID, Sleeve: b.KalshiSleeveID, Allocation: hash, Decision: tp.Evaluate(at, p, candidate.Evidence, candidate.Quote), Plan: r.Plan}
+		pos := pr.Binding{Book: b.KalshiBookID, Sleeve: b.KalshiSleeveID, Allocation: hash, Decision: a.Check, Plan: r.Plan, KalshiContracts: a.Quantity.Units}
 		if _, err := (pr.History{Binding: pos}).Advance(pr.Tick{At: at}, nil); err != nil {
 			return none, err
 		}

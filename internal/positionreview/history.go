@@ -18,6 +18,9 @@ type Binding struct {
 	Book, Sleeve, Allocation string
 	Decision                 tradeproposal.Decision
 	Plan                     Plan
+	// KalshiContracts pins the funded size without rewriting the requested
+	// quantity. Legacy entries omit it and use the full request.
+	KalshiContracts int64 `json:",omitempty"`
 }
 
 // EntryID returns the client ID for this exact paper entry.
@@ -39,6 +42,9 @@ func (b Binding) capacity() int64 {
 	if b.Plan.Market.Venue == "stock" {
 		return q.Units*StockUnitsPerShare + q.Nanos
 	}
+	if b.KalshiContracts != 0 {
+		return b.KalshiContracts
+	}
 	return q.Units
 }
 
@@ -49,6 +55,9 @@ func (b Binding) valid() bool {
 	market := Market{"kalshi", m.Instrument, m.Side}
 	if m.Venue == tradeproposal.AlpacaPaper {
 		market = Market{"stock", m.Instrument, "long"}
+	}
+	if b.KalshiContracts != 0 && (m.Venue != tradeproposal.KalshiSim || b.KalshiContracts < 1 || b.KalshiContracts > a.Quantity.Units) {
+		return false
 	}
 	return d.Status == tradeproposal.Eligible && d == tradeproposal.Evaluate(d.At, a, d.Evidence, d.Quote) &&
 		identifier(b.Book) && identifier(b.Sleeve) && identifier(b.Allocation) && b.EntryID() != "" &&
