@@ -56,7 +56,7 @@ func (r StockReview) entry(read PortfolioReadback, journal string, now time.Time
 		return StockEntry{}, err
 	}
 	batch, timing := cycle.candidates(read.At)
-	plan, err := portfolio.Allocate(read.At, r.Policy, []portfolio.Statement{read.Stocks.Statement, read.Kalshi.Statement}, r.Owners, batch)
+	plan, err := portfolio.AllocatePaper(read.At, r.Policy, []portfolio.Statement{read.Stocks.Statement, read.Kalshi.Statement}, r.Owners, batch)
 	if err != nil {
 		return StockEntry{}, err
 	}

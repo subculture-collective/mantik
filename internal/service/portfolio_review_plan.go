@@ -42,7 +42,7 @@ func (r PortfolioReview) allocate() (portfolio.Plan, error) {
 	if r.Problem != "" {
 		return portfolio.Plan{PolicyID: r.Policy.ID, Snapshot: *s.Capital, Decisions: blocked, IdleMicros: s.Capital.UncommittedMicros, RemainingRiskMicros: r.Policy.RemainingRiskMicros}, nil
 	}
-	plan, err := portfolio.Allocate(s.At, r.Policy, books, r.Owners, batch)
+	plan, err := portfolio.AllocatePaper(s.At, r.Policy, books, r.Owners, batch)
 	if err != nil {
 		return portfolio.Plan{}, err
 	}

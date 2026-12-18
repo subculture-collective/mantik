@@ -55,9 +55,19 @@ every applicable group. The planner charges the full possible loss of the
 long entry including fees. No stop, intended sale or opposing outcome offsets
 that charge. Entries on the same side also share displayed ask depth.
 
-Subtract the fee bound before sizing. Round down to billionths of a share
-for fractionable stocks or whole units otherwise. Check the existing $1
-stock minimum on exact notional before rounding cost up to microdollars.
+Subtract the fee bound before sizing. The offline `Allocate` planner
+rounds down to billionths of a share for fractionable stocks or whole
+units otherwise. It checks the $1 stock minimum on exact notional before
+rounding cost up to microdollars.
+
+Shadow reviews, retained reviews and both paper routes use `AllocatePaper`.
+For fractional stocks it rounds the quantity down to the largest size
+whose limit cost is an exact number of microdollars. The reason
+`stock_cost_precision` records this adjustment. The $1 minimum still applies
+after sizing. Any remainder stays available to the next candidate.
+For example, with $4.0279 left after fees at $99 per share, the paper
+book can reserve 0.040685 shares for $4.027815, leaving $0.000085.
+
 Kalshi always requires whole contracts. Every funded row consumes capacity
 before the next one. The combined totals must pass `Snapshot.Fits`.
 

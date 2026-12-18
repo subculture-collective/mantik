@@ -321,3 +321,27 @@ func TestFundedUnits(t *testing.T) {
 		}
 	}
 }
+
+func TestAllocatePaperStockStep(t *testing.T) {
+	p, books := allocationFixture()
+	a := entry("a", stock, 2)
+	a.FeeBoundMicros = 500
+	// At $3 per share, the smallest exact step is one millionth of
+	// a share. At least 333334 such steps are needed to spend $1.
+	p.RemainingRiskMicros = 1_000_001 + a.FeeBoundMicros
+	plan, err := AllocatePaper(clock, p, books, nil, []Candidate{a})
+	if err != nil || plan.StockMicros != 0 || !slices.Contains(plan.Decisions[0].Reasons, "minimum_stock_order") {
+		t.Fatal(plan, err)
+	}
+	p.RemainingRiskMicros += 2
+	plan, err = AllocatePaper(clock, p, books, nil, []Candidate{a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := plan.Decisions[0]
+	units, valid := d.FundedUnits(d.Check)
+	if !valid || units != 333_334_000 || plan.StockMicros != 1_000_502 || plan.RemainingRiskMicros != 1 ||
+		!slices.Contains(d.Reasons, "stock_cost_precision") {
+		t.Fatal(plan)
+	}
+}

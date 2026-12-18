@@ -101,8 +101,20 @@ func TestPortfolioReviewShared(t *testing.T) {
 		t.Fatal("receipt changed", err)
 	}
 	ranked := run("retry", ShadowTimer, at.Add(time.Second))
-	if ranked.Plan.KalshiMicros != 972100 || ranked.Plan.StockMicros != 4_027_900 || ranked.Plan.Decisions[0].Check.Proposal.Opportunity.ID != contract.Proposal.Opportunity.ID || ranked.Plan.Decisions[1].Quantity.Nanos == 0 || ranked.Plan.Decisions[1].Check.Proposal.Quantity.Units != 10 {
+	if ranked.Plan.KalshiMicros != 972100 || ranked.Plan.StockMicros != 4_027_815 || ranked.Plan.IdleMicros != 85 || ranked.Plan.Decisions[0].Check.Proposal.Opportunity.ID != contract.Proposal.Opportunity.ID || ranked.Plan.Decisions[1].Quantity.Nanos != 40_685_000 || ranked.Plan.Decisions[1].Check.Proposal.Quantity.Units != 10 {
 		t.Fatal(ranked.Plan)
+	}
+	stockAllocation := ranked.Plan.Decisions[1]
+	stockUnits, valid := stockAllocation.FundedUnits(stockAllocation.Check)
+	if !valid {
+		t.Fatal("stock allocation did not replay")
+	}
+	entry := StockEntry{
+		Position: pr.Binding{Decision: stockAllocation.Check, StockNanos: stockUnits},
+		Funding:  stockAllocation,
+	}
+	if _, err := entry.order(ranked.Snapshot.At); err != nil {
+		t.Fatalf("shared stock allocation cannot form a paper order: units=%d, price=%d, cost=%d: %v", stockUnits, stockAllocation.Check.Quote.AskMicros, stockAllocation.CostMicros, err)
 	}
 	if repeat := run("retry", ShadowTimer, at.Add(time.Second)); !reflect.DeepEqual(ranked, repeat) {
 		t.Fatal("lost acknowledgement changed review")

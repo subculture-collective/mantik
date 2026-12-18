@@ -209,7 +209,7 @@ func fundingReasons(reasons []string) string {
 	var safe []string
 	for _, reason := range reasons {
 		switch reason {
-		case "strategy", "instrument", "portfolio_after_reserve", "remaining_risk", "venue_cash", "venue_limit", "shared_depth", "request_met":
+		case "strategy", "instrument", "portfolio_after_reserve", "remaining_risk", "venue_cash", "venue_limit", "shared_depth", "stock_cost_precision", "request_met":
 			safe = append(safe, strings.ReplaceAll(reason, "_", " "))
 		default:
 			if strings.HasPrefix(reason, "group/") {
