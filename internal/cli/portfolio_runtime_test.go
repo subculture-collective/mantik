@@ -54,6 +54,22 @@ func TestOpenPortfolioRuntime(t *testing.T) {
 	if w, _, err := openPortfolioRuntime(path); err != nil || w == nil {
 		t.Fatal("missing grant must not disable protection", err)
 	}
+	c.StandingFile = filepath.Join(dir, "standing.json")
+	write()
+	if _, _, err := openPortfolioRuntime(path); err == nil {
+		t.Fatal("two approval modes")
+	}
+	c.GrantFile = ""
+	c.StandingFile = c.InboxFile
+	write()
+	if _, _, err := openPortfolioRuntime(path); err == nil {
+		t.Fatal("inbox authorized itself")
+	}
+	c.StandingFile = filepath.Join(dir, "standing.json")
+	write()
+	if w, _, err := openPortfolioRuntime(path); err != nil || w == nil {
+		t.Fatal("missing standing file stopped protection", err)
+	}
 	if err := os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}

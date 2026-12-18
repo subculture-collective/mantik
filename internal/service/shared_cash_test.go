@@ -30,7 +30,7 @@ func TestSharedStockRoute(t *testing.T) {
 		name   string
 		failAt int32
 	}{
-		{"both checks pass", 0}, {"insufficient before reservation", 1}, {"cash changes before POST", 2},
+		{"both checks pass", 0}, {"insufficient before reservation", 1}, {"cash changes before POST", 2}, {"broker reduces effective buying power", 3},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store := sharedFixtureStore{storage.NewMemory()}
@@ -42,7 +42,11 @@ func TestSharedStockRoute(t *testing.T) {
 					if checks.Load()+1 == test.failAt {
 						cash = "100"
 					}
-					_, _ = fmt.Fprintf(w, `{"id":%q,"status":"ACTIVE","currency":"USD","account_blocked":false,"trading_blocked":false,"trade_suspended_by_user":false,"cash":%q}`, f.Binding.BrokerAccountID, cash)
+					power := "20000"
+					if test.failAt == 3 && checks.Load() == 1 {
+						power = "0"
+					}
+					_, _ = fmt.Fprintf(w, `{"id":%q,"status":"ACTIVE","currency":"USD","multiplier":"2","buying_power":"20000","effective_buying_power":%q,"non_marginable_buying_power":"10000","account_blocked":false,"trading_blocked":false,"trade_suspended_by_user":false,"cash":%q}`, f.Binding.BrokerAccountID, power, cash)
 				case "/v2/positions":
 					_, _ = w.Write([]byte("[]"))
 				case "/v2/orders":
@@ -71,7 +75,7 @@ func TestSharedStockRoute(t *testing.T) {
 				if err != nil || f.posts.Load() != 1 || checks.Load() != 2 {
 					t.Fatalf("route: %v, posts=%d checks=%d", err, f.posts.Load(), checks.Load())
 				}
-			} else if err == nil || f.posts.Load() != 0 || checks.Load() != test.failAt-1 {
+			} else if err == nil || f.posts.Load() != 0 || checks.Load() != min(test.failAt-1, 1) {
 				t.Fatalf("refusal: %v posts=%d checks=%d", err, f.posts.Load(), checks.Load())
 			}
 			after, err := store.CappedBook(ctx, "scheduled")

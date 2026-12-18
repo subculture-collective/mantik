@@ -64,25 +64,8 @@ func TestPostgresContractsPortfolioRuntimeExpired(t *testing.T) {
 func runtimeLifecycle(t *testing.T, store runtimeFixtureStore, expired bool) {
 	t.Helper()
 	ctx := t.Context()
-	b, at := reservationFixture(t, store)
-	b.Budget.StockLimitMicros = 0
-	if status := runtimeStatus(t, store, nil, at); status.Entry != "disabled" || status.Protection != "disabled" {
-		t.Fatal(status)
-	}
-	recordLongshotMarket(t, store, at)
-	k := routeReview(t, store, b, at, "taker", 1_000_000)
-	sig, err := ShadowKalshi(k.Recipe.Spec(), k.Decision, k.Terms)
-	if err != nil {
-		t.Fatal(err)
-	}
-	o := sig.Opportunity()
-	c := k.Cost
-	in := PortfolioInbox{
-		Kalshi:    []PortfolioKalshiSignal{{RecipeID: o.StrategyVersion, Decision: k.Decision, Terms: k.Terms}},
-		Estimates: []PortfolioEstimate{{Observation: c.Observation, SourceID: c.SourceID, EvidenceID: sig.proposal.EvidenceID, QuoteID: c.QuoteID, Basis: c.Basis, NetEdgeBPS: c.NetEdgeBPS, FeeBoundMicros: &c.FeeBoundMicros}},
-		Dispatch:  &PortfolioDispatch{OpportunityID: o.ID, Sleeve: b.KalshiSleeveID, Terms: k.Terms, Plan: k.Plan},
-	}
-	schedule := PortfolioSchedule{Binding: b, Policy: k.Policy, Interval: time.Second, Protect: true, Start: at, End: at.Add(time.Minute)}
+	b, at, k, in, schedule := runtimeInputs(t, store)
+	o := in.Kalshi[0]
 	var grant PortfolioGrant
 	var outage error
 	start := func() *PortfolioRuntime {
@@ -91,7 +74,7 @@ func runtimeLifecycle(t *testing.T, store runtimeFixtureStore, expired bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w.recipes[o.StrategyVersion] = k.Recipe
+		w.recipes[o.RecipeID] = k.Recipe
 		return w
 	}
 	w := start()
@@ -178,4 +161,28 @@ func TestPortfolioRuntimeRejectsUnboundSchedule(t *testing.T) {
 	if _, err := NewPortfolioRuntime(schedule, nil, nil, nil); err == nil {
 		t.Fatal("policy mismatch")
 	}
+}
+
+func runtimeInputs(t *testing.T, store runtimeFixtureStore) (PortfolioBinding, time.Time, KalshiEntryReview, PortfolioInbox, PortfolioSchedule) {
+	t.Helper()
+	b, at := reservationFixture(t, store)
+	b.Budget.StockLimitMicros = 0
+	if status := runtimeStatus(t, store, nil, at); status.Entry != "disabled" || status.Protection != "disabled" {
+		t.Fatal(status)
+	}
+	recordLongshotMarket(t, store, at)
+	k := routeReview(t, store, b, at, "taker", 1_000_000)
+	sig, err := ShadowKalshi(k.Recipe.Spec(), k.Decision, k.Terms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := sig.Opportunity()
+	c := k.Cost
+	in := PortfolioInbox{
+		Kalshi:    []PortfolioKalshiSignal{{RecipeID: o.StrategyVersion, Decision: k.Decision, Terms: k.Terms}},
+		Estimates: []PortfolioEstimate{{Observation: c.Observation, SourceID: c.SourceID, EvidenceID: sig.proposal.EvidenceID, QuoteID: c.QuoteID, Basis: c.Basis, NetEdgeBPS: c.NetEdgeBPS, FeeBoundMicros: &c.FeeBoundMicros}},
+		Dispatch:  &PortfolioDispatch{OpportunityID: o.ID, Sleeve: b.KalshiSleeveID, Terms: k.Terms, Plan: k.Plan},
+	}
+	schedule := PortfolioSchedule{Binding: b, Policy: k.Policy, Interval: time.Second, Protect: true, Start: at, End: at.Add(time.Minute)}
+	return b, at, k, in, schedule
 }

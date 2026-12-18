@@ -31,7 +31,8 @@ amounts as integer millionths of a dollar.
 | `InboxFile` | Optional path to the current finalized signals, estimates and one requested dispatch. Without it the service reviews only previously retained inputs. |
 | `Protect` | Enable maintenance, cancellation, fill reconciliation and protective delivery. Leave false for observation alone. |
 | `CredentialsFile`, `Journal` | Paper credentials for the bound account and the main book’s own journal directory for stock protection. Required together when authorizing stock exposure. |
-| `GrantFile`, `Start`, `End` | Opt into checking exact approvals with protection enabled. The entry window includes its start and excludes its end. Omit the grant path to prevent all new entries. |
+| `GrantFile`, `Start`, `End` | Opt into checking exact approvals with protection enabled. The entry window includes its start and excludes its end. Omit both authorization paths to prevent all new entries. |
+| `StandingFile`, `Start`, `End` | Allow eligible winners under one private [session policy](#approve-a-paper-session). Mutually exclusive with `GrantFile`. |
 
 With protection enabled the service can cancel open entries and sell covered
 holdings even when the grant is absent or the window has ended. Use the
@@ -62,6 +63,10 @@ the combined long positions with the paper broker. It requires no other
 pending orders, an active USD account and enough broker cash for the two
 ledgers, including unsettled proceeds and scheduled deposits due within
 24 hours. Position marks used to replay cash confer no purchasing power.
+The fee-inclusive order must fit the broker’s cash, buying power,
+non-marginable buying power and effective buying power when reported.
+Require a valid reported multiplier. Never multiply cash by a configured
+maximum. The shared book remains cash-only even when Alpaca offers margin.
 A mismatch stops new purchases. Keep protective exits running. Broker
 reads are separate requests, so avoid manual trades on the account during
 a session. The allocation view reports ledger capacity. Broker permission
@@ -84,6 +89,35 @@ not establish an expected gain. Keep deferrals and quiet periods in the
 session record. A funded entry requires independently verified, current
 price and cost evidence and the exact authorization below.
 
+## Approve a paper session
+
+Keep the approval file under independent owner control. The evidence
+producer must have no write access to it. Set `StandingFile` instead of
+`GrantFile`, enable protection and set an explicit start and end. The
+[standing policy](../../internal/service/portfolio_standing.go) has three fields.
+
+- `Schedule` exactly matches the startup `Binding`, `Policy`, `Interval`,
+  `Protect`, `Start` and `End`. Keep paths and credentials out of it.
+- `Strategies` maps each allowed strategy ID to its exact `StrategyVersion`,
+  `Sleeve`, `PlanVersion`, positive `MinNetEdgeBPS`, fee-inclusive
+  `MaxEntryMicros` and `MaxHolding` in nanoseconds. The plan exit deadline
+  must fit within this duration from the review.
+- `MaxSessionMicros` caps gross new commitments across both venues and
+  cannot exceed the policy’s remaining risk. Every reservation since the
+  start counts, including manual, canceled, released and uncertain orders.
+  For example, a $7 reservation leaves $3 of a $10 window even after a sale.
+  Restarting does not reset the allowance. This bounds new commitments.
+  Monitor losses and pre-existing positions separately.
+
+The producer still supplies the evidence, estimate and requested dispatch
+in steps 1 and 2 below. Only the first funded winner can proceed. The
+service generates its exact grant for that review, rechecks the policy and
+inbox before submission and checks cumulative spend under the reservation
+lock. A missing policy pauses entries. An unlisted strategy, a signal from
+before the window or changed limits cannot use the old approval. Remove
+the file to revoke authority. Protection and reconciliation continue.
+Retain the approved file privately with the session record.
+
 ## Review and release a decision
 
 1. The trusted producer supplies a [PortfolioInbox](../../internal/service/portfolio_runtime.go).
@@ -104,7 +138,7 @@ price and cost evidence and the exact authorization below.
    `GET /v1/portfolio-overview` for outstanding claims and venue limits, and
    `GET /v1/position-history` for fills and protective requests. The overview
    must use the same binding if an overview file is also configured.
-4. Only an independently authorized operator or approval process may
+4. For manual grants, only an independently authorized operator or approval process may
    publish the exact `Preview` object with `ReviewID` and `SHA256` to
    `GrantFile`. The digest binds the startup schedule, original review,
    proposed plan and native approval. Keep the approval writer separate

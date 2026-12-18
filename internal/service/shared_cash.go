@@ -12,7 +12,7 @@ import (
 // capital. Preserve its cash (including unsettled proceeds), near-term
 // deposits and the child's entire cash balance before a new purchase.
 // This check must never stand between an existing position and an exit.
-func (s StockSupervisor) checkSharedEntry(ctx context.Context, child account.CappedState, order account.BookOrder, beforePost bool) error {
+func (s StockSupervisor) checkSharedEntry(ctx context.Context, child account.CappedState, order account.BookOrder, costMicros int64, beforePost bool) error {
 	id := child.Config.SharedParent
 	if id != s.Binding.SharedParent {
 		return errStockEntry
@@ -35,7 +35,7 @@ func (s StockSupervisor) checkSharedEntry(ctx context.Context, child account.Cap
 	if beforePost {
 		check = s.Trader.CheckSharedCash
 	}
-	if err = check(ctx, order.Symbol, floor, positions); err != nil {
+	if err = check(ctx, order.Symbol, floor, costMicros, positions); err != nil {
 		return err
 	}
 	latest, err := s.Store.CappedBook(ctx, id)

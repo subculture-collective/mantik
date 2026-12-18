@@ -134,7 +134,7 @@ func (s StockSupervisor) Route(ctx context.Context) (alpaca.PaperOrder, error) {
 	if state.Version != read.Stocks.Version || !s.sameBook(state) {
 		return none, errStockEntry
 	}
-	if err = s.checkSharedEntry(ctx, state, o, false); err != nil {
+	if err = s.checkSharedEntry(ctx, state, o, e.Funding.CostMicros, false); err != nil {
 		return none, err
 	}
 	marks, err := account.PortfolioMarksWithin(state, at, s.Binding.Budget.MaxAge)
@@ -207,7 +207,7 @@ func (s StockSupervisor) preflight(ctx context.Context, e StockEntry, read Portf
 		return err
 	}
 	if state.Config.SharedParent != "" {
-		if err = s.checkSharedEntry(ctx, state, o, true); err != nil {
+		if err = s.checkSharedEntry(ctx, state, o, e.Funding.CostMicros, true); err != nil {
 			return err
 		}
 		// Broker reads can outlive a grant or the underlying quote.

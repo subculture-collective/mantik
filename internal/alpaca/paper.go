@@ -114,21 +114,21 @@ func (p *PaperTrader) PaperAccountID() string { return p.account }
 
 // InspectSharedCash verifies the whole paper account before any shared-cash
 // preflight has staged its intent. It acquires the trader gate itself.
-func (p *PaperTrader) InspectSharedCash(ctx context.Context, symbol string, floorMicros int64, expected map[string]string) error {
+func (p *PaperTrader) InspectSharedCash(ctx context.Context, symbol string, floorMicros, requiredCostMicros int64, expected map[string]string) error {
 	if err := p.enter(); err != nil {
 		return err
 	}
 	defer func() { <-p.gate }()
-	return p.CheckSharedCash(ctx, symbol, floorMicros, expected)
+	return p.CheckSharedCash(ctx, symbol, floorMicros, requiredCostMicros, expected)
 }
 
 // CheckSharedCash verifies the whole paper account before a separately
-// journaled cash slice opens a new position. It uses cash, never buying
+// journaled cash slice opens a new position. It requires enough cash and buying
 // power, and refuses to place the slice beside an unaccounted order or a
 // position in the requested symbol. Call it from SubmitChecked's beforePost
 // callback while the trader gate is held.
-func (p *PaperTrader) CheckSharedCash(ctx context.Context, symbol string, floorMicros int64, expected map[string]string) error {
-	if !symbolPattern.MatchString(symbol) || floorMicros < 0 || expected == nil {
+func (p *PaperTrader) CheckSharedCash(ctx context.Context, symbol string, floorMicros, requiredCostMicros int64, expected map[string]string) error {
+	if !symbolPattern.MatchString(symbol) || floorMicros < 0 || requiredCostMicros <= 0 || expected == nil {
 		return errors.New("invalid shared paper cash check")
 	}
 	for held, quantity := range expected {
@@ -142,17 +142,23 @@ func (p *PaperTrader) CheckSharedCash(ctx context.Context, symbol string, floorM
 		return err
 	}
 	var account struct {
-		ID             string `json:"id"`
-		Status         string `json:"status"`
-		Currency       string `json:"currency"`
-		Cash           string `json:"cash"`
-		TradingBlocked *bool  `json:"trading_blocked"`
-		AccountBlocked *bool  `json:"account_blocked"`
-		TradeSuspended *bool  `json:"trade_suspended_by_user"`
+		ID             string  `json:"id"`
+		Status         string  `json:"status"`
+		Currency       string  `json:"currency"`
+		Cash           string  `json:"cash"`
+		BuyingPower    string  `json:"buying_power"`
+		Multiplier     string  `json:"multiplier"`
+		NonMarginable  string  `json:"non_marginable_buying_power"`
+		EffectivePower *string `json:"effective_buying_power"`
+		TradingBlocked *bool   `json:"trading_blocked"`
+		AccountBlocked *bool   `json:"account_blocked"`
+		TradeSuspended *bool   `json:"trade_suspended_by_user"`
 	}
 	if status != http.StatusOK || json.Unmarshal(raw, &account) != nil || account.ID != p.account ||
 		account.Status != "ACTIVE" || account.Currency != "USD" || account.TradingBlocked == nil || *account.TradingBlocked || account.AccountBlocked == nil || *account.AccountBlocked || account.TradeSuspended == nil || *account.TradeSuspended ||
-		!atLeastMicros(account.Cash, floorMicros) {
+		!atLeastMicros(account.Cash, floorMicros) || !atLeastMicros(account.Cash, requiredCostMicros) ||
+		!atLeastMicros(account.BuyingPower, requiredCostMicros) || !atLeastMicros(account.NonMarginable, requiredCostMicros) ||
+		!positivePaperDecimal(account.Multiplier) || account.EffectivePower != nil && !atLeastMicros(*account.EffectivePower, requiredCostMicros) {
 		return errors.New("shared paper account is unavailable or lacks cash")
 	}
 

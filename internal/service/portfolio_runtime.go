@@ -35,7 +35,7 @@ type PortfolioSchedule struct {
 }
 
 // PortfolioInbox carries references and estimates, never account selectors.
-// Dispatch requests a preview. Only the separate grant can authorize it.
+// Dispatch requests a preview. Only an independent owner policy or grant can authorize it.
 type PortfolioInbox struct {
 	Stocks    []PortfolioStockSignal
 	Kalshi    []PortfolioKalshiSignal
@@ -76,6 +76,7 @@ type PortfolioRuntime struct {
 	recipes   map[string]kalshi.Recipe
 	inbox     func() (PortfolioInbox, error)
 	grant     func() (PortfolioGrant, error)
+	standing  func() (StandingPolicy, error)
 	lastInbox string
 	mu        sync.Mutex
 	status    PortfolioStatus
@@ -85,18 +86,31 @@ var errRuntime = errors.New("invalid or unavailable paper portfolio runtime")
 
 // NewPortfolioRuntime leaves entry disabled unless a separate grant reader is supplied.
 func NewPortfolioRuntime(s PortfolioSchedule, trader *alpaca.PaperTrader, inbox func() (PortfolioInbox, error), grant func() (PortfolioGrant, error)) (*PortfolioRuntime, error) {
+	return newPortfolioRuntime(s, trader, inbox, grant, nil)
+}
+
+// NewStandingPortfolioRuntime permits a separately controlled paper policy
+// instead of a per-review grant. A revoked policy leaves protection running.
+func NewStandingPortfolioRuntime(s PortfolioSchedule, trader *alpaca.PaperTrader, inbox func() (PortfolioInbox, error), policy func() (StandingPolicy, error)) (*PortfolioRuntime, error) {
+	if policy == nil {
+		return nil, errRuntime
+	}
+	return newPortfolioRuntime(s, trader, inbox, nil, policy)
+}
+
+func newPortfolioRuntime(s PortfolioSchedule, trader *alpaca.PaperTrader, inbox func() (PortfolioInbox, error), grant func() (PortfolioGrant, error), policy func() (StandingPolicy, error)) (*PortfolioRuntime, error) {
 	b := s.Binding
 	if !b.valid() || s.Policy.ID != b.PolicyVersion || s.Policy.Budget != b.Budget ||
 		s.Interval < time.Second || s.Interval > time.Minute || b.Budget.ReserveMicros < 0 || b.Budget.StockLimitMicros < 0 || b.Budget.KalshiLimitMicros < 0 ||
 		trader != nil && (!s.Protect || trader.PaperAccountID() != b.BrokerAccountID) ||
-		grant != nil && (!s.Protect || s.Start.IsZero() || !s.End.After(s.Start) || inbox == nil || b.Budget.StockLimitMicros > 0 && trader == nil) {
+		(grant != nil || policy != nil) && (!s.Protect || s.Start.IsZero() || !s.End.After(s.Start) || inbox == nil || b.Budget.StockLimitMicros > 0 && trader == nil) {
 		return nil, errRuntime
 	}
 	registry, err := kalshi.DefaultRecipeRegistry()
 	if err != nil {
 		return nil, err
 	}
-	w := &PortfolioRuntime{schedule: s, trader: trader, inbox: inbox, grant: grant, recipes: map[string]kalshi.Recipe{}, status: PortfolioStatus{Review: "starting", Protection: "disabled", Entry: "disabled"}}
+	w := &PortfolioRuntime{schedule: s, trader: trader, inbox: inbox, grant: grant, standing: policy, recipes: map[string]kalshi.Recipe{}, status: PortfolioStatus{Review: "starting", Protection: "disabled", Entry: "disabled"}}
 	for _, label := range registry.Labels() {
 		recipe, id, ok := registry.LookupLabel(label)
 		if !ok {
@@ -213,11 +227,41 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 	if hash, err := w.preview(ctx, store, r, d, now); err == nil {
 		preview = &PortfolioGrant{ReviewID: r.ID, SHA256: hash}
 	}
-	if w.grant == nil {
+	readGrant := w.grant
+	if w.standing != nil {
+		entry = "paused"
+		if preview == nil {
+			return
+		}
+		policy, err := w.standing()
+		if err != nil {
+			return
+		}
+		if !policy.permits(s, r, d) {
+			entry = "refused"
+			return
+		}
+		b := s.Binding
+		limited := standingStore{PortfolioRuntimeStore: store, policy: policy, version: r.Snapshot.ReservationVersion, cost: mustAllocation(r.Plan, d.OpportunityID).CostMicros}
+		rows, err := store.PortfolioReservations(ctx, b.Budget.ID, b.StockBookID, b.KalshiBookID, nil)
+		if err != nil || !limited.fits(rows) {
+			entry = "refused"
+			return
+		}
+		store = limited
+		readGrant = func() (PortfolioGrant, error) {
+			live, err := w.standing()
+			if err != nil || !reflect.DeepEqual(live, policy) {
+				return PortfolioGrant{}, errRuntime
+			}
+			return *preview, nil
+		}
+	}
+	if readGrant == nil {
 		return
 	}
 	entry = "paused"
-	grant, err := w.grant()
+	grant, err := readGrant()
 	if err != nil || grant.ReviewID == "" || grant.SHA256 == "" {
 		return
 	}
@@ -238,7 +282,7 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 	}
 	d.ApprovalSHA256 = approval
 	d.authorize = func() error {
-		current, err := w.grant()
+		current, err := readGrant()
 		if err != nil || current != grant {
 			return errRuntime
 		}

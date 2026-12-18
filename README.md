@@ -183,8 +183,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   checks both venues against outstanding claims and saves the original
   requests, funded sizes and reasons for replay after restart.
   The [paper portfolio service](docs/runbooks/portfolio-service.md) runs
-  reviews and protection independently. New entries require a separate
-  approval for the exact winning allocation. Both workers default to off.
+  reviews and protection independently. An owner can approve each winning
+  allocation or [authorize a bounded session](docs/runbooks/portfolio-service.md#approve-a-paper-session)
+  for specific strategy versions. Both workers default to off.
   A [shared paper account](docs/runbooks/portfolio-service.md#share-an-alpaca-paper-account)
   can host a separately capped main book alongside a scheduled cash book.
   The two books keep distinct order journals and symbols.

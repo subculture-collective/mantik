@@ -18,6 +18,11 @@ import (
 // Reuse the loopback-only broker but give the runtime a real finalized
 // decision, a current feed registration and a stock priced at $99.
 func TestPortfolioRuntimeStock(t *testing.T) {
+	t.Run("exact grant", func(t *testing.T) { stockRuntimeApproval(t, false) })
+	t.Run("standing policy", func(t *testing.T) { stockRuntimeApproval(t, true) })
+}
+
+func stockRuntimeApproval(t *testing.T, standing bool) {
 	ctx := t.Context()
 	store := &cycleStore{Memory: storage.NewMemory()}
 	var posts atomic.Int32
@@ -54,21 +59,35 @@ func TestPortfolioRuntimeStock(t *testing.T) {
 	s := PortfolioSchedule{Binding: b, Policy: policy, Interval: time.Second, Start: at, End: at.Add(time.Minute), Protect: true}
 	var g PortfolioGrant
 	start := func() *PortfolioRuntime {
-		w, err := NewPortfolioRuntime(s, f.Trader, func() (PortfolioInbox, error) { return in, nil }, func() (PortfolioGrant, error) { return g, nil })
+		inbox := func() (PortfolioInbox, error) { return in, nil }
+		var w *PortfolioRuntime
+		var err error
+		if standing {
+			rule := StandingRule{StrategyVersion: feed.strategy.Record.SHA256, Sleeve: in.Dispatch.Sleeve, PlanVersion: in.Dispatch.Plan.Version, MinNetEdgeBPS: 25, MaxEntryMicros: 3_960_000, MaxHolding: time.Hour}
+			p := StandingPolicy{Schedule: s, Strategies: map[string]StandingRule{feed.definition.ID: rule}, MaxSessionMicros: 3_960_000}
+			w, err = NewStandingPortfolioRuntime(s, f.Trader, inbox, func() (StandingPolicy, error) { return p, nil })
+		} else {
+			w, err = NewPortfolioRuntime(s, f.Trader, inbox, func() (PortfolioGrant, error) { return g, nil })
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
 		return w
 	}
 	w := start()
-	w.Run(ctx, store, singlePortfolioTick{at})
-	status := runtimeStatus(t, store, w, at)
-	if status.Preview == nil || posts.Load() != 0 {
-		t.Fatal(status, status.Allocation)
+	if standing {
+		w.protect(ctx, store, f.Now)
+		w.review(ctx, store, f.Now)
+	} else {
+		w.Run(ctx, store, singlePortfolioTick{at})
+		status := runtimeStatus(t, store, w, at)
+		if status.Preview == nil || posts.Load() != 0 {
+			t.Fatal(status, status.Allocation)
+		}
+		g = *status.Preview
+		f.now = at.Add(time.Second)
+		w.review(ctx, store, f.Now)
 	}
-	g = *status.Preview
-	f.now = at.Add(time.Second)
-	w.review(ctx, store, f.Now)
 	if posts.Load() != 1 || w.status.Entry != "dispatched" {
 		t.Fatal(posts.Load(), w.status, f.requests.Load(), readReserved(t, store, b, f.now).ReservationVersion)
 	}
