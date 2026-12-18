@@ -60,6 +60,33 @@ retained fills, including the last matching print and its availability
 clock for a maker. Only a scored official result settles inventory and
 releases deployed cost. A settlement is separate from a protective sale.
 
+## Deliver a protective sale
+
+Call `service.DeliverKalshiReductions` with the retained position binding
+and a trusted current clock. On restart, use `PositionBindings` to discover
+Kalshi bindings. This call runs one pass without a scheduler, model, allocator
+or venue client. It can sell during an entry pause. The pause stays in effect.
+
+1. Replay the owner book and position history together. Expiry, triggered
+   protection or a pending reduction cancels the original entry's resting
+   balance, even without a usable price. Only fills count as inventory.
+2. Reconcile a scored official result before selling. An unscored result
+   leaves the holding unresolved. Otherwise check the held side and all
+   outstanding requests against the sleeve's remaining inventory.
+3. Use the original request ID, clock, quantity and limit. The simulator
+   requires a strictly later book within the plan's maximum quote age.
+   Missing or stale depth leaves the request pending. A valid book with
+   no executable depth ends the taker with zero fills.
+4. Replay the sale and release the unfilled balance. For a funded entry,
+   supply a new bid observed at or after execution to `ReviewPaperPosition`
+   before retrying any uncovered quantity. Protection stays triggered.
+   A new request needs another later book.
+
+If an append fails or its receipt is lost, repeat the pass from storage.
+A competing book change invalidates the write. An existing execution,
+including a zero-fill taker, consumes its ID permanently. Settlement ends
+remaining requests without recording a sale.
+
 Run `mise exec -- go test ./internal/kalshi ./internal/service` for synthetic
 replay. The disposable PostgreSQL suite includes
 `TestPostgresContractsKalshiPortfolioRoute`.

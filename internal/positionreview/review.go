@@ -34,6 +34,8 @@ type Position struct {
 	PlanVersion                  string
 	FirstFillAt, LastFillAt      time.Time
 	Entered, Exited, PendingExit int64
+	// Settled counts contracts retired by an official result, separately from sales.
+	Settled int64 `json:",omitempty"`
 	// Triggered retains a prior protective obligation until fully closed.
 	Triggered Protection
 }
@@ -118,10 +120,11 @@ func Review(at time.Time, plan Plan, pos Position, bid Quote, signal Signal) Res
 		return Result{Action: Unavailable, Reason: "invalid_plan"}
 	}
 	if pos.Entered < 0 || pos.Exited < 0 || pos.Exited > pos.Entered ||
-		pos.PendingExit < 0 || pos.PendingExit > pos.Entered-pos.Exited {
+		pos.Settled < 0 || pos.Settled != 0 && (plan.Market.Venue != "kalshi" || pos.Settled != pos.Entered-pos.Exited) ||
+		pos.PendingExit < 0 || pos.PendingExit > pos.Entered-pos.Exited-pos.Settled {
 		return Result{Action: Unavailable, Reason: "invalid_quantity"}
 	}
-	if pos.Entered == pos.Exited {
+	if pos.Entered == pos.Exited+pos.Settled {
 		return Result{Action: Unavailable, Reason: "no_position"}
 	}
 	if pos.FirstFillAt.IsZero() || pos.LastFillAt.Before(pos.FirstFillAt) || pos.LastFillAt.After(at) {

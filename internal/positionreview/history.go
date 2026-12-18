@@ -77,6 +77,7 @@ type Effect struct {
 	At, AvailableAt     time.Time
 	Quantity            int64
 	Terminal            bool
+	Settlement          bool `json:",omitempty"`
 }
 
 // Tick is an injected review clock and optional new observations. An empty
@@ -137,13 +138,22 @@ type projection struct {
 }
 
 func (s *projection) fill(b Binding, f Effect, at time.Time) error {
-	if !identifier(f.ID) || s.seen[f.ID] || !identifier(f.Source) || f.At.IsZero() ||
+	if s.Settled != 0 || !identifier(f.ID) || s.seen[f.ID] || !identifier(f.Source) || f.At.IsZero() ||
 		f.At.Before(s.LastFillAt) || f.AvailableAt.Before(s.available) ||
 		f.AvailableAt.Before(f.At) || f.AvailableAt.After(at) {
 		return ErrHistory
 	}
 	s.seen[f.ID] = true
 	s.available = f.AvailableAt
+	if f.Settlement {
+		if b.Plan.Market.Venue != "kalshi" || f.OrderID != "" || !f.Terminal || f.Quantity != 0 || s.Entered <= s.Exited {
+			return ErrHistory
+		}
+		s.Settled = s.Entered - s.Exited
+		s.PendingExit = 0
+		clear(s.pending)
+		return nil
+	}
 	if f.OrderID == b.EntryID() {
 		if f.Terminal || f.Quantity <= 0 || f.Quantity > b.capacity()-s.Entered ||
 			f.At.Before(b.Decision.At) || !f.At.Before(b.Decision.Proposal.ExpiresAt) ||
@@ -215,7 +225,7 @@ func (s *projection) step(b Binding, seq int, last time.Time, t Tick, effects []
 			return Record{}, err
 		}
 	}
-	if s.Entered == 0 || s.Entered == s.Exited && (t.Bid != (Quote{}) || t.Signal != (Signal{})) {
+	if s.Entered == 0 || s.Entered == s.Exited+s.Settled && (t.Bid != (Quote{}) || t.Signal != (Signal{})) {
 		return Record{}, ErrHistory
 	}
 	if err := s.observe(b.Plan, t); err != nil {
@@ -231,7 +241,7 @@ func (s *projection) step(b Binding, seq int, last time.Time, t Tick, effects []
 		s.pending[id] = r.Request
 		s.PendingExit += q
 	}
-	if s.Entered > s.Exited && s.Triggered == "" {
+	if s.Entered > s.Exited+s.Settled && s.Triggered == "" {
 		r.NextReview = b.Plan.ExitBy
 		if h := b.Plan.MaxHolding; h > 0 && s.FirstFillAt.Add(h).Before(r.NextReview) {
 			r.NextReview = s.FirstFillAt.Add(h)

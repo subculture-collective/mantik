@@ -21,7 +21,7 @@ a fill of 0.125 shares contributes 125,000,000 units. Kalshi uses whole
 contracts. Reject unrepresentable quantities before review. Count only
 the outstanding **unfilled** part of working exits in `PendingExit`. Never
 count an unfilled entry. The most a review can newly close is
-`Entered - Exited - PendingExit`. Negative or inconsistent balances, a
+`Entered - Exited - Settled - PendingExit`. Only Kalshi uses `Settled`. Negative or inconsistent balances, a
 mismatched plan, invalid fill times and an empty position yield
 `unavailable`. The caller owns fill reconciliation, durable evidence and
 the binding between the plan version and its original terms.
@@ -129,6 +129,11 @@ ends the unfilled balance even when it filled no contracts. For a
 [funded maker entry](kalshi-portfolio-routing.md), only a matched print
 recorded by the simulator adds inventory. A resting intent, complementary
 outcome or settlement cannot stand in for a fill. Exits use takers.
+[DeliverKalshiReductions](kalshi-portfolio-routing.md#deliver-a-protective-sale)
+delivers retained requests separately. On settlement the review records the
+official source, clears pending exits and counts all remaining contracts in
+`Settled`. Only sales increase `Exited`. Budget feedback excludes positions
+closed by settlement.
 
 A new price may lead to `request_allocation` with zero units. Any new
 exposure needs a separate approved entry. Closure cannot reopen the

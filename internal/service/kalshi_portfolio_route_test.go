@@ -115,6 +115,37 @@ func TestPostgresContractsKalshiPortfolioRoute(t *testing.T) {
 	if _, err := ReviewPaperPosition(ctx, store, pos, 1, pr.Tick{At: at}, nil); !errors.Is(err, pr.ErrIdle) {
 		t.Fatal(err)
 	}
+	// Persist a fill, stop and sale through both journals, then reopen.
+	book, err := kalshi.OpenPaperBook(ctx, store, pos.Book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := pos.Plan.Market
+	recordReductionDepth(t, store, m.Instrument, at.Add(time.Second), "0.95", 3)
+	registry, err := kalshi.DefaultRecipeRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kalshi.RunCycle(ctx, store, book, kalshi.CycleOptions{Recipes: registry}, at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := book.Save(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	stop := at.Add(2 * time.Second)
+	q := pr.Quote{Market: m, BidMicros: 900000, Evidence: pr.Evidence{ID: "stop", ObservedAt: stop, AvailableAt: stop}}
+	h, err := ReviewPaperPosition(ctx, store, pos, 1, pr.Tick{At: stop, Bid: q}, nil)
+	if err != nil || h.Records[1].Request.Quantity != 1 {
+		t.Fatal(h, err)
+	}
+	sale := stop.Add(time.Second)
+	recordReductionDepth(t, store, m.Instrument, sale, "0.90", 1)
+	for range 2 {
+		h, err := DeliverKalshiReductions(ctx, store, pos, sale)
+		if err != nil || len(h.Records) != 3 || h.Records[2].Position.Exited != 1 || h.Records[2].Position.PendingExit != 0 {
+			t.Fatal(h, err)
+		}
+	}
 }
 
 func (s *kalshiRouteFixture) route(t *testing.T) pr.Binding {

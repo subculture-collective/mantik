@@ -369,8 +369,8 @@ func (p *PaperBook) OpenRecipeSleeve(id, label, recipe string, capitalMicros int
 	return nil
 }
 
-// Pause stops new orders and quotes until Resume. Cancels, expiry and
-// settlement still apply.
+// Pause stops ordinary orders and quotes until Resume. Protective sales,
+// cancels, expiry and settlement still apply.
 func (p *PaperBook) Pause(at time.Time) error { return p.setPaused(true, at) }
 
 // Resume lifts the owner's pause.
@@ -398,6 +398,19 @@ func (p *PaperBook) setPaused(pause bool, at time.Time) error {
 // Execute runs a taker order in one sleeve and records the order and each fill.
 // Repeating an executed order returns its fills and records nothing.
 func (p *PaperBook) Execute(ctx context.Context, store SimulationStore, sleeve string, o SimOrder, at time.Time, event EventObservation) ([]SimFill, error) {
+	return p.execute(ctx, store, sleeve, o, at, event, false)
+}
+
+// ExecuteReduction allows only a covered taker sale during an entry pause.
+// The caller authenticates the request against the position journal.
+func (p *PaperBook) ExecuteReduction(ctx context.Context, store SimulationStore, sleeve string, o SimOrder, at time.Time, event EventObservation) ([]SimFill, error) {
+	if o.Action != "sell" {
+		return nil, errors.New("Kalshi reduction requires a sale")
+	}
+	return p.execute(ctx, store, sleeve, o, at, event, true)
+}
+
+func (p *PaperBook) execute(ctx context.Context, store SimulationStore, sleeve string, o SimOrder, at time.Time, event EventObservation, reduction bool) ([]SimFill, error) {
 	s, err := p.sleeve(sleeve)
 	if err != nil {
 		return nil, err
@@ -405,7 +418,7 @@ func (p *PaperBook) Execute(ctx context.Context, store SimulationStore, sleeve s
 	if _, seen := s.book.orders[o.ID]; seen {
 		return s.book.Execute(ctx, store, o, at, event)
 	}
-	if p.paused {
+	if p.paused && !reduction {
 		return nil, ErrPaperBookPaused
 	}
 	var evidence orderEvidence
@@ -738,7 +751,7 @@ func DollarsMicros(text string) (int64, error) { return micros(text) }
 // CoversSale checks held-side inventory without placing or simulating a sale.
 func (p *PaperBook) CoversSale(sleeve, ticker, side string, contracts int64) bool {
 	s, err := p.sleeve(sleeve)
-	return err == nil && !p.paused && s.book.coversSale(ticker+"/"+side, contracts)
+	return err == nil && s.book.coversSale(ticker+"/"+side, contracts)
 }
 
 // TakerExecution returns the immutable terms and fills of a replayed order,
