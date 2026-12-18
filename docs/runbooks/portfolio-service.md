@@ -6,6 +6,8 @@ setting alone. The portfolio service can route only to the Alpaca paper
 adapter and the local Kalshi simulator. It never starts a research window
 or uses later returns to authorize a trade.
 
+See the [disposable rehearsal and rollback procedure](portfolio-rehearsal.md) before cutover.
+
 ## Choose the operating mode
 
 Have the owner approve the paper books, policy, limits, schedule and stop

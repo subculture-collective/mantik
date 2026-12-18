@@ -85,7 +85,7 @@ func stockRuntimeInbox(t *testing.T, store PortfolioRuntimeStore, f *quoteFixtur
 	t.Helper()
 	ctx, at := t.Context(), f.at
 	c := storage.PaperDecisionCommand{ID: "runtime-signal", ReceiverID: f.owner, StrategyID: f.definition.ID, StrategySHA256: f.strategy.Record.SHA256, RegistrationID: f.reg.ID}
-	d, err := f.store.FinalizePaperDecision(ctx, c, f.now, evaluateOwnedPaperDecision)
+	d, err := f.publisher.FinalizePaperDecision(ctx, c, f.now, evaluateOwnedPaperDecision)
 	if err != nil || !d.Record.Evaluation.Signal {
 		t.Fatal(err, d.Record.Evaluation)
 	}

@@ -17,6 +17,7 @@ import (
 // strategy, ready to publish quotes through the real validation path.
 type quoteFixture struct {
 	store       *storage.Memory
+	publisher   quotePublisher
 	owner       string
 	reg         feedcollector.Registration
 	fence       feedcollector.Fence
@@ -37,12 +38,12 @@ func (f *quoteFixture) publish(r alpaca.Recording) {
 		f.t.Fatal(err)
 	}
 	for _, input := range out.Inputs {
-		if _, err := f.store.SubmitCollectorResearch(f.t.Context(), f.owner, f.fence, input, f.now); err != nil {
+		if _, err := f.publisher.SubmitCollectorResearch(f.t.Context(), f.owner, f.fence, input, f.now); err != nil {
 			f.t.Fatal(err)
 		}
 	}
 	raw, _ := json.Marshal(r)
-	if _, err := f.store.PublishFeedEvidence(f.t.Context(), f.owner, f.reg.ID, recordingKey(r), f.fence, raw, f.now, publicationCheck(f.reg.ID, f.fence, r)); err != nil {
+	if _, err := f.publisher.PublishFeedEvidence(f.t.Context(), f.owner, f.reg.ID, recordingKey(r), f.fence, raw, f.now, publicationCheck(f.reg.ID, f.fence, r)); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -71,12 +72,27 @@ func newQuoteFixture(t *testing.T) *quoteFixture {
 
 func newQuoteFixtureAt(t *testing.T, store *storage.Memory, at time.Time) *quoteFixture {
 	t.Helper()
+	f := newQuotePublisher(t, store, at)
+	f.store = store
+	return f
+}
+
+type quotePublisher interface {
+	storage.FeedCollectorStore
+	storage.PaperStrategyStore
+	storage.FeedEvidenceStore
+	storage.CollectorSubmissionStore
+	storage.PaperDecisionStore
+}
+
+func newQuotePublisher(t *testing.T, store quotePublisher, at time.Time) *quoteFixture {
+	t.Helper()
 	snapshot, err := store.FeedCollectors(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	zone, _ := time.LoadLocation("America/New_York")
-	f := &quoteFixture{store: store, owner: snapshot.ReceiverID, at: at, t: t}
+	f := &quoteFixture{publisher: store, owner: snapshot.ReceiverID, at: at, t: t}
 	f.reg = feedcollector.Registration{ID: "window-feed", Provider: "alpaca", Feed: "iex", Symbol: "SPY", EvidenceClass: "prospective_market_unqualified", JournalID: "window-journal", AccessRef: "window-access", LeaseSeconds: 300}
 	for _, c := range []feedcollector.Command{{RequestID: "register", Operation: "register", RegistrationID: f.reg.ID, Registration: &f.reg}, {RequestID: "claim", Operation: "claim", RegistrationID: f.reg.ID, OwnerID: "worker"}} {
 		if _, err := store.FeedCollectorCommand(t.Context(), f.owner, c, f.now); err != nil {

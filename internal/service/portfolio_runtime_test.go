@@ -43,13 +43,27 @@ func runtimeStatus(t *testing.T, store storage.Store, w *PortfolioRuntime, at ti
 }
 
 func TestPortfolioRuntime(t *testing.T) {
-	t.Run("entry and exit", func(t *testing.T) { runtimeLifecycle(t, false) })
-	t.Run("expired approval", func(t *testing.T) { runtimeLifecycle(t, true) })
+	t.Run("entry and exit", func(t *testing.T) { runtimeLifecycle(t, &cycleStore{Memory: storage.NewMemory()}, false) })
+	t.Run("expired approval", func(t *testing.T) { runtimeLifecycle(t, &cycleStore{Memory: storage.NewMemory()}, true) })
 }
 
-func runtimeLifecycle(t *testing.T, expired bool) {
+type runtimeFixtureStore interface {
+	PortfolioRuntimeStore
+	reviewFixtureStore
+	storage.Store
+}
+
+func TestPostgresContractsPortfolioRuntimeSimulator(t *testing.T) {
+	runtimeLifecycle(t, qualificationPostgres(t), false)
+}
+
+func TestPostgresContractsPortfolioRuntimeExpired(t *testing.T) {
+	runtimeLifecycle(t, qualificationPostgres(t), true)
+}
+
+func runtimeLifecycle(t *testing.T, store runtimeFixtureStore, expired bool) {
+	t.Helper()
 	ctx := t.Context()
-	store := &cycleStore{Memory: storage.NewMemory()}
 	b, at := reservationFixture(t, store)
 	b.Budget.StockLimitMicros = 0
 	if status := runtimeStatus(t, store, nil, at); status.Entry != "disabled" || status.Protection != "disabled" {

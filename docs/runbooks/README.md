@@ -1,6 +1,7 @@
 # Runbooks
 
 - [Paper portfolio service](portfolio-service.md)
+- [Portfolio rehearsal and rollback](portfolio-rehearsal.md)
 - [Development and verification](development.md)
 - [Model-outage observation](model-outage-observation.md): protected paper
   position while every model route is down (#24)
