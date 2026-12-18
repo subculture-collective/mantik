@@ -105,3 +105,10 @@ func TestPaperSubmissionCheckDoesNotBlockAmbiguousRecovery(t *testing.T) {
 		t.Fatal("expired recovery retried authority or POST", e, posts, lookups, checks)
 	}
 }
+
+func TestPaperJournalRejectsRealOrigin(t *testing.T) {
+	p := &PaperTrader{journal: &Journal{ID: "paper"}, origin: "https://api.alpaca.markets"}
+	if p.PaperJournalID() != "" {
+		t.Fatal("real endpoint accepted for paper routing")
+	}
+}

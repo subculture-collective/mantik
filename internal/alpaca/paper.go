@@ -682,3 +682,12 @@ func (p *PaperTrader) writeAbort(clientID string) error {
 	}
 	return p.journal.writeOnce("paper-abort-"+clientID+".json", raw)
 }
+
+// PaperJournalID identifies the intent journal only for the fixed paper
+// endpoint. A supervisor must recover against the same journal after restart.
+func (p *PaperTrader) PaperJournalID() string {
+	if p == nil || p.origin != paperOrigin || p.journal == nil {
+		return ""
+	}
+	return p.journal.ID
+}

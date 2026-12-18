@@ -15,6 +15,10 @@ import (
 // Binding is finalized before reservation. EntryID commits the future order to
 // the complete decision, allocation and plan, including all optional terms.
 type Binding struct {
+	// StockNanos fixes the funded quantity without changing the proposal.
+	// Older journals omit it and use the full requested quantity.
+	StockNanos int64 `json:",omitempty"`
+
 	Book, Sleeve, Allocation string
 	Decision                 tradeproposal.Decision
 	Plan                     Plan
@@ -40,6 +44,9 @@ func identifier(s string) bool { return s != "" && s == strings.TrimSpace(s) }
 func (b Binding) capacity() int64 {
 	q := b.Decision.Proposal.Quantity
 	if b.Plan.Market.Venue == "stock" {
+		if b.StockNanos != 0 {
+			return b.StockNanos
+		}
 		return q.Units*StockUnitsPerShare + q.Nanos
 	}
 	if b.KalshiContracts != 0 {
@@ -52,6 +59,10 @@ func (b Binding) valid() bool {
 	d, p := b.Decision, b.Plan
 	a := d.Proposal
 	m := a.Opportunity.Market
+	if b.StockNanos != 0 && (m.Venue != tradeproposal.AlpacaPaper || b.StockNanos < 1 ||
+		b.StockNanos > a.Quantity.Units*StockUnitsPerShare+a.Quantity.Nanos) {
+		return false
+	}
 	market := Market{"kalshi", m.Instrument, m.Side}
 	if m.Venue == tradeproposal.AlpacaPaper {
 		market = Market{"stock", m.Instrument, "long"}
@@ -77,6 +88,7 @@ type Effect struct {
 	At, AvailableAt     time.Time
 	Quantity            int64
 	Terminal            bool
+	BelowFloor          bool `json:",omitempty"`
 }
 
 // Tick is an injected review clock and optional new observations. An empty
@@ -144,11 +156,22 @@ func (s *projection) fill(b Binding, f Effect, at time.Time) error {
 	}
 	s.seen[f.ID] = true
 	s.available = f.AvailableAt
+	if f.BelowFloor && (b.StockNanos == 0 || f.OrderID != b.EntryID()) {
+		return ErrHistory
+	}
 	if f.OrderID == b.EntryID() {
 		if f.Terminal || f.Quantity <= 0 || f.Quantity > b.capacity()-s.Entered ||
-			f.At.Before(b.Decision.At) || !f.At.Before(b.Decision.Proposal.ExpiresAt) ||
-			s.Entered != 0 && s.Entered == s.Exited {
+			f.At.Before(b.Decision.At) {
 			return ErrHistory
+		}
+		// The day limit was valid when submitted, but the broker can fill
+		// it late, below the thesis floor, or after a prior partial exit
+		// flattened the position. Keep the actual exposure under protection.
+		if !f.At.Before(b.Decision.Proposal.ExpiresAt) || f.BelowFloor || s.Entered != 0 && s.Entered == s.Exited {
+			if b.StockNanos == 0 {
+				return ErrHistory
+			}
+			s.Triggered = EntryOutsidePlan
 		}
 		if s.Entered == 0 {
 			s.FirstFillAt = f.At

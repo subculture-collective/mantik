@@ -143,7 +143,9 @@ func (s outcomeSource) measure(h pr.History, at time.Time) (PositionOutcome, *bi
 			held -= f.Quantity
 		}
 		out.ReviewedAt = r.Tick.At
-		if held == 0 && r.Position.Entered > 0 {
+		// A late fill of a working day order can follow an earlier flat
+		// review. Close only after accounting for every reviewed entry.
+		if held == 0 && r.Position.Entered > 0 && r.Position.Entered == h.Records[len(h.Records)-1].Position.Entered {
 			out.ClosedAt = r.Position.LastFillAt
 			break
 		}
