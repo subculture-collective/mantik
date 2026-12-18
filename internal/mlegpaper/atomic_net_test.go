@@ -117,6 +117,12 @@ func atomicNetInput(t *testing.T) alpaca.MLegOpen {
 	o.Chain.Spot.ObservedAt = now
 	o.Chain.Spot.AvailableAt = now
 	z, _ := time.LoadLocation("America/New_York")
+	// This test deliberately moves its evidence clocks to the current wall clock
+	// because Open rechecks admission at POST time. Keep the synthetic contracts
+	// unexpired as well: the static fixture's 2026-12-18 expiry becomes invalid
+	// after that market close even though its atomic-net admission is unchanged.
+	expiry := now.In(z).AddDate(0, 1, 0).Format(time.DateOnly)
+	expiryCode := now.In(z).AddDate(0, 1, 0).Format("060102")
 	o.Chain.Spot.Date = o.Chain.Spot.At.In(z).Format(time.DateOnly)
 	o.Chain.Spot.Price = 100
 	for i := range o.Chain.Entries {
@@ -127,8 +133,10 @@ func atomicNetInput(t *testing.T) alpaca.MLegOpen {
 		e.PriceObservedAt = now
 		e.PriceAvailableAt = now
 		old := e.Symbol
+		e.Expiry = expiry
 		e.Strike += 99
-		e.Symbol = old[:len(old)-8] + fmt.Sprintf("%08d", int(e.Strike*1000+.5))
+		right := old[len(old)-9 : len(old)-8]
+		e.Symbol = fmt.Sprintf("%s%s%s%08d", o.Chain.Underlying, expiryCode, right, int(e.Strike*1000+.5))
 		e.ContractID = e.Symbol
 		e.Greeks.Gamma = .000001
 		e.Greeks.Delta /= 10
