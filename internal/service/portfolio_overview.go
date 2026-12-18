@@ -78,7 +78,7 @@ type OverviewDecision struct {
 	Reasons                                                  []string
 }
 
-func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token string, clock Clock, path string) {
+func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token string, clock Clock, path string, runtime *PortfolioRuntime) {
 	servePortfolio := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		// The service middleware verifies the bearer token when configured.
@@ -90,12 +90,22 @@ func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token strin
 			write(w, 400, map[string]string{"error": "Account selection is unavailable."})
 			return
 		}
-		if path == "" {
+		if path == "" && runtime == nil {
 			write(w, 404, map[string]string{"code": "portfolio_unbound", "error": "No main paper portfolio is bound."})
 			return
 		}
 		reader, ok := store.(PortfolioReader)
-		e, err := readOverviewEvidence(path)
+		var e overviewEvidence
+		var err error
+		if path != "" {
+			e, err = readOverviewEvidence(path)
+		}
+		if runtime != nil {
+			if path != "" && e.Binding != runtime.schedule.Binding {
+				err = errRuntime
+			}
+			e.Binding = runtime.schedule.Binding
+		}
 		if !ok || err != nil {
 			write(w, 503, map[string]string{"error": "Portfolio binding or evidence unavailable."})
 			return
@@ -117,7 +127,17 @@ func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token strin
 			write(w, 200, view)
 			return
 		}
-		read, err := ReadPortfolioSnapshot(ctx, reader, e.Binding, at)
+		var read PortfolioReadback
+		if runtime == nil {
+			read, err = ReadPortfolioSnapshot(ctx, reader, e.Binding, at)
+		} else {
+			backend := store.(PortfolioRuntimeStore)
+			read, err = ReadReservedPortfolio(ctx, backend, e.Binding, at)
+			e.Allocation = nil
+			if review, problem := ReadPortfolioReview(ctx, backend, e.Binding, ""); problem == nil && review.Problem == "" && review.Snapshot.ReservationVersion == read.ReservationVersion {
+				e.Allocation = &allocationEvidence{StockSHA256: review.Snapshot.Stocks.StateSHA256, KalshiSHA256: review.Snapshot.Kalshi.StateSHA256, Owners: review.Owners, Plan: review.Plan}
+			}
+		}
 		if err != nil {
 			message := "The paper books could not be reconciled."
 			switch {
@@ -131,7 +151,11 @@ func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token strin
 			write(w, 503, map[string]string{"error": message})
 			return
 		}
-		write(w, 200, overviewFromRead(read, e.Allocation))
+		view := overviewFromRead(read, e.Allocation)
+		if runtime != nil {
+			view.Spendable = overviewUSD(read.Capital.UncommittedMicros)
+		}
+		write(w, 200, view)
 	}
 	mux.HandleFunc("GET /v1/portfolio-overview", servePortfolio)
 	mux.HandleFunc("GET /v1/position-history", servePortfolio)
@@ -194,16 +218,7 @@ func overviewFromRead(r PortfolioReadback, e *allocationEvidence) PortfolioOverv
 	default:
 		owners = e.Owners
 		o.Strategies = overviewStrategies(r, owners)
-		a := &OverviewAllocation{At: e.Plan.Snapshot.At, Idle: overviewUSD(e.Plan.IdleMicros)}
-		for _, d := range e.Plan.Decisions {
-			p := d.Check.Proposal.Opportunity
-			a.Decisions = append(a.Decisions, OverviewDecision{
-				Opportunity: p.ID, Strategy: p.StrategyID, Venue: p.Market.Venue,
-				Symbol: p.Market.Instrument, Side: p.Market.Side, Status: d.Status,
-				Cost: overviewUSD(d.CostMicros), Reasons: d.Reasons,
-			})
-		}
-		o.Allocation = a
+		o.Allocation = overviewAllocation(e.Plan)
 	}
 	o.Stocks = overviewVenue(s.Stocks, s.Budget.StockLimitMicros, r.Stocks.Statement.Commitments, owners)
 	o.Kalshi = overviewVenue(s.Kalshi, s.Budget.KalshiLimitMicros, r.Kalshi.Statement.Commitments, owners)
@@ -304,4 +319,17 @@ func (e allocationEvidence) matches(r PortfolioReadback) bool {
 		}
 	}
 	return left[tradeproposal.AlpacaPaper] == 0 && left[tradeproposal.KalshiSim] == 0
+}
+
+func overviewAllocation(plan portfolio.Plan) *OverviewAllocation {
+	a := &OverviewAllocation{At: plan.Snapshot.At, Idle: overviewUSD(plan.IdleMicros)}
+	for _, d := range plan.Decisions {
+		p := d.Check.Proposal.Opportunity
+		a.Decisions = append(a.Decisions, OverviewDecision{
+			Opportunity: p.ID, Strategy: p.StrategyID, Venue: p.Market.Venue,
+			Symbol: p.Market.Instrument, Side: p.Market.Side, Status: d.Status,
+			Cost: overviewUSD(d.CostMicros), Reasons: d.Reasons,
+		})
+	}
+	return a
 }

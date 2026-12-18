@@ -787,7 +787,19 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	default:
 		return errors.New("MANTIK_PAPER_EXECUTION must be empty or on")
 	}
+	runtime, journal, err := openPortfolioRuntime(os.Getenv("MANTIK_PORTFOLIO_RUNTIME_FILE"))
+	if err != nil {
+		return err
+	}
+	if journal != nil {
+		defer func() {
+			if err := journal.Close(); err != nil {
+				slog.Error("portfolio journal close failed")
+			}
+		}()
+	}
 	options := service.ServiceOptions{
+		PortfolioRuntime:      runtime,
 		PortfolioOverviewFile: os.Getenv("MANTIK_PORTFOLIO_OVERVIEW_FILE"),
 
 		Policy:        policy,
@@ -819,6 +831,12 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 		return fmt.Errorf("listen: %w", err)
 	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
+	portfolioDone := make(chan struct{})
+	if runtime != nil {
+		go func() { defer close(portfolioDone); runtime.Run(workerCtx, store, service.WallClock{}) }()
+	} else {
+		close(portfolioDone)
+	}
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone)
@@ -951,6 +969,7 @@ func serve(ctx context.Context, listen, policyPath string, automaticOutcomes, au
 	}
 	defer func() {
 		stopWorker()
+		<-portfolioDone
 		<-followExitDone
 		<-secMarketDone
 		<-secDone

@@ -149,7 +149,8 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   can fund a single maker or taker entry on a recipe-free sleeve.
   A separate [protective sale](docs/reference/kalshi-portfolio-routing.md#deliver-a-protective-sale)
   can reduce held contracts even while entries are paused.
-  No worker invokes either route.
+  Both routes require explicit configuration in the
+  [paper portfolio service](docs/runbooks/portfolio-service.md).
   The terminal app's Kalshi tab and the `/v1/kalshi/` routes show the markets,
   forecasts, calibration, book by sleeve and arbitrage log, apart from the stock
   portfolio and the SPY comparison.
@@ -181,6 +182,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   The [retained review](docs/reference/portfolio-allocation.md#retained-reviews)
   checks both venues against outstanding claims and saves the original
   requests, funded sizes and reasons for replay after restart.
+  The [paper portfolio service](docs/runbooks/portfolio-service.md) runs
+  reviews and protection independently. New entries require a separate
+  approval for the exact winning allocation. Both workers default to off.
   [Budget feedback](docs/reference/position-review.md#reviewing-future-entry-budgets)
   uses closed positions to suggest limits for future entries. It cannot
   raise a limit, change a book or block a protective exit.

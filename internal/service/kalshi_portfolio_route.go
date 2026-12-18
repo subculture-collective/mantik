@@ -27,14 +27,15 @@ var _ KalshiRouteStore = (*storage.Postgres)(nil)
 // KalshiEntryReview supplies a retained single-leg decision, its pretrade
 // cost and the other candidates competing under the same policy.
 type KalshiEntryReview struct {
-	Recipe   kalshi.Recipe
-	Decision kalshi.RecipeDecision
-	Terms    ShadowTerms
-	Cost     ShadowCost
-	Plan     pr.Plan
-	Policy   portfolio.Policy
-	Owners   map[string]portfolio.Attribution
-	Others   []portfolio.Candidate
+	Recipe    kalshi.Recipe
+	Decision  kalshi.RecipeDecision
+	Terms     ShadowTerms
+	Cost      ShadowCost
+	Plan      pr.Plan
+	Policy    portfolio.Policy
+	Owners    map[string]portfolio.Attribution
+	Others    []portfolio.Candidate
+	authorize func() error
 }
 
 // KalshiFunding is the immutable input to the approval hash. The original
@@ -212,6 +213,11 @@ func RouteKalshiEntry(ctx context.Context, store KalshiRouteStore, b PortfolioBi
 	in.ReservedMicros, in.ExpiresAt = f.Allocation.CostMicros, pos.Decision.Proposal.ExpiresAt
 	q.Order, q.ReservedMicros, q.ExpiresAt, q.FeeBoundMicros = in.Order, in.ReservedMicros, in.ExpiresAt, in.FeeBoundMicros
 	in.Maker = &q
+	if r.authorize != nil {
+		if err := r.authorize(); err != nil {
+			return pos, err
+		}
+	}
 	if err := book.PlaceIntent(pos.Sleeve, in, q.MarketSHA256, q.EventSHA256, q.BookSHA256); err != nil {
 		return pos, err
 	}

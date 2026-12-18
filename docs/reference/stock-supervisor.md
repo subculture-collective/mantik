@@ -1,7 +1,7 @@
 # Main paper stock supervisor
 
 `service.StockSupervisor` stages one funded buy in a balance-funded cash
-book. It has no CLI, HTTP route, worker or default account. The zero value
+book. The [service worker](../runbooks/portfolio-service.md) has no default account. The zero value
 cannot submit. Nothing in this change enables an account, grants permission
 to trade, changes the ledger rehearsal or earns qualification credit.
 
@@ -68,7 +68,7 @@ Earlier bindings keep their existing replay rules.
 ## Cancellation and covered sales
 
 Call `Protect` with the retained binding, current marks and a trusted bid
-reader. No scheduler calls it yet. It needs the original dispatch record,
+reader. The protective worker needs the original dispatch record,
 native book and paper journal. It can run with `Enabled` false and without
 `Current`, `Authorize`, a model or an allocation run.
 

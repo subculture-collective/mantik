@@ -1,0 +1,347 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"net/http"
+	"reflect"
+	"sync"
+	"time"
+
+	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
+	"git.subcult.tv/subculture-collective/mantik/internal/kalshi"
+	"git.subcult.tv/subculture-collective/mantik/internal/portfolio"
+	"git.subcult.tv/subculture-collective/mantik/internal/storage"
+	"git.subcult.tv/subculture-collective/mantik/internal/strategygate"
+)
+
+// PortfolioRuntimeStore combines the retained review, routing and protection journals.
+type PortfolioRuntimeStore interface {
+	PortfolioReviewStore
+	StockEntryStore
+	KalshiRouteStore
+	KalshiReductionStore
+}
+
+// PortfolioSchedule pins one owner and a half-open entry window for the process.
+// Protection, when enabled, runs even outside this window.
+type PortfolioSchedule struct {
+	Binding    PortfolioBinding
+	Policy     portfolio.Policy
+	Interval   time.Duration
+	Protect    bool
+	Start, End time.Time
+}
+
+// PortfolioInbox carries references and estimates, never account selectors.
+// Dispatch requests a preview. Only the separate grant can authorize it.
+type PortfolioInbox struct {
+	Stocks    []PortfolioStockSignal
+	Kalshi    []PortfolioKalshiSignal
+	Estimates []PortfolioEstimate
+	Dispatch  *PortfolioDispatch
+}
+
+// PortfolioStockSignal references an owner-replayed finalized decision.
+type PortfolioStockSignal struct {
+	DecisionID string
+	Terms      ShadowTerms
+}
+
+// PortfolioKalshiSignal identifies a decision in the registered recipe set.
+type PortfolioKalshiSignal struct {
+	RecipeID string
+	Decision kalshi.RecipeDecision
+	Terms    ShadowTerms
+}
+
+// PortfolioGrant approves one reviewed opportunity under one fixed schedule.
+type PortfolioGrant struct {
+	ReviewID, SHA256 string
+}
+
+// PortfolioStatus omits account identifiers, credentials and raw failure details.
+type PortfolioStatus struct {
+	Review, Protection, Entry string
+	ReviewedAt, ProtectedAt   time.Time
+	Preview                   *PortfolioGrant
+	Allocation                *OverviewAllocation
+}
+
+// PortfolioRuntime runs a single serial reviewer and an independent protector.
+type PortfolioRuntime struct {
+	schedule  PortfolioSchedule
+	trader    *alpaca.PaperTrader
+	recipes   map[string]kalshi.Recipe
+	inbox     func() (PortfolioInbox, error)
+	grant     func() (PortfolioGrant, error)
+	lastInbox string
+	mu        sync.Mutex
+	status    PortfolioStatus
+}
+
+var errRuntime = errors.New("invalid or unavailable paper portfolio runtime")
+
+// NewPortfolioRuntime leaves entry disabled unless a separate grant reader is supplied.
+func NewPortfolioRuntime(s PortfolioSchedule, trader *alpaca.PaperTrader, inbox func() (PortfolioInbox, error), grant func() (PortfolioGrant, error)) (*PortfolioRuntime, error) {
+	b := s.Binding
+	if !b.valid() || s.Policy.ID != b.PolicyVersion || s.Policy.Budget != b.Budget ||
+		s.Interval < time.Second || s.Interval > time.Minute || b.Budget.ReserveMicros < 0 || b.Budget.StockLimitMicros < 0 || b.Budget.KalshiLimitMicros < 0 ||
+		trader != nil && (!s.Protect || trader.PaperAccountID() != b.BrokerAccountID) ||
+		grant != nil && (!s.Protect || s.Start.IsZero() || !s.End.After(s.Start) || inbox == nil || b.Budget.StockLimitMicros > 0 && trader == nil) {
+		return nil, errRuntime
+	}
+	registry, err := kalshi.DefaultRecipeRegistry()
+	if err != nil {
+		return nil, err
+	}
+	w := &PortfolioRuntime{schedule: s, trader: trader, inbox: inbox, grant: grant, recipes: map[string]kalshi.Recipe{}, status: PortfolioStatus{Review: "starting", Protection: "disabled", Entry: "disabled"}}
+	for _, label := range registry.Labels() {
+		recipe, id, ok := registry.LookupLabel(label)
+		if !ok {
+			return nil, errRuntime
+		}
+		w.recipes[id] = recipe
+	}
+	if s.Protect {
+		w.status.Protection = "starting"
+	}
+	return w, nil
+}
+
+// Run waits for both loops to stop before the database or journal closes.
+func (w *PortfolioRuntime) Run(ctx context.Context, store PortfolioRuntimeStore, clock Clock) {
+	var workers sync.WaitGroup
+	loop := func(step func(context.Context, PortfolioRuntimeStore, func() time.Time)) {
+		for ctx.Err() == nil {
+			step(ctx, store, clock.Now)
+			if clock.Wait(ctx, w.schedule.Interval) != nil {
+				return
+			}
+		}
+	}
+	if w.schedule.Protect {
+		workers.Go(func() { loop(w.protect) })
+	}
+	loop(w.review)
+	workers.Wait()
+}
+
+func (w *PortfolioRuntime) protect(ctx context.Context, store PortfolioRuntimeStore, now func() time.Time) {
+	// Never run a sleeve recipe behind the allocator. Process existing
+	// simulator orders only, even when entry authority has been withdrawn.
+	err := maintainPortfolioSimulator(ctx, store, w.schedule.Binding, now().UTC())
+	err = errors.Join(err, protectPortfolio(ctx, store, w.schedule.Binding, w.trader, now))
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.status.ProtectedAt = now().UTC()
+	w.status.Protection = "healthy"
+	if err != nil {
+		w.status.Protection = "unavailable"
+	}
+}
+
+func (w *PortfolioRuntime) receive(ctx context.Context, store PortfolioRuntimeStore, in PortfolioInbox, at time.Time) error {
+	b := w.schedule.Binding
+	for _, s := range in.Stocks {
+		if _, err := RetainStockSignal(ctx, store, b, s.DecisionID, s.Terms, at); err != nil {
+			return err
+		}
+	}
+	for _, k := range in.Kalshi {
+		recipe := w.recipes[k.RecipeID]
+		if recipe == nil {
+			return errRuntime
+		}
+		if _, err := RetainKalshiSignal(ctx, store, b, recipe.Spec(), k.Decision, k.Terms, at); err != nil {
+			return err
+		}
+	}
+	for _, c := range in.Estimates {
+		if err := RetainPortfolioEstimate(ctx, store, b, c, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeStore, now func() time.Time) {
+	at := now().UTC()
+	state, entry := "unavailable", "paused"
+	var preview *PortfolioGrant
+	defer func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.status.Review, w.status.Entry, w.status.Preview = state, entry, preview
+		w.status.ReviewedAt = at
+	}()
+	var in PortfolioInbox
+	var err error
+	if w.inbox != nil {
+		in, err = w.inbox()
+		if err != nil || w.receive(ctx, store, in, at) != nil {
+			return
+		}
+	}
+	digest, err := strategygate.Hash(in)
+	if err != nil {
+		return
+	}
+	trigger := ShadowTimer
+	if w.lastInbox != digest && w.inbox != nil {
+		trigger = ShadowEvent
+	}
+	s := w.schedule
+	r, err := ReviewPortfolio(ctx, store, s.Binding, "review-"+rand.Text(), trigger, at, s.Policy, w.recipes)
+	if err != nil || r.Problem != "" {
+		return
+	}
+	w.lastInbox = digest
+	state, entry = "healthy", "disabled"
+	if in.Dispatch == nil {
+		return
+	}
+	d := *in.Dispatch
+	if d.ReviewID != "" || d.ApprovalSHA256 != "" || !winningOpportunity(r.Plan, d.OpportunityID) {
+		entry = "refused"
+		return
+	}
+	d.ReviewID = r.ID
+	// The preview covers the pinned cut and the native preflight. A later
+	// review can consume it only if both books and the entire competition agree.
+	if hash, err := w.preview(ctx, store, r, d, now); err == nil {
+		preview = &PortfolioGrant{ReviewID: r.ID, SHA256: hash}
+	}
+	if w.grant == nil {
+		return
+	}
+	entry = "paused"
+	grant, err := w.grant()
+	if err != nil || grant.ReviewID == "" || grant.SHA256 == "" {
+		return
+	}
+	original, err := ReadPortfolioReview(ctx, store, s.Binding, grant.ReviewID)
+	if err != nil || !winningOpportunity(original.Plan, d.OpportunityID) || !sameCompetition(original, r) {
+		entry = "refused"
+		return
+	}
+	d.ReviewID = original.ID
+	approval, err := preparePortfolioDispatch(ctx, store, original, d, w.recipes, w.trader, now)
+	if err != nil {
+		return
+	}
+	hash, err := strategygate.Hash([]any{s, original, d, approval})
+	if err != nil || hash != grant.SHA256 {
+		entry = "refused"
+		return
+	}
+	d.ApprovalSHA256 = approval
+	d.authorize = func() error {
+		current, err := w.grant()
+		if err != nil || current != grant {
+			return errRuntime
+		}
+		latest, err := w.inbox()
+		if err != nil || !reflect.DeepEqual(latest, in) {
+			return errRuntime
+		}
+		t := now().UTC()
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		age := t.Sub(w.status.ProtectedAt)
+		if w.status.Protection != "healthy" || age < 0 || age > 2*s.Interval ||
+			t.Before(s.Start) || !t.Before(s.End) || t.Before(original.Snapshot.At) || t.Sub(original.Snapshot.At) > s.Binding.Budget.MaxAge {
+			return errRuntime
+		}
+		return ctx.Err()
+	}
+	if d.authorize() != nil {
+		return
+	}
+	entry = "reconcile"
+	if dispatchPortfolio(ctx, store, original, d, w.recipes, w.trader, now) == nil {
+		entry = "dispatched"
+	}
+}
+
+func (w *PortfolioRuntime) preview(ctx context.Context, store PortfolioRuntimeStore, r PortfolioReview, d PortfolioDispatch, now func() time.Time) (string, error) {
+	approval, err := preparePortfolioDispatch(ctx, store, r, d, w.recipes, w.trader, now)
+	if err != nil {
+		return "", err
+	}
+	return strategygate.Hash([]any{w.schedule, r, d, approval})
+}
+
+// Permit at most one winner before recalculating available capital.
+func winningOpportunity(plan portfolio.Plan, id string) bool {
+	for _, d := range plan.Decisions {
+		if d.Status == "allocated" || d.Status == "reduced" {
+			return d.Check.Proposal.Opportunity.ID == id
+		}
+	}
+	return false
+}
+
+func sameCompetition(a, b PortfolioReview) bool {
+	if a.Problem != "" || a.Snapshot.At.After(b.Snapshot.At) ||
+		a.Snapshot.ReservationVersion != b.Snapshot.ReservationVersion ||
+		a.Snapshot.Stocks.StateSHA256 != b.Snapshot.Stocks.StateSHA256 ||
+		a.Snapshot.Kalshi.StateSHA256 != b.Snapshot.Kalshi.StateSHA256 ||
+		!reflect.DeepEqual(a.Policy, b.Policy) || !reflect.DeepEqual(a.Owners, b.Owners) || !reflect.DeepEqual(a.Inputs, b.Inputs) ||
+		len(a.Plan.Decisions) != len(b.Plan.Decisions) {
+		return false
+	}
+	for i, d := range a.Plan.Decisions {
+		if !sameDispatchAllocation(d, b.Plan.Decisions[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *PortfolioRuntime) register(mux *http.ServeMux, token string, store PortfolioRuntimeStore) {
+	mux.HandleFunc("GET /v1/portfolio-runtime", func(out http.ResponseWriter, r *http.Request) {
+		out.Header().Set("Cache-Control", "no-store")
+		if token == "" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+			write(out, 400, map[string]string{"error": "Authenticated status only."})
+			return
+		}
+		if w == nil {
+			write(out, 200, PortfolioStatus{Review: "disabled", Entry: "disabled", Protection: "disabled"})
+			return
+		}
+		w.mu.Lock()
+		status := w.status
+		w.mu.Unlock()
+		if review, err := ReadPortfolioReview(r.Context(), store, w.schedule.Binding, ""); err == nil {
+			status.Allocation = overviewAllocation(review.Plan)
+		}
+		write(out, 200, status)
+	})
+}
+
+// An empty registry lets outstanding simulated orders fill, expire and settle
+// without allowing the ordinary cycle to place a new order.
+func maintainPortfolioSimulator(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, at time.Time) error {
+	if err := checkPortfolioRoles(ctx, store, b); err != nil {
+		return err
+	}
+	book, err := kalshi.OpenPaperBook(ctx, store, b.KalshiBookID)
+	if err != nil {
+		return err
+	}
+	sleeves := book.Sleeves()
+	if len(sleeves) != 1 || sleeves[0].ID != b.KalshiSleeveID || sleeves[0].Recipe != "" || sleeves[0].Label != storage.KalshiSleevePromoted {
+		return errRuntime
+	}
+	state, err := book.SleeveState(b.KalshiSleeveID)
+	if err != nil || len(state.Resting) == 0 && len(state.Positions) == 0 {
+		return err
+	}
+	opts := kalshi.CycleOptions{Recipes: kalshi.NewRecipeRegistry(), MakerFills: kalshi.FillMakersFromPrints}
+	if _, err = kalshi.RunCycle(ctx, store, book, opts, at); err != nil {
+		return err
+	}
+	return book.Save(ctx, store)
+}

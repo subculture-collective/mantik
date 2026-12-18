@@ -321,6 +321,23 @@ func (r *LongshotRecipe) Decide(s RecipeSnapshot) ([]RecipeDecision, error) {
 
 type bidLevel struct{ price, qty int64 }
 
+// BestBookBid returns the highest whole-contract bid for one outcome from a
+// retained, authenticated Kalshi order book. It does not fetch or mutate data.
+func BestBookBid(book storage.KalshiOrderBook, side string) (int64, bool, error) {
+	if side != "yes" && side != "no" || simHash(book.Original) != book.SHA256 {
+		return 0, false, errors.New("invalid retained book")
+	}
+	yes, no, err := bookBids(book)
+	if err != nil {
+		return 0, false, err
+	}
+	bid := yes
+	if side == "no" {
+		bid = no
+	}
+	return bid.price, bid.price > 0 && bid.qty > 0, nil
+}
+
 // bookBids returns the best YES and NO bids with at least one whole contract
 // from the retained original book.
 func bookBids(book storage.KalshiOrderBook) (bidLevel, bidLevel, error) {

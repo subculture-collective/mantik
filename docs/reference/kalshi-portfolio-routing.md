@@ -1,7 +1,7 @@
 # Fund a Kalshi simulation from the paper portfolio
 
-This service API is off by default. No command, worker or account invokes
-it. A shadow review still defers post-only observations. The simulator
+The [portfolio service](../runbooks/portfolio-service.md) can invoke this API
+when explicitly configured. It defaults to off. A shadow review still defers post-only observations. The simulator
 uses retained records and has no venue order client. Its fills and payouts
 stay outside the stock benchmark and earn no qualification credit.
 

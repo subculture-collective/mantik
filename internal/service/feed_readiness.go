@@ -91,6 +91,11 @@ func HandlerWithJournalReaders(store storage.Store, token string, clock Clock, p
 // HandlerWithOptions configures optional feed readiness, journal readers, and
 // real-provider workers while preserving authentication and route isolation.
 func HandlerWithOptions(store storage.Store, token string, clock Clock, opts ServiceOptions) (http.Handler, error) {
+	if w := opts.PortfolioRuntime; w != nil {
+		if _, ok := store.(PortfolioRuntimeStore); !ok || len(token) < 16 || opts.KalshiCycle.Book() == w.schedule.Binding.KalshiBookID {
+			return nil, errRuntime
+		}
+	}
 	if opts.Policy == nil {
 		return handlerWithOptions(store, token, clock, opts), nil
 	}

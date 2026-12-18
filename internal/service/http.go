@@ -29,6 +29,7 @@ func HandlerWithClock(store storage.Store, token string, clock Clock) http.Handl
 type ServiceOptions struct {
 	// PortfolioOverviewFile names private, read-only evidence for the web app.
 	PortfolioOverviewFile string
+	PortfolioRuntime      *PortfolioRuntime
 
 	Policy       *FeedReadinessPolicy
 	Acquisitions *CorporateAcquisitionReader
@@ -100,7 +101,9 @@ func handlerWithOptions(store storage.Store, token string, clock Clock, opts Ser
 	libraryRoutes(mux)
 	incubationHealthRoutes(mux, store, clock)
 	brokerAccountRoutes(mux, opts.PaperAccount, clock)
-	portfolioOverviewRoute(mux, store, token, clock, opts.PortfolioOverviewFile)
+	runtimeStore, _ := store.(PortfolioRuntimeStore)
+	opts.PortfolioRuntime.register(mux, token, runtimeStore)
+	portfolioOverviewRoute(mux, store, token, clock, opts.PortfolioOverviewFile, opts.PortfolioRuntime)
 	marketRoutes(mux, opts.Market, clock)
 	marketScanRoutes(mux, store)
 	dailyUniverseRoutes(mux, bars)
