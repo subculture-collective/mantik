@@ -11,6 +11,11 @@ export namespace account {
   export interface CappedConfig {
     ID: string;
     BrokerAccountID: string;
+    /**
+     * SharedParent makes this a deliberately bounded logical cash slice of a
+     * pre-existing paper account book. Storage verifies that parent separately.
+     */
+    SharedParent?: string;
     Type: Type;
     OpenedAt: string;
     OpeningCash: string;
