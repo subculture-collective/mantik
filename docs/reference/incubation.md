@@ -219,7 +219,7 @@ from both configuration and cycle paths. The configuration and quote file must
 be regular files owned by the invoking user with mode 0600; symlinks are refused.
 They are service configuration, never strategy or model output.
 
-The independent quote file is a JSON map from each configured symbol to its
+The independent quote file maps each available configured symbol to its
 `IncubationQuote`. `mantik safety-quotes` refreshes it from Alpaca every five
 seconds and keeps the original responses in its `--journal`. Another trusted
 collector must also preserve the original source/receipt clocks and hash, and
@@ -227,6 +227,14 @@ retain the source material outside Git. Selecting this file does not attest its 
 fetch, invent, backdate or approve quotes. Missing, stale, future or misbound
 observations leave new entries unavailable. The cycle's own quotes cannot renew
 worker evidence.
+
+A partial page replaces the file with the available records from that read.
+It never carries missing symbols forward. The safety worker checks held
+positions and pending orders. An unused symbol cannot block those checks.
+A missing or invalid quote for a position leaves its protection unresolved.
+The supervisor can still attempt independently covered exits. Retained marks
+support ledger reconciliation only. Execution still requires a fresh quote
+after the protective decision.
 
 Output is a JSON stream of safety transitions, cycle results/refusals and a final
 `supervision_stopped` event. Status inspection grants no entry authority; the

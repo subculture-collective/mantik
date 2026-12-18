@@ -1,5 +1,6 @@
 # Runbooks
 
+- [Checking a paper trial session](trial-operations.md)
 - [Paper portfolio service](portfolio-service.md)
 - [Portfolio rehearsal and rollback](portfolio-rehearsal.md)
 - [Development and verification](development.md)

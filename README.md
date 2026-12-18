@@ -125,6 +125,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   SQL reads verify replay transitions before trusting a head; a private cache
   bounds later verification to the unseen command suffix.
   Authenticated per-book readiness reports admission for each work class.
+  [Trial safety checks](docs/runbooks/trial-operations.md) track held and
+  pending symbols, missed reviews and broker reconciliation. A bad quote for
+  an unused symbol no longer blocks protection for an unrelated position.
 - **Kalshi data**: [public collection](docs/reference/kalshi-data.md) retains
   weather-market rules and order-book observations for point-in-time reads.
   Weather and claims forecasts retain a [market benchmark](docs/reference/kalshi-data.md#forecast-benchmarks) alongside each new prediction.

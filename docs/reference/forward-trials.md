@@ -208,7 +208,7 @@ rehearsal. It never trades itself. It:
    and sets buy and sell limits from the highest slippage among the trials'
    gates.
 8. Builds the benchmark observation from SPY's quote (below).
-9. Writes one incubation cycle with one sleeve per trial. Each sleeve is bound
+9. Writes one incubation cycle with one sleeve per selected trial. Each sleeve is bound
    to its gate and forward declaration and reads only its own stocks' bars and
    actions. A promoted sleeve sizes with its [risk](#promotion); every other
    trial sleeve sizes with `1`. The cycle carries the balance reading and the
@@ -219,6 +219,15 @@ Every attempt adds one line to `<journal>/trial-cycles.jsonl`: `collected`,
 The line also has `assessed`, each assessment's status and reason by trial,
 and `reviewed`, each review's action and reasons by sleeve, when there were
 any.
+
+The collector retries missing or late quotes by symbol. A trial needs valid,
+fresh quotes for all its stocks and the benchmark. A flat trial missing an
+input sits out. Other complete trials can proceed. The journal records each
+excluded trial and reason in `unavailable`. An unavailable benchmark blocks
+all trials. If a trial holding exposure lacks inputs, the collector defers
+new sizing for the book. It cannot drop an existing position to make a new
+allocation fit. Independent [protective reviews](operations.md#paper-book-safety-workers)
+continue. The qualification collector still requires its full input set.
 
 ### The benchmark in each cycle
 
