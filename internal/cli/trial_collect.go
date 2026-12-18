@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -36,6 +37,137 @@ type trialCollectConfig struct {
 type trialIdle struct{}
 
 func (trialIdle) Error() string { return "no forward trial is running" }
+
+// trialQuotes retains every fresh quote that arrived after a single decision
+// clock. Unavailable symbols are kept separate so one late symbol cannot
+// discard unrelated trial sleeves. A trial remains all-or-nothing.
+type trialQuotes struct {
+	Quotes      map[string]account.IncubationQuote
+	Unavailable map[string]string
+	After       time.Time
+	CheckedAt   time.Time
+}
+
+// fetchTrialQuotes retries only symbols still missing a post-decision quote.
+// CollectDailyRead retains each provider response, including unusable reads.
+// Unlike qualification collection, a late quote is a sleeve-level entry
+// failure: it must not prevent an independent trial from being considered.
+func fetchTrialQuotes(ctx context.Context, fetch quoteFetch, symbols []string, after time.Time) (trialQuotes, error) {
+	pending := slices.Compact(slices.Sorted(slices.Values(symbols)))
+	quotes := make(map[string]account.IncubationQuote, len(pending))
+	reasons := make(map[string]string, len(pending))
+	for attempt := range qualQuoteAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return trialQuotes{}, ctx.Err()
+			case <-time.After(time.Second):
+			}
+		}
+		page, _, err := latestPartialQuotes(ctx, fetch, pending)
+		if err != nil {
+			return trialQuotes{}, err
+		}
+		checkedAt := time.Now().UTC()
+		next := pending[:0]
+		for _, symbol := range pending {
+			quote, ok := page[symbol]
+			reason := "missing_quote"
+			if ok {
+				reason = trialQuoteAvailabilityReason(quote, after, checkedAt)
+			}
+			if reason == "" {
+				quotes[symbol] = quote
+				delete(reasons, symbol)
+				continue
+			}
+			reasons[symbol] = reason
+			next = append(next, symbol)
+		}
+		pending = next
+		if len(pending) == 0 {
+			return trialQuotes{Quotes: quotes, After: after, CheckedAt: checkedAt}, nil
+		}
+	}
+	unavailable := make(map[string]string, len(pending))
+	for _, symbol := range pending {
+		unavailable[symbol] = reasons[symbol]
+	}
+	return trialQuotes{Quotes: quotes, Unavailable: unavailable, After: after, CheckedAt: time.Now().UTC()}, nil
+}
+
+func trialQuoteAvailabilityReason(q account.IncubationQuote, after, checkedAt time.Time) string {
+	if q.OccurredAt.IsZero() || !q.OccurredAt.After(after) {
+		return "stale_quote"
+	}
+	bid, bidOK := new(big.Rat).SetString(q.Bid)
+	ask, askOK := new(big.Rat).SetString(q.Ask)
+	bidSize, bidSizeOK := new(big.Rat).SetString(q.BidQuantity)
+	askSize, askSizeOK := new(big.Rat).SetString(q.AskQuantity)
+	if !bidOK || !askOK || !bidSizeOK || !askSizeOK {
+		return "invalid_quote"
+	}
+	if bid.Sign() <= 0 || ask.Sign() <= 0 || bidSize.Sign() <= 0 || askSize.Sign() <= 0 {
+		return "nonpositive_quote"
+	}
+	if ask.Cmp(bid) < 0 {
+		return "crossed_quote"
+	}
+	if account.ValidateIncubationQuote(q, after, checkedAt) != nil {
+		return "invalid_quote"
+	}
+	return ""
+}
+
+func trialQuoteReason(t forwardtrial.Trial, quotes trialQuotes, benchmark string) string {
+	if reason := quotes.Unavailable[benchmark]; reason != "" {
+		return benchmark + "_" + reason
+	}
+	if q, ok := quotes.Quotes[benchmark]; !ok || trialQuoteAvailabilityReason(q, quotes.After, quotes.CheckedAt) != "" {
+		return benchmark + "_unavailable"
+	}
+	for _, symbol := range t.Symbols {
+		if reason := quotes.Unavailable[symbol]; reason != "" {
+			return symbol + "_" + reason
+		}
+		if q, ok := quotes.Quotes[symbol]; !ok || trialQuoteAvailabilityReason(q, quotes.After, quotes.CheckedAt) != "" {
+			return symbol + "_unavailable"
+		}
+	}
+	return ""
+}
+
+func trialsWithQuotes(trials []forwardtrial.Trial, quotes trialQuotes, benchmark string) ([]forwardtrial.Trial, map[string]string) {
+	eligible := make([]forwardtrial.Trial, 0, len(trials))
+	unavailable := map[string]string{}
+	for _, t := range trials {
+		if reason := trialQuoteReason(t, quotes, benchmark); reason != "" {
+			unavailable[t.ID] = reason
+			continue
+		}
+		eligible = append(eligible, t)
+	}
+	return eligible, unavailable
+}
+
+func unavailableActiveTrial(trials []forwardtrial.Trial, unavailable map[string]string, active map[string]bool) bool {
+	for _, t := range trials {
+		if active[t.SleeveID] && unavailable[t.ID] != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func trialQuotesFor(trials []forwardtrial.Trial, quotes map[string]account.IncubationQuote, benchmark string) map[string]account.IncubationQuote {
+	out := map[string]account.IncubationQuote{benchmark: quotes[benchmark]}
+	for _, t := range trials {
+		for _, symbol := range t.Symbols {
+			out[symbol] = quotes[symbol]
+		}
+	}
+	return out
+}
 
 // trial-collect (research loop step 4): build one cycle for every running
 // forward trial on a trial book, each trial its own sleeve, and stage it for
@@ -136,10 +268,11 @@ func collectTrialCycle(ctx context.Context, c trialCollectConfig, rec *service.T
 			return "", nil, err
 		}
 	}
-	active, err := account.ActiveSleeves(state)
+	held, err := account.ActiveSleeves(state)
 	if err != nil {
 		return "", nil, err
 	}
+	active := maps.Clone(held)
 	promoted, err := service.PromotedSleeves(state)
 	if err != nil {
 		return "", nil, err
@@ -262,8 +395,8 @@ func collectTrialCycle(ctx context.Context, c trialCollectConfig, rec *service.T
 		}
 	}
 
-	readQuotes := func(symbols []string, after time.Time) (map[string]account.IncubationQuote, error) {
-		return fetchQualQuotes(ctx, func(ctx context.Context, q alpaca.Query) (alpaca.Response, error) {
+	readQuotes := func(symbols []string, after time.Time) (trialQuotes, error) {
+		return fetchTrialQuotes(ctx, func(ctx context.Context, q alpaca.Query) (alpaca.Response, error) {
 			return reads.CollectDailyRead(ctx, readClient, q)
 		}, symbols, after)
 	}
@@ -302,10 +435,31 @@ func collectTrialCycle(ctx context.Context, c trialCollectConfig, rec *service.T
 	// The decision clock starts after every read the decision may use. Every
 	// quote must be newer than it, and the order must follow within a minute.
 	decidedAt := time.Now().UTC()
-	quotes, err := readQuotes(withSymbol(symbols, admit.BenchmarkAsset), decidedAt)
+	quoteRead, err := readQuotes(withSymbol(symbols, admit.BenchmarkAsset), decidedAt)
 	if err != nil {
 		return "", ids, qualMissed(err.Error())
 	}
+	cycleTrials := trials
+	selected, unavailable := trialsWithQuotes(cycleTrials, quoteRead, admit.BenchmarkAsset)
+	if len(unavailable) > 0 {
+		rec.Unavailable = unavailable
+	}
+	// A selected cycle cannot omit a sleeve with live exposure: the allocator
+	// would otherwise size new entries without a current mark. Protection is
+	// intentionally independent and continues through the safety worker.
+	if unavailableActiveTrial(cycleTrials, unavailable, held) {
+		return "", nil, qualMissed("active_quote_unavailable")
+	}
+	trials = selected
+	ids = ids[:0]
+	for _, t := range trials {
+		ids = append(ids, t.ID)
+	}
+	if len(trials) == 0 {
+		return "", ids, qualMissed("quotes_unavailable")
+	}
+	symbols = service.TrialSymbols(trials)
+	quotes := trialQuotesFor(trials, quoteRead.Quotes, admit.BenchmarkAsset)
 	executeAt := time.Now().UTC()
 	index, err := service.QualStockIndex(admit.BenchmarkAsset, benchBars, actions[admit.BenchmarkAsset], quotes[admit.BenchmarkAsset], decidedAt)
 	if err != nil {
@@ -360,7 +514,7 @@ func withSymbol(symbols []string, symbol string) []string {
 // freezes a sleeve's comparison on its first review, and skips a sleeve
 // already reviewed this New York day. A failed review costs that sleeve's
 // review, not the cycle; it returns each sleeve's result.
-func reviewTrialSleeves(ctx context.Context, store *storage.Postgres, c trialCollectConfig, state account.CappedState, trials []forwardtrial.Trial, grants map[string]*forward.Assessment, readQuotes func([]string, time.Time) (map[string]account.IncubationQuote, error), benchBars []storage.DailyBar, benchActions []marketdata.CorporateAction) map[string]string {
+func reviewTrialSleeves(ctx context.Context, store *storage.Postgres, c trialCollectConfig, state account.CappedState, trials []forwardtrial.Trial, grants map[string]*forward.Assessment, readQuotes func([]string, time.Time) (trialQuotes, error), benchBars []storage.DailyBar, benchActions []marketdata.CorporateAction) map[string]string {
 	out := map[string]string{}
 	today := service.NewYorkDay(time.Now())
 	var due []forwardtrial.Trial
@@ -393,7 +547,7 @@ func reviewTrialSleeves(ctx context.Context, store *storage.Postgres, c trialCol
 			symbols = withSymbol(symbols, s)
 		}
 	}
-	quotes, err := readQuotes(symbols, time.Now().UTC())
+	quoteRead, err := readQuotes(symbols, time.Now().UTC())
 	if err != nil {
 		for _, t := range due {
 			out[t.SleeveID] = "quotes: " + err.Error()
@@ -408,10 +562,14 @@ func reviewTrialSleeves(ctx context.Context, store *storage.Postgres, c trialCol
 	}
 	reviews := service.StrategyReviewService{Store: store}
 	for _, t := range due {
+		if reason := trialQuoteReason(t, quoteRead, admit.BenchmarkAsset); reason != "" {
+			out[t.SleeveID] = "quotes unavailable: " + reason
+			continue
+		}
 		at := time.Now().UTC()
-		own := map[string]account.IncubationQuote{admit.BenchmarkAsset: quotes[admit.BenchmarkAsset]}
+		own := map[string]account.IncubationQuote{admit.BenchmarkAsset: quoteRead.Quotes[admit.BenchmarkAsset]}
 		for _, s := range t.Symbols {
-			own[s] = quotes[s]
+			own[s] = quoteRead.Quotes[s]
 		}
 		in, raw, err := service.TrialReview(t.SleeveID, admit.BenchmarkAsset, own, benchBars, benchActions, service.LastReview(state, t.SleeveID), at)
 		if err == nil {

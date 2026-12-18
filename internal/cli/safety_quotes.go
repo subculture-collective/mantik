@@ -91,19 +91,27 @@ type safetyQuotes struct {
 // refresh reads every symbol's latest quote, keeps the original responses, and
 // replaces the quotes file. A failed read leaves the previous file to expire.
 func (s *safetyQuotes) refresh(ctx context.Context) error {
-	quotes, pages, err := latestQuotes(ctx, s.fetch, s.symbols)
+	quotes, pages, err := latestPartialQuotes(ctx, s.fetch, s.symbols)
 	if err != nil {
 		return err
-	}
-	for _, symbol := range s.symbols {
-		if _, ok := quotes[symbol]; !ok {
-			return fmt.Errorf("no quote for %s", symbol)
-		}
 	}
 	if err = s.retain(pages); err != nil {
 		return err
 	}
-	return replaceJSON(s.path, quotes)
+	if len(quotes) == 0 {
+		return errors.New("no usable quote records")
+	}
+	// Publish one atomic snapshot of this read alone. Never carry a missing
+	// symbol forward from an earlier page.
+	if err = replaceJSON(s.path, quotes); err != nil {
+		return err
+	}
+	for _, symbol := range s.symbols {
+		if _, ok := quotes[symbol]; !ok {
+			return fmt.Errorf("partial update, no quote for %s", symbol)
+		}
+	}
+	return nil
 }
 
 // retain appends responses that differ from the last ones kept. They are the

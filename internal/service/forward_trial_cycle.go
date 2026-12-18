@@ -181,6 +181,10 @@ type TrialCycleRecord struct {
 	BookID  string    `json:"book_id"`
 	CycleID string    `json:"cycle_id,omitempty"`
 	Trials  []string  `json:"trials,omitempty"`
+	// Unavailable records trials that remain in their forward window but could
+	// not join this cycle. Every symbol in a trial and the shared benchmark
+	// must have a fresh quote. An omission never creates a target or a sell.
+	Unavailable map[string]string `json:"unavailable,omitempty"`
 	// Assessed is each trial assessed before the cycle: its status and
 	// reason, or the error.
 	Assessed map[string]string `json:"assessed,omitempty"`

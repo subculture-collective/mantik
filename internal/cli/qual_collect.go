@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -481,6 +480,17 @@ type quoteFetch func(context.Context, alpaca.Query) (alpaca.Response, error)
 
 // latestQuotes reads each symbol's latest quote, ten symbols a request.
 func latestQuotes(ctx context.Context, fetch quoteFetch, symbols []string) (map[string]account.IncubationQuote, []alpaca.Response, error) {
+	return quotePages(ctx, fetch, symbols, false)
+}
+
+// latestPartialQuotes isolates unreadable symbols for safety and trial reads.
+// Qualification still requires a complete response. Transport, journal and
+// page errors fail the read in both paths.
+func latestPartialQuotes(ctx context.Context, fetch quoteFetch, symbols []string) (map[string]account.IncubationQuote, []alpaca.Response, error) {
+	return quotePages(ctx, fetch, symbols, true)
+}
+
+func quotePages(ctx context.Context, fetch quoteFetch, symbols []string, partial bool) (map[string]account.IncubationQuote, []alpaca.Response, error) {
 	symbols = slices.Clone(symbols)
 	slices.Sort(symbols)
 	quotes, pages := map[string]account.IncubationQuote{}, []alpaca.Response{}
@@ -489,11 +499,15 @@ func latestQuotes(ctx context.Context, fetch quoteFetch, symbols []string) (map[
 		if err != nil {
 			return nil, nil, fmt.Errorf("latest_quotes: %w", err)
 		}
-		page, err := parseQualQuotes(resp.Original, resp.ReceivedAt)
+		page, err := parseQualQuotes(resp.Original, resp.ReceivedAt, partial)
 		if err != nil {
 			return nil, nil, err
 		}
-		maps.Copy(quotes, page)
+		for _, symbol := range batch {
+			if q, ok := page[symbol]; ok {
+				quotes[symbol] = q
+			}
+		}
 		pages = append(pages, resp)
 	}
 	return quotes, pages, nil
@@ -521,26 +535,34 @@ func fetchQualQuotes(ctx context.Context, fetch quoteFetch, symbols []string, de
 	return nil, errors.New("stale_quote")
 }
 
-func parseQualQuotes(original string, receivedAt time.Time) (map[string]account.IncubationQuote, error) {
-	dec := json.NewDecoder(bytes.NewReader([]byte(original)))
-	dec.UseNumber()
+func parseQualQuotes(original string, receivedAt time.Time, partial bool) (map[string]account.IncubationQuote, error) {
 	var page struct {
-		Quotes map[string]struct {
+		Quotes map[string]json.RawMessage `json:"quotes"`
+	}
+	if err := json.Unmarshal([]byte(original), &page); err != nil {
+		return nil, fmt.Errorf("parse latest_quotes: %w", err)
+	}
+	out := map[string]account.IncubationQuote{}
+	hash := forward.SourceDigest([]byte(original))
+	for symbol, raw := range page.Quotes {
+		var q struct {
 			T  string      `json:"t"`
 			AP json.Number `json:"ap"`
 			AS json.Number `json:"as"`
 			BP json.Number `json:"bp"`
 			BS json.Number `json:"bs"`
-		} `json:"quotes"`
-	}
-	if err := dec.Decode(&page); err != nil {
-		return nil, fmt.Errorf("parse latest_quotes: %w", err)
-	}
-	out := map[string]account.IncubationQuote{}
-	hash := forward.SourceDigest([]byte(original))
-	for symbol, q := range page.Quotes {
+		}
+		if err := json.Unmarshal(raw, &q); err != nil {
+			if partial {
+				continue
+			}
+			return nil, fmt.Errorf("parse latest_quotes: %w", err)
+		}
 		occurred, err := time.Parse(time.RFC3339Nano, q.T)
 		if err != nil {
+			if partial {
+				continue
+			}
 			return nil, fmt.Errorf("quote %s timestamp: %w", symbol, err)
 		}
 		out[symbol] = account.IncubationQuote{

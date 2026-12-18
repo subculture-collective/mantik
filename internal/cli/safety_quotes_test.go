@@ -74,3 +74,24 @@ func TestSafetyQuotesFeedTheSupervisor(t *testing.T) {
 		t.Fatal("missing quote accepted", err)
 	}
 }
+
+func TestPartialSafetyPageKeepsOriginalEvidence(t *testing.T) {
+	now := time.Now().UTC()
+	root := t.TempDir()
+	s := safetyQuotes{symbols: []string{"MSFT", "REGN", "BWET", "CRM"}, path: filepath.Join(root, "quotes.json"), journal: root}
+	body := fmt.Sprintf(`{"quotes":{"MSFT":{"t":%q,"ap":110,"bp":109,"as":1,"bs":1},"REGN":{"t":"invalid"},"BWET":{"ap":"invalid"}}}`, now.Add(-time.Second).Format(time.RFC3339Nano))
+	s.fetch = func(context.Context, alpaca.Query) (alpaca.Response, error) {
+		return alpaca.Response{Original: body, SHA256: alpaca.Digest(body), ReceivedAt: now}, nil
+	}
+	ctx := context.Background()
+	if err := s.refresh(ctx); err == nil || !strings.Contains(err.Error(), "partial update") {
+		t.Fatal(err)
+	}
+	got, err := incubationSafetyFile(s.path).Quotes(ctx, []string{"MSFT"}, now)
+	if err != nil || len(got) != 1 || got["MSFT"].Bid != "109" || got["MSFT"].SourceSHA256 != alpaca.Digest(body) {
+		t.Fatal(got, err)
+	}
+	if _, _, err := latestQuotes(ctx, s.fetch, s.symbols); err == nil {
+		t.Fatal("malformed page accepted for qualification")
+	}
+}
