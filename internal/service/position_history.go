@@ -265,6 +265,10 @@ func reviewTrace(h pr.History, source outcomeSource, a portfolio.Allocation, at 
 	for i, r := range h.Records[1:] {
 		count += len(r.Effects)
 		for _, f := range r.Effects {
+			if f.Settlement {
+				trace.add("Settlement", f.At, HistoryFact{"Settled", qty(r.Position.Settled)}, HistoryFact{"Source SHA256", historyID(f.Source)})
+				continue
+			}
 			kind := "Exit fill"
 			if f.Terminal {
 				kind = "Exit order ended"
@@ -299,7 +303,7 @@ func reviewTrace(h pr.History, source outcomeSource, a portfolio.Allocation, at 
 		fact("Outcome", "No reviewed fills")
 		return trace, nil
 	}
-	open := pos.Entered - pos.Exited
+	open := pos.Open()
 	trace.State = "Open"
 	if open == 0 {
 		trace.State = "Closed"
@@ -309,6 +313,11 @@ func reviewTrace(h pr.History, source outcomeSource, a portfolio.Allocation, at 
 	fact("Entered / exited", qty(pos.Entered)+" / "+qty(pos.Exited))
 	fact("Open at review", qty(open))
 	fact("Pending exit", qty(pos.PendingExit))
+	if pos.Settled > 0 {
+		trace.State = "Settled"
+		fact("Settled", qty(pos.Settled))
+		return trace, nil
+	}
 	if !last.NextReview.IsZero() {
 		fact("Next review", historyTime(last.NextReview))
 	}
@@ -353,7 +362,7 @@ func (t *PositionTrace) addReview(seq int, r pr.Record, qty func(int64) string) 
 	if s := r.Tick.Signal; s.ID != "" {
 		t.add("Signal", s.ObservedAt, HistoryFact{"Source", historyID(s.ID)}, HistoryFact{"Available", historyTime(s.AvailableAt)}, HistoryFact{"State", s.State})
 	}
-	facts := []HistoryFact{{"Action", string(r.Result.Action)}, {"Reason", r.Result.Reason}, {"Open", qty(r.Position.Entered - r.Position.Exited)}, {"Pending exit", qty(r.Position.PendingExit)}}
+	facts := []HistoryFact{{"Action", string(r.Result.Action)}, {"Reason", r.Result.Reason}, {"Open", qty(r.Position.Open())}, {"Pending exit", qty(r.Position.PendingExit)}}
 	if r.Result.Protection != "" {
 		facts = append(facts, HistoryFact{"Protection", string(r.Result.Protection)})
 	}

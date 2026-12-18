@@ -220,7 +220,8 @@ history**. Filter by opportunity. Each row opens one retained record and
 shows the same plan and last reviewed outcome. Times in the detail are UTC.
 Match an exit request to a fill or order ending by its order reference.
 A request records intent only. An order ending releases unfilled quantity.
-Only fills change the reviewed position.
+Only fills and official settlements change the reviewed position. A settled
+position shows zero open contracts and links the settlement to its source hash.
 
 The service reads both native journals and replays finalized reviews through
 the read time. A partial exit shows net realized on the sold quantity, fees

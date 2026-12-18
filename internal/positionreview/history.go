@@ -225,7 +225,7 @@ func (s *projection) step(b Binding, seq int, last time.Time, t Tick, effects []
 			return Record{}, err
 		}
 	}
-	if s.Entered == 0 || s.Entered == s.Exited+s.Settled && (t.Bid != (Quote{}) || t.Signal != (Signal{})) {
+	if s.Entered == 0 || s.Open() == 0 && (t.Bid != (Quote{}) || t.Signal != (Signal{})) {
 		return Record{}, ErrHistory
 	}
 	if err := s.observe(b.Plan, t); err != nil {
@@ -241,7 +241,7 @@ func (s *projection) step(b Binding, seq int, last time.Time, t Tick, effects []
 		s.pending[id] = r.Request
 		s.PendingExit += q
 	}
-	if s.Entered > s.Exited+s.Settled && s.Triggered == "" {
+	if s.Open() > 0 && s.Triggered == "" {
 		r.NextReview = b.Plan.ExitBy
 		if h := b.Plan.MaxHolding; h > 0 && s.FirstFillAt.Add(h).Before(r.NextReview) {
 			r.NextReview = s.FirstFillAt.Add(h)

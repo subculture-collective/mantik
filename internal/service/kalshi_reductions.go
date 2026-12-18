@@ -71,7 +71,7 @@ func DeliverKalshiReductions(ctx context.Context, store KalshiReductionStore, b 
 			}
 		}
 	}
-	held := pos.Entered - pos.Exited - pos.Settled
+	held := pos.Open()
 	if held == 0 {
 		return h, nil
 	}

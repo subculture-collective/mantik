@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -235,6 +236,10 @@ func TestKalshiReductionSettlement(t *testing.T) {
 				if r.Position.Settled != 2 || r.Position.Exited != 0 || r.Position.PendingExit != 0 || !r.NextReview.IsZero() || r.Request.ID != "" || len(r.Effects) != 1 || !r.Effects[0].Settlement || r.Effects[0].Source != result.SHA256 {
 					t.Fatal(r)
 				}
+			}
+			view, err := readPositionHistory(ctx, s, s, overviewEvidence{Binding: s.b}, at)
+			if err != nil || len(view.Positions) != 1 || view.Positions[0].State != "Settled" || !slices.Contains(view.Positions[0].Summary, HistoryFact{"Open at review", "0 contracts"}) {
+				t.Fatal(view, err)
 			}
 			report := s.reductionBook(t).Report().Sleeves[0].Report
 			if len(report.Fills) != 1 || report.PayoutMicros != 2000000 {
