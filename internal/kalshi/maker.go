@@ -35,6 +35,13 @@ func (p MakerPolicy) valid() bool {
 // a fill: snapshots alone provide neither queue position nor resting executions.
 // ReservedMicros includes a conservative taker-fee bound even for maker pricing.
 type MakerIntent struct {
+	// Funded entries retain their original recipe identity and price floor.
+	// Ordinary recipe and historical journals omit these fields.
+	PortfolioApproval                                       string `json:",omitempty"`
+	RecipeOrderID                                           string `json:",omitempty"`
+	MinPriceMicros                                          int64  `json:",omitempty"`
+	EventTicker                                             string `json:",omitempty"`
+	CloseTime                                               string `json:",omitempty"`
 	MarketSHA256, EventSHA256                               string
 	CalibrationSHA256                                       string
 	Order                                                   SimOrder

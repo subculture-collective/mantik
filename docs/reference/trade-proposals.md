@@ -36,6 +36,8 @@ the [capital distributor](portfolio-gates-and-risk.md) and cent prices.
 The separate [whole-share fill simulator](paper-fill-method.md) cannot
 accept fractional orders. The allocator must check minimum order value
 and broker eligibility before funding.
+A [post-only Kalshi proposal](kalshi-portfolio-routing.md) uses
+`MaxPriceMicros` as its bid. It must stay strictly below the ask.
 The entire request must fit at the displayed ask. This check does not
 simulate fees, slippage, partial fills or later liquidity.
 
@@ -55,7 +57,7 @@ The check records these rules for later review and cannot enforce an exit.
 
 | Status | Meaning |
 | --- | --- |
-| `eligible` | `actionable` means the ask is within both inclusive bounds and every check passed. |
+| `eligible` | `actionable` requires an ask within both inclusive bounds or a valid post-only bid, plus all other checks. |
 | `expired` | `entry_expired` applies at the exact deadline and later, even with a fresh quote. |
 | `rejected` | The proposal or evidence conflicts with the rules. Examples include `unsupported_side`, `invalid_exit_plan`, `evidence_identity_conflict`, `thesis_invalidated` and `price_outside_bounds`. |
 | `unavailable` | The check lacks usable inputs. Examples include `future_evidence`, `stale_quote`, `market_unavailable` and `insufficient_depth`. |

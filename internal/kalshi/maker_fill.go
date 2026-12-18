@@ -328,6 +328,10 @@ func makerFillFor(ctx context.Context, store CycleStore, q MakerIntent, now time
 			break
 		}
 	}
+	if q.PortfolioApproval != "" && (market.EventTicker != q.EventTicker || market.CloseTime != q.CloseTime ||
+		simHash(market.Original) != market.SHA256 || simHash(market.SeriesOriginal) != market.SeriesSHA256 || checkMarketPage(market) != nil) {
+		return nil, "funded_market_changed", nil
+	}
 	if market.Ticker == "" {
 		return nil, "fill_evidence_unavailable", nil
 	}
@@ -390,6 +394,9 @@ func (b *NotionalBook) applyMakerFill(f MakerFill) (MakerFill, error) {
 	reserve := int64(0)
 	if after := remaining - f.Contracts; after > 0 {
 		reserve = ceilRat(big.NewRat(q.ReservedMicros*after, remaining))
+	}
+	if q.PortfolioApproval != "" && f.Contracts*limit+fee > q.ReservedMicros-reserve {
+		return f, errors.New("maker fill exceeds funded Kalshi reserve")
 	}
 	if b.cash+delta < b.pendingMakerMicros()-q.ReservedMicros+reserve || b.cash+delta > 1000000000000000 {
 		return f, errors.New("insufficient notional cash or balance bound")

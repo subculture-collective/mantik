@@ -124,10 +124,11 @@ other holdings when needed by that check. A refusal records `Deferred`
 without adding pending quantity. A fresh event can retry protection.
 
 For Kalshi, the service replays the paper book and checks the selected
-sleeve's owned contracts with the simulator's sale guard. This path uses
-takers. An execution ends the unfilled balance even when it filled no
-contracts. A resting maker, complementary outcome or settlement cannot
-stand in for a taker fill.
+sleeve's owned contracts with the simulator's sale guard. Taker execution
+ends the unfilled balance even when it filled no contracts. For a
+[funded maker entry](kalshi-portfolio-routing.md), only a matched print
+recorded by the simulator adds inventory. A resting intent, complementary
+outcome or settlement cannot stand in for a fill. Exits use takers.
 
 A new price may lead to `request_allocation` with zero units. Any new
 exposure needs a separate approved entry. Closure cannot reopen the

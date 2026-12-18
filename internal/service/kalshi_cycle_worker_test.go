@@ -51,7 +51,10 @@ func cycleHash(raw string) string {
 
 // recordLongshotMarket stores a New York high-temperature market whose YES
 // ask is 5 cents, so the default longshot recipe buys NO.
-func recordLongshotMarket(t *testing.T, s *cycleStore, at time.Time) {
+func recordLongshotMarket(t *testing.T, s interface {
+	RecordKalshiData(context.Context, []storage.KalshiMarket, []storage.KalshiOrderBook) (storage.KalshiReceipt, error)
+	RecordKalshiEvents(context.Context, []storage.KalshiEvent) (storage.KalshiEventReceipt, error)
+}, at time.Time) {
 	t.Helper()
 	ctx := context.Background()
 	series := `{"series":{"ticker":"KXHIGHNY","category":"Climate and Weather","fee_type":"quadratic","fee_multiplier":1,"settlement_sources":[{"name":"NWS","url":"https://www.weather.gov/"}]}}`

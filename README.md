@@ -140,6 +140,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   resumes one, and adds a rehearsal sleeve that runs a recipe.
   `serve --kalshi-cycle` runs each sleeve's recipe every 15 minutes under its
   safety checks, with taker fills, expiry and settlement, and no model.
+  The opt-in [portfolio simulation](docs/reference/kalshi-portfolio-routing.md)
+  can fund a single maker or taker entry on a recipe-free sleeve.
+  No worker invokes this route.
   The terminal app's Kalshi tab and the `/v1/kalshi/` routes show the markets,
   forecasts, calibration, book by sleeve and arbitrage log, apart from the stock
   portfolio and the SPY comparison.

@@ -46,7 +46,9 @@ cannot displace a fresh one.
 
 ## Sizing and reasons
 
-Each entry takes up to its request at the checked ask. The smallest remaining
+Each entry takes up to its request at the checked ask. A
+[post-only Kalshi entry](kalshi-portfolio-routing.md) uses its lower bid
+for sizing and shares the same displayed depth cap. The smallest remaining
 limit controls sizing. These limits include the shared budget after reserve,
 available venue cash, venue cap, remaining risk, strategy, instrument and
 every applicable group. The planner charges the full possible loss of the

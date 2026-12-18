@@ -202,23 +202,8 @@ func (b *NotionalBook) execute(ctx context.Context, store SimulationStore, o Sim
 	if market == nil || market.ObservedAt.IsZero() || simHash(market.Original) != market.SHA256 || simHash(market.SeriesOriginal) != market.SeriesSHA256 || !slices.Contains([]string{"active", "open"}, market.Status) {
 		return nil, errors.New("no known open market")
 	}
-	var page struct {
-		Markets []Market `json:"markets"`
-	}
-	if json.Unmarshal([]byte(market.Original), &page) != nil {
-		return nil, errors.New("invalid market page")
-	}
-	matches := 0
-	for _, raw := range page.Markets {
-		if raw.Ticker == o.MarketTicker {
-			matches++
-			if raw.EventTicker != market.EventTicker || raw.Status != market.Status || raw.CloseTime != market.CloseTime {
-				return nil, errors.New("normalized market differs from raw source")
-			}
-		}
-	}
-	if matches != 1 {
-		return nil, errors.New("market must occur exactly once in retained page")
+	if err := checkMarketPage(*market); err != nil {
+		return nil, err
 	}
 	multiplier, e := simulationFee(*market, event, at)
 	if e != nil {
@@ -348,6 +333,13 @@ func (b *NotionalBook) execute(ctx context.Context, store SimulationStore, o Sim
 		remaining -= qty
 		used[l.key] += qty
 		fills = append(fills, SimFill{o.ID, o.MarketTicker, o.Side, o.Action, qty, l.price, fee, book.ObservedAt, book.SHA256, market.SeriesSHA256 + "/" + event.SHA256, false})
+	}
+	if q := b.makers[o.ID]; q.PortfolioApproval != "" {
+		if market.EventTicker != q.EventTicker || market.CloseTime != q.CloseTime ||
+			!at.Before(q.ExpiresAt) || totalFees > q.FeeBoundMicros || -delta > q.ReservedMicros ||
+			len(fills) > 0 && fills[0].PriceMicros < q.MinPriceMicros {
+			return nil, errors.New("execution outside funded Kalshi terms")
+		}
 	}
 	if b.cash+delta < b.pendingMakerMicros() || b.cash+delta > 1000000000000000 {
 		return nil, errors.New("insufficient notional cash or balance bound")
@@ -647,4 +639,26 @@ func validateOfficialSettlement(r storage.KalshiWeatherSettlement) error {
 // coversSale is shared by simulation, replay and prospective reductions.
 func (b *NotionalBook) coversSale(key string, quantity int64) bool {
 	return quantity > 0 && b.positions[key] >= quantity
+}
+
+func checkMarketPage(market storage.KalshiMarket) error {
+	var page struct {
+		Markets []Market `json:"markets"`
+	}
+	if json.Unmarshal([]byte(market.Original), &page) != nil {
+		return errors.New("invalid market page")
+	}
+	matches := 0
+	for _, raw := range page.Markets {
+		if raw.Ticker == market.Ticker {
+			matches++
+			if raw.EventTicker != market.EventTicker || raw.Status != market.Status || raw.CloseTime != market.CloseTime {
+				return errors.New("normalized market differs from raw source")
+			}
+		}
+	}
+	if matches != 1 {
+		return errors.New("market must occur exactly once in retained page")
+	}
+	return nil
 }

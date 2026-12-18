@@ -277,6 +277,9 @@ func (d *Allocation) size(caps []*limit, depth *big.Int, fractional bool) {
 		room = min(room, c.left)
 	}
 	ask := big.NewInt(d.Check.Quote.AskMicros)
+	if d.Check.Proposal.PostOnly {
+		ask.SetInt64(d.Check.Proposal.MaxPriceMicros)
+	}
 	request := quantityNanos(d.Check.Proposal.Quantity)
 	q := request
 	if depth.Cmp(big.NewInt(q)) < 0 {

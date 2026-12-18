@@ -60,6 +60,9 @@ func (q Quantity) valid(venue string) bool {
 // Proposal requests shares or whole contracts within inclusive price bounds.
 // Prices are USD millionths per unit. Entry expires at ExpiresAt.
 type Proposal struct {
+	// PostOnly is a Kalshi bid at MaxPriceMicros. The displayed ask
+	// remains market evidence and cannot be taken by this order.
+	PostOnly       bool `json:",omitempty"`
 	Version        string
 	Opportunity    Opportunity
 	EvidenceID     string
@@ -179,7 +182,9 @@ func Evaluate(at time.Time, p Proposal, e Evidence, q Quote) Decision {
 		return result(Unavailable, "invalid_quote")
 	case q.BidMicros <= p.Plan.InvalidateAtMicros:
 		return result(Rejected, "thesis_invalidated")
-	case q.AskMicros < p.MinPriceMicros || q.AskMicros > p.MaxPriceMicros:
+	case p.PostOnly && (m.Venue != KalshiSim || p.MaxPriceMicros >= q.AskMicros):
+		return result(Rejected, "invalid_post_only_bid")
+	case !p.PostOnly && (q.AskMicros < p.MinPriceMicros || q.AskMicros > p.MaxPriceMicros):
 		return result(Rejected, "price_outside_bounds")
 	case q.AskQuantity < p.Quantity.Units || (q.AskQuantity == p.Quantity.Units && p.Quantity.Nanos > 0):
 		return result(Unavailable, "insufficient_depth")

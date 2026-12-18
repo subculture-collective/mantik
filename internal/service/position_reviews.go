@@ -211,13 +211,30 @@ func kalshiEffects(h pr.History, k *kalshi.PaperBook, log storage.KalshiBookLog,
 			exits[r.Request.ID] = r.Request
 		}
 	}
-	opened := false
+	opened, resting := false, false
 	for _, c := range log.Commands {
 		if c.Kind == storage.KalshiBookOpen && c.Sleeve == b.Sleeve && !c.At.After(b.Decision.At) {
 			opened = true
 		}
 		if c.At.After(at) {
 			return nil, pr.ErrHistory
+		}
+		if resting && c.Kind == storage.KalshiBookFill && c.Sleeve == b.Sleeve {
+			var row struct {
+				Fill *kalshi.MakerFill `json:"maker_fill"`
+			}
+			if err := json.Unmarshal(c.Payload, &row); err != nil {
+				return nil, err
+			}
+			if f := row.Fill; f != nil && f.OrderID == b.EntryID() {
+				if !b.Decision.Proposal.PostOnly || f.NettedContracts != 0 || len(f.Prints) == 0 {
+					return nil, pr.ErrHistory
+				}
+				// A cycle may first observe an eligible print after expiry.
+				print := f.Prints[len(f.Prints)-1]
+				effects = append(effects, pr.Effect{ID: fmt.Sprintf("%s/print/%d", f.OrderID, c.Seq), OrderID: f.OrderID, Source: print.PageSHA256, Quantity: f.Contracts, At: print.CreatedAt, AvailableAt: f.At})
+			}
+			continue
 		}
 		if c.Kind != storage.KalshiBookOrder || c.Sleeve != b.Sleeve {
 			continue
@@ -234,8 +251,19 @@ func kalshiEffects(h pr.History, k *kalshi.PaperBook, log storage.KalshiBookLog,
 		if !exit && id != b.EntryID() {
 			continue
 		}
+		if q := payload.Maker; q != nil {
+			o, p := q.Order, b.Decision.Proposal
+			limit, err := kalshi.DollarsMicros(o.Limit)
+			if err != nil || exit || resting || len(h.Records) == 0 || q.PortfolioApproval == "" || q.BookSHA256 != b.Decision.Quote.ID ||
+				q.PostOnly != p.PostOnly || o.MarketTicker != m.Instrument || o.Side != m.Side || o.Action != "buy" || o.Contracts != p.Quantity.Units ||
+				!entryTerms(b, o.At, limit) || limit != p.MaxPriceMicros || !q.ExpiresAt.Equal(p.ExpiresAt) {
+				return nil, pr.ErrHistory
+			}
+			resting = true
+			continue
+		}
 		o, done, fills, ok := k.TakerExecution(b.Sleeve, id)
-		if !ok || payload.Maker != nil || !done.Truncate(time.Microsecond).Equal(c.At) {
+		if !ok || !exit && b.Decision.Proposal.PostOnly || !done.Truncate(time.Microsecond).Equal(c.At) {
 			return nil, pr.ErrHistory
 		}
 		limit, err := kalshi.DollarsMicros(o.Limit)
