@@ -198,10 +198,12 @@ there is no migration in this change.
 `"account_balance"` sizes a cash book from its paper account's equity, read
 at each cycle and recorded in the rebalance so replay sizes from the same
 number. Sizing uses the lower of the reading and the ledger's equity; a cycle
-without a reading may only hold or exit. The book takes no deposits, leverage,
+without a reading may only hold or exit. The book takes no scheduled deposits, leverage,
 financing or borrowing. By default the account belongs to that one book.
 An explicit [shared paper allocation](../runbooks/portfolio-service.md#share-an-alpaca-paper-account)
-can instead use a fixed slice of a scheduled cash account. That child
+can instead use a slice of a scheduled cash account. An unused child may
+record one increase in allocated cash as its first ledger event. Replay
+counts it as funding and leaves the opening balance intact. That child
 cannot rebalance against the full broker equity. Forward trials still
 require their own account. See
 [forward trials](forward-trials.md#funding-from-the-account-balance).

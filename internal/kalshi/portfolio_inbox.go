@@ -34,8 +34,17 @@ func PortfolioLongshotRecipe(singleContract bool) (*LongshotRecipe, error) {
 	if !singleContract {
 		return DefaultLongshotRecipe()
 	}
+	return SizedPortfolioLongshot(1)
+}
+
+// SizedPortfolioLongshot binds the requested ceiling into the immutable
+// identity before book risk checks. Never resize a historical intent.
+func SizedPortfolioLongshot(contracts int64) (*LongshotRecipe, error) {
 	params := DefaultLongshotParameters()
-	params.MaxContracts = 1
+	if contracts < 1 || contracts > params.MaxContracts {
+		return nil, errors.New("invalid portfolio contract ceiling")
+	}
+	params.MaxContracts = contracts
 	return NewLongshotRecipe(params, RecipeScope{Series: WeatherSeries(WeatherModelVersion)}, DefaultLongshotSafety(), ProspectiveKalshiEventEvaluation())
 }
 

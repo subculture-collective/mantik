@@ -60,9 +60,20 @@ Existing books retain their original funding terms.
 
 Only a scheduled cash book outside forward trials can serve as parent.
 One account can have at most one parent and one child. The child can
-reserve portfolio entries and covered exits. It cannot add deposits or
-run a second rebalance. A symbol previously reserved by one of the books
+reserve portfolio entries and covered exits. It cannot take scheduled deposits
+or run a second rebalance. A symbol previously reserved by one of the books
 is unavailable for new purchases by the other.
+
+To enlarge an unused slice, pause entry, reconcile the books and verify
+the broker can cover both ledgers at the proposed balance. Check for
+outstanding claims and orders. Deploy readers that support the allocation
+event first. With an empty child at version zero, construct
+`account.SharedAllocation` from the original config, approved total in USD
+millionths and current UTC time. Apply that exact command at version zero
+through `ApplyCappedBook`. Read back the event and settled balance before
+arming a new policy. If the write is ambiguous, inspect the ledger first.
+Never issue a second increase or downgrade to a reader that predates this
+event. To pause, withdraw entry permission and leave protection running.
 
 Before staging and again just before a purchase, the supervisor compares
 the combined long positions with the paper broker. It requires no other
@@ -153,6 +164,14 @@ Retain the approved file privately with the session record.
      and confirm the schedule matches before granting entry. The default
      recipe keeps its ten-contract maximum. Changing the option cannot
      resize an old intent or authorize it under a different identity.
+
+     For an intermediate ceiling, leave `SingleContract` false, set
+     `Discovery.Kalshi.MaxContracts` from 1 to 10 and pin the corresponding
+     `kalshi.SizedPortfolioLongshot` identity. Zero keeps the existing
+     recipe selection. For example, a fresh $100 simulator has $5 of
+     aggregate exposure capacity. Five contracts fit before fees if the
+     full reserve also fits. Holdings and resting orders consume capacity.
+     Protection replays each position with its original recipe.
 
      The simulator checks the original request before portfolio allocation.
      On a $25 book its 5% limit is $1.25. Each buy consumes at least $1 per

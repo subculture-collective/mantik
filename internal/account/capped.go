@@ -170,9 +170,9 @@ const OwnerReceipts = "owner_receipts"
 
 // BalanceFunded sizes from the paper account's equity, read at each cycle and
 // recorded in the rebalance (allocation.AccountBalance), instead of a fixed
-// opening amount and deposits. The book must be the account's only book: a
-// cash book with no deposits. OpeningCash is the account's cash when the book
-// opens; the ledger still bounds every order with its own cash, and sizing
+// opening amount and deposits. A shared cash slice can record a single
+// SharedAllocation before use. It never takes scheduled deposits.
+// The ledger bounds every order with its own cash, and sizing
 // uses the lower of the reading and the ledger's equity. It never reads
 // buying power or margin.
 const BalanceFunded = "account_balance"
@@ -446,7 +446,11 @@ func replay(s CappedState) (*bookReplay, error) {
 			if e != nil {
 				return nil, e
 			}
-			match := false
+			// A shared child may allocate additional existing cash exactly
+			// once, before its first observation or order. Keep the event in
+			// financial replay without counting it as a scheduled deposit.
+			shared := s.Config.SharedParent != "" && version == 1 && validSharedAllocation(s.Config, c)
+			match := shared
 			for _, d := range due {
 				if d.ID == c.ID && d.Amount == c.Amount && (d.EffectiveAt.Equal(c.EffectiveAt) || c.OwnerAction != nil && !c.EffectiveAt.Before(d.EffectiveAt) && !c.EffectiveAt.After(c.At)) {
 					match = true
@@ -459,7 +463,9 @@ func replay(s CappedState) (*bookReplay, error) {
 			if err := rebuildFinancial(r, s.Config, financialEvents, c.At); err != nil {
 				return nil, err
 			}
-			r.deposits++
+			if !shared {
+				r.deposits++
+			}
 		case "risk_checkpoint":
 			if err := validateRiskCheckpoint(c); err != nil {
 				return nil, err
@@ -704,6 +710,8 @@ func ApplyCappedCommand(s CappedState, c BookCommand) (CappedState, error) {
 // reservation forms below and its normal reconciliation and protection events.
 func sharedBookCommand(c BookCommand) bool {
 	switch c.Kind {
+	case "deposit":
+		return strings.HasPrefix(c.ID, "shared-")
 	case "risk_observe", "bind", "reject", "fill", "release", "halt", "risk_control":
 		return true
 	case "reserve":

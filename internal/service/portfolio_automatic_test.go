@@ -103,23 +103,33 @@ func (s *automaticWeatherStore) KalshiWeatherPredictions(context.Context, time.T
 }
 
 func TestNativeAutomaticMaker(t *testing.T) {
-	t.Run("default", func(t *testing.T) { nativeAutomaticMaker(t, false) })
-	t.Run("small book", func(t *testing.T) { nativeAutomaticMaker(t, true) })
+	t.Run("proportional book", func(t *testing.T) { nativeAutomaticMaker(t, false, 5) })
+	t.Run("default", func(t *testing.T) { nativeAutomaticMaker(t, false, 0) })
+	t.Run("small book", func(t *testing.T) { nativeAutomaticMaker(t, true, 0) })
 }
 
-func nativeAutomaticMaker(t *testing.T, single bool) {
+func nativeAutomaticMaker(t *testing.T, single bool, contracts int64) {
 	ctx := t.Context()
 	store := &automaticWeatherStore{cycleStore: &cycleStore{Memory: storage.NewMemory()}}
 	initial, sleeve := int64(100_000_000), int64(1_000_000)
 	if single {
 		initial, sleeve = 25_000_000, 25_000_000
 	}
+	if contracts != 0 {
+		sleeve = initial
+	}
 	b, at := reservationFixtureWithCapital(t, store, initial, sleeve)
 	b.Budget.StockLimitMicros = 0
 	recordLongshotMarket(t, store, at)
 	k := routeReview(t, store, b, at, "taker", 1_000_000)
 	s := PortfolioSchedule{Binding: b, Policy: k.Policy, Interval: time.Second, Protect: true, Start: at, End: at.Add(time.Minute)}
-	version, err := kalshi.PortfolioLongshotRecipe(single)
+	entryLimit := int64(1_000_000)
+	if contracts != 0 {
+		entryLimit = 5_000_000
+		s.Policy.RemainingRiskMicros = entryLimit
+	}
+	rule := KalshiDiscoveryRule{SingleContract: single, MaxContracts: contracts}
+	version, err := rule.recipe()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +137,11 @@ func nativeAutomaticMaker(t *testing.T, single bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Discovery = &PortfolioDiscovery{Kalshi: &KalshiDiscoveryRule{SingleContract: single, ModelVersion: kalshi.WeatherModelVersion, Basis: "test", MaxForecastAge: time.Hour, UncertaintyBPS: 50, ExtraFeeMicros: 100}}
+	s.Discovery = &PortfolioDiscovery{Kalshi: &KalshiDiscoveryRule{SingleContract: single, MaxContracts: contracts, ModelVersion: kalshi.WeatherModelVersion, Basis: "test", MaxForecastAge: time.Hour, UncertaintyBPS: 50, ExtraFeeMicros: 100}}
 	s.AutoDispatch = true
 	s.Reevaluate = true
-	policy := StandingPolicy{Schedule: s, MaxSessionMicros: 1_000_000, Strategies: map[string]StandingRule{
-		kalshi.LongshotRecipeName: {StrategyVersion: id, Sleeve: b.KalshiSleeveID, PlanVersion: "maker-v1", MinNetEdgeBPS: 1, MaxEntryMicros: 1_000_000, MaxHolding: time.Hour},
+	policy := StandingPolicy{Schedule: s, MaxSessionMicros: entryLimit, Strategies: map[string]StandingRule{
+		kalshi.LongshotRecipeName: {StrategyVersion: id, Sleeve: b.KalshiSleeveID, PlanVersion: "maker-v1", MinNetEdgeBPS: 1, MaxEntryMicros: entryLimit, MaxHolding: time.Hour},
 	}}
 	w, err := NewStandingPortfolioRuntime(s, nil, nil, func() (StandingPolicy, error) { return policy, nil })
 	if err != nil {
@@ -163,10 +173,10 @@ func nativeAutomaticMaker(t *testing.T, single bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if single {
+	if single || contracts != 0 {
 		proposal := r.Inputs[0].Signal.Proposal
-		if proposal.Opportunity.StrategyVersion != id || proposal.Quantity.Units != 1 {
-			t.Fatal("single-contract order lost its original identity or quantity")
+		if proposal.Opportunity.StrategyVersion != id || proposal.Quantity.Units != max(1, contracts) || retainedLongshot(id) == nil {
+			t.Fatal("order lost its original identity or quantity")
 		}
 		thesis, ok, err := version.PortfolioThesis(ctx, store, book, b.KalshiSleeveID, k.Decision.Subject, "no", at)
 		if err != nil || !ok || thesis.RecipeID != id {
@@ -226,5 +236,19 @@ func TestPortfolioOriginalIntentBookCap(t *testing.T) {
 				t.Fatal("recipe substitution", i.Problem)
 			}
 		}
+	}
+}
+
+func TestLongshotCeilingValidation(t *testing.T) {
+	for _, n := range []int64{-1, 11} {
+		if _, err := kalshi.SizedPortfolioLongshot(n); err == nil {
+			t.Fatal(n)
+		}
+	}
+	if _, err := (KalshiDiscoveryRule{SingleContract: true, MaxContracts: 5}).recipe(); err == nil {
+		t.Fatal("ambiguous ceiling")
+	}
+	if retainedLongshot("other") != nil {
+		t.Fatal("unknown identity")
 	}
 }

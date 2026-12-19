@@ -102,6 +102,9 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   [stock account rules](docs/reference/account-compliance.md) and
   [settlement checks](docs/reference/settlement-reconciliation.md) restrict
   new entries. The dashboard separates broker balances from managed funds.
+  A [shared cash book](docs/runbooks/portfolio-service.md#share-an-alpaca-paper-account)
+  can record one allocation increase before trading. The simulator can pin
+  a contract ceiling to fit the approved book.
 - **Paper stock orders**: the separate [Alpaca paper adapter](docs/reference/alpaca-paper.md)
   submits once per durable client ID, recovers ambiguous submissions, retains
   raw fills and reports account-position differences. The

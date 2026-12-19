@@ -100,11 +100,15 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			if store.shared {
 				qty, cash = "0.189390000", "10000"
 			}
+			equity := "396"
+			if mode == "managed" {
+				qty, equity = "0.252525000", "10000"
+			}
 			var posts atomic.Int32
 			fixture := stockFixtureWithBroker(t, store, func(f *stockFixture, w http.ResponseWriter, r *http.Request) bool {
 				switch r.URL.Path {
 				case "/v2/account":
-					_, _ = fmt.Fprintf(w, `{"id":%q,"status":"ACTIVE","currency":"USD","multiplier":"4","equity":"396","cash":%q,"buying_power":"1584","effective_buying_power":"1584","non_marginable_buying_power":"396","account_blocked":false,"trading_blocked":false,"trade_suspended_by_user":false}`, f.Binding.BrokerAccountID, cash)
+					_, _ = fmt.Fprintf(w, `{"id":%q,"status":"ACTIVE","currency":"USD","multiplier":"4","equity":%q,"cash":%q,"buying_power":"1584","effective_buying_power":"1584","non_marginable_buying_power":"396","account_blocked":false,"trading_blocked":false,"trade_suspended_by_user":false}`, f.Binding.BrokerAccountID, equity, cash)
 				case "/v2/positions":
 					_, _ = w.Write([]byte("[]"))
 				case "/v2/orders", "/v2/orders:by_client_order_id":
@@ -139,6 +143,21 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			if managed {
 				s.Managed = managedFixture()
 				s.Managed.LossLimitsOnly = mode == "managed"
+				if s.Managed.LossLimitsOnly {
+					child, err := store.CappedBook(ctx, b.StockBookID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					flow, err := account.SharedAllocation(child.Config, 700_000_000, at.Add(-time.Minute))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err = store.ApplyCappedBook(ctx, b.StockBookID, 0, flow); err != nil {
+						t.Fatal(err)
+					}
+					s.Policy.Strategies[id] = 50_000_000
+					s.Screen.StockLimitMicros = 50_000_000
+				}
 			}
 			var grant StandingPolicy
 			w, err := NewStandingPortfolioRuntime(s, fixture.Trader, nil, func() (StandingPolicy, error) { return grant, nil })
@@ -170,6 +189,8 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			}
 			if mode == "managed" {
 				grant.MaxSessionMicros = 0
+				rule.MaxEntryMicros = 50_000_000
+				grant.Strategies[id] = rule
 			}
 			src.quote.ObservedAt = at
 			if mode == "changed quote" {
@@ -181,10 +202,14 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			if err != nil || len(retained.Inputs) != 1 || !retained.Inputs[0].screenValid(at) || !winningOpportunity(retained.Plan, row.Signal.Proposal.Opportunity.ID) {
 				t.Fatalf("review %v status %+v decisions %+v", err, w.status, retained.Plan.Decisions)
 			}
-			if managed && (retained.Policy.Entry == nil || retained.Policy.Entry.TradeMicros != 5_000_000 || retained.Policy.Entry.SettledMicros != 75_000_000) {
+			settled, stockGroup, cost := int64(75_000_000), int64(3_750_000), int64(3_749_922)
+			if mode == "managed" {
+				settled, stockGroup, cost = 700_000_000, 35_000_000, 4_999_995
+			}
+			if managed && (retained.Policy.Entry == nil || retained.Policy.Entry.TradeMicros != 5_000_000 || retained.Policy.Entry.SettledMicros != settled) {
 				t.Fatal("managed policy was not retained", retained.Policy.Entry)
 			}
-			if store.shared && (retained.Policy.Groups["stocks"] != 3_750_000 || retained.Plan.StockMicros != 3_749_922) {
+			if store.shared && (retained.Policy.Groups["stocks"] != stockGroup || retained.Plan.StockMicros != cost) {
 				t.Fatalf("shared screen group=%d funded=%d", retained.Policy.Groups["stocks"], retained.Plan.StockMicros)
 			}
 			if mode != "funded" && !store.shared {

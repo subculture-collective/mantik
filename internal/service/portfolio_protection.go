@@ -226,15 +226,9 @@ func latestKalshiThesisSignal(ctx context.Context, store PortfolioRuntimeStore, 
 	if err != nil {
 		return pr.Signal{}, false
 	}
-	recipe, err := kalshi.PortfolioLongshotRecipe(true)
-	if err != nil {
+	recipe := retainedLongshot(position.Decision.Proposal.Opportunity.StrategyVersion)
+	if recipe == nil {
 		return pr.Signal{}, false
-	}
-	if recipe.Identity() != position.Decision.Proposal.Opportunity.StrategyVersion {
-		recipe, err = kalshi.DefaultLongshotRecipe()
-		if err != nil {
-			return pr.Signal{}, false
-		}
 	}
 	thesis, ok, err := recipe.PortfolioThesis(ctx, source, book, position.Sleeve, position.Plan.Market.Instrument, position.Plan.Market.Side, at)
 	if err != nil || !ok || thesis.RecipeID != position.Decision.Proposal.Opportunity.StrategyVersion {
@@ -430,4 +424,15 @@ func screenThesis(p pr.Binding, q pr.Quote) pr.Signal {
 		state = "weakened"
 	}
 	return pr.Signal{Evidence: pr.Evidence{ID: "thesis-" + q.ID, ObservedAt: q.ObservedAt, AvailableAt: q.AvailableAt}, PlanVersion: p.Plan.Version, ThesisID: p.Plan.ThesisID, State: state}
+}
+
+// Protective reviews use the original recipe even after the schedule changes.
+func retainedLongshot(id string) *kalshi.LongshotRecipe {
+	for n := int64(1); n <= kalshi.DefaultLongshotParameters().MaxContracts; n++ {
+		recipe, err := kalshi.SizedPortfolioLongshot(n)
+		if err == nil && recipe.Identity() == id {
+			return recipe
+		}
+	}
+	return nil
 }

@@ -28,11 +28,22 @@ type PortfolioDiscovery struct {
 // from the selected YES or NO probability before fee-adjusted edge is scored.
 // There are no implicit model, fee or probability defaults.
 type KalshiDiscoveryRule struct {
-	SingleContract      bool `json:",omitempty"`
+	MaxContracts        int64 `json:",omitempty"`
+	SingleContract      bool  `json:",omitempty"`
 	ModelVersion, Basis string
 	MaxForecastAge      time.Duration
 	UncertaintyBPS      int64
 	ExtraFeeMicros      int64
+}
+
+func (k KalshiDiscoveryRule) recipe() (*kalshi.LongshotRecipe, error) {
+	if k.MaxContracts != 0 {
+		if k.SingleContract {
+			return nil, errPortfolioDiscovery
+		}
+		return kalshi.SizedPortfolioLongshot(k.MaxContracts)
+	}
+	return kalshi.PortfolioLongshotRecipe(k.SingleContract)
 }
 
 // StockDiscoveryRule ties a fixed, prospective payoff assumption to one
@@ -63,6 +74,9 @@ func (d PortfolioDiscovery) valid() bool {
 			return false
 		}
 		seen[r.StrategyVersion] = true
+	}
+	if k := d.Kalshi; k != nil && (k.MaxContracts < 0 || k.MaxContracts > kalshi.DefaultLongshotParameters().MaxContracts || k.SingleContract && k.MaxContracts != 0) {
+		return false
 	}
 	if d.Kalshi != nil && (d.Kalshi.ExtraFeeMicros >= 1_000_000 || d.Kalshi.ModelVersion == "" || d.Kalshi.Basis == "" || d.Kalshi.MaxForecastAge <= 0 || d.Kalshi.UncertaintyBPS < 0 || d.Kalshi.UncertaintyBPS >= 10_000 || d.Kalshi.ExtraFeeMicros < 0) {
 		return false
@@ -162,7 +176,7 @@ func discoverPortfolio(ctx context.Context, store PortfolioRuntimeStore, s Portf
 		if err != nil {
 			return PortfolioInbox{}, err
 		}
-		recipe, err := kalshi.PortfolioLongshotRecipe(d.Kalshi.SingleContract)
+		recipe, err := d.Kalshi.recipe()
 		if err != nil {
 			return PortfolioInbox{}, err
 		}

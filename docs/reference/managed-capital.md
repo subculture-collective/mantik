@@ -87,3 +87,20 @@ those inputs. The runtime cannot reconstruct them from a balance or the
 latest page of orders. Missing required inputs, stale timestamps and account
 mismatches prevent new commitments. Never commit private configuration or
 receipts. The dashboard reads the latest review without contacting Alpaca.
+
+## Moving from a pilot to proportional limits
+
+For example, a $1,000 simulated portfolio can reserve 20% and assign
+70% to stocks and 10% to simulated contracts. The stock ledger needs
+$700 of actual paper funding and the simulator needs $100. Increasing
+the budget alone leaves the old ledger limits in place. Allocating
+$625 to an unused $75 stock slice brings it to $700 without adding to
+realized returns or transferring money at the broker.
+
+With a 0.5% trade limit, a 2% daily loss limit and a 10% drawdown limit,
+the initial allowances are $5, $20 and $100 respectively. The 5% stock
+and 1% contract position ceilings are separate. Open risk and pending
+orders consume headroom. With `Managed.LossLimitsOnly` enabled and
+`MaxSessionMicros` zero, closing a position releases its open risk
+while realized losses continue to count. Independent venue, account
+and settlement rules can still reduce or refuse an entry.

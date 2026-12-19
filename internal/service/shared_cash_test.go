@@ -104,6 +104,15 @@ func TestSharedCashFloor(t *testing.T) {
 	if err != nil || floor != 2_575_000_000 {
 		t.Fatalf("expected 2000+500 due tomorrow+75, got %d: %v", floor, err)
 	}
+	allocation, err := account.SharedAllocation(child.Config, 700_000_000, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child = applyStock(t, child, allocation)
+	floor, err = sharedCashFloor(parent, child, order, at, map[string]string{})
+	if err != nil || floor != 3_200_000_000 {
+		t.Fatalf("shared allocation omitted from floor %d %v", floor, err)
+	}
 	parent.Events = append(parent.Events, account.BookCommand{Kind: "reserve", Order: &order})
 	if _, err := sharedCashFloor(parent, child, order, at, map[string]string{}); err == nil {
 		t.Fatal("parent symbol allowed")

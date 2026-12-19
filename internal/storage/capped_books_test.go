@@ -110,13 +110,26 @@ func sharedBookContracts(t *testing.T, s CappedBookStore) {
 	if _, err := s.CreateCappedBook(ctx, parent); err != nil {
 		t.Fatal(err)
 	}
-	child := account.CappedConfig{ID: "main-portfolio", SharedParent: parent.ID, BrokerAccountID: parent.BrokerAccountID, Type: account.Cash, OpenedAt: at, OpeningCash: "1000", DepositAmount: "0", FundingMode: account.BalanceFunded}
+	child := account.CappedConfig{ID: "main-portfolio", SharedParent: parent.ID, BrokerAccountID: parent.BrokerAccountID, Type: account.Cash, OpenedAt: at, OpeningCash: "75", DepositAmount: "0", FundingMode: account.BalanceFunded}
 	state, err := s.CreateCappedBook(ctx, child)
 	if err != nil || state.Config.SharedParent != parent.ID {
 		t.Fatal(state, err)
 	}
 	if _, err = s.CreateCappedBook(ctx, child); err != nil {
 		t.Fatal(err)
+	}
+	allocation, err := account.SharedAllocation(child, 1_000_000_000, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = s.ApplyCappedBook(ctx, child.ID, 0, allocation)
+	if err != nil || state.Version != 1 {
+		t.Fatal("initial allocation", err)
+	}
+	state, err = s.CappedBook(ctx, child.ID)
+	funds, e := account.ReconcileSettlements(state, at, nil)
+	if err != nil || e != nil || funds.AvailableMicros != 1_000_000_000 || state.Config.OpeningCash != "75" {
+		t.Fatal("allocated child", err, e, funds)
 	}
 	second := child
 	second.ID = "second-main-portfolio"
@@ -220,8 +233,14 @@ func TestPostgresContractsSharedCappedBook(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	if _, err := reader.CappedBook(ctx, "main-portfolio"); err != nil {
-		t.Fatal(err)
+	state, err := reader.CappedBook(ctx, "main-portfolio")
+	if err != nil || state.Version < 1 {
+		t.Fatal("missing allocated book", err)
+	}
+	funded := account.CappedPrefix(state, 1)
+	funds, err := account.ReconcileSettlements(funded, funded.Config.OpenedAt, nil)
+	if err != nil || funds.AvailableMicros != 1_000_000_000 || funded.Config.OpeningCash != "75" {
+		t.Fatal("reopened funding", err, funds)
 	}
 	if _, err := reader.pool.Exec(ctx, "CREATE TABLE forbidden_write (id int)"); err == nil {
 		t.Fatal("report connection accepted a write")
