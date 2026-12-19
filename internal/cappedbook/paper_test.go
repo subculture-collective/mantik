@@ -533,7 +533,7 @@ func TestPendingCoverReservesItsAdversePriceBeforeNewExposure(t *testing.T) {
 // submitLedgerTest exercises the pre-distributor ledger contract. New public
 // admission/bypass tests use Submit and Rebalance in portfolio_test.go.
 func (c Client) submitLedgerTest(ctx context.Context, o account.BookOrder, marks map[string]string) (alpaca.PaperOrder, error) {
-	return c.submit(ctx, o, marks, "reserve", nil)
+	return c.submit(ctx, o, marks, "reserve", nil, nil)
 }
 
 func TestVenueRejectionReleasesReservation(t *testing.T) {

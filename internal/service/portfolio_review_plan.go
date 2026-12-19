@@ -17,6 +17,9 @@ func (r PortfolioReview) allocate() (portfolio.Plan, error) {
 		o := p.Opportunity
 		evidence := tp.Evidence{Observation: tp.Observation{ID: p.EvidenceID, ObservedAt: p.ProposedAt, AvailableAt: p.ProposedAt}, Opportunity: o, SupportsEntry: true}
 		c := portfolio.Candidate{Proposal: p, Quote: in.Quote, Evidence: evidence}
+		if r.Policy.Entry != nil && r.Policy.Entry.StockRisk {
+			c.StockRiskMicros = in.stockRisk()
+		}
 		problem := in.Problem
 		cost := in.Estimate
 		switch {

@@ -22,7 +22,7 @@ func overviewPlan(t *testing.T, r PortfolioReadback) *allocationEvidence {
 		Instruments: map[portfolio.Instrument]portfolio.InstrumentRule{
 			{Venue: portfolio.Stocks, Symbol: "TEST"}: {LimitMicros: 100_000_000, EntryAllowed: true, Groups: []string{}},
 		}}
-	owners := map[string]portfolio.Attribution{"stock-entry": {OpportunityID: "prior", StrategyID: "signal", Symbol: "TEST"}}
+	owners := map[string]portfolio.Attribution{"stock-entry": {OpportunityID: "prior", StrategyID: "signal", Symbol: "TEST", RiskMicros: 4_000_000}}
 	o := tradeproposal.Opportunity{ID: "new", StrategyID: "signal", StrategyVersion: "v1", Market: tradeproposal.Market{Venue: tradeproposal.AlpacaPaper, Instrument: "TEST", Side: "buy"}}
 	obs := tradeproposal.Observation{ID: "source", ObservedAt: at, AvailableAt: at}
 	c := portfolio.Candidate{
@@ -107,7 +107,7 @@ func TestPortfolioOverview(t *testing.T) {
 		o.Kalshi.Locked != "$25.00" || o.Stocks.Ceiling != "$69.85" || o.Stocks.Commitments[0].Strategy != "signal" || o.Allocation == nil {
 		t.Fatal(o)
 	}
-	if len(o.Strategies) != 1 || o.Strategies[0].Pending != "$20.15" || o.Strategies[0].Strategy != "signal" {
+	if len(o.Strategies) != 1 || o.Strategies[0].Pending != "$20.15" || o.Strategies[0].OpenRisk != "$4.00" || o.Strategies[0].Strategy != "signal" || o.Stocks.Commitments[0].OpenRisk != "$4.00" {
 		t.Fatal(o.Strategies)
 	}
 	rows := o.Allocation.Decisions
@@ -115,7 +115,7 @@ func TestPortfolioOverview(t *testing.T) {
 		t.Fatal(rows)
 	}
 	e.Binding.PolicyVersion = "new-version"
-	if o = read(200); o.Policy != "new-version" || o.Allocation != nil || o.Stocks.Commitments[0].Strategy != "" {
+	if o = read(200); o.Policy != "new-version" || o.Allocation != nil || o.Stocks.Commitments[0].Strategy != "" || o.Stocks.Commitments[0].OpenRisk != "Unavailable" {
 		t.Fatal(o)
 	}
 	e.Binding = b
@@ -157,5 +157,26 @@ func TestPortfolioOverview(t *testing.T) {
 	read(503)
 	if !strings.Contains(lastAnswer, "Stock marks are stale or missing") {
 		t.Fatal(lastAnswer)
+	}
+}
+
+func TestOverviewRiskFallsBackToCostOnlyWithVerifiedAttribution(t *testing.T) {
+	c := portfolio.Commitment{PendingMicros: 1_250_000, DeployedMicros: 750_000}
+	if got, ok := overviewCommitmentRisk(portfolio.Stocks, c, portfolio.Attribution{}, true); !ok || got != 2_000_000 {
+		t.Fatal("legacy stock risk", got, ok)
+	}
+	if got, ok := overviewCommitmentRisk(portfolio.Kalshi, c, portfolio.Attribution{RiskMicros: 1}, true); !ok || got != 2_000_000 {
+		t.Fatal("Kalshi maximum loss", got, ok)
+	}
+	if _, ok := overviewCommitmentRisk(portfolio.Stocks, c, portfolio.Attribution{}, false); ok {
+		t.Fatal("unverified risk was disclosed")
+	}
+	at := time.Date(2026, 1, 1, 15, 0, 0, 0, time.UTC)
+	p := portfolio.Plan{Snapshot: portfolio.Snapshot{At: at}, Decisions: []portfolio.Allocation{{
+		Check:      tradeproposal.Decision{Proposal: tradeproposal.Proposal{Opportunity: tradeproposal.Opportunity{ID: "legacy"}}},
+		CostMicros: 2_000_000,
+	}}}
+	if got := overviewAllocation(p).Decisions[0].Risk; got != "$2.00" {
+		t.Fatal("legacy allocation risk", got)
 	}
 }

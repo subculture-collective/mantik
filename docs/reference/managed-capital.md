@@ -58,7 +58,7 @@ average cost of stock sales and the simulator's change in cash plus remaining
 cost basis after fills and official settlements. Reviewed means the native
 book replay reconciled. It conveys no strategy approval. The runtime rebuilds
 the high-water mark and New York day opening equity from those results after
-restart. Open inventory still consumes risk at cost. Unrealized gains do not
+restart. By default, open inventory consumes risk at cost. Unrealized gains do not
 raise simulated equity.
 
 The [risk ceilings](managed-risk.md) can only tighten existing budget,
@@ -104,3 +104,36 @@ orders consume headroom. With `Managed.LossLimitsOnly` enabled and
 `MaxSessionMicros` zero, closing a position releases its open risk
 while realized losses continue to count. Independent venue, account
 and settlement rules can still reduce or refuse an entry.
+
+## Sizing the main stock screen
+
+`Managed.StockRisk` requires the standing automatic screen, a simulated
+balance, a shared cash book, settlement checks, loss limits, protection
+and reevaluation. Keep at least 20% in reserve. Only this path replaces
+the legacy incubation pool with an explicit stock ceiling. It gives no
+new authority to trials, manual orders, research or margin accounts.
+
+For the $1,000 example, the stock ceiling is $700. Each stock can use
+up to $50, each strategy up to $200 and each entry up to $5 of estimated
+loss. Three strategies can therefore commit at most $600 even with a
+$700 stock budget. A $50 purchase with $2 of estimated loss consumes $50
+of purchasing capacity and $2 of the $20 concurrent risk allowance.
+Daily loss, drawdown, broker cash, settlement and tighter approved limits
+can each leave less room. The screen never needs to spend the whole budget.
+
+For each share, start with the distance from ask to the protective stop.
+Add the largest of 1%, average true range as a percentage of the previous
+close, and the largest downside opening gap. Use up to 20 completed
+sessions from the model's training data. Add twice the larger of the
+quoted and configured spread, then the estimated exit fee. Cap the result
+at the ask. Round loss up and add the whole entry fee allowance once.
+The estimate can understate a loss if a stop fills late or prices gap.
+
+Limit the request by displayed depth on both sides and size down against
+cash, risk, strategy and symbol limits. Check the quote again before
+submission. Reserve the entire purchase including fees. Retain the loss
+per share with the approved plan. Count pending orders and open shares
+once, including unresolved submissions. Release risk on confirmed
+cancellation or sale, keeping the fee allowance until the last share
+leaves. Without a verified loss amount, charge full cost. Missing
+ownership blocks new funding. Simulated contracts always risk full cost.

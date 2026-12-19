@@ -57,18 +57,18 @@ describe("Portfolio sections", () => {
     const stocks: service.OverviewVenue = {
       Limit: "$100.00", Settled: "$100.00", Locked: "$0.00", Unsettled: "$0.00", BookCash: "$79.85", Ceiling: "$69.85",
       Pending: "$20.15", Deployed: "$0.00", Deficit: "$0.00", Margin: "Cash only", BuyingPower: "Broker value unavailable",
-      Commitments: [{ Strategy: "signal", Symbol: "TEST", Pending: "$20.15", Deployed: "$0.00" }],
+      Commitments: [{ Strategy: "signal", Symbol: "TEST", Pending: "$20.15", Deployed: "$0.00", OpenRisk: "$4.00" }],
     };
     const paired: service.PortfolioOverview = {
       At: at, Policy: "main-v1", StockBook: "main-stocks", Authorized: "$100.00", Reserve: "$10.00", Committed: "$20.15",
       Uncommitted: "$69.85", Deficit: "$0.00", Spendable: "Unavailable until shared reservations are reconciled.",
       Stocks: stocks,
       Kalshi: { ...stocks, Pending: "$0.00", BookCash: "$75.00", Locked: "$25.00", Commitments: null, Margin: "No borrowing", BuyingPower: "Not applicable" },
-      Strategies: [{ Strategy: "signal", Pending: "$20.15", Deployed: "$0.00" }],
+      Strategies: [{ Strategy: "signal", Pending: "$20.15", Deployed: "$0.00", OpenRisk: "$4.00" }],
       AllocationProblem: "",
       Allocation: { At: at, Idle: "$66.85", Decisions: [
-        { Opportunity: "new", Strategy: "signal", Venue: "alpaca_paper", Symbol: "TEST", Side: "buy", Status: "reduced", Cost: "$3.00", Reasons: ["strategy"] },
-        { Opportunity: "old", Strategy: "signal", Venue: "alpaca_paper", Symbol: "TEST", Side: "buy", Status: "deferred", Cost: "$0.00", Reasons: ["entry_expired"] },
+        { Opportunity: "new", Strategy: "signal", Venue: "alpaca_paper", Symbol: "TEST", Side: "buy", Status: "reduced", Cost: "$3.00", Risk: "$1.00", Reasons: ["strategy"] },
+        { Opportunity: "old", Strategy: "signal", Venue: "alpaca_paper", Symbol: "TEST", Side: "buy", Status: "deferred", Cost: "$0.00", Risk: "$0.00", Reasons: ["entry_expired"] },
       ] },
     };
     const managed = {
@@ -76,6 +76,7 @@ describe("Portfolio sections", () => {
       BrokerEquity: "$28,123.45", BrokerCash: "$22,000.00", BuyingPower: "$21,500.00",
       ManagedEquity: "$975.123456", Settled: "$425.10", Unsettled: "$85.40", Pending: "$25.30",
       NextSettlement: "2026-12-18", SettlementSource: "Paper ledger",
+      Allocated: "$975.00", AvailableCash: "$399.80", Deployed: "$25.30", OpenRisk: "$7.10", StockRisk: true,
       RemainingRisk: "$42.10", DailyLoss: "$2.90", Drawdown: "2.49%", TradeRisk: "$4.25",
       StockLimit: "$575.00", KalshiLimit: "$400.00", Reason: "Entry refused because the broker snapshot is stale.",
     };
@@ -86,6 +87,8 @@ describe("Portfolio sections", () => {
       fireEvent.click(screen.getByText("Main portfolio overview"));
       const capital = within(await screen.findByRole("region", { name: "Managed capital" }));
       const value = (label: string) => capital.getByText(label).nextElementSibling?.textContent;
+      expect(screen.getByText("Risk available for new entries")).toBeTruthy();
+      expect(screen.queryByText("Spendable capacity")).toBeNull();
       expect(value("Capital mode")).toBe(managed.Mode);
       expect(value("Account framework")).toBe(managed.Framework);
       expect(value("As of")).toBe(managed.AsOf);
@@ -94,12 +97,16 @@ describe("Portfolio sections", () => {
       expect(value("Broker cash")).toBe(managed.BrokerCash);
       expect(value("Buying power")).toBe(managed.BuyingPower);
       expect(value("Managed equity")).toBe(managed.ManagedEquity);
+      expect(value("Allocated across venues")).toBe(managed.Allocated);
+      expect(value("Available venue cash")).toBe(managed.AvailableCash);
+      expect(value("Open capital")).toBe(managed.Deployed);
       expect(value("Settled cash")).toBe(managed.Settled);
       expect(value("Unsettled cash")).toBe(managed.Unsettled);
       expect(value("Pending")).toBe(managed.Pending);
       expect(value("Next settlement")).toBe(managed.NextSettlement);
       expect(value("Settlement source")).toBe(managed.SettlementSource);
       expect(value("Remaining risk")).toBe(managed.RemainingRisk);
+      expect(value("Open stressed risk")).toBe(managed.OpenRisk);
       expect(value("Daily loss")).toBe(managed.DailyLoss);
       expect(value("Drawdown")).toBe(managed.Drawdown);
       expect(value("Risk per trade")).toBe(managed.TradeRisk);
@@ -111,12 +118,12 @@ describe("Portfolio sections", () => {
     });
 
     it("does not infer eligibility or substitute broker funds for missing values", async () => {
-      const partial = { ...managed, ManagedEquity: "", Reason: "  ", RemainingRisk: "$0.00", NextSettlement: undefined };
+      const partial = { ...managed, ManagedEquity: "", Allocated: "", Reason: "  ", RemainingRisk: "$0.00", NextSettlement: undefined };
       serve({ ...bookRoutes(), "/v1/portfolio-overview": () => json({ ...paired, Managed: partial }) });
       renderSection(BookSection);
       fireEvent.click(screen.getByText("Main portfolio overview"));
       const capital = within(await screen.findByRole("region", { name: "Managed capital" }));
-      for (const label of ["Managed equity", "Entry eligibility", "Next settlement"]) {
+      for (const label of ["Managed equity", "Allocated across venues", "Entry eligibility", "Next settlement"]) {
         expect(capital.getByText(label).nextElementSibling?.textContent).toBe("Unavailable");
       }
       expect(capital.getByText("Remaining risk").nextElementSibling?.textContent).toBe("$0.00");

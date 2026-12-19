@@ -15,8 +15,19 @@ func (a Allocation) FundedUnits(d tradeproposal.Decision) (int64, bool) {
 		a.Comparison.Opportunity != o || a.Comparison.EvidenceID != d.Evidence.ID ||
 		!named(a.Comparison.Basis) || a.Comparison.NetEdgeBPS <= 0 || a.FeeQuoteID != d.Quote.ID ||
 		a.FeeBoundMicros < 0 || a.CostMicros <= a.FeeBoundMicros ||
+		a.StockRiskMicros < 0 || a.RiskMicros < 0 ||
 		q.Units < 0 || q.Units > d.Proposal.Quantity.Units || q.Nanos < 0 || q.Nanos >= nanos {
 		return 0, false
+	}
+	if a.StockRiskMicros != 0 || a.RiskMicros != 0 {
+		if o.Market.Venue == tradeproposal.AlpacaPaper {
+			risk, ok := StockLossMicros(a.StockRiskMicros, q, a.FeeBoundMicros)
+			if !ok || risk != a.RiskMicros {
+				return 0, false
+			}
+		} else if a.StockRiskMicros != 0 || a.RiskMicros != a.CostMicros {
+			return 0, false
+		}
 	}
 	// Reprice the exact funded slice using the allocator's own fee, lot,
 	// minimum order and rounding rules. This does not re-rank the proposals.

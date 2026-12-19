@@ -145,8 +145,13 @@ func CheckPortfolioSubmission(s CappedState, o BookOrder, prices map[string]stri
 	if e != nil {
 		return e
 	}
-	if e = checkSizedOrder(r, o); e != nil {
-		return e
+	managed := managedOrder(r, o.ID)
+	if managed == nil {
+		if e = checkSizedOrder(r, o); e != nil {
+			return e
+		}
+	} else if stored := r.orders[o.ID]; stored == nil || stored.order != o {
+		return errors.New("managed order differs from reservation")
 	}
 	at := o.At
 	if len(s.Events) > 0 && s.Events[len(s.Events)-1].At.After(at) {
@@ -155,12 +160,24 @@ func CheckPortfolioSubmission(s CappedState, o BookOrder, prices map[string]stri
 	if e = observePortfolio(s.Config, r, prices, at); e != nil {
 		return e
 	}
-	return checkPortfolioRisk(s.Config, r, o, prices)
+	return checkPortfolioRisk(s.Config, r, o, prices, managed)
 }
 
 // CheckReservedOrder runs the portfolio risk check on an order reserved outside
 // the distributor, at the book state the reservation will be fenced to.
 func CheckReservedOrder(s CappedState, o BookOrder, prices map[string]string) error {
+	return checkReservedOrder(s, o, prices, nil)
+}
+
+// CheckManagedOrder validates a pending main-paper entry before the durable
+// reservation is appended. SubmitManaged retains the same terms with that
+// reservation, so later submission checks cannot silently fall back to a
+// looser or unrelated profile.
+func CheckManagedOrder(s CappedState, o BookOrder, prices map[string]string, terms ManagedOrderTerms) error {
+	return checkReservedOrder(s, o, prices, &terms)
+}
+
+func checkReservedOrder(s CappedState, o BookOrder, prices map[string]string, managed *ManagedOrderTerms) error {
 	r, e := replay(s)
 	if e != nil {
 		return e
@@ -172,7 +189,9 @@ func CheckReservedOrder(s CappedState, o BookOrder, prices map[string]string) er
 		return e
 	}
 	if r.orders[o.ID] == nil {
-		r.orders[o.ID] = &openOrder{order: o, filled: new(big.Rat), fee: new(big.Rat)}
+		r.orders[o.ID] = &openOrder{order: o, managed: managed, filled: new(big.Rat), fee: new(big.Rat)}
+	} else if managed != nil && (r.orders[o.ID].managed == nil || *managed != *r.orders[o.ID].managed) {
+		return errors.New("managed order terms changed")
 	}
 	at := o.At
 	if len(s.Events) > 0 && s.Events[len(s.Events)-1].At.After(at) {
@@ -181,7 +200,14 @@ func CheckReservedOrder(s CappedState, o BookOrder, prices map[string]string) er
 	if e = observePortfolio(s.Config, r, prices, at); e != nil {
 		return e
 	}
-	return checkPortfolioRisk(s.Config, r, o, prices)
+	return checkPortfolioRisk(s.Config, r, o, prices, managedOrder(r, o.ID))
+}
+
+func managedOrder(r *bookReplay, id string) *ManagedOrderTerms {
+	if r == nil || r.orders[id] == nil {
+		return nil
+	}
+	return r.orders[id].managed
 }
 
 // SleeveAvailable is the long quantity one sleeve can still sell in a symbol:
@@ -262,7 +288,7 @@ func reducesHolding(r *bookReplay, order BookOrder) bool {
 	return want.Sign() == 0 || order.Side == "sell" && held.Sign() > 0 && want.Cmp(held) <= 0 || order.Side == "buy" && held.Sign() < 0 && want.Cmp(new(big.Rat).Neg(held)) <= 0
 }
 
-func checkPortfolioRisk(cfg CappedConfig, r *bookReplay, order BookOrder, prices map[string]string) error {
+func checkPortfolioRisk(cfg CappedConfig, r *bookReplay, order BookOrder, prices map[string]string, managed *ManagedOrderTerms) error {
 	ps, e := marks(r.positions, prices)
 	if e != nil {
 		return e
@@ -345,7 +371,30 @@ func checkPortfolioRisk(cfg CappedConfig, r *bookReplay, order BookOrder, prices
 	gross, pos, sleeve := new(big.Rat), new(big.Rat), new(big.Rat)
 	incubation := new(big.Rat)
 	models := map[string]*big.Rat{}
-	assetExposure, sleeveExposure := map[string]*big.Rat{}, map[string]*big.Rat{}
+	assetExposure, sleeveExposure, strategyExposure := map[string]*big.Rat{}, map[string]*big.Rat{}, map[string]*big.Rat{}
+	// A managed screen can deliberately use one physical sleeve for several
+	// immutable strategy versions. Rebuild their exposures from retained order
+	// attribution, rather than treating the shared sleeve as one strategy.
+	type strategySymbol struct{ strategy, symbol string }
+	strategyPositions := map[strategySymbol]*big.Rat{}
+	for _, o := range r.orders {
+		if o.order.StrategyID == "" || o.order.Symbol == "" {
+			continue
+		}
+		q := new(big.Rat).Set(o.filled)
+		if !o.released && o.order.Side == "buy" {
+			full, _ := bookRat(o.order.Quantity)
+			q.Add(q, new(big.Rat).Sub(full, o.filled))
+		}
+		if o.order.Side == "sell" {
+			q.Neg(q)
+		}
+		key := strategySymbol{strategy: o.order.StrategyID, symbol: o.order.Symbol}
+		if strategyPositions[key] == nil {
+			strategyPositions[key] = new(big.Rat)
+		}
+		strategyPositions[key].Add(strategyPositions[key], q)
+	}
 	for key, v := range positions {
 		parts := strings.SplitN(key, "/", 2)
 		gross.Add(gross, v)
@@ -378,18 +427,66 @@ func checkPortfolioRisk(cfg CappedConfig, r *bookReplay, order BookOrder, prices
 			sleeve.Set(v)
 		}
 	}
+	if managed != nil {
+		// The managed limits replace the physical sleeve limit. One shared
+		// sleeve can retain several strategy versions, so calculate the
+		// strongest individual strategy exposure from attribution instead.
+		sleeve.SetInt64(0)
+		for key, q := range strategyPositions {
+			if q.Sign() <= 0 {
+				continue
+			}
+			mark, e := bookRat(prices[key.symbol])
+			if e != nil || mark.Sign() <= 0 {
+				return errors.New("missing managed strategy mark")
+			}
+			if strategyExposure[key.strategy] == nil {
+				strategyExposure[key.strategy] = new(big.Rat)
+			}
+			strategyExposure[key.strategy].Add(strategyExposure[key.strategy], new(big.Rat).Mul(q, mark))
+		}
+		for _, v := range strategyExposure {
+			if v.Cmp(sleeve) > 0 {
+				sleeve.Set(v)
+			}
+		}
+	}
 	modelExposure := new(big.Rat)
 	for _, v := range models {
 		if v.Cmp(modelExposure) > 0 {
 			modelExposure.Set(v)
 		}
 	}
-	reasons, e := risk.Check(r.risk, risk.OrderView{StrategyID: order.StrategyID, Equity: equity.FloatString(18), CashAfter: cash.FloatString(18), Gross: gross.FloatString(18), Position: pos.FloatString(18), Sleeve: sleeve.FloatString(18), Incubation: incubation.FloatString(18), ModelVersion: modelExposure.FloatString(18), Reducing: candidateReducing, GrossLimit: cfg.MaxGrossLeverage})
+	view := risk.OrderView{StrategyID: order.StrategyID, Equity: equity.FloatString(18), CashAfter: cash.FloatString(18), Gross: gross.FloatString(18), Position: pos.FloatString(18), Sleeve: sleeve.FloatString(18), Incubation: incubation.FloatString(18), ModelVersion: modelExposure.FloatString(18), Reducing: candidateReducing, GrossLimit: cfg.MaxGrossLeverage}
+	if managed != nil {
+		if err := validateManagedOrder(cfg, order, *managed); err != nil {
+			return err
+		}
+		view.ManagedStock = microsAmount(managed.StockLimitMicros)
+		view.ManagedPosition = microsAmount(managed.PositionLimitMicros)
+		view.ManagedStrategy = microsAmount(managed.StrategyLimitMicros)
+	}
+	reasons, e := risk.Check(r.risk, view)
 	if e != nil {
 		return e
 	}
 	if len(reasons) > 0 {
 		return errors.New(strings.Join(reasons, ","))
+	}
+	return nil
+}
+
+func microsAmount(v int64) string {
+	return new(big.Rat).SetFrac(big.NewInt(v), big.NewInt(1_000_000)).FloatString(6)
+}
+
+func validateManagedOrder(cfg CappedConfig, o BookOrder, t ManagedOrderTerms) error {
+	if cfg.SharedParent == "" || cfg.Type != Cash || cfg.FundingMode != BalanceFunded ||
+		o.ReduceOnly || o.Side != "buy" || o.AllocationID == "" || o.SleeveID == "" || o.StrategyID == "" ||
+		!bookID.MatchString(t.PortfolioID) || !bookID.MatchString(t.PolicyVersion) ||
+		t.StockLimitMicros <= 0 || t.StrategyLimitMicros <= 0 || t.PositionLimitMicros <= 0 ||
+		t.PositionLimitMicros > t.StrategyLimitMicros || t.StrategyLimitMicros > t.StockLimitMicros {
+		return errors.New("invalid managed order terms")
 	}
 	return nil
 }

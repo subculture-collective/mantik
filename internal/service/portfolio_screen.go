@@ -67,10 +67,11 @@ func (c PortfolioScreen) approves(e ScreenEvidence) bool {
 // never accepts it from a file. One review commits quotes, costs, decisions
 // and the comparison atomically, without consuming legacy registry slots.
 type ScreenEvidence struct {
-	Asset   alpaca.PortfolioAsset
-	Session alpaca.Session
-	Model   PortfolioStockModel
-	Quote   alpaca.PortfolioQuote
+	OrderCeilingMicros int64 `json:",omitempty"`
+	Asset              alpaca.PortfolioAsset
+	Session            alpaca.Session
+	Model              PortfolioStockModel
+	Quote              alpaca.PortfolioQuote
 }
 
 func (e ScreenEvidence) target() int64 {
@@ -127,9 +128,19 @@ func (e ScreenEvidence) input(at time.Time, basis string) (PortfolioInput, bool)
 	// a second order for the same strategy, asset, and session.
 	o := tp.Opportunity{ID: "screen-" + workerplan.Hash([]string{session.Date, e.Asset.ID, m.StrategyID}), StrategyID: m.StrategyID, StrategyVersion: m.StrategyVersion, Market: tp.Market{Venue: tp.AlpacaPaper, Instrument: m.Symbol, Side: "buy"}}
 	terms := ShadowTerms{ExpiresAt: expiry, MaxEvidenceAge: age, MaxQuoteAge: age, MinPriceMicros: floor, Plan: tp.Plan{ThesisID: m.ModelSHA256, InvalidateAtMicros: stop, ExitBy: exit}}
-	p := shadowSignal(o, workerplan.Hash(e), proposed, 1, ask, terms).proposal
+	units := int64(1)
+	if e.OrderCeilingMicros > 0 {
+		units = min(1+(e.OrderCeilingMicros-1)/ask, q.AskSize, q.BidSize, 1_000_000)
+	}
+	p := shadowSignal(o, workerplan.Hash(e), proposed, units, ask, terms).proposal
 	quote := tp.Quote{Observation: tp.Observation{ID: workerplan.Hash(q), ObservedAt: q.ObservedAt, AvailableAt: proposed}, Market: o.Market, Tradable: true, BidMicros: bid, AskMicros: ask, AskQuantity: q.AskSize}
-	fee, ok := bps(ask, m.Config.FeeBPS)
+	if units > math.MaxInt64/ask {
+		return PortfolioInput{}, false
+	}
+	fee, ok := bps(ask*units, m.Config.FeeBPS)
+	if ok && e.OrderCeilingMicros > 0 && ask*units*m.Config.FeeBPS%10000 != 0 {
+		fee++
+	}
 	if !ok {
 		return PortfolioInput{}, false
 	}
@@ -353,6 +364,9 @@ func (m *marketScreen) sweep(ctx context.Context, broker screenBroker, s Portfol
 		for _, q := range quotes {
 			for _, model := range u.models[q.Symbol] {
 				e := ScreenEvidence{Asset: group[q.Symbol], Model: model, Quote: q, Session: session}
+				if s.Managed != nil && s.Managed.StockRisk {
+					e.OrderCeilingMicros = s.Screen.StockLimitMicros
+				}
 				if row, ok := e.input(clock.Now().UTC(), s.Policy.ComparisonBasis); ok {
 					found[q.Symbol] = append(found[q.Symbol], row)
 				}
@@ -455,6 +469,12 @@ func (m *marketScreen) current(ctx context.Context, broker screenBroker, r Portf
 	// terms. A later identical market tick is not a new authorization.
 	if q.Symbol != old.Symbol || q.ObservedAt.Before(old.ObservedAt) || q.ReceivedAt.Before(old.ReceivedAt) || q.BidCents < old.BidCents || q.AskCents != old.AskCents || q.AskSize < 1 {
 		return false
+	}
+	if i.Screen.OrderCeilingMicros > 0 {
+		funded, err := dispatchAllocation(r.Plan, d.OpportunityID)
+		if err != nil || min(q.BidSize, q.AskSize) < funded.Quantity.Units+min(funded.Quantity.Nanos, 1) {
+			return false
+		}
 	}
 	fresh := *i.Screen
 	fresh.Quote = q

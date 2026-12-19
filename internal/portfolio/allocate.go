@@ -3,6 +3,7 @@ package portfolio
 import (
 	"cmp"
 	"errors"
+	"math"
 	"math/big"
 	"slices"
 	"strings"
@@ -42,11 +43,18 @@ type Policy struct {
 type EntryLimits struct {
 	TradeMicros, RiskMicros, SettledMicros int64
 	Reason, StockReason                    string
+	// StockRisk opts in to sizing stock purchases against their retained
+	// downside to the protective exit. Capital, cash and concentration caps
+	// continue to charge the complete entry cost.
+	StockRisk bool `json:",omitempty"`
 }
 
 // Attribution identifies the exposure behind a statement commitment.
 type Attribution struct {
 	OpportunityID, StrategyID, Symbol string
+	// RiskMicros is the retained, conservative loss allowance for the
+	// outstanding stock commitment. A missing amount charges full cost.
+	RiskMicros int64 `json:",omitempty"`
 }
 
 // Comparison is part of the cited pretrade evidence. NetEdgeBPS measures
@@ -66,19 +74,24 @@ type Candidate struct {
 	Comparison     Comparison
 	FeeQuoteID     string
 	FeeBoundMicros int64
+	// StockRiskMicros is the maximum loss per share before the order-wide fee
+	// bound. It is only used when Entry.StockRisk is enabled.
+	StockRiskMicros int64 `json:",omitempty"`
 }
 
 // Allocation records the eligibility check, ranking evidence and exact size.
 // Deferred rows consume nothing. CostMicros includes the fee bound.
 type Allocation struct {
-	Check          tradeproposal.Decision
-	FeeQuoteID     string
-	Comparison     Comparison
-	FeeBoundMicros int64
-	Status         string
-	Reasons        []string
-	Quantity       tradeproposal.Quantity
-	CostMicros     int64
+	Check           tradeproposal.Decision
+	FeeQuoteID      string
+	Comparison      Comparison
+	FeeBoundMicros  int64
+	Status          string
+	Reasons         []string
+	Quantity        tradeproposal.Quantity
+	CostMicros      int64
+	StockRiskMicros int64 `json:",omitempty"`
+	RiskMicros      int64 `json:",omitempty"`
 }
 
 // Plan is an offline comparison only. No decision reserves capital.
@@ -101,6 +114,8 @@ type limits struct {
 	instrument      map[Instrument][]*limit
 	committed       map[string]bool
 }
+
+func stockRiskEnabled(p Policy) bool { return p.Entry != nil && p.Entry.StockRisk }
 
 func named(id string) bool { return id != "" && strings.TrimSpace(id) == id }
 
@@ -127,11 +142,16 @@ func newLimits(p Policy, s Snapshot, books []Statement, owners map[string]Attrib
 			return nil, errors.New("invalid managed entry limit")
 		}
 		l.venue[Stocks] = append(l.venue[Stocks], &limit{"settled_cash", max(0, e.SettledMicros-s.Stocks.PendingMicros)})
-		headroom := e.RiskMicros
-		for _, venue := range []VenueCapital{s.Stocks, s.Kalshi} {
-			headroom = max(0, headroom-venue.PendingMicros-venue.DeployedMicros)
+		if e.StockRisk {
+			// The commitment loop below subtracts retained stressed loss.
+			l.risk.left = min(l.risk.left, e.RiskMicros)
+		} else {
+			headroom := e.RiskMicros
+			for _, venue := range []VenueCapital{s.Stocks, s.Kalshi} {
+				headroom = max(0, headroom-venue.PendingMicros-venue.DeployedMicros)
+			}
+			l.risk.left = min(l.risk.left, headroom)
 		}
-		l.risk.left = min(l.risk.left, headroom)
 	}
 	for id, n := range p.Strategies {
 		if !named(id) || n < 0 {
@@ -170,8 +190,19 @@ func newLimits(p Policy, s Snapshot, books []Statement, owners map[string]Attrib
 				return nil, errors.New("unclassified paper commitment")
 			}
 			l.committed[a.OpportunityID] = true
+			cost := c.PendingMicros + c.DeployedMicros
 			for _, b := range append([]*limit{strategy}, buckets...) {
-				b.left = max(0, b.left-c.PendingMicros-c.DeployedMicros)
+				b.left = max(0, b.left-cost)
+			}
+			if stockRiskEnabled(p) {
+				if a.RiskMicros < 0 {
+					return nil, errors.New("invalid commitment risk")
+				}
+				risk := cost
+				if book.Venue == Stocks && a.RiskMicros > 0 {
+					risk = a.RiskMicros
+				}
+				l.risk.left = max(0, l.risk.left-risk)
 			}
 		}
 	}
@@ -209,6 +240,9 @@ func (l *limits) problem(p Policy, c Candidate, check tradeproposal.Decision) st
 		return "instrument_ineligible"
 	case c.Proposal.Quantity.Nanos != 0 && !rule.Fractionable:
 		return "fractional_ineligible"
+	case stockRiskEnabled(p) && instrument(o.Market).Venue == Stocks &&
+		(c.StockRiskMicros <= 0 || c.StockRiskMicros > c.Quote.AskMicros || c.Proposal.Plan.InvalidateAtMicros <= 0 || c.StockRiskMicros < c.Quote.AskMicros-c.Proposal.Plan.InvalidateAtMicros):
+		return "invalid_stock_risk"
 	}
 	return ""
 }
@@ -246,6 +280,9 @@ func allocateBatch(at time.Time, p Policy, books []Statement, owners map[string]
 		seen[o.ID] = true
 		check := tradeproposal.Evaluate(s.At, c.Proposal, c.Evidence, c.Quote)
 		d := Allocation{Check: check, Comparison: c.Comparison, FeeQuoteID: c.FeeQuoteID, FeeBoundMicros: c.FeeBoundMicros}
+		if stockRiskEnabled(p) && instrument(o.Market).Venue == Stocks {
+			d.StockRiskMicros = c.StockRiskMicros
+		}
 		if reason := l.problem(p, c, check); reason != "" {
 			d.Status, d.Reasons = "deferred", []string{reason}
 		} else {
@@ -278,12 +315,9 @@ func allocateBatch(at time.Time, p Policy, books []Statement, owners map[string]
 		}
 		o := d.Check.Proposal.Opportunity
 		key := instrument(o.Market)
-		caps := []*limit{&l.budget, &l.risk, l.strategy[o.StrategyID]}
-		if p.Entry != nil {
-			caps = append(caps, &limit{"trade_risk", p.Entry.TradeMicros})
-		}
-		caps = append(caps, l.venue[key.Venue]...)
-		caps = append(caps, l.instrument[key]...)
+		costCaps := []*limit{&l.budget, l.strategy[o.StrategyID]}
+		costCaps = append(costCaps, l.venue[key.Venue]...)
+		costCaps = append(costCaps, l.instrument[key]...)
 		step := int64(nanos)
 		if key.Venue == Stocks && p.Instruments[key].Fractionable {
 			step = 1
@@ -294,11 +328,37 @@ func allocateBatch(at time.Time, p Policy, books []Statement, owners map[string]
 				step = nanos / gcd.Int64()
 			}
 		}
-		d.size(caps, depth[o.Market], step)
-		depth[o.Market].Sub(depth[o.Market], big.NewInt(quantityNanos(d.Quantity)))
-		for _, cap := range caps {
-			cap.left -= d.CostMicros
+		if stockRiskEnabled(p) && key.Venue == Stocks {
+			riskCaps := []*limit{&l.risk}
+			if p.Entry != nil {
+				riskCaps = append(riskCaps, &limit{"trade_risk", p.Entry.TradeMicros})
+			}
+			d.sizeStockRisk(costCaps, riskCaps, depth[o.Market], step)
+			for _, cap := range costCaps {
+				cap.left -= d.CostMicros
+			}
+			for _, cap := range riskCaps {
+				cap.left -= d.RiskMicros
+			}
+		} else {
+			// Keep the historical limit order for non-stock-risk allocations:
+			// portfolio capital, remaining risk, strategy, per-trade risk,
+			// venue cash and limits, then the instrument classification.
+			caps := []*limit{&l.budget, &l.risk, l.strategy[o.StrategyID]}
+			if p.Entry != nil {
+				caps = append(caps, &limit{"trade_risk", p.Entry.TradeMicros})
+			}
+			caps = append(caps, l.venue[key.Venue]...)
+			caps = append(caps, l.instrument[key]...)
+			d.size(caps, depth[o.Market], step)
+			if stockRiskEnabled(p) && d.Status != "deferred" {
+				d.RiskMicros = d.CostMicros
+			}
+			for _, cap := range caps {
+				cap.left -= d.CostMicros
+			}
 		}
+		depth[o.Market].Sub(depth[o.Market], big.NewInt(quantityNanos(d.Quantity)))
 		if key.Venue == Stocks {
 			plan.StockMicros += d.CostMicros
 		} else {
@@ -315,6 +375,122 @@ func allocateBatch(at time.Time, p Policy, books []Statement, owners map[string]
 const nanos = 1_000_000_000
 
 func quantityNanos(q tradeproposal.Quantity) int64 { return q.Units*nanos + q.Nanos }
+
+// StockLossMicros returns the retained stressed loss for one stock position.
+// The share loss rounds up to whole microdollars and the order-wide fee is
+// charged once, so a funded quantity can never understate its loss.
+func StockLossMicros(perShare int64, quantity tradeproposal.Quantity, fee int64) (int64, bool) {
+	if perShare <= 0 || fee < 0 || quantity.Units < 0 || quantity.Nanos < 0 || quantity.Nanos >= nanos ||
+		quantity.Units > (math.MaxInt64-quantity.Nanos)/nanos {
+		return 0, false
+	}
+	q := quantityNanos(quantity)
+	if q <= 0 {
+		return 0, false
+	}
+	value := new(big.Int).Mul(big.NewInt(perShare), big.NewInt(q))
+	value.Add(value, big.NewInt(nanos-1))
+	value.Quo(value, big.NewInt(nanos))
+	value.Add(value, big.NewInt(fee))
+	if !value.IsInt64() || value.Sign() <= 0 {
+		return 0, false
+	}
+	return value.Int64(), true
+}
+
+func room(caps []*limit) int64 {
+	left := caps[0].left
+	for _, cap := range caps[1:] {
+		left = min(left, cap.left)
+	}
+	return left
+}
+
+func affordableUnits(left, fee, perShare int64) int64 {
+	if left < fee || perShare <= 0 {
+		return 0
+	}
+	value := new(big.Int).Mul(big.NewInt(left-fee), big.NewInt(nanos))
+	value.Quo(value, big.NewInt(perShare))
+	if !value.IsInt64() {
+		return math.MaxInt64
+	}
+	return value.Int64()
+}
+
+func appendLimitReason(reasons []string, caps []*limit, left int64) []string {
+	for _, cap := range caps {
+		if cap.left != left || slices.Contains(reasons, cap.name) {
+			continue
+		}
+		reasons = append(reasons, cap.name)
+	}
+	return reasons
+}
+
+// sizeStockRisk keeps the full entry cost under capital controls while
+// charging only a retained, conservative loss allowance to risk controls.
+func (d *Allocation) sizeStockRisk(costCaps, riskCaps []*limit, depth *big.Int, step int64) {
+	if len(costCaps) == 0 || len(riskCaps) == 0 {
+		d.Status, d.Reasons = "deferred", []string{"invalid_stock_risk"}
+		return
+	}
+	ask := d.Check.Quote.AskMicros
+	if ask <= 0 || d.StockRiskMicros <= 0 {
+		d.Status, d.Reasons = "deferred", []string{"invalid_stock_risk"}
+		return
+	}
+	request := quantityNanos(d.Check.Proposal.Quantity)
+	q := request
+	if depth.Cmp(big.NewInt(q)) < 0 {
+		q = depth.Int64()
+	}
+	costRoom, riskRoom := room(costCaps), room(riskCaps)
+	costUnits := affordableUnits(costRoom, d.FeeBoundMicros, ask)
+	riskUnits := affordableUnits(riskRoom, d.FeeBoundMicros, d.StockRiskMicros)
+	if costUnits < q {
+		q = costUnits
+		d.Reasons = appendLimitReason(d.Reasons, costCaps, costRoom)
+	}
+	if riskUnits < q {
+		q = riskUnits
+		d.Reasons = appendLimitReason(d.Reasons, riskCaps, riskRoom)
+	}
+	if q < request && depth.Cmp(big.NewInt(q)) == 0 {
+		d.Reasons = append(d.Reasons, "shared_depth")
+	}
+	if step > 1 && step < nanos && q%step != 0 {
+		d.Reasons = append(d.Reasons, "stock_cost_precision")
+	}
+	q -= q % step
+	if q == 0 {
+		d.Status = "deferred"
+		return
+	}
+	quantity := tradeproposal.Quantity{Units: q / nanos, Nanos: q % nanos}
+	risk, ok := StockLossMicros(d.StockRiskMicros, quantity, d.FeeBoundMicros)
+	if !ok || risk > riskRoom {
+		d.Status, d.Reasons = "deferred", append(d.Reasons, "invalid_stock_risk")
+		return
+	}
+	notional := new(big.Int).Mul(big.NewInt(q), big.NewInt(ask))
+	if notional.Cmp(big.NewInt(1_000_000*nanos)) < 0 {
+		d.Status = "deferred"
+		d.Reasons = append(d.Reasons, "minimum_stock_order")
+		return
+	}
+	notional.Add(notional, big.NewInt(nanos-1))
+	cost := notional.Quo(notional, big.NewInt(nanos)).Int64() + d.FeeBoundMicros
+	if cost > costRoom {
+		d.Status, d.Reasons = "deferred", append(d.Reasons, "invalid_stock_risk")
+		return
+	}
+	d.Quantity, d.CostMicros, d.RiskMicros = quantity, cost, risk
+	d.Status = "reduced"
+	if q == request {
+		d.Status, d.Reasons = "allocated", []string{"request_met"}
+	}
+}
 
 // size floors quantity to the venue step, then charges the ceiling of
 // notional. Intermediate products can exceed int64 even for valid inputs.

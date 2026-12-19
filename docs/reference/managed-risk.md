@@ -37,7 +37,9 @@ policy returns an error and zero limits. Callers must stop increases on error.
   loss from its respective ceiling. A gain adds no extra daily loss allowance.
 - Take the smaller remaining allowance and subtract open risk once. Share
   `RemainingRiskMicros` across all new entries in the [allocation](portfolio-allocation.md).
-  Each entry's full cost including fees must also fit `TradeRiskMicros`, the
+  For the [approved stock screen](managed-capital.md#sizing-the-main-stock-screen),
+  the stressed loss including fees must fit the trade ceiling. For every other
+  entry the full cost including fees must fit `TradeRiskMicros`, the
   smaller of the trade ceiling and remaining risk. Never round up to a venue
   minimum or count a proposed exit as released capacity.
 

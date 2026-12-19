@@ -64,6 +64,18 @@ type BookOrder struct {
 	At                                     time.Time
 }
 
+// ManagedOrderTerms is a retained, fixed ceiling for an approved main-paper
+// entry. It is intentionally a command sidecar rather than part of BookOrder:
+// broker retries must keep the ordinary order identity unchanged.
+//
+// The terms may only relax the legacy incubation pool for a shared cash child
+// after the portfolio supervisor has bound the exact allocation. They never
+// grant authority, loosen exits, or apply to a general-purpose reservation.
+type ManagedOrderTerms struct {
+	PortfolioID, PolicyVersion                                 string
+	StockLimitMicros, StrategyLimitMicros, PositionLimitMicros int64
+}
+
 // BookFill binds one immutable venue activity to its reserved client/venue IDs.
 // Raw evidence remains in the existing Alpaca journal; SourceSHA256 binds it.
 type BookFill struct {
@@ -88,6 +100,7 @@ type BookCommand struct {
 	ModelFill                               *IncubationFill    `json:",omitempty"`
 	RiskCheckpoint                          *RiskCheckpoint    `json:",omitempty"`
 	OwnerAction                             *OwnerBookAction   `json:",omitempty"`
+	Managed                                 *ManagedOrderTerms `json:",omitempty"`
 }
 
 // CappedState is a bounded replay projection of the immutable command history.
@@ -121,6 +134,7 @@ type CappedSnapshot struct {
 }
 type openOrder struct {
 	order       BookOrder
+	managed     *ManagedOrderTerms
 	venue       string
 	filled, fee *big.Rat
 	released    bool
@@ -415,7 +429,7 @@ func replay(s CappedState) (*bookReplay, error) {
 	financialEvents := []BookCommand{}
 	var version int64
 	for _, c := range s.Events {
-		if c.RiskCheckpoint != nil && c.Kind != "risk_checkpoint" || c.Qualification != nil && c.Kind != "qualification" || c.ReviewDeclaration != nil && c.Kind != "review_declare" || c.Review != nil && c.Kind != "strategy_review" || c.Incubation != nil && !IsStrategyPlan(c) || c.ModelFill != nil && c.Kind != "fill" {
+		if c.RiskCheckpoint != nil && c.Kind != "risk_checkpoint" || c.Qualification != nil && c.Kind != "qualification" || c.ReviewDeclaration != nil && c.Kind != "review_declare" || c.Review != nil && c.Kind != "strategy_review" || c.Incubation != nil && !IsStrategyPlan(c) || c.ModelFill != nil && c.Kind != "fill" || c.Managed != nil && c.Kind != "reserve" {
 			return nil, errors.New("book payload differs from event kind")
 		}
 		if c.ID == "" || len(c.ID) > 128 || ids[c.ID] || c.At.Before(last) || c.At.IsZero() {
@@ -552,11 +566,24 @@ func replay(s CappedState) (*bookReplay, error) {
 			if !bookID.MatchString(o.ID) || !bookSymbol.MatchString(o.Symbol) || qe != nil || pe != nil || fe != nil || q.Sign() <= 0 || p.Sign() <= 0 || (o.Side != "buy" && o.Side != "sell") || !o.At.Equal(c.At) || r.orders[o.ID] != nil {
 				return nil, errors.New("invalid book order")
 			}
+			if c.Managed != nil {
+				if e := validateManagedOrder(s.Config, o, *c.Managed); e != nil {
+					return nil, e
+				}
+			}
 			// A halt stops new exposure. A sleeve can still reduce what it holds.
 			if r.halted && c.Kind == "reserve" && !(o.ReduceOnly && reducesHolding(r, o)) {
 				return nil, errors.New("book halted or missing order")
 			}
-			r.orders[o.ID] = &openOrder{order: o, filled: new(big.Rat), fee: new(big.Rat)}
+			r.orders[o.ID] = &openOrder{order: o, managed: c.Managed, filled: new(big.Rat), fee: new(big.Rat)}
+			if c.Managed != nil {
+				if e := observePortfolio(s.Config, r, c.Marks, c.At); e != nil {
+					return nil, e
+				}
+				if e := checkPortfolioRisk(s.Config, r, o, c.Marks, c.Managed); e != nil {
+					return nil, e
+				}
+			}
 			if c.Kind == "portfolio_reserve" {
 				if e := checkSizedOrder(r, o); e != nil {
 					return nil, e
@@ -567,7 +594,7 @@ func replay(s CappedState) (*bookReplay, error) {
 				if e := observePortfolio(s.Config, r, c.Marks, c.At); e != nil {
 					return nil, e
 				}
-				if e := checkPortfolioRisk(s.Config, r, o, c.Marks); e != nil {
+				if e := checkPortfolioRisk(s.Config, r, o, c.Marks, c.Managed); e != nil {
 					return nil, e
 				}
 			}
@@ -649,7 +676,7 @@ func ApplyCappedCommand(s CappedState, c BookCommand) (CappedState, error) {
 	if c.Kind == "risk_checkpoint" || c.RiskCheckpoint != nil {
 		return s, errors.New("risk checkpoint is not a command")
 	}
-	if c.Qualification != nil && c.Kind != "qualification" || c.ReviewDeclaration != nil && c.Kind != "review_declare" || c.Review != nil && c.Kind != "strategy_review" || c.Incubation != nil && !IsStrategyPlan(c) || c.ModelFill != nil && c.Kind != "fill" {
+	if c.Qualification != nil && c.Kind != "qualification" || c.ReviewDeclaration != nil && c.Kind != "review_declare" || c.Review != nil && c.Kind != "strategy_review" || c.Incubation != nil && !IsStrategyPlan(c) || c.ModelFill != nil && c.Kind != "fill" || c.Managed != nil && c.Kind != "reserve" {
 		return s, errors.New("book payload differs from event kind")
 	}
 	raw, e := json.Marshal(s)

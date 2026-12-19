@@ -98,6 +98,8 @@ The [prospective stock report](docs/research/natural-stock-coverage.md) covers t
   claim is cancelled or expires before dispatch.
 - **Managed paper accounts**. A screened schedule can [size entries](docs/reference/managed-capital.md)
   from broker equity, capped broker equity or a simulated starting balance.
+  The approved main cash screen can [size stocks by stressed loss](docs/reference/managed-capital.md#sizing-the-main-stock-screen)
+  while reserving the full purchase price and fees.
   [Proportional risk limits](docs/reference/managed-risk.md),
   [stock account rules](docs/reference/account-compliance.md) and
   [settlement checks](docs/reference/settlement-reconciliation.md) restrict

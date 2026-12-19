@@ -51,9 +51,27 @@ Each entry takes up to its request at the checked ask. A
 for sizing and shares the same displayed depth cap. The smallest remaining
 limit controls sizing. These limits include the shared budget after reserve,
 available venue cash, venue cap, remaining risk, strategy, instrument and
-every applicable group. The planner charges the full possible loss of the
-long entry including fees. No stop, intended sale or opposing outcome offsets
-that charge. Entries on the same side also share displayed ask depth.
+every applicable group. Legacy policies charge the full possible loss of the
+long entry including fees. Entries on the same side also share displayed ask
+depth.
+
+An approved managed policy can set `Entry.StockRisk`. In that mode a stock
+candidate supplies `StockRiskMicros`, its conservative loss per share from
+the executable entry to the retained invalidation price. It must be positive,
+at least that entry-to-stop distance and no more than the executable ask.
+Capital, cash, venue, strategy, instrument and group limits still charge the
+complete fee-inclusive purchase cost. Only remaining risk and the per-trade
+risk limit charge the rounded-up stock loss plus the full fee bound once.
+Kalshi still charges its full possible purchase cost as risk. The allocation
+retains both the stock loss per share and the funded total `RiskMicros` for
+replay. A malformed or missing stock risk defers with `invalid_stock_risk`.
+
+For retained stock commitments, the caller carries that original total risk
+in `Attribution.RiskMicros`. A positive value is charged conservatively even
+when it exceeds current deployed cost. A historical or unclassified stock
+commitment without a risk amount charges its full pending and deployed cost.
+This permits a rollout without inventing an exit or understating existing
+exposure.
 
 Subtract the fee bound before sizing. The offline `Allocate` planner
 rounds down to billionths of a share for fractionable stocks or whole
@@ -61,13 +79,9 @@ units otherwise. It checks the $1 stock minimum on exact notional before
 rounding cost up to microdollars.
 
 Shadow reviews, retained reviews and both paper routes use `AllocatePaper`.
-When an automatic screen uses account-relative sizing on a shared Alpaca
-paper account, the stock group also respects the child book's incubation
-limit. It takes 5% of the child's trade-date cash as a conservative ceiling
-for the whole group, including pending and deployed commitments. A $75 child
-can therefore allocate at most $3.75 including fees on its first order, even
-when the per-symbol ceiling is $5. The supervisor still checks marked equity,
-sleeve exposure, settlement and broker balances before submission.
+The supervisor still checks marked equity, sleeve exposure, settlement and
+broker balances before submission. Those controls remain independent from
+allocation sizing and from retained downside estimates.
 
 For fractional stocks it rounds the quantity down to the largest size
 whose limit cost is an exact number of microdollars. The reason

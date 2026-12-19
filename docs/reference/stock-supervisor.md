@@ -99,3 +99,13 @@ native book and paper journal. It can run with `Enabled` false and without
 Run `mise exec -- go test ./internal/service ./internal/alpaca` for
 synthetic and loopback checks. `mise exec -- make test-integration` runs
 the PostgreSQL recovery contract against disposable storage.
+
+## Approved cash screen
+
+For [stressed stock sizing](managed-capital.md#sizing-the-main-stock-screen),
+the supervisor binds the approved stock, strategy and symbol limits to
+the reservation and checks them again before submission. Several strategies
+may share a sleeve. The book rebuilds each strategy's exposure from its own
+orders and fills. The reserve stays outside the stock allocation. Cash,
+settlement, account ownership, independent stops and the kill switch still
+apply. Ordinary reservations retain the existing incubation checks.

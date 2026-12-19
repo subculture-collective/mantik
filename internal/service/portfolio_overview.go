@@ -52,13 +52,15 @@ type PortfolioOverview struct {
 type ManagedOverview struct {
 	Mode, Framework, BrokerEquity, BrokerCash, BuyingPower, ManagedEquity  string
 	Settled, Unsettled, Pending, NextSettlement, SettlementSource          string
+	Allocated, AvailableCash, Deployed, OpenRisk                           string
 	RemainingRisk, DailyLoss, Drawdown, StockLimit, KalshiLimit, TradeRisk string
 	Reason, AsOf                                                           string
+	StockRisk                                                              bool
 }
 
 // OverviewStrategy groups current commitments across both venues.
 type OverviewStrategy struct {
-	Strategy, Pending, Deployed string
+	Strategy, Pending, Deployed, OpenRisk string
 }
 
 // OverviewVenue reports one ledger's restrictions before shared reservations.
@@ -71,8 +73,8 @@ type OverviewVenue struct {
 
 // OverviewCommitment omits private native order and account keys.
 type OverviewCommitment struct {
-	Pending, Deployed string
-	Strategy, Symbol  string
+	Pending, Deployed, OpenRisk string
+	Strategy, Symbol            string
 }
 
 // OverviewAllocation describes an offline plan, separate from actual usage.
@@ -84,8 +86,8 @@ type OverviewAllocation struct {
 
 // OverviewDecision retains the planner's order and binding reasons.
 type OverviewDecision struct {
-	Opportunity, Strategy, Venue, Symbol, Side, Status, Cost string
-	Reasons                                                  []string
+	Opportunity, Strategy, Venue, Symbol, Side, Status, Cost, Risk string
+	Reasons                                                        []string
 }
 
 func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token string, clock Clock, path string, runtime *PortfolioRuntime) {
@@ -138,6 +140,7 @@ func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token strin
 			return
 		}
 		var read PortfolioReadback
+		var owners map[string]portfolio.Attribution
 		if runtime == nil {
 			read, err = ReadPortfolioSnapshot(ctx, reader, e.Binding, at)
 		} else {
@@ -146,6 +149,9 @@ func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token strin
 			e.Allocation = nil
 			if review, problem := ReadPortfolioReview(ctx, backend, e.Binding, ""); problem == nil && review.Problem == "" && review.Snapshot.ReservationVersion == read.ReservationVersion {
 				e.Allocation = &allocationEvidence{StockSHA256: review.Snapshot.Stocks.StateSHA256, KalshiSHA256: review.Snapshot.Kalshi.StateSHA256, Owners: review.Owners, Plan: review.Plan}
+				if e.Allocation.matches(read) {
+					owners = maps.Clone(review.Owners)
+				}
 			}
 		}
 		if err != nil {
@@ -166,7 +172,7 @@ func portfolioOverviewRoute(mux *http.ServeMux, store storage.Store, token strin
 			view.Spendable = overviewUSD(read.Capital.UncommittedMicros)
 			if runtime.schedule.Managed != nil {
 				session := runtime.sessionHeadroom(ctx, store.(PortfolioRuntimeStore), read, at)
-				view.Managed = runtime.managedOverview(read, at, session)
+				view.Managed = runtime.managedOverview(read, at, session, owners)
 				view.Spendable = view.Managed.RemainingRisk
 				if view.Spendable == "" {
 					view.Spendable = "Unavailable"
@@ -239,8 +245,8 @@ func overviewFromRead(r PortfolioReadback, e *allocationEvidence) PortfolioOverv
 		o.Strategies = overviewStrategies(r, owners)
 		o.Allocation = overviewAllocation(e.Plan)
 	}
-	o.Stocks = overviewVenue(s.Stocks, s.Budget.StockLimitMicros, r.Stocks.Statement.Commitments, owners)
-	o.Kalshi = overviewVenue(s.Kalshi, s.Budget.KalshiLimitMicros, r.Kalshi.Statement.Commitments, owners)
+	o.Stocks = overviewVenue(portfolio.Stocks, s.Stocks, s.Budget.StockLimitMicros, r.Stocks.Statement.Commitments, owners)
+	o.Kalshi = overviewVenue(portfolio.Kalshi, s.Kalshi, s.Budget.KalshiLimitMicros, r.Kalshi.Statement.Commitments, owners)
 	o.Stocks.BuyingPower, o.Stocks.Margin = "Broker value unavailable", "Cash only"
 	o.Kalshi.BuyingPower, o.Kalshi.Margin = "Not applicable", "No borrowing"
 	return o
@@ -249,6 +255,7 @@ func overviewFromRead(r PortfolioReadback, e *allocationEvidence) PortfolioOverv
 func overviewStrategies(r PortfolioReadback, owners map[string]portfolio.Attribution) []OverviewStrategy {
 	var rows []OverviewStrategy
 	totals := make(map[string]portfolio.Commitment)
+	risk := make(map[string]int64)
 	for _, source := range []PortfolioSource{r.Stocks, r.Kalshi} {
 		for _, c := range source.Statement.Commitments {
 			if c.PendingMicros == 0 && c.DeployedMicros == 0 {
@@ -259,16 +266,19 @@ func overviewStrategies(r PortfolioReadback, owners map[string]portfolio.Attribu
 			sum.PendingMicros += c.PendingMicros
 			sum.DeployedMicros += c.DeployedMicros
 			totals[id] = sum
+			if n, ok := overviewCommitmentRisk(source.Statement.Venue, c, owners[c.ID], true); ok {
+				risk[id] += n
+			}
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(totals)) {
 		sum := totals[id]
-		rows = append(rows, OverviewStrategy{Strategy: id, Pending: overviewUSD(sum.PendingMicros), Deployed: overviewUSD(sum.DeployedMicros)})
+		rows = append(rows, OverviewStrategy{Strategy: id, Pending: overviewUSD(sum.PendingMicros), Deployed: overviewUSD(sum.DeployedMicros), OpenRisk: overviewUSD(risk[id])})
 	}
 	return rows
 }
 
-func overviewVenue(v portfolio.VenueCapital, limit int64, rows []portfolio.Commitment, owners map[string]portfolio.Attribution) OverviewVenue {
+func overviewVenue(venue portfolio.Venue, v portfolio.VenueCapital, limit int64, rows []portfolio.Commitment, owners map[string]portfolio.Attribution) OverviewVenue {
 	b := v.Balance
 	out := OverviewVenue{
 		Limit: overviewUSD(limit), Settled: overviewUSD(b.SettledMicros), Unsettled: overviewUSD(b.UnsettledMicros),
@@ -279,13 +289,34 @@ func overviewVenue(v portfolio.VenueCapital, limit int64, rows []portfolio.Commi
 		if c.PendingMicros == 0 && c.DeployedMicros == 0 {
 			continue
 		}
-		owner := owners[c.ID]
+		owner, attributed := owners[c.ID]
+		risk := "Unavailable"
+		if n, ok := overviewCommitmentRisk(venue, c, owner, attributed); ok {
+			risk = overviewUSD(n)
+		}
 		out.Commitments = append(out.Commitments, OverviewCommitment{
 			Pending: overviewUSD(c.PendingMicros), Deployed: overviewUSD(c.DeployedMicros),
-			Strategy: owner.StrategyID, Symbol: owner.Symbol,
+			OpenRisk: risk, Strategy: owner.StrategyID, Symbol: owner.Symbol,
 		})
 	}
 	return out
+}
+
+// overviewCommitmentRisk preserves a verified stressed-loss attribution. Old
+// stock allocations and every Kalshi commitment use full outstanding cost,
+// which is conservative and avoids showing a false zero.
+func overviewCommitmentRisk(venue portfolio.Venue, c portfolio.Commitment, owner portfolio.Attribution, attributed bool) (int64, bool) {
+	if !attributed {
+		return 0, false
+	}
+	cost := c.PendingMicros + c.DeployedMicros
+	if cost <= 0 {
+		return 0, false
+	}
+	if venue == portfolio.Stocks && owner.RiskMicros > 0 {
+		return owner.RiskMicros, true
+	}
+	return cost, true
 }
 
 // Check a retained plan without evaluating any new proposal. Both book
@@ -347,7 +378,7 @@ func overviewAllocation(plan portfolio.Plan) *OverviewAllocation {
 		a.Decisions = append(a.Decisions, OverviewDecision{
 			Opportunity: p.ID, Strategy: p.StrategyID, Venue: p.Market.Venue,
 			Symbol: p.Market.Instrument, Side: p.Market.Side, Status: d.Status,
-			Cost: overviewUSD(d.CostMicros), Reasons: d.Reasons,
+			Cost: overviewUSD(d.CostMicros), Risk: overviewUSD(max(d.RiskMicros, d.CostMicros)), Reasons: d.Reasons,
 		})
 	}
 	return a

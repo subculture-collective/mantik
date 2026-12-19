@@ -207,3 +207,20 @@ counts it as funding and leaves the opening balance intact. That child
 cannot rebalance against the full broker equity. Forward trials still
 require their own account. See
 [forward trials](forward-trials.md#funding-from-the-account-balance).
+
+### Approved managed screen entries
+
+The ordinary `Submit` and `SubmitReserved` paths retain the distributor,
+incubation and cash-reserve rules described above. They cannot attach managed
+limits. The authenticated standing screen can instead use `SubmitManaged` for
+one new long entry in a shared, balance-funded cash child. Its reservation
+retains the portfolio and policy identifiers plus fixed USD-millionth ceilings
+for total stock exposure, one strategy and one symbol.
+
+Those terms replace only the child book's incubation-pool and physical-sleeve
+limits for that retained entry. Replay still enforces settled cash, no leverage,
+the aggregate stock ceiling across filled and pending buys, per-symbol exposure,
+per-strategy exposure, risk controls, ownership, and all exit protections.
+Several managed strategies may share a physical sleeve. The book evaluates
+each strategy independently and combines all exposure to the same symbol. The terms are valid only for that shared cash-child entry path and
+cannot relax raw, experimental, trial or reduction orders.

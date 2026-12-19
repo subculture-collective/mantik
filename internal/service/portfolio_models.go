@@ -89,6 +89,7 @@ type PortfolioModelEvaluation struct {
 // PortfolioStockModel is a reusable, evidence-bound proposal template. It
 // does not carry funding or order authority.
 type PortfolioStockModel struct {
+	StressBPS                      int64 `json:",omitempty"`
 	StrategyID, StrategyVersion    string
 	AssetID, Symbol                string
 	SourceSHA256, ModelSHA256      string
@@ -166,7 +167,7 @@ func TrainPortfolioStockModel(input PortfolioDailyModelInput, config PortfolioMo
 	if !ok {
 		return PortfolioStockModel{}, fmt.Errorf("%w: target overflow", ErrPortfolioModelUnavailable)
 	}
-	model := PortfolioStockModel{
+	model := PortfolioStockModel{StressBPS: stockStressBPS(bars),
 		StrategyID: portfolioModelStrategyID(config), StrategyVersion: PortfolioDailyPullbackStrategyVersion,
 		AssetID: input.AssetID, Symbol: input.Symbol, AsOf: asOf, ReferenceAvailableAt: ref.available,
 		ReferenceDate:        ref.date.Format(time.DateOnly),

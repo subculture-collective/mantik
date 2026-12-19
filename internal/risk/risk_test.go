@@ -43,6 +43,60 @@ func TestEveryHardLimitHasAReasonAndAllowsOnlyReducingExits(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedLimitsReplaceOnlyTheIncubationAndCashSlice(t *testing.T) {
+	at := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
+	s, err := Observe(State{}, at, "700", "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := OrderView{
+		StrategyID:      "alpha",
+		Equity:          "700",
+		CashAfter:       "0",
+		Gross:           "700",
+		Position:        "50",
+		Sleeve:          "200",
+		Incubation:      "700",
+		ManagedStock:    "700",
+		ManagedPosition: "50",
+		ManagedStrategy: "200",
+	}
+	if reasons, err := Check(s, v); err != nil || len(reasons) != 0 {
+		t.Fatalf("approved limits were refused: %v %v", reasons, err)
+	}
+	for _, tc := range []struct {
+		name, field, value, reason string
+	}{
+		{"stock", "stock", "700.000001", "risk_stock_limit"},
+		{"position", "position", "50.000001", "risk_position_limit"},
+		{"strategy", "strategy", "200.000001", "risk_strategy_limit"},
+		{"cash", "cash", "-0.000001", "risk_cash_reserve"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := v
+			switch tc.field {
+			case "stock":
+				bad.Gross = tc.value
+			case "position":
+				bad.Position = tc.value
+			case "strategy":
+				bad.Sleeve = tc.value
+			case "cash":
+				bad.CashAfter = tc.value
+			}
+			reasons, err := Check(s, bad)
+			if err != nil || !slices.Contains(reasons, tc.reason) {
+				t.Fatalf("missing %s: %v %v", tc.reason, reasons, err)
+			}
+		})
+	}
+	missing := v
+	missing.ManagedStock = ""
+	if _, err := Check(s, missing); err == nil {
+		t.Fatal("partial managed terms were accepted")
+	}
+}
 func TestLossesIgnoreDepositsAndHardHaltSurvivesRecoveryAndResume(t *testing.T) {
 	at := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
 	s, e := Observe(State{}, at, "2000", "0")

@@ -530,9 +530,13 @@ the configured Alpaca paper account and compare it with the selected book.
 any reason for refusing an entry. Check the observation time under **As of**.
 The capital mode and account framework explain which rules apply. The broker's
 equity, cash and buying power describe the account. **Managed funds** shows
-the equity Mantik manages, settled and unsettled cash, pending amounts, the
-next settlement and its source. **Risk and limits** shows remaining risk,
-risk per trade, daily loss, drawdown and each venue's limit.
+the equity Mantik manages, allocated venue capital, available venue cash,
+open capital, settled and unsettled cash, pending amounts, the next settlement
+and its source. **Risk and limits** shows open stressed risk, remaining risk,
+risk per trade, daily loss, drawdown and each venue's limit. For stocks,
+stressed risk is the retained protective-loss estimate including the fee bound.
+For Kalshi it is the whole maximum loss. Open capital and open risk answer
+different questions and should not be added together.
 
 The browser reads these figures from the overview without a separate broker
 request. Missing values appear as **Unavailable**. If the service omits the
@@ -545,15 +549,20 @@ orders and open cost, any surplus is uncommitted and any shortfall is a
 deficit. A venue ceiling is the least of its unlocked settled cash, remaining
 venue limit and uncommitted budget. Both ceilings overlap. Unsettled proceeds,
 cash outside the promoted Kalshi sleeve and cash locked by safety controls
-cannot fund an entry. A runtime binding includes shared reservations. For managed
-schedules, **Spendable capacity** is an upper bound after the remaining
-risk and standing session limits. A release does not refund session
-turnover. Without a fresh reading or matching approval, that figure is
+cannot fund an entry. A runtime binding includes shared reservations. The main
+screen labels its remaining loss allowance **Risk available for new
+entries**. The cash available for purchases appears separately under
+**Managed funds**. Other managed schedules charge the full cost to risk
+and label the corresponding upper bound **Spendable capacity**. A release
+does not refund session turnover. Without a fresh reading or matching approval, that figure is
 unavailable. A static binding alone cannot reconcile shared reservations.
 
 The offline plan lists proposals in comparison order with the planner's
-decision, cost including its fee bound, and reasons. Its idle amount is what
-would remain after those proposals. No proposal changes actual commitments.
+decision, capital cost including its fee bound, stressed risk, and binding or
+deferral reasons. Its idle amount is what would remain after those proposals.
+No proposal changes actual commitments. Commitment rows repeat the retained
+open-risk attribution when it is available. Missing attribution is shown as
+unavailable and never reconstructed from a current quote.
 The overview gives no performance or qualification credit. A failed or stale
 refresh hides the previous figures.
 

@@ -175,6 +175,11 @@ type OrderView struct {
 	Incubation, ModelVersion                   string
 	StrategyID                                 string
 	Equity, CashAfter, Gross, Position, Sleeve string
+	// ManagedPosition and ManagedStrategy are absolute retained limits for an
+	// approved main-paper order. When both are present, they replace only the
+	// legacy incubation, sleeve and native cash-reserve checks. Gross exposure,
+	// brakes and the non-negative cash check remain independent.
+	ManagedStock, ManagedPosition, ManagedStrategy string
 	// GrossLimit optionally declares the gross-exposure ceiling as a
 	// multiple of equity (#257). Empty keeps the legacy 1.0 limit.
 	GrossLimit string
@@ -198,6 +203,21 @@ func Check(s State, v OrderView) ([]string, error) {
 	}
 	incubation, ie := amount(pool)
 	version, ve := amount(model)
+	managed := v.ManagedStock != "" || v.ManagedPosition != "" || v.ManagedStrategy != ""
+	var managedStock, managedPosition, managedStrategy *big.Rat
+	var me error
+	if managed {
+		managedStock, me = amount(v.ManagedStock)
+		if me == nil {
+			managedPosition, me = amount(v.ManagedPosition)
+		}
+		if me == nil {
+			managedStrategy, me = amount(v.ManagedStrategy)
+		}
+		if me == nil && (managedStock.Sign() <= 0 || managedPosition.Sign() <= 0 || managedStrategy.Sign() <= 0 || managedPosition.Cmp(managedStrategy) > 0 || managedStrategy.Cmp(managedStock) > 0) {
+			me = errors.New("invalid managed risk limits")
+		}
+	}
 	grossLimit := big.NewRat(1, 1)
 	var gle error
 	if v.GrossLimit != "" {
@@ -210,7 +230,7 @@ func Check(s State, v OrderView) ([]string, error) {
 			grossLimit = parsed
 		}
 	}
-	if err != nil || ce != nil || ge != nil || pe != nil || se != nil || ie != nil || ve != nil || gle != nil || s.At.IsZero() {
+	if err != nil || ce != nil || ge != nil || pe != nil || se != nil || ie != nil || ve != nil || me != nil || gle != nil || s.At.IsZero() {
 		return nil, errors.New("invalid risk order view")
 	}
 	if v.Reducing {
@@ -241,23 +261,38 @@ func Check(s State, v OrderView) ([]string, error) {
 	if g.Cmp(new(big.Rat).Mul(e, grossLimit)) > 0 {
 		reasons = append(reasons, "risk_gross_limit")
 	}
-	if p.Cmp(new(big.Rat).Mul(e, big.NewRat(5, 100))) > 0 {
-		reasons = append(reasons, "risk_position_limit")
-	}
-	if sl.Cmp(new(big.Rat).Mul(e, big.NewRat(20, 100))) > 0 {
-		reasons = append(reasons, "risk_sleeve_limit")
+	if managed {
+		if g.Cmp(managedStock) > 0 {
+			reasons = append(reasons, "risk_stock_limit")
+		}
+		if p.Cmp(managedPosition) > 0 {
+			reasons = append(reasons, "risk_position_limit")
+		}
+		if sl.Cmp(managedStrategy) > 0 {
+			reasons = append(reasons, "risk_strategy_limit")
+		}
+	} else {
+		if p.Cmp(new(big.Rat).Mul(e, big.NewRat(5, 100))) > 0 {
+			reasons = append(reasons, "risk_position_limit")
+		}
+		if sl.Cmp(new(big.Rat).Mul(e, big.NewRat(20, 100))) > 0 {
+			reasons = append(reasons, "risk_sleeve_limit")
+		}
 	}
 	// Cash reserve: legacy 20% of equity. A declared leverage ceiling above
 	// 1.0 replaces it with the leverage-consistent debit floor
 	// -(ceiling-1)×equity (#257); margin account rules still bound the debit.
 	cashFloor := new(big.Rat).Mul(e, big.NewRat(20, 100))
+	if managed {
+		cashFloor.SetInt64(0)
+	}
 	if grossLimit.Cmp(big.NewRat(1, 1)) > 0 {
 		cashFloor = new(big.Rat).Neg(new(big.Rat).Mul(e, new(big.Rat).Sub(grossLimit, big.NewRat(1, 1))))
 	}
 	if c.Cmp(cashFloor) < 0 {
 		reasons = append(reasons, "risk_cash_reserve")
 	}
-	if incubation.Cmp(IncubationLimit(e)) > 0 {
+	if !managed && incubation.Cmp(IncubationLimit(e)) > 0 {
 		reasons = append(reasons, "risk_incubation_pool")
 	}
 	if version.Cmp(new(big.Rat).Mul(e, big.NewRat(1, 100))) > 0 {

@@ -77,6 +77,19 @@ func (i *PortfolioInput) kalshiQuote(ctx context.Context, store kalshi.CycleStor
 func (r *PortfolioReview) attribute(books storage.PortfolioBooks, j portfolio.Reservations, positions []pr.Binding, report kalshi.NotionalReport) {
 	b := r.Snapshot.Binding
 	known := map[string]portfolio.Attribution{}
+	stockOwners := map[string]pr.Binding{}
+	stockClaimsByID := map[string]*stockClaim{}
+	if r.Policy.Entry != nil && r.Policy.Entry.StockRisk {
+		// The native capital snapshot has already validated these same events.
+		claims, _, err := stockClaims(books.Stock.Events)
+		if err != nil {
+			r.Problem = "unclassified_commitment"
+			return
+		}
+		for _, c := range claims {
+			stockClaimsByID["stock-"+c.order.ID] = c
+		}
+	}
 	for _, c := range books.Stock.Events {
 		if c.Kind != "reserve" && c.Kind != "portfolio_reserve" {
 			continue
@@ -96,6 +109,10 @@ func (r *PortfolioReview) attribute(books storage.PortfolioBooks, j portfolio.Re
 		switch {
 		case v.Venue == portfolio.Stocks && p.Book == b.StockBookID && o.Market.Venue == tp.AlpacaPaper:
 			known["stock-"+v.OrderID] = owner
+			if r.Policy.Entry != nil && r.Policy.Entry.StockRisk {
+				stockOwners["stock-"+v.OrderID] = p
+				owner.RiskMicros = retainedStockRisk(p, nil, false)
+			}
 		case v.Venue == portfolio.Kalshi && p.Book == b.KalshiBookID && p.Sleeve == b.KalshiSleeveID && o.Market.Venue == tp.KalshiSim:
 			known[kalshiCommitmentID(p.Book, "order", v.OrderID)] = owner
 		default:
@@ -125,6 +142,9 @@ func (r *PortfolioReview) attribute(books storage.PortfolioBooks, j portfolio.Re
 			if !ok || !strategy || !symbol {
 				r.Problem = "unclassified_commitment"
 				continue
+			}
+			if pos, ok := stockOwners[c.ID]; ok && stockClaimsByID[c.ID] != nil {
+				owner.RiskMicros = retainedStockRisk(pos, stockClaimsByID[c.ID], c.PendingMicros > 0)
 			}
 			r.Owners[c.ID] = owner
 		}

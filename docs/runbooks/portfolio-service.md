@@ -185,6 +185,14 @@ Retain the approved file privately with the session record.
    `InstrumentBPS` apply to the resulting stock ceiling. Every percentage
    is between 1 and 10,000 basis points. Existing book, instrument, risk
    and session limits still apply.
+   For [main cash stock sizing](../reference/managed-capital.md#sizing-the-main-stock-screen),
+   set `Managed.StockRisk` in both copies of the schedule. Check the
+   strategy caps separately from each rule's single-entry limit. With
+   entries paused, verify settled funds, open risk, ownership, protection
+   and the matching schedule before restoring the standing policy. To roll
+   back, pause new entries and reconcile all reservations and fills. Keep
+   protection running. A binary that predates managed orders cannot replay
+   a book that has recorded them.
 4. Set `AutoDispatch` to true only with an explicit session window and
    `StandingFile`. Keep `GrantFile` unset. The service takes the approved
    sleeve, plan version and holding limit from the standing rule. It copies

@@ -24,6 +24,7 @@ var errStockEntry = errors.New("stock entry disabled, stale or inconsistent")
 // or ShadowKalshi. Session is the retained exchange session, including early close.
 type StockReview struct {
 	screen *PortfolioInput
+	stress map[string]int64
 	ShadowReview
 	OpportunityID, Sleeve string
 	Strategy              paperstrategy.Record
@@ -57,6 +58,14 @@ func (r StockReview) entry(read PortfolioReadback, journal string, now time.Time
 		return StockEntry{}, err
 	}
 	batch, timing := cycle.candidates(read.At)
+	if r.Policy.Entry != nil && r.Policy.Entry.StockRisk {
+		if r.screen == nil {
+			return StockEntry{}, errStockEntry
+		}
+		for j := range batch {
+			batch[j].StockRiskMicros = r.stress[batch[j].Proposal.Opportunity.ID]
+		}
+	}
 	plan, err := portfolio.AllocatePaper(read.At, r.Policy, []portfolio.Statement{read.Stocks.Statement, read.Kalshi.Statement}, r.Owners, batch)
 	if err != nil {
 		return StockEntry{}, err
@@ -102,6 +111,13 @@ func (r StockReview) entry(read PortfolioReadback, journal string, now time.Time
 	r.Plan.ExitBy = r.Plan.ExitBy.UTC()
 	position := pr.Binding{Book: b.StockBookID, Sleeve: r.Sleeve, Allocation: journal + "-" + id,
 		Decision: d.Check, StockNanos: funded, Plan: r.Plan}
+	if r.Policy.Entry != nil && r.Policy.Entry.StockRisk {
+		if d.StockRiskMicros == 0 || d.StockRiskMicros != r.screen.stockRisk() {
+			return StockEntry{}, errStockEntry
+		}
+		position.StockRiskMicros = d.StockRiskMicros
+		position.StockFeeMicros = d.FeeBoundMicros
+	}
 	if _, err := (pr.History{Binding: position}).Advance(pr.Tick{At: read.At}, nil); err != nil {
 		return StockEntry{}, err
 	}

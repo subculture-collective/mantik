@@ -18,6 +18,9 @@ type Binding struct {
 	// StockNanos fixes the funded quantity without changing the proposal.
 	// Older journals omit it and use the full requested quantity.
 	StockNanos int64 `json:",omitempty"`
+	// Per-share stressed loss and the entry fee bound, pinned before reservation.
+	StockRiskMicros int64 `json:",omitempty"`
+	StockFeeMicros  int64 `json:",omitempty"`
 
 	Book, Sleeve, Allocation string
 	Decision                 tradeproposal.Decision
@@ -59,6 +62,10 @@ func (b Binding) valid() bool {
 	d, p := b.Decision, b.Plan
 	a := d.Proposal
 	m := a.Opportunity.Market
+	if b.StockFeeMicros < 0 || b.StockRiskMicros == 0 && b.StockFeeMicros != 0 ||
+		b.StockRiskMicros != 0 && (b.StockNanos <= 0 || b.StockRiskMicros < 1 || b.StockRiskMicros > d.Quote.AskMicros || b.StockRiskMicros < d.Quote.AskMicros-p.StopMicros) {
+		return false
+	}
 	if b.StockNanos != 0 && (m.Venue != tradeproposal.AlpacaPaper || b.StockNanos < 1 ||
 		b.StockNanos > a.Quantity.Units*StockUnitsPerShare+a.Quantity.Nanos) {
 		return false

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/kalshi"
 	"git.subcult.tv/subculture-collective/mantik/internal/paperaccount"
@@ -79,7 +80,7 @@ func dispatchPlanMatches(p tp.Proposal, plan pr.Plan) bool {
 // than observation clocks. A new quote may only proceed if it preserves the
 // selected winner's executable terms and exact funded size.
 func sameDispatchAllocation(a, b portfolio.Allocation) bool {
-	return a.Status == b.Status && a.Quantity == b.Quantity && a.CostMicros == b.CostMicros &&
+	return a.RiskMicros == b.RiskMicros && a.StockRiskMicros == b.StockRiskMicros && a.Status == b.Status && a.Quantity == b.Quantity && a.CostMicros == b.CostMicros &&
 		a.FeeBoundMicros == b.FeeBoundMicros && a.FeeQuoteID == b.FeeQuoteID &&
 		a.Check.Proposal.Opportunity == b.Check.Proposal.Opportunity &&
 		a.Check.Proposal.Quantity == b.Check.Proposal.Quantity &&
@@ -104,6 +105,12 @@ func dispatchStockReview(ctx context.Context, store PortfolioRuntimeStore, r Por
 			return StockReview{}, errPortfolioDispatch
 		}
 		result.screen = &in
+		if r.Policy.Entry != nil && r.Policy.Entry.StockRisk {
+			result.stress = map[string]int64{}
+			for _, row := range r.Inputs {
+				result.stress[row.Signal.Proposal.Opportunity.ID] = row.stockRisk()
+			}
+		}
 	} else {
 		if in.Signal.Stock == nil {
 			return StockReview{}, errPortfolioDispatch
@@ -173,7 +180,11 @@ func dispatchKalshiReview(r PortfolioReview, d PortfolioDispatch, recipes map[st
 			continue
 		}
 		p, e := other.Signal.Proposal, other.Estimate
-		others = append(others, portfolio.Candidate{Proposal: p, Quote: other.Quote,
+		var stress int64
+		if r.Policy.Entry != nil && r.Policy.Entry.StockRisk {
+			stress = other.stockRisk()
+		}
+		others = append(others, portfolio.Candidate{Proposal: p, Quote: other.Quote, StockRiskMicros: stress,
 			Evidence:   tp.Evidence{Observation: tp.Observation{ID: p.EvidenceID, ObservedAt: p.ProposedAt, AvailableAt: p.ProposedAt}, Opportunity: p.Opportunity, SupportsEntry: true},
 			Comparison: portfolio.Comparison{Opportunity: p.Opportunity, EvidenceID: e.EvidenceID, Basis: e.Basis, NetEdgeBPS: e.NetEdgeBPS}, FeeQuoteID: e.QuoteID, FeeBoundMicros: *e.FeeBoundMicros})
 	}
@@ -264,6 +275,24 @@ func dispatchPortfolio(ctx context.Context, store PortfolioRuntimeStore, review 
 				}
 				return instruction.authorize()
 			}}
+		if review.Policy.Entry != nil && review.Policy.Entry.StockRisk {
+			limited, ok := store.(standingStore)
+			if !ok || in.Screen == nil {
+				return errPortfolioDispatch
+			}
+			schedule := limited.policy.Schedule
+			if schedule.Managed == nil || !schedule.Managed.StockRisk || !schedule.Managed.valid(schedule) || schedule.Binding != s.Binding ||
+				!limited.policy.permits(schedule, review, instruction) || !schedule.Screen.approves(*in.Screen) || in.Screen.OrderCeilingMicros != schedule.Screen.StockLimitMicros {
+				return errPortfolioDispatch
+			}
+			o := in.Signal.Proposal.Opportunity
+			stock := review.Policy.Groups[schedule.Sizing.StockGroup]
+			strategy := min(stock, review.Policy.Strategies[o.StrategyID])
+			position := review.Policy.Instruments[portfolio.Instrument{Venue: portfolio.Stocks, Symbol: o.Market.Instrument}].LimitMicros
+			s.managed = &account.ManagedOrderTerms{PortfolioID: s.Binding.Budget.ID, PolicyVersion: s.Binding.PolicyVersion,
+				StockLimitMicros: stock, StrategyLimitMicros: strategy,
+				PositionLimitMicros: min(strategy, position)}
+		}
 		_, err = s.Route(ctx)
 		return err
 	case in.Signal.Kalshi != nil:

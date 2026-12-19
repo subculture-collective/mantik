@@ -63,6 +63,21 @@ export namespace account {
     At: string;
   }
   /**
+   * ManagedOrderTerms is a retained, fixed ceiling for an approved main-paper
+   * entry. It is intentionally a command sidecar rather than part of BookOrder:
+   * broker retries must keep the ordinary order identity unchanged.
+   * The terms may only relax the legacy incubation pool for a shared cash child
+   * after the portfolio supervisor has bound the exact allocation. They never
+   * grant authority, loosen exits, or apply to a general-purpose reservation.
+   */
+  export interface ManagedOrderTerms {
+    PortfolioID: string;
+    PolicyVersion: string;
+    StockLimitMicros: number /* int64 */;
+    StrategyLimitMicros: number /* int64 */;
+    PositionLimitMicros: number /* int64 */;
+  }
+  /**
    * BookFill binds one immutable venue activity to its reserved client/venue IDs.
    * Raw evidence remains in the existing Alpaca journal; SourceSHA256 binds it.
    */
@@ -102,6 +117,7 @@ export namespace account {
     ModelFill?: IncubationFill;
     RiskCheckpoint?: RiskCheckpoint;
     OwnerAction?: OwnerBookAction;
+    Managed?: ManagedOrderTerms;
   }
   /**
    * BookFillEconomics projects one original broker activity and its owned order.
@@ -2204,6 +2220,10 @@ export namespace service {
     Pending: string;
     NextSettlement: string;
     SettlementSource: string;
+    Allocated: string;
+    AvailableCash: string;
+    Deployed: string;
+    OpenRisk: string;
     RemainingRisk: string;
     DailyLoss: string;
     Drawdown: string;
@@ -2212,6 +2232,7 @@ export namespace service {
     TradeRisk: string;
     Reason: string;
     AsOf: string;
+    StockRisk: boolean;
   }
   /**
    * OverviewStrategy groups current commitments across both venues.
@@ -2220,6 +2241,7 @@ export namespace service {
     Strategy: string;
     Pending: string;
     Deployed: string;
+    OpenRisk: string;
   }
   /**
    * OverviewVenue reports one ledger's restrictions before shared reservations.
@@ -2244,6 +2266,7 @@ export namespace service {
   export interface OverviewCommitment {
     Pending: string;
     Deployed: string;
+    OpenRisk: string;
     Strategy: string;
     Symbol: string;
   }
@@ -2266,6 +2289,7 @@ export namespace service {
     Side: string;
     Status: string;
     Cost: string;
+    Risk: string;
     Reasons: string[] | null;
   }
   /**

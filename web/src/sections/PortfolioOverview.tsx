@@ -56,7 +56,7 @@ function OverviewRead({ everySeconds, pick }: Props) {
           { label: "Committed", text: data.Committed },
           { label: "Uncommitted", text: data.Uncommitted },
           deficit(data.Deficit),
-          { label: "Spendable capacity", text: data.Spendable, tone: "warn" },
+          { label: data.Managed?.StockRisk ? "Risk available for new entries" : "Spendable capacity", text: data.Spendable, tone: "warn" },
         ]} />
         <p className="mt-2 text-tone-dim">Uncommitted budget excludes the reserve, pending orders and open cost. Each ceiling also depends on unlocked settled cash and the venue limit. The ceilings overlap. Never add them.</p>
       </section>
@@ -74,14 +74,14 @@ function OverviewRead({ everySeconds, pick }: Props) {
         <h3 className="font-semibold">Strategy commitments</h3>
         {data.Allocation ? (
           <>
-            {data.Strategies?.map((s) => <p key={s.Strategy}>{s.Strategy} · {s.Pending} pending · {s.Deployed} deployed</p>) ?? <p>No open commitments.</p>}
+            {data.Strategies?.map((s) => <p key={s.Strategy}>{s.Strategy} · {s.Pending} pending · {s.Deployed} deployed · {s.OpenRisk} open risk</p>) ?? <p>No open commitments.</p>}
             <h3 className="mt-3 font-semibold">Offline allocation · {data.Allocation.At}</h3>
             <p>These proposals reserve nothing. The plan leaves {data.Allocation.Idle} unallocated.</p>
             <ol className="mt-2 space-y-2">
               {data.Allocation.Decisions?.map((d) => (
                 <li key={d.Opportunity}>
                   <strong>{d.Strategy} · {d.Symbol} {d.Side}</strong> · {d.Venue === "alpaca_paper" ? "Alpaca paper" : d.Venue === "kalshi_sim" ? "Kalshi simulation" : "Unknown venue"}
-                  <p>{d.Opportunity} · {d.Status} {d.Cost} · {d.Reasons?.map(explain).join(", ")}</p>
+                  <p>{d.Opportunity} · {d.Status} · {d.Cost} capital · {d.Risk} risk · {d.Reasons?.map(explain).join(", ")}</p>
                 </li>
               ))}
             </ol>
@@ -119,6 +119,9 @@ function ManagedCapital({ capital: m }: { capital: service.ManagedOverview }) {
           <h4 className="font-medium">Managed funds</h4>
           <Facts facts={[
             fact("Managed equity", m.ManagedEquity),
+            fact("Allocated across venues", m.Allocated),
+            fact("Available venue cash", m.AvailableCash),
+            fact("Open capital", m.Deployed),
             fact("Settled cash", m.Settled),
             fact("Unsettled cash", m.Unsettled),
             fact("Pending", m.Pending),
@@ -129,6 +132,7 @@ function ManagedCapital({ capital: m }: { capital: service.ManagedOverview }) {
         <div>
           <h4 className="font-medium">Risk and limits</h4>
           <Facts facts={[
+            fact("Open stressed risk", m.OpenRisk),
             fact("Remaining risk", m.RemainingRisk),
             fact("Risk per trade", m.TradeRisk),
             fact("Daily loss", m.DailyLoss),
@@ -138,7 +142,7 @@ function ManagedCapital({ capital: m }: { capital: service.ManagedOverview }) {
           ]} />
         </div>
       </div>
-      <p className="text-tone-dim">Broker buying power can exceed managed funds. Only settled cash within the portfolio limits can fund new entries.</p>
+      <p className="text-tone-dim">{m.StockRisk ? "Stock risk measures the retained protective-loss estimate including fees." : "This policy charges stocks at their full entry cost because it has no retained protective-loss estimate."} Kalshi risk is its full maximum loss. Capital, venue cash and risk limits each restrict new entries.</p>
     </section>
   );
 }
@@ -149,6 +153,10 @@ function explain(reason: string) {
     case "instrument": return "instrument limit";
     case "portfolio_after_reserve": return "shared budget after reserve";
     case "venue_cash": return "settled venue cash";
+    case "trade_risk": return "risk per trade";
+    case "remaining_risk": return "remaining portfolio risk";
+    case "invalid_stock_risk": return "missing or invalid protective-loss evidence";
+    case "risk_incubation_pool": return "experimental-book allowance";
     case "shared_depth": return "remaining contracts or shares at the quoted price";
     case "request_met": return "full request fits the limits";
     default: return reason.startsWith("group/") ? `correlation limit for ${reason.slice(6)}` : reason.replaceAll("_", " ");
@@ -178,7 +186,7 @@ function Venue({ title, venue: v }: { title: string; venue: service.OverviewVenu
       ]} />
       {v.Commitments && <details className="mt-2">
         <summary className="cursor-pointer">Commitments ({v.Commitments.length})</summary>
-        {v.Commitments.map((c, i) => <p key={i}>{c.Strategy || "Unattributed"} {c.Symbol} · {c.Pending} pending · {c.Deployed} deployed</p>)}
+        {v.Commitments.map((c, i) => <p key={i}>{c.Strategy || "Unattributed"} {c.Symbol} · {c.Pending} pending · {c.Deployed} deployed · {c.OpenRisk} open risk</p>)}
       </details>}
     </section>
   );

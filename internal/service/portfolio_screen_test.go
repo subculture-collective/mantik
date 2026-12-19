@@ -91,10 +91,11 @@ func (s screenBookStore) CreateCappedBook(ctx context.Context, c account.CappedC
 }
 
 func TestPortfolioScreenPaperLifecycle(t *testing.T) {
-	for _, mode := range []string{"funded", "shared", "managed", "managed session", "changed quote", "no approval"} {
+	for _, mode := range []string{"funded", "shared", "managed", "stressed", "managed session", "changed quote", "no approval"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
-			managed := mode == "managed" || mode == "managed session"
+			stressed := mode == "stressed"
+			managed := mode == "managed" || mode == "managed session" || stressed
 			store := screenBookStore{&cycleStore{Memory: storage.NewMemory()}, mode == "shared" || managed}
 			qty, cash := "0.200000000", "396"
 			if store.shared {
@@ -104,11 +105,14 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			if mode == "managed" {
 				qty, equity = "0.252525000", "10000"
 			}
+			if stressed {
+				qty, equity = "2.525250000", "10000"
+			}
 			var posts atomic.Int32
 			fixture := stockFixtureWithBroker(t, store, func(f *stockFixture, w http.ResponseWriter, r *http.Request) bool {
 				switch r.URL.Path {
 				case "/v2/account":
-					_, _ = fmt.Fprintf(w, `{"id":%q,"status":"ACTIVE","currency":"USD","multiplier":"4","equity":%q,"cash":%q,"buying_power":"1584","effective_buying_power":"1584","non_marginable_buying_power":"396","account_blocked":false,"trading_blocked":false,"trade_suspended_by_user":false}`, f.Binding.BrokerAccountID, equity, cash)
+					_, _ = fmt.Fprintf(w, `{"id":%q,"status":"ACTIVE","currency":"USD","multiplier":"4","equity":%q,"cash":%q,"buying_power":"1584","effective_buying_power":"1584","non_marginable_buying_power":%q,"account_blocked":false,"trading_blocked":false,"trade_suspended_by_user":false}`, f.Binding.BrokerAccountID, equity, cash, cash)
 				case "/v2/positions":
 					_, _ = w.Write([]byte("[]"))
 				case "/v2/orders", "/v2/orders:by_client_order_id":
@@ -142,7 +146,7 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			s := PortfolioSchedule{Binding: b, Policy: policy, Start: at.Add(-time.Hour), End: at.Add(10 * 24 * time.Hour), Interval: 10 * time.Second, AutoDispatch: true, Protect: true, Reevaluate: true, Recurrence: &PortfolioRecurrence{Stock: true}, Screen: &PortfolioScreen{Models: []PortfolioModelConfig{c}, StockLimitMicros: 10_000_000}, Sizing: &PortfolioSizing{StockGroup: "stocks", StockStrategies: []string{id}, EquityBPS: 100, CashBPS: 10000, StrategyBPS: 10000, InstrumentBPS: 10000}}
 			if managed {
 				s.Managed = managedFixture()
-				s.Managed.LossLimitsOnly = mode == "managed"
+				s.Managed.LossLimitsOnly = mode == "managed" || stressed
 				if s.Managed.LossLimitsOnly {
 					child, err := store.CappedBook(ctx, b.StockBookID)
 					if err != nil {
@@ -157,6 +161,15 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 					}
 					s.Policy.Strategies[id] = 50_000_000
 					s.Screen.StockLimitMicros = 50_000_000
+					if stressed {
+						src.quote.BidSize, src.quote.AskSize = 4, 5
+						s.Managed.StockRisk = true
+						s.Sizing.EquityBPS = 10000
+						b.Budget.AuthorizedMicros, b.Budget.ReserveMicros, b.Budget.StockLimitMicros = 1000000000, 200000000, 700000000
+						s.Policy.Budget, s.Binding = b.Budget, b
+						s.Policy.Strategies[id] = 700000000
+						s.Policy.RemainingRiskMicros = 800000000
+					}
 				}
 			}
 			var grant StandingPolicy
@@ -187,7 +200,7 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			if mode != "no approval" {
 				grant = StandingPolicy{Schedule: s, Strategies: map[string]StandingRule{id: rule}, MaxSessionMicros: 4_000_000}
 			}
-			if mode == "managed" {
+			if mode == "managed" || stressed {
 				grant.MaxSessionMicros = 0
 				rule.MaxEntryMicros = 50_000_000
 				grant.Strategies[id] = rule
@@ -205,6 +218,13 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			settled, stockGroup, cost := int64(75_000_000), int64(3_750_000), int64(3_749_922)
 			if mode == "managed" {
 				settled, stockGroup, cost = 700_000_000, 35_000_000, 4_999_995
+			}
+			if stressed {
+				settled, stockGroup, cost = 700000000, 700000000, 49999950
+				a := retained.Plan.Decisions[0]
+				if retained.Policy.Strategies[id] != 200000000 || a.RiskMicros <= 0 || a.RiskMicros >= 5000000 || a.StockRiskMicros <= 0 || a.Check.Proposal.Quantity.Units != 3 || retained.Plan.RemainingRiskMicros != 20000000-a.RiskMicros {
+					t.Fatal("stress sizing", a, retained.Plan.RemainingRiskMicros)
+				}
 			}
 			if managed && (retained.Policy.Entry == nil || retained.Policy.Entry.TradeMicros != 5_000_000 || retained.Policy.Entry.SettledMicros != settled) {
 				t.Fatal("managed policy was not retained", retained.Policy.Entry)
@@ -241,6 +261,21 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 				t.Fatal("missing screened binding", err)
 			}
 			binding := positions[0]
+			if stressed {
+				next, err := ReadPortfolioReview(ctx, store, b, screenReviewID(fixture.now))
+				if err != nil {
+					t.Fatal(err)
+				}
+				initial := retained.Plan.Decisions[0]
+				owner := next.Owners["stock-"+binding.EntryID()]
+				if owner.RiskMicros != initial.RiskMicros || next.Plan.RemainingRiskMicros != 20000000-owner.RiskMicros || next.Snapshot.Capital.Stocks.PendingMicros != cost || binding.StockRiskMicros != initial.StockRiskMicros {
+					t.Fatalf("restart risk=%d remaining=%d pending=%d problem=%s", owner.RiskMicros, next.Plan.RemainingRiskMicros, next.Snapshot.Capital.Stocks.PendingMicros, next.Problem)
+				}
+				m := w.managedOverview(next.Snapshot, w.managed.at, 800000000, next.Owners)
+				if m.OpenRisk != overviewUSD(owner.RiskMicros) || m.RemainingRisk != overviewUSD(20000000-owner.RiskMicros) || m.StockLimit != "$700.00" {
+					t.Fatal("managed overview", m)
+				}
+			}
 			// Revocation must not stop held-side reads or restore consumed funds.
 			grant = StandingPolicy{}
 			src.quote.ObservedAt, src.quote.ReceivedAt = fixture.now, fixture.now

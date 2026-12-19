@@ -44,8 +44,8 @@ func roundedStockMicros(v *big.Rat, up bool) (int64, bool) {
 }
 
 type stockClaim struct {
-	order              account.BookOrder
-	filled, paid, cost big.Rat
+	order                    account.BookOrder
+	filled, paid, cost, open big.Rat
 }
 
 // Apply fills in economic order, including entry fees in open cost. On a
@@ -92,6 +92,7 @@ func replayClaims(events []account.BookCommand, record func(account.BookFill, *b
 		if f.Side == "buy" {
 			gross.Add(gross, fee)
 			claim.cost.Add(&claim.cost, gross)
+			claim.open.Add(&claim.open, q)
 			pos.Add(pos, q)
 			continue
 		}
@@ -106,6 +107,11 @@ func replayClaims(events []account.BookCommand, record func(account.BookFill, *b
 					released.Add(&released, &c.cost)
 				}
 				c.cost.Mul(&c.cost, left)
+				// Release the selling plan's risk only. Average-cost
+				// accounting still releases book capital pro rata.
+				if c.order.AllocationID == claim.order.AllocationID && c.order.StrategyID == claim.order.StrategyID && c.order.SleeveID == claim.order.SleeveID {
+					c.open.Sub(&c.open, q)
+				}
 				if record != nil {
 					released.Sub(&released, &c.cost)
 				}

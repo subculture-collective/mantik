@@ -15,6 +15,8 @@ import (
 // ManagedPolicy is part of both the runtime schedule and the independent
 // standing approval. Omitting it preserves existing schedule identities.
 type ManagedPolicy struct {
+	// StockRisk opts a standing cash screen into stressed stock sizing.
+	StockRisk               bool `json:",omitempty"`
 	Capital                 portfolio.CapitalPolicy
 	Risk                    portfolio.RiskPolicy
 	Framework               account.ComplianceFramework
@@ -34,6 +36,12 @@ type BrokerControls struct {
 }
 
 func (p ManagedPolicy) valid(s PortfolioSchedule) bool {
+	if p.StockRisk && (!s.AutoDispatch || !s.Protect || !s.Reevaluate || s.Screen == nil || s.Sizing == nil || s.Binding.SharedParent == "" ||
+		!p.LossLimitsOnly || p.Framework != account.CashSettlement || p.Capital.Mode != portfolio.CapitalSimulated ||
+		p.Risk.StockPositionBPS <= 0 || p.Risk.StockPositionBPS > 500 || p.Risk.TradeRiskBPS > 50 || p.Risk.DailyLossBPS > 200 || p.Risk.DrawdownBPS > 1000 ||
+		p.Risk.ReserveBPS < 2000 || p.Risk.StockBPS+p.Risk.KalshiBPS > 10000-p.Risk.ReserveBPS) {
+		return false
+	}
 	switch p.Framework {
 	case account.AlpacaIntraday, account.CashSettlement, account.LegacyPDT, account.UnleveragedMargin:
 	default:
@@ -205,6 +213,17 @@ func managedLimits(s PortfolioSchedule, a alpaca.PaperAccountStatus, books stora
 	if !check.Allowed {
 		e.StockReason = string(check.Code)
 	}
+	if p.StockRisk {
+		if !p.valid(s) {
+			return portfolio.Policy{}, empty, errPortfolioSizing
+		}
+		e.StockRisk = true
+		// Concurrent loss exposure has its own ceiling even on a winning day.
+		e.RiskMicros = min(e.RiskMicros, in.EquityMicros/50)
+		for id, limit := range policy.Strategies {
+			policy.Strategies[id] = min(limit, in.EquityMicros/5)
+		}
+	}
 	policy.Entry = &e
 	group := s.Sizing.StockGroup
 	stockLimit := min(policy.Groups[group], limits.StockMicros)
@@ -218,7 +237,7 @@ func managedLimits(s PortfolioSchedule, a alpaca.PaperAccountStatus, books stora
 			stockLimit = min(stockLimit, max(0, equity-maintenance))
 		}
 	}
-	if s.Binding.SharedParent != "" {
+	if s.Binding.SharedParent != "" && !p.StockRisk {
 		cash, err := account.SharedScreenLimit(books.Stock)
 		if err != nil {
 			return portfolio.Policy{}, empty, err
@@ -294,7 +313,7 @@ func (w *PortfolioRuntime) sessionHeadroom(ctx context.Context, store PortfolioR
 
 // Never fetch the broker from a browser request. A changed owner book
 // invalidates the previous reading until the next successful review.
-func (w *PortfolioRuntime) managedOverview(r PortfolioReadback, at time.Time, session int64) *ManagedOverview {
+func (w *PortfolioRuntime) managedOverview(r PortfolioReadback, at time.Time, session int64, ownership ...map[string]portfolio.Attribution) *ManagedOverview {
 	p := w.schedule.Managed
 	if p == nil {
 		return nil
@@ -307,10 +326,25 @@ func (w *PortfolioRuntime) managedOverview(r PortfolioReadback, at time.Time, se
 	}
 	result := m.view
 	snapshot := r.Capital
-	remaining := m.entry.RiskMicros
-	for _, v := range []portfolio.VenueCapital{snapshot.Stocks, snapshot.Kalshi} {
-		remaining = max(0, remaining-v.PendingMicros-v.DeployedMicros)
+	var owners map[string]portfolio.Attribution
+	if len(ownership) == 1 {
+		owners = ownership[0]
 	}
+	deployed := snapshot.Stocks.DeployedMicros + snapshot.Kalshi.DeployedMicros
+	open := deployed + snapshot.Stocks.PendingMicros + snapshot.Kalshi.PendingMicros
+	if m.entry.StockRisk {
+		for _, c := range r.Stocks.Statement.Commitments {
+			if risk := owners[c.ID].RiskMicros; risk > 0 {
+				open += risk - c.PendingMicros - c.DeployedMicros
+			}
+		}
+	}
+	result.StockRisk = m.entry.StockRisk
+	result.OpenRisk = overviewUSD(open)
+	result.Deployed = overviewUSD(deployed)
+	result.Allocated = overviewUSD(snapshot.Budget.AuthorizedMicros - snapshot.Budget.ReserveMicros)
+	result.AvailableCash = overviewUSD(min(snapshot.UncommittedMicros, snapshot.Stocks.Balance.AvailableMicros+snapshot.Kalshi.Balance.AvailableMicros))
+	remaining := max(0, m.entry.RiskMicros-open)
 	remaining = min(remaining, w.schedule.Policy.RemainingRiskMicros, snapshot.UncommittedMicros)
 	if session >= 0 {
 		remaining = min(remaining, session)

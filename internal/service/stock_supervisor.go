@@ -28,6 +28,8 @@ type StockEntryStore interface {
 // StockSupervisor has no runtime registration. The owner must independently
 // authenticate the exact approval and check current permission on each call.
 type StockSupervisor struct {
+	// Only dispatchPortfolio can attach limits from a verified standing screen.
+	managed   *account.ManagedOrderTerms
 	Enabled   bool
 	Store     StockEntryStore
 	Binding   PortfolioBinding
@@ -142,7 +144,7 @@ func (s StockSupervisor) Route(ctx context.Context) (alpaca.PaperOrder, error) {
 		return none, err
 	}
 	marks[o.Symbol] = o.Limit
-	if err = account.CheckReservedOrder(state, o, marks); err != nil {
+	if err = s.checkOrder(state, o, marks); err != nil {
 		return none, err
 	}
 	// Bind once before touching the broker. A competing entry must not run
@@ -174,7 +176,17 @@ func (s StockSupervisor) Route(ctx context.Context) (alpaca.PaperOrder, error) {
 	}
 	o.At = rec.At
 	client.Broker = checkedStockBroker{s.Trader, func() error { return s.preflight(ctx, e, read, o, marks) }}
+	if s.managed != nil {
+		return client.SubmitManaged(ctx, o, marks, *s.managed)
+	}
 	return client.SubmitReserved(ctx, o, marks)
+}
+
+func (s StockSupervisor) checkOrder(state account.CappedState, o account.BookOrder, marks map[string]string) error {
+	if s.managed != nil {
+		return account.CheckManagedOrder(state, o, marks, *s.managed)
+	}
+	return account.CheckReservedOrder(state, o, marks)
 }
 
 type checkedStockBroker struct {
@@ -221,10 +233,10 @@ func (s StockSupervisor) preflight(ctx context.Context, e StockEntry, read Portf
 		return errStockEntry
 	}
 	last := state.Events[len(state.Events)-1]
-	if last.Kind != "reserve" || last.Order == nil || *last.Order != o {
+	if last.Kind != "reserve" || last.Order == nil || *last.Order != o || (s.managed != nil && (last.Managed == nil || *last.Managed != *s.managed)) {
 		return errStockEntry
 	}
-	if err = account.CheckReservedOrder(state, o, marks); err != nil {
+	if err = s.checkOrder(state, o, marks); err != nil {
 		return err
 	}
 	live, err := ReadReservedPortfolio(ctx, s.Store, s.Binding, s.Now())

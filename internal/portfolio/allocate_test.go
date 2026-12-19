@@ -127,6 +127,16 @@ func TestAllocateEnforcesEveryLimit(t *testing.T) {
 	}
 }
 
+func TestAllocateLegacyLimitReasonsKeepTheirOrder(t *testing.T) {
+	p, books := allocationFixture()
+	p.RemainingRiskMicros, p.Strategies["k"] = 100*cent, 100*cent
+	p.Entry = &EntryLimits{TradeMicros: 100 * cent, RiskMicros: 500 * cent, SettledMicros: 500 * cent}
+	got := allocate(t, p, books, entry("k", contract, 1))
+	if got.Decisions[0].Status != "reduced" || !slices.Equal(got.Decisions[0].Reasons, []string{"remaining_risk", "strategy", "trade_risk"}) {
+		t.Fatal(got)
+	}
+}
+
 func TestAllocateOutstandingExposure(t *testing.T) {
 	p, books := allocationFixture()
 	books[0].Commitments = []Commitment{{ID: "reservation", OriginalMicros: 150 * cent, PendingMicros: 40 * cent, DeployedMicros: 60 * cent, ReleasedMicros: 50 * cent}}
@@ -318,6 +328,112 @@ func TestFundedUnits(t *testing.T) {
 			if _, ok := bad.FundedUnits(d.Check); ok {
 				t.Fatal(bad)
 			}
+		}
+	}
+}
+
+func TestAllocateStockRiskSeparatesCapitalFromLoss(t *testing.T) {
+	p, books := allocationFixture()
+	for i := range books {
+		books[i].Balance = &Balance{NetCapitalMicros: 10_000 * cent, SettledMicros: 10_000 * cent, AvailableMicros: 10_000 * cent}
+	}
+	p.Budget.AuthorizedMicros, p.Budget.ReserveMicros, p.Budget.StockLimitMicros, p.Budget.KalshiLimitMicros = 10_000*cent, 0, 10_000*cent, 10_000*cent
+	p.Strategies["s"], p.Strategies["k"], p.Groups["shared"], p.Groups["sector"] = 10_000*cent, 10_000*cent, 10_000*cent, 10_000*cent
+	p.Instruments[stock] = InstrumentRule{EntryAllowed: true, Fractionable: true, LimitMicros: 10_000 * cent, Groups: []string{"shared", "sector"}}
+	p.Instruments[contract] = InstrumentRule{EntryAllowed: true, LimitMicros: 10_000 * cent, Groups: []string{"shared"}}
+	p.Entry = &EntryLimits{StockRisk: true, TradeMicros: 500 * cent, RiskMicros: 2_000 * cent, SettledMicros: 10_000 * cent}
+	p.RemainingRiskMicros = 2_000 * cent
+	stockEntry := entry("stock", stock, 2)
+	stockEntry.Proposal.Quantity = tradeproposal.Quantity{Units: 10}
+	stockEntry.Proposal.Plan.InvalidateAtMicros = 280 * cent
+	stockEntry.Quote.AskQuantity = 10
+	stockEntry.StockRiskMicros = 20 * cent
+	contractEntry := entry("contract", contract, 1)
+	plan, err := AllocatePaper(clock, p, books, nil, []Candidate{stockEntry, contractEntry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotStock, gotContract Allocation
+	for _, d := range plan.Decisions {
+		switch d.Check.Proposal.Opportunity.ID {
+		case "stock":
+			gotStock = d
+		case "contract":
+			gotContract = d
+		}
+	}
+	if gotStock.Status != "allocated" || gotStock.CostMicros != 30*100*cent || gotStock.RiskMicros != 2*100*cent ||
+		gotStock.StockRiskMicros != 20*cent || plan.StockMicros != gotStock.CostMicros ||
+		gotContract.RiskMicros != gotContract.CostMicros || plan.RemainingRiskMicros != 2_000*cent-gotStock.RiskMicros-gotContract.RiskMicros {
+		t.Fatal(plan)
+	}
+	if units, ok := gotStock.FundedUnits(gotStock.Check); !ok || units != 10*nanos {
+		t.Fatal(units, ok, gotStock)
+	}
+	for _, mutate := range []func(*Allocation){
+		func(a *Allocation) { a.StockRiskMicros-- },
+		func(a *Allocation) { a.RiskMicros++ },
+	} {
+		bad := gotStock
+		mutate(&bad)
+		if _, ok := bad.FundedUnits(gotStock.Check); ok {
+			t.Fatal("accepted changed retained risk", bad)
+		}
+	}
+}
+
+func TestAllocateStockRiskBoundsAndCommitments(t *testing.T) {
+	p, books := allocationFixture()
+	for i := range books {
+		books[i].Balance = &Balance{NetCapitalMicros: 10_000 * cent, SettledMicros: 10_000 * cent, AvailableMicros: 10_000 * cent}
+	}
+	p.Budget.AuthorizedMicros, p.Budget.ReserveMicros, p.Budget.StockLimitMicros, p.Budget.KalshiLimitMicros = 10_000*cent, 0, 10_000*cent, 10_000*cent
+	p.Strategies["s"], p.Strategies["k"], p.Groups["shared"], p.Groups["sector"] = 10_000*cent, 10_000*cent, 10_000*cent, 10_000*cent
+	p.Instruments[stock] = InstrumentRule{EntryAllowed: true, Fractionable: true, LimitMicros: 10_000 * cent, Groups: []string{"shared", "sector"}}
+	p.Entry = &EntryLimits{StockRisk: true, TradeMicros: 500 * cent, RiskMicros: 500 * cent, SettledMicros: 10_000 * cent}
+	p.RemainingRiskMicros = 500 * cent
+	c := entry("stock", stock, 1)
+	c.Proposal.Quantity = tradeproposal.Quantity{Units: 10}
+	c.Proposal.Plan.InvalidateAtMicros = 280 * cent
+	c.Quote.AskQuantity = 10
+	c.StockRiskMicros = 20 * cent
+
+	tooSmall := c
+	tooSmall.StockRiskMicros = 10 * cent
+	if got := allocate(t, p, books, tooSmall); got.Decisions[0].Reasons[0] != "invalid_stock_risk" {
+		t.Fatal(got)
+	}
+	tooLarge := c
+	tooLarge.StockRiskMicros = 301 * cent
+	if got := allocate(t, p, books, tooLarge); got.Decisions[0].Reasons[0] != "invalid_stock_risk" {
+		t.Fatal(got)
+	}
+
+	books[0].Commitments = []Commitment{{ID: "held", OriginalMicros: 500 * cent, PendingMicros: 500 * cent}}
+	books[0].Balance.AvailableMicros -= 500 * cent
+	owners := map[string]Attribution{"held": {OpportunityID: "old", StrategyID: "s", Symbol: stock.Symbol, RiskMicros: 25 * cent}}
+	got, err := Allocate(clock, p, books, owners, []Candidate{c})
+	if err != nil || got.Decisions[0].RiskMicros != 200*cent || got.RemainingRiskMicros != 275*cent {
+		t.Fatal(got, err)
+	}
+	owners["held"] = Attribution{OpportunityID: "old", StrategyID: "s", Symbol: stock.Symbol}
+	got, err = Allocate(clock, p, books, owners, []Candidate{c})
+	if err != nil || got.RemainingRiskMicros != 0 || got.Decisions[0].Status != "deferred" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestStockLossMicrosRoundsUp(t *testing.T) {
+	q := tradeproposal.Quantity{Nanos: 333_333_333}
+	if got, ok := StockLossMicros(3, q, 1); !ok || got != 2 {
+		t.Fatal(got, ok)
+	}
+	for _, tc := range []struct {
+		perShare, fee int64
+		quantity      tradeproposal.Quantity
+	}{{0, 0, q}, {1, -1, q}, {1, 0, tradeproposal.Quantity{}}, {1, 0, tradeproposal.Quantity{Units: 18_446_744_074}}} {
+		if _, ok := StockLossMicros(tc.perShare, tc.quantity, tc.fee); ok {
+			t.Fatal(tc)
 		}
 	}
 }
