@@ -331,6 +331,11 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			if screenThesis(binding, bid.Quote).State != "invalidated" {
 				t.Fatal("stop ignored")
 			}
+			if stressed {
+				filled.Store(true)
+				holdingKeepsReviews(t, fixture, store, w, src, binding)
+				return
+			}
 			if mode == "shared" {
 				screenStopNeedsNarrowQuote(t, fixture, store, binding, &filled)
 				return
@@ -456,5 +461,78 @@ func TestDoubtfulBid(t *testing.T) {
 	b.Plan.ExitBy = at
 	if !exitDue(b, pr.Position{}, at) {
 		t.Error("deadline waited for a narrow quote")
+	}
+}
+
+// A holding must not block reviews once its fill price ages past MaxAge.
+func holdingKeepsReviews(t *testing.T, f *stockFixture, store screenBookStore, w *PortfolioRuntime, src *screenFixture, p pr.Binding) {
+	t.Helper()
+	ctx, start, b := t.Context(), f.now, w.schedule.Binding
+	entry := p.Decision.Quote.AskMicros
+	quote := func(after time.Duration, bid, ask int64) {
+		f.now = start.Add(after)
+		src.quote.ObservedAt, src.quote.ReceivedAt = f.now, f.now
+		src.quote.BidCents, src.quote.AskCents = bid/10_000, ask/10_000
+	}
+	version := func() int64 {
+		t.Helper()
+		s, err := store.CappedBook(ctx, b.StockBookID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Version
+	}
+	observe := func() {
+		t.Helper()
+		if err := observeHoldings(ctx, store, b, src, f.Now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	quote(2*time.Second, entry-10_000, entry)
+	held := map[string]heldBid{p.Plan.Market.Instrument: {pr.Quote{Market: p.Plan.Market, BidMicros: entry - 10_000, Evidence: pr.Evidence{ID: "held", ObservedAt: f.now, AvailableAt: f.now}}, entry}}
+	if err := protectBoundStock(ctx, store, b, f.Trader, f.Now, p, true, held); err != nil {
+		t.Fatal(err)
+	}
+
+	aged := 2*time.Second + b.Budget.MaxAge + time.Second
+	quote(aged, entry-10_000, entry)
+	w.review(ctx, store, f.Now)
+	if w.status.Review == "healthy" {
+		t.Fatal("reviewed a holding with an expired price")
+	}
+	// A lone low bid must not become the book's value.
+	before := version()
+	quote(aged+time.Second, p.Plan.StopMicros/2, entry)
+	observe()
+	if version() != before {
+		t.Fatal("recorded a doubtful bid")
+	}
+	for i := range 20 {
+		quote(aged+2*time.Second+time.Duration(i+1)*(b.Budget.MaxAge/3+time.Second), entry-10_000, entry)
+		observe()
+		w.review(ctx, store, f.Now)
+		if w.status.Review != "healthy" {
+			t.Fatal("holding blocked the review", i, w.status)
+		}
+		after := version()
+		observe()
+		if version() != after {
+			t.Fatal("recorded a price that was still fresh")
+		}
+	}
+	s, err := store.CappedBook(ctx, b.StockBookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := version() - before; got != 20 || len(s.Events) > int(before)+2 {
+		t.Fatalf("%d observations kept %d events after %d", got, len(s.Events), before)
+	}
+	// The sale still reconciles against the folded observations.
+	h, err := store.ReviewPosition(ctx, p, 0, nil)
+	if err != nil || h.Records[len(h.Records)-1].Position.Open() != p.StockNanos {
+		t.Fatal("lost the holding", err)
+	}
+	if _, _, err = (StockSupervisor{Store: store, Binding: b, Trader: f.Trader, Now: f.Now}).stockOwner(ctx, p); err != nil {
+		t.Fatal("folded observations broke position ownership", err)
 	}
 }

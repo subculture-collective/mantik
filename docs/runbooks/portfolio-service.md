@@ -296,6 +296,12 @@ A bid halfway from the entry ask to the stop weakens the thesis and can
 request one cumulative half trim. Stops, targets, deadlines and any
 pending reductions still take priority.
 
+While the screen holds stock, protection also records current bids in the
+stock book when the last recorded price is older than a third of
+`Budget.MaxAge`. Reviews need prices within `MaxAge`, so without this a
+holding would stop every new entry. It skips a doubtful bid and never writes
+during a review or entry.
+
 IEX is one venue, and its bid can sit far below the market while its ask
 stays put. A bid that would trim or stop a screened holding counts only when
 the spread is at most 1% of the ask, or when the ask has also reached the

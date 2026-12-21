@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/kalshi"
 	"git.subcult.tv/subculture-collective/mantik/internal/portfolio"
@@ -99,6 +100,9 @@ type PortfolioRuntime struct {
 	lastProtection string
 	mu             sync.Mutex
 	status         PortfolioStatus
+	// booking is held for a whole review and any entry it dispatches. A price
+	// observation in between would invalidate the reviewed book.
+	booking sync.Mutex
 }
 
 var errRuntime = errors.New("invalid or unavailable paper portfolio runtime")
@@ -195,6 +199,13 @@ func (w *PortfolioRuntime) protect(ctx context.Context, store PortfolioRuntimeSt
 		protect = protectPortfolioTheses
 	}
 	err = errors.Join(err, protect(ctx, store, w.schedule.Binding, w.trader, now))
+	if err == nil && w.screen != nil && w.booking.TryLock() {
+		// A missed observation only delays entries, so it never fails protection.
+		if e := observeHoldings(ctx, store, w.schedule.Binding, w.screen.broker, now); e != nil && !errors.Is(e, account.ErrBookConflict) {
+			slog.Warn("held stock prices not recorded", "error", e)
+		}
+		w.booking.Unlock()
+	}
 	// Log a failure once, not on every pass.
 	problem := ""
 	if err != nil {
@@ -242,6 +253,8 @@ func (w *PortfolioRuntime) receive(ctx context.Context, store PortfolioRuntimeSt
 }
 
 func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeStore, now func() time.Time) {
+	w.booking.Lock()
+	defer w.booking.Unlock()
 	at := now().UTC()
 	state, entry, refusal := "unavailable", "paused", ""
 	var preview *PortfolioGrant

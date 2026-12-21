@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"git.subcult.tv/subculture-collective/mantik/internal/account"
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/kalshi"
@@ -467,6 +468,52 @@ func screenBids(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBin
 		}
 	}
 	return bids
+}
+
+// observeHoldings records current bids for the held screen stocks. A review
+// values the book from retained prices no older than the budget's MaxAge, and
+// otherwise only orders record them, so a quiet holding would block every new
+// entry. The book folds consecutive observations into one checkpoint.
+func observeHoldings(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, broker screenBroker, now func() time.Time) error {
+	state, err := store.CappedBook(ctx, b.StockBookID)
+	if err != nil {
+		return err
+	}
+	_, err = account.PortfolioMarksWithin(state, now().UTC(), b.Budget.MaxAge/3)
+	if !errors.Is(err, account.ErrPortfolioMarkUnavailable) {
+		return err
+	}
+	positions, err := store.PositionBindings(ctx)
+	if err != nil {
+		return err
+	}
+	marks := map[string]string{}
+	bids := screenBids(ctx, store, b, positions, broker, now)
+	for _, p := range positions {
+		q, ok := bids[p.Plan.Market.Instrument]
+		if !ok || p.Book != b.StockBookID {
+			continue
+		}
+		if q.doubtful(p) {
+			return nil
+		}
+		maps.Copy(marks, protectionMarks(p, q.Quote, true))
+	}
+	if len(marks) == 0 {
+		return nil
+	}
+	at := now().UTC()
+	c := account.BookCommand{ID: fmt.Sprintf("holdings-%d", at.UnixNano()), Kind: "risk_observe", At: at, Marks: marks}
+	next, err := account.ApplyCappedCommand(state, c)
+	if err != nil {
+		return err
+	}
+	// Record nothing until every holding has a usable price.
+	if _, err = account.PortfolioMarksWithin(next, at, b.Budget.MaxAge/3); err != nil {
+		return nil
+	}
+	_, err = store.ApplyCappedBook(ctx, b.StockBookID, state.Version, c)
+	return err
 }
 
 // pause waits unless the caller is stopping.
