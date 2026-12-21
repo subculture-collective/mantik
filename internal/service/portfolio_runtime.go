@@ -103,6 +103,10 @@ type PortfolioRuntime struct {
 	// booking is held for a whole review and any entry it dispatches. A price
 	// observation in between would invalidate the reviewed book.
 	booking sync.Mutex
+	// broker lets one of the protection pass or an entry use the paper
+	// trader at a time. The trader refuses overlapping requests, which made
+	// each fail the other.
+	broker sync.Mutex
 }
 
 var errRuntime = errors.New("invalid or unavailable paper portfolio runtime")
@@ -191,6 +195,10 @@ func (w *PortfolioRuntime) Run(ctx context.Context, store PortfolioRuntimeStore,
 }
 
 func (w *PortfolioRuntime) protect(ctx context.Context, store PortfolioRuntimeStore, now func() time.Time) {
+	// Hold the trader until the result is published, so an entry waiting
+	// for it reads this pass's protection status.
+	w.broker.Lock()
+	defer w.broker.Unlock()
 	// Never run a sleeve recipe behind the allocator. Process existing
 	// simulator orders only, even when entry authority has been withdrawn.
 	err := maintainPortfolioSimulator(ctx, store, w.schedule.Binding, now().UTC())
@@ -378,7 +386,9 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 		return
 	}
 	d.ReviewID = original.ID
+	w.broker.Lock()
 	approval, err := preparePortfolioDispatch(ctx, store, original, d, w.recipes, w.trader, now)
+	w.broker.Unlock()
 	if err != nil {
 		return
 	}
@@ -452,7 +462,10 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 		return
 	}
 	entry = "reconcile"
-	if err := dispatchPortfolio(ctx, store, original, d, w.recipes, w.trader, now); err != nil {
+	w.broker.Lock()
+	err = dispatchPortfolio(ctx, store, original, d, w.recipes, w.trader, now)
+	w.broker.Unlock()
+	if err != nil {
 		if refusal == "" {
 			refusal = "dispatch_failed"
 		}
@@ -463,7 +476,9 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 }
 
 func (w *PortfolioRuntime) preview(ctx context.Context, store PortfolioRuntimeStore, r PortfolioReview, d PortfolioDispatch, now func() time.Time) (string, error) {
+	w.broker.Lock()
 	approval, err := preparePortfolioDispatch(ctx, store, r, d, w.recipes, w.trader, now)
+	w.broker.Unlock()
 	if err != nil {
 		return "", err
 	}

@@ -91,6 +91,21 @@ func automaticSimulator(t *testing.T, store runtimeFixtureStore, test string) {
 	if w.status.Protection != "healthy" || readReserved(t, store, b, at).ReservationVersion != versionSeen {
 		t.Fatal("restart", w.status)
 	}
+	// Protection waits for an entry using the trader instead of failing.
+	at = at.Add(time.Second)
+	w.broker.Lock()
+	done := make(chan struct{})
+	go func() { w.protect(ctx, store, now); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("protection used the trader during an entry")
+	case <-time.After(50 * time.Millisecond):
+	}
+	w.broker.Unlock()
+	<-done
+	if w.status.Protection != "healthy" || !w.status.ProtectedAt.Equal(at) {
+		t.Fatal("protection did not resume", w.status)
+	}
 }
 
 type automaticWeatherStore struct {
