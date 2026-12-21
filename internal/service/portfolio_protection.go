@@ -494,6 +494,15 @@ func observeHoldings(ctx context.Context, store PortfolioRuntimeStore, b Portfol
 		if !ok || p.Book != b.StockBookID {
 			continue
 		}
+		// A rejected or closed entry keeps its binding. Its quote says nothing
+		// about the holdings, so it must not stop their prices being recorded.
+		h, err := store.ReviewPosition(ctx, p, 0, nil)
+		if err != nil {
+			return err
+		}
+		if len(h.Records) == 0 || h.Records[len(h.Records)-1].Position.Open() == 0 {
+			continue
+		}
 		if q.doubtful(p) {
 			return nil
 		}

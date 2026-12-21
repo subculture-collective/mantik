@@ -464,6 +464,42 @@ func TestDoubtfulBid(t *testing.T) {
 	}
 }
 
+// rejectedEntryStore adds a binding whose entry never filled beside held.
+type rejectedEntryStore struct {
+	screenBookStore
+	held pr.Binding
+}
+
+func rejectedEntry(held pr.Binding) pr.Binding {
+	held.Plan.Market.Instrument = "REJECTED"
+	return held
+}
+
+func (s rejectedEntryStore) PositionBindings(ctx context.Context) ([]pr.Binding, error) {
+	all, err := s.screenBookStore.PositionBindings(ctx)
+	return append([]pr.Binding{rejectedEntry(s.held)}, all...), err
+}
+
+func (s rejectedEntryStore) ReviewPosition(ctx context.Context, b pr.Binding, version int, review storage.PositionReviewer) (pr.History, error) {
+	if b == rejectedEntry(s.held) {
+		return pr.History{Binding: b, Records: []pr.Record{{}}}, nil
+	}
+	return s.screenBookStore.ReviewPosition(ctx, b, version, review)
+}
+
+// rejectedEntryQuotes always serves a doubtful quote for the rejected entry.
+type rejectedEntryQuotes struct {
+	*screenFixture
+	held pr.Binding
+}
+
+func (q rejectedEntryQuotes) PortfolioQuotes(ctx context.Context, symbols []string) ([]alpaca.PortfolioQuote, error) {
+	out, err := q.screenFixture.PortfolioQuotes(ctx, symbols)
+	low := q.quote
+	low.Symbol, low.BidCents, low.AskCents = "REJECTED", q.held.Plan.StopMicros/20_000, q.held.Decision.Quote.AskMicros/10_000
+	return append(out, low), err
+}
+
 // A holding must not block reviews once its fill price ages past MaxAge.
 func holdingKeepsReviews(t *testing.T, f *stockFixture, store screenBookStore, w *PortfolioRuntime, src *screenFixture, p pr.Binding) {
 	t.Helper()
@@ -484,7 +520,7 @@ func holdingKeepsReviews(t *testing.T, f *stockFixture, store screenBookStore, w
 	}
 	observe := func() {
 		t.Helper()
-		if err := observeHoldings(ctx, store, b, src, f.Now); err != nil {
+		if err := observeHoldings(ctx, rejectedEntryStore{store, p}, b, rejectedEntryQuotes{src, p}, f.Now); err != nil {
 			t.Fatal(err)
 		}
 	}
