@@ -18,7 +18,45 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/workerplan"
 )
 
-var errPortfolioProtection = errors.New("portfolio protection unavailable")
+var (
+	errPortfolioProtection = errors.New("portfolio protection unavailable")
+	errDoubtfulBid         = errors.New("held quote is too wide to judge the stop")
+)
+
+// maxStopSpreadBPS is the widest spread at which a low bid may start an exit.
+// IEX is one venue: its best bid can sit percent below the whole market for
+// minutes while its ask stays put.
+const maxStopSpreadBPS = 100
+
+// Attempts and delay for rereading a quote that is moving under a decision.
+const (
+	quoteAttempts = 4
+	quoteDelay    = 250 * time.Millisecond
+)
+
+// heldBid keeps the ask beside the executable bid so a lone low bid can be
+// told apart from a market that really fell.
+type heldBid struct {
+	pr.Quote
+	AskMicros int64
+}
+
+// doubtful reports a wide quote that would weaken or stop the position while
+// its ask is still above the stop.
+func (q heldBid) doubtful(p pr.Binding) bool {
+	return q.AskMicros > p.Plan.StopMicros && q.BidMicros <= weakenedMicros(p) &&
+		(q.AskMicros-q.BidMicros)*10_000 > q.AskMicros*maxStopSpreadBPS
+}
+
+// exitDue reports an exit that no longer depends on judging the price.
+func exitDue(p pr.Binding, pos pr.Position, at time.Time) bool {
+	return pos.Triggered != "" || !p.Plan.ExitBy.IsZero() && !at.Before(p.Plan.ExitBy) ||
+		p.Plan.MaxHolding > 0 && !pos.FirstFillAt.IsZero() && !at.Before(pos.FirstFillAt.Add(p.Plan.MaxHolding))
+}
+
+func weakenedMicros(p pr.Binding) int64 {
+	return p.Plan.StopMicros + (p.Decision.Quote.AskMicros-p.Plan.StopMicros)/2
+}
 
 // protectPortfolio reconciles and delivers protections for the exact books
 // bound to a portfolio. It deliberately has no entry, allocation, or
@@ -65,7 +103,7 @@ func protectPortfolioWithTheses(ctx context.Context, store PortfolioRuntimeStore
 	return errors.Join(failures...)
 }
 
-func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, trader *alpaca.PaperTrader, now func() time.Time, position pr.Binding, reassess bool, bids map[string]pr.Quote) error {
+func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, trader *alpaca.PaperTrader, now func() time.Time, position pr.Binding, reassess bool, bids map[string]heldBid) error {
 	supervisor := StockSupervisor{Store: store, Binding: b, Trader: trader, Now: now}
 	at := now().UTC()
 	history, err := store.ReviewPosition(ctx, position, 0, nil)
@@ -80,7 +118,14 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 	if screen && pos.Open() == 0 && pos.Entered == position.StockNanos {
 		return nil
 	}
-	bid, hasBid := bids[position.Plan.Market.Instrument]
+	held, hasBid := bids[position.Plan.Market.Instrument]
+	bid := held.Quote
+	doubtful := screen && hasBid && held.doubtful(position) && !exitDue(position, pos, at)
+	if doubtful {
+		// Reconcile as if no bid had arrived. The holding stays reported as
+		// unprotected, which also pauses new entries, until a usable quote.
+		bid, hasBid = pr.Quote{}, false
+	}
 	if !screen {
 		bid, hasBid = latestStockProtectionBid(ctx, store, b, position, at)
 	}
@@ -128,20 +173,28 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 	if !hasBid {
 		_, err = supervisor.Protect(ctx, position, marks, nil)
 		if history.Records[len(history.Records)-1].Position.Open() > 0 {
+			if doubtful {
+				return errors.Join(syncErr, err, errPortfolioProtection, errDoubtfulBid)
+			}
 			return errors.Join(syncErr, err, errPortfolioProtection)
 		}
 		return errors.Join(syncErr, err)
 	}
 	_, err = supervisor.Protect(ctx, position, marks, func(ctx context.Context) (pr.Quote, error) {
 		if screen {
-			fresh, ok := screenBids(ctx, store, b, []pr.Binding{position}, trader, now)[position.Plan.Market.Instrument]
-			if !ok {
-				return pr.Quote{}, errStockProtection
+			// Wait briefly for a bid that still covers the requested limit.
+			for attempt := 1; ; attempt++ {
+				fresh, ok := screenBids(ctx, store, b, []pr.Binding{position}, trader, now)[position.Plan.Market.Instrument]
+				if ok && fresh.ID == bid.ID {
+					return bid, nil
+				}
+				if ok && (fresh.BidMicros >= bid.BidMicros || attempt == quoteAttempts) {
+					return fresh.Quote, nil
+				}
+				if attempt == quoteAttempts || !pause(ctx, quoteDelay) {
+					return pr.Quote{}, errStockProtection
+				}
 			}
-			if fresh.ID == bid.ID {
-				return bid, nil
-			}
-			return fresh, nil
 		}
 		fresh, ok := latestStockProtectionBid(ctx, store, b, position, now().UTC())
 		if !ok {
@@ -374,7 +427,7 @@ func protectionMarks(position pr.Binding, bid pr.Quote, available bool) map[stri
 
 // Fetch held-side quotes independently from research, ranking and entry
 // authority. A down scanner cannot suppress cancellation or protective exits.
-func screenBids(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, positions []pr.Binding, broker screenBroker, now func() time.Time) map[string]pr.Quote {
+func screenBids(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, positions []pr.Binding, broker screenBroker, now func() time.Time) map[string]heldBid {
 	wanted := map[string]pr.Binding{}
 	for _, p := range positions {
 		if p.Book != b.StockBookID || !strings.HasPrefix(p.ID(), "screen-") || p.Plan.Market.Venue != "stock" {
@@ -389,7 +442,7 @@ func screenBids(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBin
 			wanted[p.Plan.Market.Instrument] = p
 		}
 	}
-	bids := map[string]pr.Quote{}
+	bids := map[string]heldBid{}
 	if trader, ok := broker.(*alpaca.PaperTrader); broker == nil || ok && trader == nil {
 		return bids
 	}
@@ -410,17 +463,27 @@ func screenBids(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBin
 				continue
 			}
 			id := workerplan.Hash([]any{q.Symbol, q.ObservedAt, q.BidCents, q.BidSize})
-			bids[q.Symbol] = pr.Quote{Market: p.Plan.Market, BidMicros: q.BidCents * 10000, Evidence: pr.Evidence{ID: id, ObservedAt: q.ObservedAt, AvailableAt: q.ReceivedAt}}
+			bids[q.Symbol] = heldBid{pr.Quote{Market: p.Plan.Market, BidMicros: q.BidCents * 10000, Evidence: pr.Evidence{ID: id, ObservedAt: q.ObservedAt, AvailableAt: q.ReceivedAt}}, q.AskCents * 10000}
 		}
 	}
 	return bids
+}
+
+// pause waits unless the caller is stopping.
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
 }
 
 func screenThesis(p pr.Binding, q pr.Quote) pr.Signal {
 	state := "intact"
 	if q.BidMicros <= p.Plan.StopMicros {
 		state = "invalidated"
-	} else if q.BidMicros <= p.Plan.StopMicros+(p.Decision.Quote.AskMicros-p.Plan.StopMicros)/2 {
+	} else if q.BidMicros <= weakenedMicros(p) {
 		state = "weakened"
 	}
 	return pr.Signal{Evidence: pr.Evidence{ID: "thesis-" + q.ID, ObservedAt: q.ObservedAt, AvailableAt: q.AvailableAt}, PlanVersion: p.Plan.Version, ThesisID: p.Plan.ThesisID, State: state}

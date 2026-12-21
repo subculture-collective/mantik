@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
+	"log/slog"
+	"math"
 	"net/http"
 	"reflect"
 	"sync"
@@ -76,6 +79,8 @@ type PortfolioStatus struct {
 	ReviewedAt, ProtectedAt   time.Time
 	Preview                   *PortfolioGrant
 	Allocation                *OverviewAllocation
+	// Refusal names the check that stopped the last review's funded winner.
+	Refusal string `json:",omitempty"`
 }
 
 // PortfolioRuntime runs a single serial reviewer and an independent protector.
@@ -90,8 +95,10 @@ type PortfolioRuntime struct {
 	grant     func() (PortfolioGrant, error)
 	standing  func() (StandingPolicy, error)
 	lastInbox string
-	mu        sync.Mutex
-	status    PortfolioStatus
+	// lastProtection is the last logged protection failure.
+	lastProtection string
+	mu             sync.Mutex
+	status         PortfolioStatus
 }
 
 var errRuntime = errors.New("invalid or unavailable paper portfolio runtime")
@@ -188,6 +195,19 @@ func (w *PortfolioRuntime) protect(ctx context.Context, store PortfolioRuntimeSt
 		protect = protectPortfolioTheses
 	}
 	err = errors.Join(err, protect(ctx, store, w.schedule.Binding, w.trader, now))
+	// Log a failure once, not on every pass.
+	problem := ""
+	if err != nil {
+		problem = err.Error()
+	}
+	if problem != w.lastProtection {
+		if err != nil {
+			slog.Error("portfolio protection failed", "error", err)
+		} else {
+			slog.Info("portfolio protection recovered")
+		}
+		w.lastProtection = problem
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.status.ProtectedAt = now().UTC()
@@ -223,13 +243,13 @@ func (w *PortfolioRuntime) receive(ctx context.Context, store PortfolioRuntimeSt
 
 func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeStore, now func() time.Time) {
 	at := now().UTC()
-	state, entry := "unavailable", "paused"
+	state, entry, refusal := "unavailable", "paused", ""
 	var preview *PortfolioGrant
 	defer func() {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		w.status.Review, w.status.Entry, w.status.Preview = state, entry, preview
-		w.status.ReviewedAt = at
+		w.status.ReviewedAt, w.status.Refusal = at, refusal
 	}()
 	s := w.schedule
 	source := store
@@ -300,6 +320,7 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 		preview = &PortfolioGrant{ReviewID: r.ID, SHA256: hash}
 	}
 	readGrant := w.grant
+	minEdge := int64(math.MaxInt64) // without a standing rule, never below the reviewed edge
 	if w.standing != nil {
 		entry = "paused"
 		if preview == nil {
@@ -313,6 +334,7 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 			entry = "refused"
 			return
 		}
+		minEdge = policy.Strategies[mustAllocation(r.Plan, d.OpportunityID).Check.Proposal.Opportunity.StrategyID].MinNetEdgeBPS
 		b := s.Binding
 		limited := standingStore{at: at, PortfolioRuntimeStore: store, policy: policy, version: r.Snapshot.ReservationVersion, cost: mustAllocation(r.Plan, d.OpportunityID).CostMicros}
 		rows, err := store.PortfolioReservations(ctx, b.Budget.ID, b.StockBookID, b.KalshiBookID, nil)
@@ -353,12 +375,24 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 		return
 	}
 	d.ApprovalSHA256 = approval
+	refuse := func(reason string) error {
+		refusal = reason
+		return fmt.Errorf("%w: %s", errRuntime, reason)
+	}
 	d.authorize = func() error {
 		// Rebuild the same cut from native sources or reread the private
 		// inbox. The stock and simulator dispatchers also recheck current quotes.
 		latest, err := w.inputs(ctx, source, at)
-		if err != nil || !reflect.DeepEqual(latest, in) {
-			return errRuntime
+		if err != nil {
+			return refuse("inputs_unavailable")
+		}
+		// The sweep keeps replacing screened candidates while an entry is
+		// checked. The winner's own quote is reread below and the retained
+		// review fixes the comparison, so other candidates cannot change it.
+		reviewed := in
+		latest.Screen, reviewed.Screen = nil, nil
+		if !reflect.DeepEqual(latest, reviewed) {
+			return refuse("inputs_changed")
 		}
 		if s.Sizing != nil {
 			stockCost := int64(1)
@@ -366,38 +400,53 @@ func (w *PortfolioRuntime) review(ctx context.Context, store PortfolioRuntimeSto
 				stockCost = mustAllocation(original.Plan, d.OpportunityID).CostMicros
 			}
 			fresh, err := w.reviewLimits(ctx, source, in, now().UTC(), stockCost)
-			if err != nil || !reflect.DeepEqual(fresh, original.Policy) {
-				return errRuntime
+			if err != nil {
+				return refuse("limits_unavailable")
+			}
+			if !reflect.DeepEqual(fresh, original.Policy) {
+				return refuse("limits_changed")
 			}
 		}
 		current, err := readGrant()
 		if err != nil || current != grant {
-			return errRuntime
+			return refuse("approval_changed")
 		}
-		if w.screen != nil && !w.screen.current(ctx, w.screen.broker, original, d) {
-			return errRuntime
+		if w.screen != nil {
+			if err := w.screen.current(ctx, w.screen.broker, original, d, minEdge); err != nil {
+				return refuse(err.Error())
+			}
 		}
 		t := now().UTC()
 		if !t.Before(d.Terms.ExpiresAt) {
-			return errRuntime
+			return refuse("expired")
 		}
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		_, _, open := s.window(t, d.Plan.Market.Venue)
 		age := t.Sub(w.status.ProtectedAt)
-		if w.status.Protection != "healthy" || age < 0 || age > 2*s.Interval ||
-			!open || t.Before(original.Snapshot.At) || t.Sub(original.Snapshot.At) > s.Binding.Budget.MaxAge {
-			return errRuntime
+		switch {
+		case w.status.Protection != "healthy" || age < 0 || age > 2*s.Interval:
+			return refuse("protection_unavailable")
+		case !open:
+			return refuse("window_closed")
+		case t.Before(original.Snapshot.At) || t.Sub(original.Snapshot.At) > s.Binding.Budget.MaxAge:
+			return refuse("review_too_old")
 		}
 		return ctx.Err()
 	}
-	if d.authorize() != nil {
+	if err := d.authorize(); err != nil {
+		slog.Warn("portfolio entry refused before dispatch", "review", r.ID, "error", err)
 		return
 	}
 	entry = "reconcile"
-	if dispatchPortfolio(ctx, store, original, d, w.recipes, w.trader, now) == nil {
-		entry = "dispatched"
+	if err := dispatchPortfolio(ctx, store, original, d, w.recipes, w.trader, now); err != nil {
+		if refusal == "" {
+			refusal = "dispatch_failed"
+		}
+		slog.Error("portfolio entry not completed", "review", r.ID, "error", err)
+		return
 	}
+	entry = "dispatched"
 }
 
 func (w *PortfolioRuntime) preview(ctx context.Context, store PortfolioRuntimeStore, r PortfolioReview, d PortfolioDispatch, now func() time.Time) (string, error) {

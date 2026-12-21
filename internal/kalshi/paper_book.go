@@ -208,7 +208,9 @@ func (p *PaperBook) replay(c storage.KalshiBookCommand, rest []storage.KalshiBoo
 		if v.MakerFill == nil {
 			return 0, errors.New("fill without its order")
 		}
-		if !v.MakerFill.At.Equal(c.At) {
+		// PostgreSQL keeps the command clock to the microsecond. The payload
+		// keeps the original nanoseconds.
+		if !v.MakerFill.At.Truncate(time.Microsecond).Equal(c.At.Truncate(time.Microsecond)) {
 			return 0, errors.New("maker fill clock differs from its command")
 		}
 		return 0, s.book.replayMakerFill(*v.MakerFill, c.Evidence)

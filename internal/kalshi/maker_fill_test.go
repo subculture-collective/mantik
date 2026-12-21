@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -355,4 +356,37 @@ func TestMakerFeeIgnoresSeriesChangeAfterPrint(t *testing.T) {
 		t.Fatalf("wrong print-time terms: %+v", fills)
 	}
 	assertReplays(t, s, p)
+}
+
+// PostgreSQL keeps microseconds for the command clock while the payload keeps
+// nanoseconds. The recorded fill must still replay.
+func TestMakerFillReplaysAfterMicrosecondStorage(t *testing.T) {
+	s, p := printFixture(t)
+	placeMaker(t, s, p, "q1", "no", "0.95", 10)
+	recordPrint(t, s, "t1", cycleStart.Add(time.Minute), "0.06", "1.00", "yes")
+	fillMakers(t, s, p, cycleStart.Add(5*time.Minute+659*time.Nanosecond))
+	if err := p.Save(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	log, err := s.KalshiBookLog(t.Context(), p.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shift := func(by time.Duration) storage.KalshiBookLog {
+		out := log
+		out.Commands = slices.Clone(log.Commands)
+		for i := range out.Commands {
+			out.Commands[i].At = out.Commands[i].At.Truncate(time.Microsecond)
+			if out.Commands[i].Kind == storage.KalshiBookFill {
+				out.Commands[i].At = out.Commands[i].At.Add(by)
+			}
+		}
+		return out
+	}
+	if _, err = LoadPaperBook(shift(0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = LoadPaperBook(shift(time.Microsecond)); err == nil {
+		t.Fatal("fill with another clock replayed")
+	}
 }

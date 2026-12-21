@@ -275,9 +275,16 @@ candidates by net edge with eligible simulated contracts. A new candidate
 wakes the reviewer, with a five-second minimum wait between passes and
 a 30-second timer when quiet. One winner can proceed per review. The
 service rechecks account capacity and the winning stock quote before
-submission. An advancing quote must still support the original ask,
-displayed size, bid and estimated edge. A change in executable price
-requires a new review.
+submission. The order always keeps the reviewed limit and size. The fresh
+ask must be at or below that limit, the bid above the stop, the displayed
+size sufficient and the net edge at or above the standing rule's minimum.
+IEX moves its best quote many times a second, so a refused quote is read
+up to four times over about a second. Other candidates arriving during the
+check do not affect the winner.
+
+`Refusal` in `GET /v1/portfolio-runtime` names the check that stopped the
+last funded winner, such as `ask_above_limit`, `edge_below_minimum`,
+`limits_changed` or `protection_unavailable`. The service log records it too.
 
 Every completed comparison appends the finalized stock evidence, estimate
 and allocation together. The active candidate set expires in memory.
@@ -288,6 +295,13 @@ held bids separately, even when the research worker is unavailable.
 A bid halfway from the entry ask to the stop weakens the thesis and can
 request one cumulative half trim. Stops, targets, deadlines and any
 pending reductions still take priority.
+
+IEX is one venue, and its bid can sit far below the market while its ask
+stays put. A bid that would trim or stop a screened holding counts only when
+the spread is at most 1% of the ask, or when the ask has also reached the
+stop. Until a usable quote arrives, protection reports `unavailable` and new
+entries pause. Deadlines and exits already triggered use any fresh bid. The
+service log names each new protection failure and its recovery.
 
 ## Review and release a decision
 

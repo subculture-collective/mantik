@@ -3,6 +3,7 @@ package service
 import (
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"math"
 	"reflect"
@@ -451,35 +452,66 @@ func (m *marketScreen) reviews(ctx context.Context, review func()) {
 	}
 }
 
-func (m *marketScreen) current(ctx context.Context, broker screenBroker, r PortfolioReview, d PortfolioDispatch) bool {
+// current rereads the winner's quote. IEX changes its best quote many times a
+// second, so a refused quote is read again before the entry is given up. The
+// order keeps the approved limit and size throughout.
+func (m *marketScreen) current(ctx context.Context, broker screenBroker, r PortfolioReview, d PortfolioDispatch, minEdge int64) error {
 	i, err := dispatchInput(r, d)
 	if err != nil {
-		return false
+		return err
 	}
 	if i.Screen == nil {
-		return i.Signal.Kalshi != nil
+		if i.Signal.Kalshi == nil {
+			return errRuntime
+		}
+		return nil
 	}
+	for attempt := 1; ; attempt++ {
+		reason := m.supports(ctx, broker, r, d, i, minEdge)
+		if reason == "" {
+			return nil
+		}
+		if attempt == quoteAttempts || !pause(ctx, quoteDelay) {
+			return errors.New(reason)
+		}
+	}
+}
+
+// supports names why one fresh quote cannot carry the approved entry. An
+// empty reason means the approved limit is marketable and still worth taking.
+func (m *marketScreen) supports(ctx context.Context, broker screenBroker, r PortfolioReview, d PortfolioDispatch, i PortfolioInput, minEdge int64) string {
 	old := i.Screen.Quote
 	rows, err := broker.PortfolioQuotes(ctx, []string{old.Symbol})
 	if err != nil || len(rows) != 1 {
-		return false
+		return "quote_unavailable"
 	}
 	q := rows[0]
-	// Price and available depth must still cover the immutable original
-	// terms. A later identical market tick is not a new authorization.
-	if q.Symbol != old.Symbol || q.ObservedAt.Before(old.ObservedAt) || q.ReceivedAt.Before(old.ReceivedAt) || q.BidCents < old.BidCents || q.AskCents != old.AskCents || q.AskSize < 1 {
-		return false
+	switch {
+	case q.Symbol != old.Symbol || q.ObservedAt.Before(old.ObservedAt) || q.ReceivedAt.Before(old.ReceivedAt):
+		return "quote_out_of_order"
+	case q.AskCents > old.AskCents:
+		return "ask_above_limit"
+	case q.BidCents*10_000 <= i.Signal.Proposal.Plan.InvalidateAtMicros:
+		return "bid_at_stop"
+	case q.AskSize < 1:
+		return "size_too_small"
 	}
 	if i.Screen.OrderCeilingMicros > 0 {
 		funded, err := dispatchAllocation(r.Plan, d.OpportunityID)
 		if err != nil || min(q.BidSize, q.AskSize) < funded.Quantity.Units+min(funded.Quantity.Nanos, 1) {
-			return false
+			return "size_too_small"
 		}
 	}
 	fresh := *i.Screen
 	fresh.Quote = q
 	updated, ok := fresh.input(q.ReceivedAt, i.Estimate.Basis)
-	return ok && updated.Estimate.NetEdgeBPS >= i.Estimate.NetEdgeBPS
+	if !ok {
+		return "model_refused_quote"
+	}
+	if updated.Estimate.NetEdgeBPS < min(minEdge, i.Estimate.NetEdgeBPS) {
+		return "edge_below_minimum"
+	}
+	return ""
 }
 
 func (w *PortfolioRuntime) reviewLimits(ctx context.Context, store PortfolioRuntimeStore, in PortfolioInbox, at time.Time, stockCost int64) (portfolio.Policy, error) {

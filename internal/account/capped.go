@@ -260,6 +260,9 @@ func civil(at time.Time) time.Time {
 	local := at.In(newYork)
 	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
 }
+
+// marks prices every held position. A closed position keeps its zero entry in
+// the replay but has no value, so a missing price for it is not an error.
 func marks(ps map[string]*big.Rat, prices map[string]string) ([]Position, error) {
 	out := []Position{}
 	keys := []string{}
@@ -268,6 +271,9 @@ func marks(ps map[string]*big.Rat, prices map[string]string) ([]Position, error)
 	}
 	slices.Sort(keys)
 	for _, a := range keys {
+		if ps[a].Sign() == 0 && prices[a] == "" {
+			continue
+		}
 		p, e := bookRat(prices[a])
 		if e != nil || p.Sign() <= 0 {
 			return nil, errors.New("missing positive book mark")

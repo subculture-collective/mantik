@@ -138,10 +138,11 @@ func nextStockExit(h pr.History, state account.CappedState) pr.Reduction {
 	return pr.Reduction{}
 }
 
+// A higher bid still fills the requested limit. A lower one needs a new review.
 func currentExitBid(h pr.History, x pr.Reduction, q pr.Quote, now time.Time) bool {
 	p := h.Binding.Plan
 	pos := h.Records[len(h.Records)-1].Position
-	if strings.TrimSpace(q.ID) == "" || q.Market != p.Market || q.BidMicros != x.LimitMicros ||
+	if strings.TrimSpace(q.ID) == "" || q.Market != p.Market || q.BidMicros < x.LimitMicros ||
 		q.ObservedAt.Before(pos.LastFillAt) || q.AvailableAt.Before(q.ObservedAt) ||
 		q.AvailableAt.After(now) || now.Sub(q.ObservedAt) > p.MaxQuoteAge ||
 		x.Quantity <= 0 || x.Quantity > pos.PendingExit || pos.PendingExit > pos.Entered-pos.Exited {

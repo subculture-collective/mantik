@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"git.subcult.tv/subculture-collective/mantik/internal/alpaca"
 	"git.subcult.tv/subculture-collective/mantik/internal/exchangecalendar"
 	"git.subcult.tv/subculture-collective/mantik/internal/portfolio"
+	pr "git.subcult.tv/subculture-collective/mantik/internal/positionreview"
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
@@ -22,6 +24,8 @@ type screenFixture struct {
 	assets  []alpaca.PortfolioAsset
 	bars    []storage.DailyBar
 	batches int
+	// moved quotes are served once each before the resting quote.
+	moved []alpaca.PortfolioQuote
 }
 
 func (f *screenFixture) PortfolioUniverse(context.Context) ([]alpaca.PortfolioAsset, error) {
@@ -40,6 +44,11 @@ func (f *screenFixture) PortfolioQuotes(_ context.Context, symbols []string) ([]
 	f.batches++
 	for _, s := range symbols {
 		if s == f.quote.Symbol {
+			if len(f.moved) > 0 {
+				q := f.moved[0]
+				f.moved = f.moved[1:]
+				return []alpaca.PortfolioQuote{q}, nil
+			}
 			return []alpaca.PortfolioQuote{f.quote}, nil
 		}
 	}
@@ -91,10 +100,11 @@ func (s screenBookStore) CreateCappedBook(ctx context.Context, c account.CappedC
 }
 
 func TestPortfolioScreenPaperLifecycle(t *testing.T) {
-	for _, mode := range []string{"funded", "shared", "managed", "stressed", "managed session", "changed quote", "no approval"} {
+	for _, mode := range []string{"funded", "shared", "managed", "stressed", "managed session", "moved quote", "changed quote", "no approval"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			stressed := mode == "stressed"
+			moved := mode == "moved quote"
 			managed := mode == "managed" || mode == "managed session" || stressed
 			store := screenBookStore{&cycleStore{Memory: storage.NewMemory()}, mode == "shared" || managed}
 			qty, cash := "0.200000000", "396"
@@ -109,12 +119,20 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 				qty, equity = "2.525250000", "10000"
 			}
 			var posts atomic.Int32
+			var filled atomic.Bool
 			fixture := stockFixtureWithBroker(t, store, func(f *stockFixture, w http.ResponseWriter, r *http.Request) bool {
 				switch r.URL.Path {
 				case "/v2/account":
 					_, _ = fmt.Fprintf(w, `{"id":%q,"status":"ACTIVE","currency":"USD","multiplier":"4","equity":%q,"cash":%q,"buying_power":"1584","effective_buying_power":"1584","non_marginable_buying_power":%q,"account_blocked":false,"trading_blocked":false,"trade_suspended_by_user":false}`, f.Binding.BrokerAccountID, equity, cash, cash)
 				case "/v2/positions":
 					_, _ = w.Write([]byte("[]"))
+				case "/v2/account/activities/FILL":
+					if !filled.Load() {
+						return false
+					}
+					_, _ = fmt.Fprintf(w, `[{"id":"fill","order_id":"venue","symbol":"TEST","qty":%q,"price":"19.80","side":"buy","transaction_time":%q}]`, qty, f.review.At.Add(2*time.Second).Format(time.RFC3339Nano))
+				case "/v2/positions/TEST":
+					_, _ = fmt.Fprintf(w, `{"symbol":"TEST","qty":%q,"qty_available":%q,"side":"long"}`, qty, qty)
 				case "/v2/orders", "/v2/orders:by_client_order_id":
 					if r.URL.Query().Get("status") == "open" {
 						_, _ = w.Write([]byte("[]"))
@@ -129,7 +147,11 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 						id = order.ClientOrderID
 						posts.Add(1)
 					}
-					_, _ = fmt.Fprintf(w, `{"id":"venue","client_order_id":%q,"symbol":"TEST","qty":%q,"side":"buy","type":"limit","time_in_force":"day","limit_price":"19.80","filled_qty":"0","status":"new"}`, id, qty)
+					done, status := "0", "new"
+					if filled.Load() {
+						done, status = qty, "filled"
+					}
+					_, _ = fmt.Fprintf(w, `{"id":"venue","client_order_id":%q,"symbol":"TEST","qty":%q,"side":"buy","type":"limit","time_in_force":"day","limit_price":"19.80","filled_qty":%q,"status":%q}`, id, qty, done, status)
 				default:
 					return false
 				}
@@ -209,6 +231,24 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			if mode == "changed quote" {
 				src.quote.AskCents++
 			}
+			if moved {
+				// The first reads jump to a far ask and a stop-level bid. The
+				// next one is a cent lower on both sides. The sweep also adds
+				// another candidate while the entry is checked.
+				far, low := src.quote, src.quote
+				far.AskCents += 50
+				low.BidCents = 1
+				src.moved = []alpaca.PortfolioQuote{far, low}
+				src.quote.BidCents--
+				src.quote.AskCents--
+				other := row
+				other.Signal.Proposal.Opportunity.ID = "screen-other"
+				source := w.standing
+				w.standing = func() (StandingPolicy, error) {
+					m.candidates["OTHER"] = []PortfolioInput{other}
+					return source()
+				}
+			}
 			w.protect(ctx, store, fixture.Now)
 			w.review(ctx, store, fixture.Now)
 			retained, err := ReadPortfolioReview(ctx, store, b, screenReviewID(at))
@@ -232,7 +272,10 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			if store.shared && (retained.Policy.Groups["stocks"] != stockGroup || retained.Plan.StockMicros != cost) {
 				t.Fatalf("shared screen group=%d funded=%d", retained.Policy.Groups["stocks"], retained.Plan.StockMicros)
 			}
-			if mode != "funded" && !store.shared {
+			if want := map[string]string{"changed quote": "ask_above_limit"}[mode]; w.status.Refusal != want {
+				t.Fatalf("refusal %q, want %q", w.status.Refusal, want)
+			}
+			if mode != "funded" && !moved && !store.shared {
 				if posts.Load() != 0 || readReserved(t, store, b, at).ReservationVersion != 0 {
 					t.Fatal("unapproved order")
 				}
@@ -281,12 +324,16 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			src.quote.ObservedAt, src.quote.ReceivedAt = fixture.now, fixture.now
 			src.quote.BidCents = 1965
 			bid := screenBids(ctx, store, b, positions, src, fixture.Now)["TEST"]
-			if bid.BidMicros != 19650000 || screenThesis(binding, bid).State != "weakened" {
+			if bid.BidMicros != 19650000 || bid.AskMicros != src.quote.AskCents*10000 || screenThesis(binding, bid.Quote).State != "weakened" {
 				t.Fatal("missing independent trim signal", bid)
 			}
 			bid.BidMicros = binding.Plan.StopMicros
-			if screenThesis(binding, bid).State != "invalidated" {
+			if screenThesis(binding, bid.Quote).State != "invalidated" {
 				t.Fatal("stop ignored")
+			}
+			if mode == "shared" {
+				screenStopNeedsNarrowQuote(t, fixture, store, binding, &filled)
+				return
 			}
 			fixture.now = at.Add(32 * time.Second)
 			if len(screenBids(ctx, store, b, positions, src, fixture.Now)) != 0 {
@@ -345,5 +392,69 @@ func TestPortfolioScreenArchive(t *testing.T) {
 	r, err := ReadPortfolioReview(ctx, store, b, first)
 	if err != nil || r.ID != first || !r.Snapshot.At.Equal(at) {
 		t.Fatal("lost archived review", err)
+	}
+}
+
+// One venue's bid can sit far below the market while its ask stays put. That
+// alone must not sell the holding. A narrow quote at the stop must.
+func screenStopNeedsNarrowQuote(t *testing.T, f *stockFixture, store screenBookStore, b pr.Binding, filled *atomic.Bool) {
+	t.Helper()
+	ctx, start := t.Context(), f.now
+	stop, entry := b.Plan.StopMicros, b.Decision.Quote.AskMicros
+	step := func(after time.Duration, bid, ask int64) (pr.Position, error) {
+		t.Helper()
+		f.now = start.Add(after)
+		q := heldBid{pr.Quote{Market: b.Plan.Market, BidMicros: bid, Evidence: pr.Evidence{ID: fmt.Sprint("held-", after), ObservedAt: f.now, AvailableAt: f.now}}, ask}
+		err := protectBoundStock(ctx, store, f.Binding, f.Trader, f.Now, b, true, map[string]heldBid{b.Plan.Market.Instrument: q})
+		h, readErr := store.ReviewPosition(ctx, b, 0, nil)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return h.Records[len(h.Records)-1].Position, err
+	}
+	filled.Store(true)
+	if pos, err := step(2*time.Second, entry-10_000, entry); err != nil || pos.Open() != b.StockNanos {
+		t.Fatal("entry fill not reconciled", pos, err)
+	}
+	for i, bid := range []int64{stop / 2, stop, weakenedMicros(b)} {
+		pos, err := step(time.Duration(3+i)*time.Second, bid, bid*2+entry)
+		if !errors.Is(err, errDoubtfulBid) || pos.Triggered != "" || pos.PendingExit != 0 {
+			t.Fatal("wide quote sold the holding", pos, err)
+		}
+	}
+	// The market really is at the stop once the quote is narrow. The sale
+	// itself needs a fresh quote, which this fixture does not serve.
+	pos, err := step(10*time.Second, stop, stop+10_000)
+	if err == nil || pos.Triggered != pr.Stop || pos.PendingExit != b.StockNanos {
+		t.Fatal("real stop ignored", pos, err)
+	}
+}
+
+func TestDoubtfulBid(t *testing.T) {
+	var b pr.Binding
+	b.Plan.StopMicros, b.Decision.Quote.AskMicros = 98_000_000, 100_000_000
+	for _, c := range []struct {
+		bid, ask int64
+		want     bool
+	}{
+		{90_000_000, 100_000_000, true},   // lone low bid
+		{98_900_000, 100_000_000, true},   // would weaken the thesis
+		{99_100_000, 101_000_000, false},  // wide, but nothing to act on
+		{97_900_000, 98_100_000, false},   // narrow quote at the stop
+		{80_000_000, 97_000_000, false},   // both sides fell through the stop
+		{120_000_000, 140_000_000, false}, // wide above the target
+	} {
+		q := heldBid{pr.Quote{BidMicros: c.bid}, c.ask}
+		if q.doubtful(b) != c.want {
+			t.Error(c)
+		}
+	}
+	at := time.Now()
+	if exitDue(b, pr.Position{}, at) || !exitDue(b, pr.Position{Triggered: pr.Stop}, at) {
+		t.Error("triggered exit waited for a narrow quote")
+	}
+	b.Plan.ExitBy = at
+	if !exitDue(b, pr.Position{}, at) {
+		t.Error("deadline waited for a narrow quote")
 	}
 }

@@ -87,7 +87,7 @@ native book and paper journal. It can run with `Enabled` false and without
    client ID, quantity and day limit. The reservation time can advance
    after restart. The adapter checks the paper account, tradable equity
    and available long shares. Immediately before POST the supervisor
-   reads the bid again, checks its age and exact price, and repeats the
+   reads the bid again, checks its age and that it still covers the limit, and repeats the
    ownership, book, sleeve and independent risk checks. A refused check
    fences the unsent ID. Reconcile and review a fresh bid to retry.
 4. After an ambiguous POST, reopen the same journal and repeat `Protect`
