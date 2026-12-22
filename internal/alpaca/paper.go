@@ -370,6 +370,10 @@ func (p *PaperTrader) bind(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if status != 200 {
+		// A refusal such as 429 is not an account mismatch.
+		return fmt.Errorf("paper account check HTTP %d", status)
+	}
 	var a struct {
 		ID             string `json:"id"`
 		Status         string `json:"status"`

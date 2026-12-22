@@ -409,8 +409,8 @@ func screenStopNeedsNarrowQuote(t *testing.T, f *stockFixture, store screenBookS
 	step := func(after time.Duration, bid, ask int64) (pr.Position, error) {
 		t.Helper()
 		f.now = start.Add(after)
-		q := heldBid{pr.Quote{Market: b.Plan.Market, BidMicros: bid, Evidence: pr.Evidence{ID: fmt.Sprint("held-", after), ObservedAt: f.now, AvailableAt: f.now}}, ask}
-		err := protectBoundStock(ctx, store, f.Binding, f.Trader, f.Now, b, true, map[string]heldBid{b.Plan.Market.Instrument: q})
+		q := heldBid{pr.Quote{Market: b.Plan.Market, BidMicros: bid, Evidence: pr.Evidence{ID: fmt.Sprint("held-", after), ObservedAt: f.now, AvailableAt: f.now}}, ask, 0}
+		err := protectBoundStock(ctx, store, f.Binding, f.Trader, f.Now, b, true, map[string]heldBid{b.Plan.Market.Instrument: q}, nil)
 		h, readErr := store.ReviewPosition(ctx, b, 0, nil)
 		if readErr != nil {
 			t.Fatal(readErr)
@@ -449,7 +449,7 @@ func TestDoubtfulBid(t *testing.T) {
 		{80_000_000, 97_000_000, false},   // both sides fell through the stop
 		{120_000_000, 140_000_000, false}, // wide above the target
 	} {
-		q := heldBid{pr.Quote{BidMicros: c.bid}, c.ask}
+		q := heldBid{pr.Quote{BidMicros: c.bid}, c.ask, 0}
 		if q.doubtful(b) != c.want {
 			t.Error(c)
 		}
@@ -525,8 +525,8 @@ func holdingKeepsReviews(t *testing.T, f *stockFixture, store screenBookStore, w
 		}
 	}
 	quote(2*time.Second, entry-10_000, entry)
-	held := map[string]heldBid{p.Plan.Market.Instrument: {pr.Quote{Market: p.Plan.Market, BidMicros: entry - 10_000, Evidence: pr.Evidence{ID: "held", ObservedAt: f.now, AvailableAt: f.now}}, entry}}
-	if err := protectBoundStock(ctx, store, b, f.Trader, f.Now, p, true, held); err != nil {
+	held := map[string]heldBid{p.Plan.Market.Instrument: {pr.Quote{Market: p.Plan.Market, BidMicros: entry - 10_000, Evidence: pr.Evidence{ID: "held", ObservedAt: f.now, AvailableAt: f.now}}, entry, 0}}
+	if err := protectBoundStock(ctx, store, b, f.Trader, f.Now, p, true, held, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -536,12 +536,14 @@ func holdingKeepsReviews(t *testing.T, f *stockFixture, store screenBookStore, w
 	if w.status.Review == "healthy" {
 		t.Fatal("reviewed a holding with an expired price")
 	}
-	// A lone low bid must not become the book's value.
+	// A lone low bid still prices the holding, but never below its stop.
 	before := version()
 	quote(aged+time.Second, p.Plan.StopMicros/2, entry)
 	observe()
-	if version() != before {
-		t.Fatal("recorded a doubtful bid")
+	if s, err := store.CappedBook(ctx, b.StockBookID); err != nil {
+		t.Fatal(err)
+	} else if marks, err := account.PortfolioMarksWithin(s, f.now, b.Budget.MaxAge); err != nil || marks[p.Plan.Market.Instrument] != (heldBid{MarkMicros: p.Plan.StopMicros}).mark() {
+		t.Fatal("doubtful bid not valued at the stop", marks, err)
 	}
 	for i := range 20 {
 		quote(aged+2*time.Second+time.Duration(i+1)*(b.Budget.MaxAge/3+time.Second), entry-10_000, entry)
@@ -560,7 +562,7 @@ func holdingKeepsReviews(t *testing.T, f *stockFixture, store screenBookStore, w
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := version() - before; got != 20 || len(s.Events) > int(before)+2 {
+	if got := version() - before; got != 21 || len(s.Events) > int(before)+2 {
 		t.Fatalf("%d observations kept %d events after %d", got, len(s.Events), before)
 	}
 	// The sale still reconciles against the folded observations.

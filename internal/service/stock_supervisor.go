@@ -37,6 +37,16 @@ type StockSupervisor struct {
 	Now       func() time.Time
 	Current   func(context.Context) (StockReview, error)
 	Authorize func(context.Context, string) error
+	// pass lets one protection pass sync the shared book with the venue once.
+	pass *bookPass
+}
+
+// bookPass records the one venue sync of a protection pass. Each screen's
+// sync covers the whole shared book, so repeating it per screen only bursts
+// requests past the venue's limit.
+type bookPass struct {
+	done bool
+	err  error
 }
 
 func (s StockSupervisor) bound() bool {
@@ -323,7 +333,19 @@ func (s StockSupervisor) syncStock(ctx context.Context, h pr.History, marks map[
 	b := h.Binding
 	at := s.Now().UTC()
 	client := cappedbook.Client{Store: s.Store, BookID: b.Book, Broker: s.Trader}
-	state, syncErr := client.SyncState(ctx, at, marks)
+	var state account.CappedState
+	var syncErr error
+	switch {
+	case s.pass != nil && s.pass.done && s.pass.err != nil:
+		syncErr = s.pass.err
+	case s.pass != nil && s.pass.done:
+		state, syncErr = s.Store.CappedBook(ctx, b.Book)
+	default:
+		state, syncErr = client.SyncState(ctx, at, marks)
+		if s.pass != nil {
+			s.pass.done, s.pass.err = true, syncErr
+		}
+	}
 	// Even an incomplete terminal fill page can already have committed fills.
 	next, err := ReviewPaperPosition(ctx, s.Store, b, len(h.Records), pr.Tick{At: at}, marks)
 	if errors.Is(err, pr.ErrIdle) {

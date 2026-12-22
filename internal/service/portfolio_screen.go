@@ -111,7 +111,8 @@ func (e ScreenEvidence) input(at time.Time, basis string) (PortfolioInput, bool)
 	// already includes the configured spread and fees.
 	spread := ((q.AskCents-q.BidCents)*10000 + q.AskCents - 1) / q.AskCents
 	edge := m.Evaluation.MeanNetBPS - max(0, spread-m.Config.SpreadBPS)
-	if edge <= 0 {
+	// A stock quoted wider than protection can judge would be held unpriced.
+	if edge <= 0 || spread > maxStopSpreadBPS {
 		return PortfolioInput{}, false
 	}
 	exit := screenExit(day, session, proposed, m.Config)

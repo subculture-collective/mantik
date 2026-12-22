@@ -40,6 +40,18 @@ const (
 type heldBid struct {
 	pr.Quote
 	AskMicros int64
+	// MarkMicros values the holding. A doubtful bid is never valued below
+	// the stop, whose loss the entry already budgeted; zero means the bid.
+	MarkMicros int64
+}
+
+// mark is the price a book valuation may use for the holding.
+func (q heldBid) mark() string {
+	m := q.MarkMicros
+	if m <= 0 {
+		m = q.BidMicros
+	}
+	return big.NewRat(m, 1_000_000).FloatString(6)
 }
 
 // doubtful reports a wide quote that would weaken or stop the position while
@@ -84,6 +96,8 @@ func protectPortfolioWithTheses(ctx context.Context, store PortfolioRuntimeStore
 	}
 
 	bids := screenBids(ctx, store, b, bindings, trader, now)
+	// Every screen shares one book, so one venue sync per pass serves all.
+	pass := &bookPass{}
 	var failures []error
 	for _, position := range bindings {
 		switch {
@@ -92,7 +106,7 @@ func protectPortfolioWithTheses(ctx context.Context, store PortfolioRuntimeStore
 				failures = append(failures, fmt.Errorf("protect %s: %w", position.ID(), errPortfolioProtection))
 				continue
 			}
-			if err := protectBoundStock(ctx, store, b, trader, now, position, reassess, bids); err != nil {
+			if err := protectBoundStock(ctx, store, b, trader, now, position, reassess, bids, pass); err != nil {
 				failures = append(failures, fmt.Errorf("protect %s: %w", position.ID(), err))
 			}
 		case position.Plan.Market.Venue == "kalshi" && position.Book == b.KalshiBookID && position.Sleeve == b.KalshiSleeveID:
@@ -104,8 +118,8 @@ func protectPortfolioWithTheses(ctx context.Context, store PortfolioRuntimeStore
 	return errors.Join(failures...)
 }
 
-func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, trader *alpaca.PaperTrader, now func() time.Time, position pr.Binding, reassess bool, bids map[string]heldBid) error {
-	supervisor := StockSupervisor{Store: store, Binding: b, Trader: trader, Now: now}
+func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBinding, trader *alpaca.PaperTrader, now func() time.Time, position pr.Binding, reassess bool, bids map[string]heldBid, pass *bookPass) error {
+	supervisor := StockSupervisor{Store: store, Binding: b, Trader: trader, Now: now, pass: pass}
 	at := now().UTC()
 	history, err := store.ReviewPosition(ctx, position, 0, nil)
 	if err != nil {
@@ -142,7 +156,7 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 			marks = map[string]string{}
 		}
 		for _, q := range bids {
-			marks[q.Market.Instrument] = big.NewRat(q.BidMicros, 1_000_000).FloatString(6)
+			marks[q.Market.Instrument] = q.mark()
 		}
 	}
 	_, syncErr := supervisor.Sync(ctx, position, marks)
@@ -464,7 +478,11 @@ func screenBids(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBin
 				continue
 			}
 			id := workerplan.Hash([]any{q.Symbol, q.ObservedAt, q.BidCents, q.BidSize})
-			bids[q.Symbol] = heldBid{pr.Quote{Market: p.Plan.Market, BidMicros: q.BidCents * 10000, Evidence: pr.Evidence{ID: id, ObservedAt: q.ObservedAt, AvailableAt: q.ReceivedAt}}, q.AskCents * 10000}
+			held := heldBid{pr.Quote{Market: p.Plan.Market, BidMicros: q.BidCents * 10000, Evidence: pr.Evidence{ID: id, ObservedAt: q.ObservedAt, AvailableAt: q.ReceivedAt}}, q.AskCents * 10000, 0}
+			if held.doubtful(p) {
+				held.MarkMicros = max(held.BidMicros, p.Plan.StopMicros)
+			}
+			bids[q.Symbol] = held
 		}
 	}
 	return bids
@@ -503,10 +521,9 @@ func observeHoldings(ctx context.Context, store PortfolioRuntimeStore, b Portfol
 		if len(h.Records) == 0 || h.Records[len(h.Records)-1].Position.Open() == 0 {
 			continue
 		}
-		if q.doubtful(p) {
-			return nil
-		}
-		maps.Copy(marks, protectionMarks(p, q.Quote, true))
+		// A doubtful quote still prices the holding, at the bid but never below
+		// the stop. Skipping it left every holding unpriced and stopped reviews.
+		marks[p.Plan.Market.Instrument] = q.mark()
 	}
 	if len(marks) == 0 {
 		return nil

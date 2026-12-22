@@ -42,6 +42,10 @@ func (s StockSupervisor) Protect(ctx context.Context, b pr.Binding, marks map[st
 				}
 			}
 			cancelErr = s.Trader.CancelEntry(ctx, id, venue)
+			if s.pass != nil {
+				// The cancel changed the venue; read it again.
+				s.pass.done = false
+			}
 		}
 		h, state, err = s.syncStock(ctx, h, marks)
 		if err != nil {
