@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/account"
@@ -43,7 +44,17 @@ type heldBid struct {
 	// MarkMicros values the holding. A doubtful bid is never valued below
 	// the stop, whose loss the entry already budgeted; zero means the bid.
 	MarkMicros int64
+	// Carried marks the last usable quote standing in for a fetch that
+	// returned none. It values the book only and never prices a sale.
+	Carried bool
 }
+
+// heldQuotes keeps each book's last usable held quote, so one failed or
+// empty fetch does not leave a holding unpriced and fail the whole pass.
+var heldQuotes = struct {
+	sync.Mutex
+	last map[string]heldBid
+}{last: map[string]heldBid{}}
 
 // mark is the price a book valuation may use for the holding.
 func (q heldBid) mark() string {
@@ -135,7 +146,11 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 	}
 	held, hasBid := bids[position.Plan.Market.Instrument]
 	bid := held.Quote
-	doubtful := screen && hasBid && held.doubtful(position) && !exitDue(position, pos, at)
+	doubtful := screen && hasBid && !held.Carried && held.doubtful(position) && !exitDue(position, pos, at)
+	if screen && held.Carried {
+		// A carried quote is not current, so it cannot price an exit.
+		bid, hasBid = pr.Quote{}, false
+	}
 	if doubtful {
 		// Reconcile as if no bid had arrived. The holding stays reported as
 		// unprotected, which also pauses new entries, until a usable quote.
@@ -200,6 +215,7 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 			// Wait briefly for a bid that still covers the requested limit.
 			for attempt := 1; ; attempt++ {
 				fresh, ok := screenBids(ctx, store, b, []pr.Binding{position}, trader, now)[position.Plan.Market.Instrument]
+				ok = ok && !fresh.Carried
 				if ok && fresh.ID == bid.ID {
 					return bid, nil
 				}
@@ -478,11 +494,26 @@ func screenBids(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBin
 				continue
 			}
 			id := workerplan.Hash([]any{q.Symbol, q.ObservedAt, q.BidCents, q.BidSize})
-			held := heldBid{pr.Quote{Market: p.Plan.Market, BidMicros: q.BidCents * 10000, Evidence: pr.Evidence{ID: id, ObservedAt: q.ObservedAt, AvailableAt: q.ReceivedAt}}, q.AskCents * 10000, 0}
+			held := heldBid{pr.Quote{Market: p.Plan.Market, BidMicros: q.BidCents * 10000, Evidence: pr.Evidence{ID: id, ObservedAt: q.ObservedAt, AvailableAt: q.ReceivedAt}}, q.AskCents * 10000, 0, false}
 			if held.doubtful(p) {
 				held.MarkMicros = max(held.BidMicros, p.Plan.StopMicros)
 			}
 			bids[q.Symbol] = held
+		}
+	}
+	at := now().UTC()
+	heldQuotes.Lock()
+	defer heldQuotes.Unlock()
+	for symbol, p := range wanted {
+		key := b.StockBookID + "\x00" + symbol
+		if q, ok := bids[symbol]; ok {
+			heldQuotes.last[key] = q
+			continue
+		}
+		// Only a quote still within the plan's own age limit stands in.
+		if q, ok := heldQuotes.last[key]; ok && q.Market == p.Plan.Market && !q.ObservedAt.After(at) && at.Sub(q.ObservedAt) <= p.Plan.MaxQuoteAge {
+			q.Carried = true
+			bids[symbol] = q
 		}
 	}
 	return bids

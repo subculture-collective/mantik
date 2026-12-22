@@ -331,6 +331,13 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 			if screenThesis(binding, bid.Quote).State != "invalidated" {
 				t.Fatal("stop ignored")
 			}
+			// An empty fetch keeps the holding valued from the last usable
+			// quote, marked so it never prices a sale.
+			src.quote.BidCents = 0
+			if carried := screenBids(ctx, store, b, positions, src, fixture.Now)["TEST"]; !carried.Carried || carried.BidMicros != 19650000 {
+				t.Fatal("empty fetch left the holding unpriced", carried)
+			}
+			src.quote.BidCents = 1965
 			if stressed {
 				filled.Store(true)
 				holdingKeepsReviews(t, fixture, store, w, src, binding)
@@ -409,7 +416,7 @@ func screenStopNeedsNarrowQuote(t *testing.T, f *stockFixture, store screenBookS
 	step := func(after time.Duration, bid, ask int64) (pr.Position, error) {
 		t.Helper()
 		f.now = start.Add(after)
-		q := heldBid{pr.Quote{Market: b.Plan.Market, BidMicros: bid, Evidence: pr.Evidence{ID: fmt.Sprint("held-", after), ObservedAt: f.now, AvailableAt: f.now}}, ask, 0}
+		q := heldBid{pr.Quote{Market: b.Plan.Market, BidMicros: bid, Evidence: pr.Evidence{ID: fmt.Sprint("held-", after), ObservedAt: f.now, AvailableAt: f.now}}, ask, 0, false}
 		err := protectBoundStock(ctx, store, f.Binding, f.Trader, f.Now, b, true, map[string]heldBid{b.Plan.Market.Instrument: q}, nil)
 		h, readErr := store.ReviewPosition(ctx, b, 0, nil)
 		if readErr != nil {
@@ -449,7 +456,7 @@ func TestDoubtfulBid(t *testing.T) {
 		{80_000_000, 97_000_000, false},   // both sides fell through the stop
 		{120_000_000, 140_000_000, false}, // wide above the target
 	} {
-		q := heldBid{pr.Quote{BidMicros: c.bid}, c.ask, 0}
+		q := heldBid{pr.Quote{BidMicros: c.bid}, c.ask, 0, false}
 		if q.doubtful(b) != c.want {
 			t.Error(c)
 		}
@@ -525,7 +532,7 @@ func holdingKeepsReviews(t *testing.T, f *stockFixture, store screenBookStore, w
 		}
 	}
 	quote(2*time.Second, entry-10_000, entry)
-	held := map[string]heldBid{p.Plan.Market.Instrument: {pr.Quote{Market: p.Plan.Market, BidMicros: entry - 10_000, Evidence: pr.Evidence{ID: "held", ObservedAt: f.now, AvailableAt: f.now}}, entry, 0}}
+	held := map[string]heldBid{p.Plan.Market.Instrument: {pr.Quote{Market: p.Plan.Market, BidMicros: entry - 10_000, Evidence: pr.Evidence{ID: "held", ObservedAt: f.now, AvailableAt: f.now}}, entry, 0, false}}
 	if err := protectBoundStock(ctx, store, b, f.Trader, f.Now, p, true, held, nil); err != nil {
 		t.Fatal(err)
 	}
