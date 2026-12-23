@@ -6,23 +6,46 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"git.subcult.tv/subculture-collective/mantik/internal/storage"
 )
 
-// PairedScores are diagnostic only. Each event contributes one mean loss,
-// irrespective of how many strikes it listed.
+const (
+	// MinimumPairedDays is how many settlement days a forecast model needs
+	// beside the market's price before a strategy may quote from it. Days, not
+	// events, because one day's weather is shared by every city forecast.
+	MinimumPairedDays = 20
+	// PairedCriticalT is the one-sided 5% critical t at MinimumPairedDays.
+	// More days need a little less, so it stays strict as days accumulate.
+	PairedCriticalT = 1.73
+)
+
+// PairedScores compare one forecast model with the market's price on the same
+// settled markets. Each event contributes one mean loss, irrespective of how
+// many strikes it listed.
 type PairedScores struct {
-	ModelVersion                        string
-	AsOf                                time.Time
-	Predictions, Matched, Events        int
-	Missing                             map[string]int
-	ModelBrier, MarketBrier, Difference *float64
+	ModelVersion                       string
+	AsOf                               time.Time
+	Predictions, Matched, Events, Days int
+	Missing                            map[string]int
+	// Difference is model minus market Brier over events; below zero the model
+	// was closer. DailyT is the t of the same difference averaged by settlement
+	// day, null with fewer than two days or no spread between them.
+	ModelBrier, MarketBrier, Difference, DailyT *float64
+}
+
+// BeatsMarket says whether the model was reliably closer than the market's
+// price: at least MinimumPairedDays settlement days, and a daily t at or below
+// -PairedCriticalT. It is the least a strategy needs before it may quote from
+// the model; it does not show that the strategy makes money.
+func (r PairedScores) BeatsMarket() bool {
+	return r.Days >= MinimumPairedDays && r.DailyT != nil && *r.DailyT <= -PairedCriticalT
 }
 
 type forecastPair struct {
-	event                 string
+	event, day            string
 	yes                   bool
 	probability, midpoint float64
 	missing               string
@@ -35,6 +58,7 @@ func scorePairs(version string, at time.Time, rows []forecastPair) (PairedScores
 		n             int
 	}
 	groups := map[string]loss{}
+	days := map[string]string{}
 	for _, p := range rows {
 		if p.missing != "" {
 			r.Missing[p.missing]++
@@ -52,6 +76,7 @@ func scorePairs(version string, at time.Time, rows []forecastPair) (PairedScores
 		g.market += math.Pow(p.midpoint-y, 2)
 		g.n++
 		groups[p.event] = g
+		days[p.event] = p.day
 		r.Matched++
 	}
 	r.Events = len(groups)
@@ -59,15 +84,45 @@ func scorePairs(version string, at time.Time, rows []forecastPair) (PairedScores
 		return r, nil
 	}
 	var model, market float64
+	daily := map[string][]float64{}
 	for _, key := range slices.Sorted(maps.Keys(groups)) {
 		g := groups[key]
 		model += g.model / float64(g.n)
 		market += g.market / float64(g.n)
+		daily[days[key]] = append(daily[days[key]], (g.model-g.market)/float64(g.n))
 	}
+	r.Days, r.DailyT = len(daily), dailyT(daily)
 	model /= float64(r.Events)
 	market /= float64(r.Events)
 	r.ModelBrier, r.MarketBrier, r.Difference = &model, &market, new(model-market)
 	return r, nil
+}
+
+// dailyT is the t of the mean daily difference, each day weighted equally.
+func dailyT(daily map[string][]float64) *float64 {
+	n := float64(len(daily))
+	if n < 2 {
+		return nil
+	}
+	means := make([]float64, 0, len(daily))
+	sum := 0.0
+	for _, day := range slices.Sorted(maps.Keys(daily)) {
+		m := 0.0
+		for _, d := range daily[day] {
+			m += d
+		}
+		m /= float64(len(daily[day]))
+		means = append(means, m)
+		sum += m
+	}
+	mean, squares := sum/n, 0.0
+	for _, m := range means {
+		squares += (m - mean) * (m - mean)
+	}
+	if squares == 0 {
+		return nil
+	}
+	return new(mean / math.Sqrt(squares/(n-1)/n))
 }
 
 // PairedHistory deliberately has no DOL history reader. Revised values
@@ -79,9 +134,27 @@ type PairedHistory interface {
 	ResultReader
 }
 
-// CompareForecasts selects before looking for a usable book or a result.
-// A later forecast cannot rescue a missing benchmark for the first one.
+// CompareForecasts scores every forecast model against the market. It selects
+// before looking for a usable book or a result. A later forecast cannot rescue
+// a missing benchmark for the first one.
 func CompareForecasts(ctx context.Context, h PairedHistory, at time.Time) ([]PairedScores, error) {
+	return compareForecasts(ctx, h, at, WeatherModelVersion, WeatherModelVersionV2, ClaimsModelVersion)
+}
+
+// ForecastBeatsMarket says whether one forecast model has beaten the market's
+// price as of at (PairedScores.BeatsMarket). A model with no comparison has not.
+func ForecastBeatsMarket(ctx context.Context, h PairedHistory, version string, at time.Time) (bool, error) {
+	if h == nil || version == "" {
+		return false, errors.New("comparison with the market needs a history and a model version")
+	}
+	reports, err := compareForecasts(ctx, h, at, version)
+	if err != nil {
+		return false, err
+	}
+	return reports[0].BeatsMarket(), nil
+}
+
+func compareForecasts(ctx context.Context, h PairedHistory, at time.Time, versions ...string) ([]PairedScores, error) {
 	if at.IsZero() {
 		return nil, errors.New("missing paired score cutoff")
 	}
@@ -114,7 +187,10 @@ func CompareForecasts(ctx context.Context, h PairedHistory, at time.Time) ([]Pai
 		events[m.Ticker] = m.EventTicker
 	}
 	type prediction = storage.KalshiWeatherPrediction
-	selected := map[string]map[string]prediction{WeatherModelVersion: {}, WeatherModelVersionV2: {}, ClaimsModelVersion: {}}
+	selected := map[string]map[string]prediction{}
+	for _, version := range versions {
+		selected[version] = map[string]prediction{}
+	}
 	add := func(p prediction) {
 		group := selected[p.ModelVersion]
 		if group == nil || p.RecordedAt.After(at) || p.AsOf.After(p.RecordedAt) || !p.RecordedAt.Before(p.CloseTime) {
@@ -132,12 +208,15 @@ func CompareForecasts(ctx context.Context, h PairedHistory, at time.Time) ([]Pai
 		add(prediction(p))
 	}
 	var reports []PairedScores
-	for _, version := range []string{WeatherModelVersion, WeatherModelVersionV2, ClaimsModelVersion} {
+	for _, version := range versions {
 		group := selected[version]
 		var rows []forecastPair
 		for _, ticker := range slices.Sorted(maps.Keys(group)) {
 			p := group[ticker]
-			row := forecastPair{event: events[ticker], probability: p.Probability}
+			row := forecastPair{event: events[ticker], day: p.CloseTime.UTC().Format(time.DateOnly), probability: p.Probability}
+			if row.event == "" && version != ClaimsModelVersion {
+				row.event = weatherEvent(ticker)
+			}
 			result, ok, err := h.KalshiResultAsOf(ctx, ticker, at)
 			if err != nil {
 				return nil, err
@@ -170,6 +249,17 @@ func CompareForecasts(ctx context.Context, h PairedHistory, at time.Time) ([]Pai
 		reports = append(reports, r)
 	}
 	return reports, nil
+}
+
+// weatherEvent is the event in a daily high ticker, KXHIGHDEN-26DEC24 in
+// KXHIGHDEN-26DEC24-B40.5. Forecast cities whose markets are not collected
+// have no stored market to name it.
+func weatherEvent(ticker string) string {
+	i := strings.LastIndexByte(ticker, '-')
+	if i < 0 || !strings.HasPrefix(ticker, "KXHIGH") || strings.Count(ticker, "-") != 2 {
+		return ""
+	}
+	return ticker[:i]
 }
 
 func pairedMidpoint(p storage.KalshiWeatherPrediction) (float64, string) {

@@ -107,6 +107,11 @@ unavailable. Each run, at one clock:
      (`demoted`) or retired (`retired`), cancels its resting intents with
      that reason and asks for nothing. A review's cut halves the recipe's
      market, event and sleeve caps in the sleeve (step 7);
+   - the forecast gate: a sleeve whose recipe quotes from a forecast model
+     that has not
+     [beaten the market's price](kalshi-paper-check.md#beating-the-market)
+     cancels its resting intents with `forecast_not_beating_market` and asks
+     for nothing;
    - the owner's pause (`mantik kalshi-book --action pause`) stops new
      intents;
    - the daily loss brake: when the sleeve's realized result since

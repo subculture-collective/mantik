@@ -195,6 +195,9 @@ only evidence anyway (owner decision, 2026-12-11).
   The window ends after 126 sessions; fewer than 60 events by then fails with
   `too_few_forward_trades`, as a stock trial does. Brier scores against the
   market's own implied probability are reported beside it as diagnostics.
+- A recipe that quotes from a forecast trades only while that forecast has
+  [beaten the market's price](../reference/kalshi-paper-check.md#beating-the-market)
+  (owner decision, 2026-12-23).
 - A pass promotes the sleeve to the Kalshi book's qualified share. The
   overseer reviews promoted sleeves daily and can cut, demote or retire them.
 
@@ -209,12 +212,13 @@ stock portfolio's totals or the SPY comparison.
 
 On 2026-12-13 the owner approved every recommended default
 ([#407](https://github.com/subculture-collective/mantik/issues/407)). The
-economic source is still chosen by the spike in Epic PE.
+economic source is still chosen by the spike in Epic PE. Changes since then
+carry their own date.
 
 | # | Question | Decision (2026-12-13) |
 | --- | --- | --- |
 | 1 | Cycle frequency | Every 15 minutes while a market in scope is open. The 1.0 non-goal on intraday trading exists because the free stock feed is IEX-only; Kalshi's own book is complete and free, and the cycle does not race news. |
-| 2 | Markets in scope | Weather, economics and financial index ranges. No sports, politics, entertainment or markets settled by judgement. |
+| 2 | Markets in scope | Weather, economics and financial index ranges. No sports, politics, entertainment or markets settled by judgement. Since 2026-12-23, polls and "what will X say" markets are also in scope for collecting and scoring only. Trading them needs a separate decision. |
 | 3 | Paper size | $10,000 book; $1,000 per trial; at most 8 trials at once; a promoted sleeve at most 20% of the book. |
 | 4 | Assessment | `prospective-kalshi-event-v1` as above: 60 events, t at α / K, drawdown within 30%, 126-session window. |
 | 5 | Shared programme | Kalshi trials count in the same `K` as stock trials. |

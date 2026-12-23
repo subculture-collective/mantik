@@ -28,14 +28,15 @@ type KalshiTrialAdmissionStore interface {
 // is not a pass, any recipe once 8 Kalshi trials are running, and any recipe
 // when the book cannot fund another $1,000 trial. A recipe that quotes only
 // from a calibrated forecast is skipped until some bucket it may quote in
-// holds the settled outcomes it needs (#423), so its trial window does not
+// holds the settled outcomes it needs (#423) and the forecast has beaten the
+// market's price (kalshi.ForecastBeatsMarket), so its trial window does not
 // open, and count towards K, while it cannot trade. A recipe the history
 // check cannot run is admitted on its declaration alone.
 //
 // For each admitted recipe it records the declaration first and then opens
 // the trial sleeve, so the declaration precedes the sleeve's first intent. A
 // retry after a crash between the two opens the missing sleeve.
-func AdmitKalshiForwardTrials(ctx context.Context, store KalshiTrialAdmissionStore, weather kalshi.WeatherHistory, book string, recipes *kalshi.RecipeRegistry, clock func() time.Time) (forwardtrial.KalshiRun, error) {
+func AdmitKalshiForwardTrials(ctx context.Context, store KalshiTrialAdmissionStore, forecasts kalshi.PairedHistory, book string, recipes *kalshi.RecipeRegistry, clock func() time.Time) (forwardtrial.KalshiRun, error) {
 	if recipes == nil {
 		return forwardtrial.KalshiRun{}, errors.New("Kalshi trial admission needs a recipe registry")
 	}
@@ -81,15 +82,24 @@ func AdmitKalshiForwardTrials(ctx context.Context, store KalshiTrialAdmissionSto
 				return forwardtrial.KalshiRun{}, err
 			}
 			if c, ok := recipe.(kalshi.CalibratedRecipe); ok && d.Reason == "" {
-				if weather == nil {
+				if forecasts == nil {
 					return forwardtrial.KalshiRun{}, errors.New("Kalshi trial admission needs the forecast history to admit " + label)
 				}
-				ready, err := kalshi.CalibrationReady(ctx, weather, c.CalibrationNeed(), now)
+				ready, err := kalshi.CalibrationReady(ctx, forecasts, c.CalibrationNeed(), now)
 				if err != nil {
 					return forwardtrial.KalshiRun{}, err
 				}
-				if !ready {
+				beats := false
+				if ready {
+					if beats, err = kalshi.ForecastBeatsMarket(ctx, forecasts, c.CalibrationNeed().ModelVersion, now); err != nil {
+						return forwardtrial.KalshiRun{}, err
+					}
+				}
+				switch {
+				case !ready:
 					d.Reason = forwardtrial.ReasonKalshiUncalibrated
+				case !beats:
+					d.Reason = forwardtrial.ReasonKalshiMarketBetter
 				}
 			}
 			if d.Reason == "" && run.Running >= forwardtrial.KalshiMaxRunning {

@@ -95,7 +95,7 @@ func TestPostgresContractsForwardTrialsKalshiCLI(t *testing.T) {
 	if err := json.Unmarshal(run("--action", "admit", "--venue", "kalshi", "--book", "kalshi-book"), &admitted); err != nil {
 		t.Fatal(err)
 	}
-	// Calibrated, the weather maker and the two-sided maker are admitted on
+	// Calibrated and closer than the market, the weather maker and the two-sided maker are admitted on
 	// their declarations; longshot waits for a history check.
 	if admitted.Running != 2 || admitted.Programme != 2 || len(admitted.Decisions) != 3 {
 		t.Fatal(admitted)
@@ -149,9 +149,18 @@ func seedSettledWeather(t *testing.T, ctx context.Context, n int) {
 	base := time.Now().UTC().AddDate(-1, 0, 0).Truncate(time.Hour)
 	for i := range n {
 		at := base.Add(time.Duration(i) * 24 * time.Hour)
-		ticker := "KXHIGHCHI-SEED" + strconv.Itoa(i)
+		ticker := "KXHIGHCHI-SEED" + strconv.Itoa(i) + "-T50"
 		id := strings.Repeat("0", 60) + fmt.Sprintf("%04d", i)
-		if _, err = conn.Exec(ctx, `INSERT INTO mantik_kalshi_weather_predictions(id,market_ticker,model_version,as_of,close_time,recorded_at,probability,payload) VALUES($1,$2,$3,$4,$5,$4,0.55,'{}')`, id, ticker, kalshi.WeatherModelVersion, at, at.Add(time.Hour)); err != nil {
+		// The market leaned the wrong way each day, so the forecast beat it.
+		bid := int64(690000)
+		if i%2 == 0 {
+			bid = 290000
+		}
+		benchmark, err := json.Marshal(storage.KalshiBenchmark{Status: "fresh", ObservedAt: at, BidMicros: bid, AskMicros: bid + 20000, MidpointMicros: float64(bid + 10000)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = conn.Exec(ctx, `INSERT INTO mantik_kalshi_weather_predictions(id,market_ticker,model_version,as_of,close_time,recorded_at,probability,payload,benchmark) VALUES($1,$2,$3,$4,$5,$4,0.55,'{}',$6)`, id, ticker, kalshi.WeatherModelVersion, at, at.Add(time.Hour), benchmark); err != nil {
 			t.Fatal(err)
 		}
 		payload, err := json.Marshal(storage.KalshiWeatherSettlement{MarketTicker: ticker, Yes: i%2 == 0, SettledAt: at.Add(2 * time.Hour), ObservedAt: at.Add(3 * time.Hour)})

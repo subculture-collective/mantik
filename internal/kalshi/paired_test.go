@@ -129,3 +129,52 @@ func TestPairedClaimsAndWeatherFallback(t *testing.T) {
 		t.Fatal(reason)
 	}
 }
+
+func TestForecastBeatsMarketCountsDaysNotEvents(t *testing.T) {
+	base := time.Date(2026, 11, 1, 15, 0, 0, 0, time.UTC)
+	at := base.AddDate(0, 2, 0)
+	// Each day has forecasts for two uncollected cities, so only the ticker
+	// names their events. The model gives every outcome 60-70% and the
+	// market 40%.
+	build := func(days int, wrong bool) pairedFixture {
+		var f pairedFixture
+		for i := range days {
+			clock := base.AddDate(0, 0, i)
+			for j, series := range []string{"KXHIGHDEN", "KXHIGHLAX"} {
+				p := storage.KalshiWeatherPrediction{ID: series + clock.Format(time.DateOnly), ModelVersion: WeatherModelVersionV2, MarketTicker: series + "-" + clock.Format("06Jan02") + "-B40.5", Probability: .6 + float64(i%2+j)/20, AsOf: clock, RecordedAt: clock, CloseTime: clock.Add(time.Hour),
+					Benchmark: &storage.KalshiBenchmark{Status: "fresh", ObservedAt: clock, BidMicros: 390000, AskMicros: 410000, MidpointMicros: 400000}}
+				f.predictions = append(f.predictions, p)
+				f.settlements = append(f.settlements, storage.KalshiWeatherSettlement{MarketTicker: p.MarketTicker, Yes: !wrong, SettledAt: p.CloseTime, ObservedAt: p.CloseTime})
+			}
+		}
+		return f
+	}
+	for _, c := range []struct {
+		name  string
+		days  int
+		wrong bool
+		want  bool
+	}{{"enough days", MinimumPairedDays, false, true}, {"one day short", MinimumPairedDays - 1, false, false}, {"market closer", MinimumPairedDays, true, false}} {
+		f := uncollectedFixture{build(c.days, c.wrong)}
+		got, err := ForecastBeatsMarket(t.Context(), f, WeatherModelVersionV2, at)
+		if err != nil || got != c.want {
+			t.Fatal(c.name, got, err)
+		}
+		reports, err := CompareForecasts(t.Context(), f, at)
+		if err != nil || reports[1].Events != 2*c.days || reports[1].Days != c.days || reports[1].DailyT == nil {
+			t.Fatal(c.name, reports, err)
+		}
+	}
+	if got, err := ForecastBeatsMarket(t.Context(), pairedFixture{}, WeatherModelVersion, at); err != nil || got {
+		t.Fatal("a model with no record beat the market", got, err)
+	}
+	if weatherEvent("KXJOBLESSCLAIMS-26DEC24-T210000") != "" || weatherEvent("KXHIGHDEN-26DEC24") != "" {
+		t.Fatal("named an event from a ticker that is not a daily high market")
+	}
+}
+
+type uncollectedFixture struct{ pairedFixture }
+
+func (uncollectedFixture) KalshiMarketsAsOf(context.Context, time.Time) ([]storage.KalshiMarket, error) {
+	return nil, nil
+}

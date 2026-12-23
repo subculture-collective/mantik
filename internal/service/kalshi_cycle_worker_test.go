@@ -33,6 +33,9 @@ func (*cycleStore) KalshiWeatherPredictions(context.Context, time.Time) ([]stora
 func (*cycleStore) KalshiWeatherSettlements(context.Context, time.Time) ([]storage.KalshiWeatherSettlement, error) {
 	return nil, nil
 }
+func (*cycleStore) KalshiClaimsPredictions(context.Context, time.Time) ([]storage.KalshiClaimsPrediction, error) {
+	return nil, nil
+}
 func (s *cycleStore) AppendKalshiBookCommands(ctx context.Context, id string, version int64, cmds []storage.KalshiBookCommand) (int64, error) {
 	s.mu.Lock()
 	interrupt := s.interrupt
