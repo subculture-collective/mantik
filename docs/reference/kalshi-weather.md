@@ -89,7 +89,11 @@ Inputs come from fixed public HTTPS endpoints, without credentials:
    hours old.
 4. The same NOAA station's latest Celsius observation is converted to
    Fahrenheit. Missing temperatures, future observations and observations more
-   than two hours old are refused.
+   than two hours old are refused. NOAA can publish its latest reading before
+   the temperature passes quality control. When that reading has no
+   temperature, the model reads the station's six most recent observations
+   and uses the newest one that passes the same rules. That list is kept as
+   evidence too.
 5. Open-Meteo supplies `temperature_2m_max` for the exact target date and
    Fahrenheit unit. Missing, null, wrong-date and wrong-timezone values fail.
 

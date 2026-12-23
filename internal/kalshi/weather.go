@@ -316,23 +316,37 @@ func (c *Client) forecastWeather(ctx context.Context, store WeatherStore, ticker
 	if err != nil {
 		return fail(err)
 	}
+	stationURL := "https://api.weather.gov/stations/" + site.station
 	var observation struct {
-		Properties struct {
-			Station     string    `json:"station"`
-			Timestamp   time.Time `json:"timestamp"`
-			Temperature struct {
-				Value *float64 `json:"value"`
-				Unit  string   `json:"unitCode"`
-			} `json:"temperature"`
-		} `json:"properties"`
+		Properties noaaObservation `json:"properties"`
 	}
-	e, err = c.weatherRead(ctx, "https://api.weather.gov/stations/"+site.station+"/observations/latest", &observation)
+	e, err = c.weatherRead(ctx, stationURL+"/observations/latest", &observation)
 	if err != nil {
 		return fail(err)
 	}
 	p.Evidence = append(p.Evidence, e)
-	o := observation.Properties
-	if o.Station != "https://api.weather.gov/stations/"+site.station || o.Timestamp.IsZero() || o.Timestamp.After(e.ObservedAt) || e.ObservedAt.Sub(o.Timestamp) > 2*time.Hour || o.Temperature.Value == nil || !finite(*o.Temperature.Value) || o.Temperature.Unit != "wmoUnit:degC" {
+	o, ok := observation.Properties, observation.Properties.valid(stationURL, e.ObservedAt)
+	if !ok && observation.Properties.Temperature.Value == nil {
+		// NOAA's latest reading can arrive before its temperature passes
+		// quality control. Use the newest recent reading that has one,
+		// under the same station and age rules.
+		var recent struct {
+			Features []struct {
+				Properties noaaObservation `json:"properties"`
+			} `json:"features"`
+		}
+		e, err = c.weatherRead(ctx, stationURL+"/observations?limit=6", &recent)
+		if err != nil {
+			return fail(err)
+		}
+		p.Evidence = append(p.Evidence, e)
+		for _, f := range recent.Features {
+			if f.Properties.valid(stationURL, e.ObservedAt) && (!ok || f.Properties.Timestamp.After(o.Timestamp)) {
+				o, ok = f.Properties, true
+			}
+		}
+	}
+	if !ok {
 		return fail(errors.New("invalid, stale or future NOAA station observation"))
 	}
 	p.StationF = *o.Temperature.Value*9/5 + 32
@@ -378,6 +392,22 @@ func (c *Client) forecastWeather(ctx context.Context, store WeatherStore, ticker
 		}
 	}
 	return p, benchmark, nil
+}
+
+// noaaObservation is one NOAA station reading.
+type noaaObservation struct {
+	Station     string    `json:"station"`
+	Timestamp   time.Time `json:"timestamp"`
+	Temperature struct {
+		Value *float64 `json:"value"`
+		Unit  string   `json:"unitCode"`
+	} `json:"temperature"`
+}
+
+// valid reports whether the reading is from station, at most two hours old
+// at read time, not in the future, and carries a finite Celsius temperature.
+func (o noaaObservation) valid(station string, read time.Time) bool {
+	return o.Station == station && !o.Timestamp.IsZero() && !o.Timestamp.After(read) && read.Sub(o.Timestamp) <= 2*time.Hour && o.Temperature.Value != nil && finite(*o.Temperature.Value) && o.Temperature.Unit == "wmoUnit:degC"
 }
 
 type noaaWeatherPeriod struct {
