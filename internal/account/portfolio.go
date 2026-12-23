@@ -428,6 +428,13 @@ func checkPortfolioRisk(cfg CappedConfig, r *bookReplay, order BookOrder, prices
 		}
 	}
 	if managed != nil {
+		// The managed position limit belongs to the order's own instrument.
+		// Another holding that has risen above that limit is not this
+		// order's concentration, and must not refuse every new entry.
+		pos.SetInt64(0)
+		if v := assetExposure[order.Symbol]; v != nil {
+			pos.Set(v)
+		}
 		// The managed limits replace the physical sleeve limit. One shared
 		// sleeve can retain several strategy versions, so calculate the
 		// strongest individual strategy exposure from attribution instead.

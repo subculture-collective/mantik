@@ -21,6 +21,24 @@ func CurrentPortfolioMarks(s CappedState, at time.Time) (map[string]string, erro
 	return PortfolioMarksWithin(s, at, time.Minute)
 }
 
+// RetainedMarks returns the last valuation mark the book recorded for each
+// symbol, whatever its age. It values a holding that has no current quote;
+// it never prices an order.
+func RetainedMarks(s CappedState) map[string]string {
+	out := map[string]string{}
+	for _, event := range s.Events {
+		if event.Kind == "risk_checkpoint" && event.RiskCheckpoint != nil {
+			event = event.RiskCheckpoint.Last
+		}
+		for symbol, price := range event.Marks {
+			if p, e := bookRat(price); e == nil && p.Sign() > 0 {
+				out[symbol] = price
+			}
+		}
+	}
+	return out
+}
+
 // PortfolioMarksWithin lets a portfolio require fresher marks without
 // relaxing the capped book's one-minute limit.
 func PortfolioMarksWithin(s CappedState, at time.Time, maxAge time.Duration) (map[string]string, error) {
