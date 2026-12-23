@@ -10,7 +10,7 @@ it does not admit news, publish a hypothesis or grant trading authority.
 umask 077
 ./bin/mantik news-extract --export-article-fixture > /private/article.json
 ./bin/mantik news-extract-local --article /private/article.json \
-  --endpoint http://10.0.0.50:11434 \
+  --endpoint http://192.0.2.50:11434 \
   --model ollama/hermes3:8b-llama3.1-q5_K_M \
   --event-key declared-event --max-tokens 1024 \
   --output-dir /private/new-extraction-attempt > /private/local-result.json

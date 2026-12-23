@@ -19,7 +19,7 @@ import (
 
 // Execution steps share this journal so effects commit with the ledger.
 // Every append replays the whole journal, about 1 ms per retained record
-// per replay on Kvant, so the bound stays well inside the 5 s request
+// per replay on the production server, so the bound stays well inside the 5 s request
 // deadline. Unbounded operation needs archival checkpoints.
 const MaxOwnedAllocations = 256
 

@@ -16,9 +16,9 @@ the same owner APIs as ordinary operation.
 
 ## Preparation and scheduling
 
-On Kvant, the 2026-11-09 run uses
-`/home/onnwee/.local/state/mantik/alpaca-access-20261014/credentials.json` and
-Switchyard's existing `http://10.0.0.50:11434` model listener with
+On the production server, the 2026-11-09 run uses
+`~/.local/state/mantik/alpaca-access-20261014/credentials.json` and
+Switchyard's existing `http://192.0.2.50:11434` model listener with
 `ollama/gemma3:12b`. The owner authorized this model use. No Switchyard service,
 workflow, configuration or private historical data is changed. No raw Ollama
 listener is used.

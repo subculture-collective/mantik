@@ -324,7 +324,7 @@ it checks SQL immutability, migration replay, restart identity and session
 fencing. The combined-wave owner runs full `make verify`, repository race and
 integration checks after composing the sibling changes.
 
-On Kvant on 2026-11-16, one real GPT-6.1 Sol subscription session completed
+On the production server on 2026-11-16, one real GPT-6.1 Sol subscription session completed
 with eight calls and four listable trials: one failed spec, two inactive ideas,
 and one completed engine run retaining 45 daily returns. Its retained SPY
 source covered September 14 through November 13, after the provider's

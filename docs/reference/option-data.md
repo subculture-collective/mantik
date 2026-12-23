@@ -95,7 +95,7 @@ Provider contracts: [listings](https://docs.alpaca.markets/us/reference/get-opti
 [daily bars](https://docs.alpaca.markets/us/reference/optionbars),
 [trades](https://docs.alpaca.markets/us/reference/optiontrades).
 
-## Connected check on Kvant, 2026-11-15
+## Connected check on the production server, 2026-11-15
 
 A new disposable PostgreSQL container passed the option-store contract test,
 including concurrent replay, atomic conflict refusal, point-in-time revisions,

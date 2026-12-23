@@ -1,7 +1,7 @@
 # Handoff: Mantik foundation and delivery plan
 
 Date: 2026-10-13; live repository/Gitea readback at approximately 21:20 UTC.
-Worktree: `/home/onnwee/Work/Subcult/mantik`
+Worktree: `~/Work/Subcult/mantik`
 Local branch at capture: `feat/mantik-bootstrap`
 Local HEAD at capture: `17fdcef1160dac961370f93ec1e0d3cb64640f45`
 Remote main: `4c8511d1ebac3536c08e92cc33cc86e0af0f8941`
@@ -130,7 +130,7 @@ The original research corpus was not recovered. Current Augr source contains
 strategy catalog, hypothesis, experiment/replay, generative specification,
 evaluation, and strategy implementations, but operational completeness and
 profitability were not established by this session. Source reference:
-`/home/onnwee/.t3/worktrees/augr/t3-f7c89172` (verify it still exists).
+`~/.t3/worktrees/augr/t3-f7c89172` (verify it still exists).
 
 Future issues own provider selection/entitlements, baseline methods/datasets,
 watched sources, worker isolation/transport, model benefit, evaluation thresholds,
@@ -166,7 +166,7 @@ no credential values.
 1. Refresh source and hosted state before acting:
 
    ```bash
-   cd /home/onnwee/Work/Subcult/mantik
+   cd ~/Work/Subcult/mantik
    rtk git status --short
    rtk git fetch origin
    rtk proxy git log -3 --oneline origin/main
@@ -207,10 +207,10 @@ no credential values.
    Use T3 `watch_pull_request` if asked to monitor; do not create a polling timer.
 
 Relevant skills for the next session:
-`/home/onnwee/.codex/skills/unslop/SKILL.md`,
-`/home/onnwee/.codex/skills/implementation-plan/SKILL.md`,
-`/home/onnwee/.codex/skills/golang-pro/SKILL.md`, and
-`/home/onnwee/.codex/skills/gitea-repo-overhaul/SKILL.md`.
+`~/.codex/skills/unslop/SKILL.md`,
+`~/.codex/skills/implementation-plan/SKILL.md`,
+`~/.codex/skills/golang-pro/SKILL.md`, and
+`~/.codex/skills/gitea-repo-overhaul/SKILL.md`.
 Read global RTK, HOMELAB, and Gitea identity references plus Mantik's AGENTS.md
 before workspace work. Keep Gitea's `subcult-agent` identity and preserve dirty
 state on every continuation.

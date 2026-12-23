@@ -17,7 +17,7 @@ baseline, not the future run declaration.
 
 No #28 start or #34 acceptance is recorded here. This audit uses main
 `e3bfc2820bb555e438847432d20337f920f2f7b8` (last migration 150).
-On Kvant the running dev container used image ID
+On the production server the running dev container used image ID
 `sha256:06d8cd290728aafe4f8ab0b39e85663f19640674a2262fb0088d355631a01bf5`
 (tag `mantik-local:e3bfc282`). The tag alone proves neither build provenance
 nor the applied schema. The October gate list below is historical.

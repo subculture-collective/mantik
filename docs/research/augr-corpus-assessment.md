@@ -10,17 +10,17 @@ The current source owner is
 [`subculture-collective/augr`](https://git.subcult.tv/subculture-collective/augr).
 The inspected remote-main revision is
 [`45a6383b38b6f463a4e38bf06a31174899b068f5`](https://git.subcult.tv/subculture-collective/augr/commit/45a6383b38b6f463a4e38bf06a31174899b068f5).
-It was fetched through `/home/onnwee/Work/Subcult/augr` without changing that
+It was fetched through `~/Work/Subcult/augr` without changing that
 checkout's branch or files. Its working tree was clean and its HEAD remained
 `a725135d3bd07dea709d44fe737b3b7db9709b19`. The handoff's separate clean checkout,
-`/home/onnwee/.t3/worktrees/augr/t3-f7c89172`, remained at
+`~/.t3/worktrees/augr/t3-f7c89172`, remained at
 `c86311b7dcf3e5b811913eafc882118fd50d418e`.
 
 Augr's repository contains a GPL version 3 license. Check attribution and
 per-file dependencies before porting code. Papers retain their authors' and
 publishers' rights; a locally downloaded PDF is not redistribution permission.
-SUBCULT owns product research curation; Archivum holds imported reference
-snapshots. Neither vault is the editing owner of current executable Augr source.
+SUBCULT owns product research curation; the private operations notes hold imported reference
+snapshots. Neither is the editing owner of current executable Augr source.
 
 Only tracked source, relevant Git history, and the identified research folders
 were inspected. No Augr database, provider archive, credentials, service,
@@ -36,7 +36,7 @@ assessment, rather than copies of papers, reports, or runtime data.
 | Historical `docs/research/` | 36 Markdown paths removed by commit `f2d478f69c5614efaf7e5636e4d7e9402a85fa68` on 2026-06-08 remain recoverable in its parent `c8b011692581672c7482c26ab1056df286eac299` | Source history; recover through exact Git objects rather than recreating the old directory in current Augr |
 | SUBCULT `Products/Augr/research/` | Paper tracker, four original synthesis reports, and `papers/` found | Product research curation; report authorship and empirical claims remain unverified |
 | SUBCULT `Products/Augr/notes/` and `trading-agents-notes/` | Concept, LLM limitation, and research-team notes found | Supporting source notes; assess a specific note before reuse |
-| Archivum `Repositories/subculture-collective/augr/docs/research/` | Historical notes and four original reports found | Imported snapshot; does not override current source or establish freshness |
+| Private operations notes `Repositories/subculture-collective/augr/docs/research/` | Historical notes and four original reports found | Imported snapshot; does not override current source or establish freshness |
 
 Open the curator's [paper tracker](obsidian://open?vault=SUBCULT&file=Products%2FAugr%2Fresearch%2Fpaper-tracker)
 or the [historical citation list](https://git.subcult.tv/subculture-collective/augr/src/commit/c8b011692581672c7482c26ab1056df286eac299/docs/research/cited-papers.md)
@@ -48,7 +48,7 @@ local manuscript versions, citation accuracy for every entry, and paper results
 were not independently verified.
 
 The local hash receipt is retained outside Git at
-`/home/onnwee/.local/state/mantik/research-assessment-20261013/paper-files.json`.
+`~/.local/state/mantik/research-assessment-20261013/paper-files.json`.
 It contains filenames, byte lengths, SHA-256 values, and header results for the
 49 files. `git-sources.json` beside it records the inspected source-object hashes.
 These receipts are dated observations; recheck them when using the corpus.

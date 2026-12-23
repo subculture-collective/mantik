@@ -28,10 +28,10 @@ qualification, real paper fills and #85/#107 acceptance remain separate.
 
 ## Run
 
-On Kvant, an exact retained scenario can be replayed with:
+On the production server, an exact retained scenario can be replayed with:
 
 ```sh
-manifest=/home/onnwee/.local/state/mantik-wave11-options-research-20261116/2026-cash_secured_put-input.json
+manifest=~/.local/state/mantik-wave11-options-research-20261116/2026-cash_secured_put-input.json
 mise exec -- go run ./research/options \
   --input "$manifest" \
   --input-sha256 "$(sha256sum "$manifest" | cut -d ' ' -f 1)"
@@ -105,7 +105,7 @@ the retrospective cash-book execution path, not an expected return.
 
 Original pages, six pinned manifests, six full reports and the summary are
 retained privately under
-`/home/onnwee/.local/state/mantik-wave11-options-research-20261116/`.
+`~/.local/state/mantik-wave11-options-research-20261116/`.
 The tests use separate synthetic data to verify next-session execution,
 unchanged original receipt clocks, byte-identical replay, cash collateral,
 gap/error handling and liability retention at a truncated horizon.

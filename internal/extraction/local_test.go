@@ -161,7 +161,7 @@ func TestLocalExtractionRejectsRemoteAndCloudConfiguration(t *testing.T) {
 			t.Fatal("invalid model", model)
 		}
 	}
-	for _, endpoint := range []string{"http://10.0.0.50:11434", "https://[::1]:11434", "http://192.168.1.1:8000/"} {
+	for _, endpoint := range []string{"http://10.20.30.50:11434", "https://[::1]:11434", "http://192.168.1.1:8000/"} {
 		if (LocalConfig{Endpoint: endpoint, Model: "ollama/hermes3:8b", MaxTokens: 64}).Validate() != nil {
 			t.Fatal("valid private endpoint", endpoint)
 		}

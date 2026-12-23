@@ -226,7 +226,7 @@ The work is tracked in [roadmap #392](https://github.com/subculture-collective/m
 
 - **[PA #393](https://github.com/subculture-collective/mantik/issues/393), collect Kalshi data and forecasts on a schedule.** API spike, event
   storage, the collection worker, official results, trade prints, the weather
-  worker, and a rollout on Kvant so calibration starts accumulating.
+  worker, and a rollout on the production server so calibration starts accumulating.
 - **[PB #394](https://github.com/subculture-collective/mantik/issues/394), trade Kalshi sleeves in a durable paper book.** The durable book,
   recipes, the cycle with a rehearsal sleeve, maker fills, the API and
   terminal views, the web app, the brief, and a rollout.

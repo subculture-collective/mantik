@@ -898,12 +898,12 @@ outcomes are later work.
 ## Checkpoints and the archive
 
 Every append replays the active journal, about 1 ms per record per replay on
-Kvant. Once the active journal holds 64 records and every book has finished,
+the production server. Once the active journal holds 64 records and every book has finished,
 the next append first seals all of them into a checkpoint
 (`mantik-owned-allocation-checkpoint-v1`), retained in the journal's
 `checkpoint`. The sealed records move to `mantik_owned_allocation_archive` in
 the same transaction, and the active journal starts empty. Append cost then
-depends on the records since the last checkpoint, not on history. On Kvant on
+depends on the records since the last checkpoint, not on history. On the production server on
 2026-11-08, with other CI jobs running, one append with 32 records active took
 65 ms after 160 records and 74 ms after 1056
 (`MANTIK_ALLOCATION_APPEND_BENCH=1 go test ./internal/storage -run

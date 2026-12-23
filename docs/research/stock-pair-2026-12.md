@@ -113,7 +113,7 @@ earned a lead or supplied a forward observation.
 
 ### Record reconciliation
 
-The private Kvant archive under `~/.local/state/mantik-research/486-v2`
+The private archive on the production server under `~/.local/state/mantik-research/486-v2`
 contains the original scan, directories, journals, receipt, declaration,
 isolated database and exports. Set `20261215T020058Z-AAPL` contains both
 declared strategy IDs. The stored proposal array matched the declaration

@@ -215,7 +215,7 @@ available. That is an existing Mantik rule.
 The research desk, the model analyst and the daily brief call models through
 the owner's Claude and OpenAI subscriptions. They run the `claude -p` and
 `codex exec` command-line tools on the host's own logins, as other services on
-Kvant already do. API-key environment variables are removed so usage stays on
+the production server already do. API-key environment variables are removed so usage stays on
 the subscriptions.
 
 Subscriptions have usage limits:
@@ -223,7 +223,7 @@ Subscriptions have usage limits:
 - when a model is rate-limited or down, it backs off;
 - trading never waits for a model.
 
-Kvant's local models are CPU-only and too slow for this work.
+The production server's local models are CPU-only and too slow for this work.
 
 ### Account rules
 

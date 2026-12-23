@@ -77,7 +77,7 @@ and gives the notice URL. No auction timestamp or trade ID is invented.
 Other missing dates or nonempty unexplained windows fail; the Go verifier
 refuses any fallback price that differs from the retained Nasdaq row.
 
-## Reproduction on Kvant
+## Reproduction on the production server
 
 All responses and generated evidence stay outside Git. Acquire the public
 sample from its pinned URL:

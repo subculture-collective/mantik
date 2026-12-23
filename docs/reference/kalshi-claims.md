@@ -37,7 +37,7 @@ stored figure for its week, so a revision adds a row and never replaces one.
 Weeks DOL has not published yet are skipped.
 
 Rule 4 of the note says the advance figure should be checked against the
-retained DOL release. `dol.gov` answers 403 to requests from Kvant, so that
+retained DOL release. `dol.gov` answers 403 to requests from the production server, so that
 check is not automated; the advance figure is Kalshi's.
 
 ## Model

@@ -73,7 +73,7 @@ or database request.
 
 ## Before the session (no orders)
 
-Run on Kvant as `onnwee`. Confirm that nothing else trades on the paper
+Run on the production server as `onnwee`. Confirm that nothing else trades on the paper
 account during the drill: no supervisor, analyst or probe run from the #107
 runtime (`pgrep -af 'incubation --action'` shows none) and no scheduled task
 that would start one.

@@ -8,7 +8,7 @@ research requests. All 30 captures had execution unavailable. The delay
 profile excludes deletions, leaving 29 possible delay observations.
 
 At 13:52 UTC on the same day, a read-only count of the working social
-journal on Kvant found 28 posts, three reposts and one deletion. Nine
+journal on the production server found 28 posts, three reposts and one deletion. Nine
 captures named multiple symbols. Two repeated a research request. None
 had execution available. There were no copy activities, follow admissions,
 placements or exits. At 13:54 UTC, the 31 non-deletions had 44 symbol

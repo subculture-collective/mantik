@@ -94,10 +94,10 @@ state, roster, limits and costs; they are not interval-wide guarantees or
 operational admission balances. Rerun when any of those inputs change.
 
 Private source captures, membership review, exact inputs and reports are under
-`/home/onnwee/.local/state/mantik-epic51-56-20261116/`. Replay from the repository:
+`~/.local/state/mantik-epic51-56-20261116/`. Replay from the repository:
 
 ```sh
-input=/home/onnwee/.local/state/mantik-epic51-56-20261116/capital-final-input.json
+input=~/.local/state/mantik-epic51-56-20261116/capital-final-input.json
 mise exec -- go run ./scripts/capitalcheck -input "$input" \
   -sha256 "$(sha256sum "$input" | cut -d ' ' -f 1)"
 ```

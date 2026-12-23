@@ -75,7 +75,7 @@ A new dedicated journal is needed to observe provider corrections. Never edit
 an existing checkpoint to refresh it. No production service is contacted by the
 command unless its database is explicitly selected.
 
-## Connected check on Kvant, 2026-11-15
+## Connected check on the production server, 2026-11-15
 
 A new disposable PostgreSQL container received SPY, QQQ and IWM from the real
 API, each with 2,733 bars spanning 2016-01-04 through 2026-11-13. The second run

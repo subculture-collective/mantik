@@ -70,10 +70,10 @@ there does not establish whether an OpenAI route is configured.
 Switchyard PRs [147](https://git.subcult.tv/subculture-collective/switchyard/pulls/147),
 [148](https://git.subcult.tv/subculture-collective/switchyard/pulls/148) and
 [149](https://git.subcult.tv/subculture-collective/switchyard/pulls/149) are merged.
-The API and shared OpenCode sidecar on Kvant run release source
+The API and shared OpenCode sidecar on the production server run release source
 `9bfc56d01a841e0c3623036a513a8a5bf6c3e4aa`, after exact-head PR checks,
 merged-main CI and isolated release-image rehearsals passed. The model endpoint
-is `http://10.0.0.50:11434`; OpenCode uses its existing managed OpenAI OAuth
+is `http://192.0.2.50:11434`; OpenCode uses its existing managed OpenAI OAuth
 connection. Mantik holds no provider credential.
 
 One synthetic live extraction completed on 2026-10-16 at 20:38:50 UTC. The
@@ -82,7 +82,7 @@ OpenCode session recorded the `switchyard-news-extractor` agent with
 `openai/gpt-6.1-sol`, low reasoning and a normal `stop` finish. Mantik validated
 one claim against the exact 67-byte synthetic source span; offline inspection
 also passed. Private receipts and rollback evidence are retained under
-`~/.local/state/switchyard/deployments/mantik-openai-20261016T200314Z/` on Kvant.
+`~/.local/state/switchyard/deployments/mantik-openai-20261016T200314Z/` on the production server.
 
 The live result proves this connection can complete a checked synthetic
 extraction. It does not independently attest the provider's token ceiling,

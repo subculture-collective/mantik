@@ -91,16 +91,16 @@ after a $1.00 payout, with no inventory or maker reservation. Local and
 canonical calibration agree: one settled, none pending, Brier 0.6766 (the
 forecast gave the bracket 17.7%). A repeated settle, offline replay and SQL
 readback added no payout, settlement row or capture. Evidence is in
-`/home/onnwee/.local/state/mantik-epic56-settle-20261127/`. This is one
+`~/.local/state/mantik-epic56-settle-20261127/`. This is one
 diagnostic taker result, not a maker fill, accuracy measure or qualification.
 
 Retained root:
-`/home/onnwee/.local/state/mantik-epic51-56-20261116/weather-chi-nov17-v2/`.
+`~/.local/state/mantik-epic51-56-20261116/weather-chi-nov17-v2/`.
 Its immutable input pin is
 `05af8c573d3379e96ba390a54e21c2c427e3edd3bac0853dc3cd743a7e81a314`.
 
 ```sh
-root=/home/onnwee/.local/state/mantik-epic51-56-20261116/weather-chi-nov17-v2
+root=~/.local/state/mantik-epic51-56-20261116/weather-chi-nov17-v2
 mise exec -- go run ./scripts/kalshicheck -action show -root "$root" \
   -input-sha256 05af8c573d3379e96ba390a54e21c2c427e3edd3bac0853dc3cd743a7e81a314
 ```

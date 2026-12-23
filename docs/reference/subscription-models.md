@@ -19,7 +19,7 @@ a call limit rather than an estimate of money or tokens. Cancellation is
 bounded and kills the launched process group. A hard process exit leaves a
 start without a terminal record, consuming its reserved call allowance.
 
-On 2026-11-15 on Kvant, a real Codex subscription call completed with a tiny
+On 2026-11-15 on the production server, a real Codex subscription call completed with a tiny
 no-tool prompt. Claude's Max subscription authenticated, but refused the real
 prompt because its weekly limit was reached (reported reset November 20 at
 01:00 America/Chicago). The adapter recorded `rate_limited` and persisted its

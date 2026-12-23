@@ -11,7 +11,7 @@ All four flags are required to enable it:
   --daily-bars-start 2026-11-12
 ```
 
-These paths identify the private connected check on Kvant. Use a dedicated
+These paths identify the private connected check on the production server. Use a dedicated
 journal and a `stock-universe` JSON report from the target installation when
 configuring another instance. `DATABASE_URL` selects that instance's database.
 Credentials follow the existing mode-0600 key/secret or OAuth JSON contract.

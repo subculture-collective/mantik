@@ -177,12 +177,12 @@ func TestWebServicesReportAnUnreadableHost(t *testing.T) {
 
 func TestWebServiceLogReadsTheNewest200Lines(t *testing.T) {
 	h, run := newServicesHarness(t, map[string]string{
-		"journalctl --user --no-pager --lines=200 --output=short --unit mantik-supervisor.service": "Dec 12 10:00:00 kvant first\nDec 12 10:01:00 kvant second\n",
+		"journalctl --user --no-pager --lines=200 --output=short --unit mantik-supervisor.service": "Dec 12 10:00:00 host first\nDec 12 10:01:00 host second\n",
 		"docker logs --tail=200 --timestamps mantik-dev-postgres-1":                                "2026-12-12T10:00:00Z ready\n",
 	})
 	cookie := h.session()
 	for target, want := range map[string]string{
-		"/api/services/log?unit=mantik-supervisor.service": "Dec 12 10:01:00 kvant second,Dec 12 10:00:00 kvant first",
+		"/api/services/log?unit=mantik-supervisor.service": "Dec 12 10:01:00 host second,Dec 12 10:00:00 host first",
 		"/api/services/log?unit=mantik-dev-postgres-1":     "2026-12-12T10:00:00Z ready",
 	} {
 		w := h.do("GET", target, nil, map[string]string{"Cookie": cookie})

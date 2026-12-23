@@ -6,7 +6,7 @@ Kalshi books before forecasts. Do not increase capital, change a threshold or
 count a historical win as forward evidence.
 
 I reviewed GitHub main at `a8c2e5a7`. Counts below come from read-only
-queries on Kvant on December 14 around 07:30 UTC, local research notes and
+queries on the production server on December 14 around 07:30 UTC, local research notes and
 the user service journal. Trade and book comparisons stop at 07:30 UTC.
 The regression fixtures are synthetic. Nothing was submitted or deployed.
 

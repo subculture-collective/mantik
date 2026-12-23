@@ -9,7 +9,7 @@ market inputs use `prospective_market_unqualified` research provenance.
 ## Observed checkpoint, October 14, 2026
 
 The owner authorized reuse of the existing Augr Alpaca credential pair. Only that
-pair was read from its actual running NUC container and copied into a private
+pair was read from its actual running app-server container and copied into a private
 Mantik file. Augr's configured paper mode, PID, and image were checked before and
 after; its service and data were preserved. Mantik does not depend on Augr data,
 its database, its runtime, or automatic credential discovery.

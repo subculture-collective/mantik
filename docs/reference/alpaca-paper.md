@@ -118,7 +118,7 @@ positions, a capped strategy book, profitability or forward qualification.
 Provider contracts: [create order](https://docs.alpaca.markets/us/reference/postorder)
 and [lookup by client ID](https://docs.alpaca.markets/us/reference/getorderbyclientorderid).
 
-On 2026-11-15 on Kvant, the adapter used the existing paper OAuth profile to
+On 2026-11-15 on the production server, the adapter used the existing paper OAuth profile to
 place one SPY day buy limit for one share at $1, read back `accepted`, cancel
 that exact declared order, and recover it by the original client ID with
 status `canceled`. Its full-account position comparison returned zero
