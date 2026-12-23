@@ -47,14 +47,18 @@ type heldBid struct {
 	// Carried marks the last usable quote standing in for a fetch that
 	// returned none. It values the book only and never prices a sale.
 	Carried bool
+	// Judge is the last narrow quote within the plan's age limit, kept
+	// beside a quote too wide to judge the stop. It judges the stop only;
+	// a sale is still priced from a fresh quote.
+	Judge pr.Quote
 }
 
 // heldQuotes keeps each book's last usable held quote, so one failed or
 // empty fetch does not leave a holding unpriced and fail the whole pass.
 var heldQuotes = struct {
 	sync.Mutex
-	last map[string]heldBid
-}{last: map[string]heldBid{}}
+	last, narrow map[string]heldBid
+}{last: map[string]heldBid{}, narrow: map[string]heldBid{}}
 
 // mark is the price a book valuation may use for the holding.
 func (q heldBid) mark() string {
@@ -151,6 +155,11 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 		// A carried quote is not current, so it cannot price an exit.
 		bid, hasBid = pr.Quote{}, false
 	}
+	if doubtful && held.Judge.ID != "" {
+		// A recent narrow quote still judges the stop. A sale it calls for
+		// is priced from a fresh quote, never from this one.
+		bid, doubtful = held.Judge, false
+	}
 	if doubtful {
 		// Reconcile as if no bid had arrived. The holding stays reported as
 		// unprotected, which also pauses new entries, until a usable quote.
@@ -173,6 +182,11 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 		for _, q := range bids {
 			marks[q.Market.Instrument] = q.mark()
 		}
+	}
+	// Every screen shares one book sync, which needs a price for every
+	// holding. A holding without a current quote keeps its last retained mark.
+	if state, err := store.CappedBook(ctx, b.StockBookID); err == nil {
+		marks = bookMarks(state, marks)
 	}
 	_, syncErr := supervisor.Sync(ctx, position, marks)
 	history, err = store.ReviewPosition(ctx, position, 0, nil)
@@ -449,6 +463,22 @@ func retainedProtectionBid(h pr.History) (pr.Quote, bool) {
 	return pr.Quote{}, false
 }
 
+// bookMarks adds the book's last retained mark for each symbol the given
+// marks lack. It values the book only; the marks that arrived are kept, and
+// no retained mark is ever used to price a sale.
+func bookMarks(state account.CappedState, marks map[string]string) map[string]string {
+	out := maps.Clone(marks)
+	if out == nil {
+		out = map[string]string{}
+	}
+	for symbol, price := range account.RetainedMarks(state) {
+		if out[symbol] == "" {
+			out[symbol] = price
+		}
+	}
+	return out
+}
+
 func protectionMarks(position pr.Binding, bid pr.Quote, available bool) map[string]string {
 	if !available {
 		return nil
@@ -494,7 +524,7 @@ func screenBids(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBin
 				continue
 			}
 			id := workerplan.Hash([]any{q.Symbol, q.ObservedAt, q.BidCents, q.BidSize})
-			held := heldBid{pr.Quote{Market: p.Plan.Market, BidMicros: q.BidCents * 10000, Evidence: pr.Evidence{ID: id, ObservedAt: q.ObservedAt, AvailableAt: q.ReceivedAt}}, q.AskCents * 10000, 0, false}
+			held := heldBid{pr.Quote{Market: p.Plan.Market, BidMicros: q.BidCents * 10000, Evidence: pr.Evidence{ID: id, ObservedAt: q.ObservedAt, AvailableAt: q.ReceivedAt}}, q.AskCents * 10000, 0, false, pr.Quote{}}
 			if held.doubtful(p) {
 				held.MarkMicros = max(held.BidMicros, p.Plan.StopMicros)
 			}
@@ -508,6 +538,12 @@ func screenBids(ctx context.Context, store PortfolioRuntimeStore, b PortfolioBin
 		key := b.StockBookID + "\x00" + symbol
 		if q, ok := bids[symbol]; ok {
 			heldQuotes.last[key] = q
+			if !q.doubtful(p) {
+				heldQuotes.narrow[key] = q
+			} else if n, ok := heldQuotes.narrow[key]; ok && n.Market == p.Plan.Market && !n.ObservedAt.After(at) && at.Sub(n.ObservedAt) <= p.Plan.MaxQuoteAge {
+				q.Judge = n.Quote
+				bids[symbol] = q
+			}
 			continue
 		}
 		// Only a quote still within the plan's own age limit stands in.

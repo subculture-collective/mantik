@@ -338,6 +338,16 @@ func TestPortfolioScreenPaperLifecycle(t *testing.T) {
 				t.Fatal("empty fetch left the holding unpriced", carried)
 			}
 			src.quote.BidCents = 1965
+			// A wide quote after a narrow one carries the narrow one to
+			// judge the stop.
+			narrowAsk := src.quote.AskCents
+			src.quote.AskCents = src.quote.BidCents + 1
+			narrow := screenBids(ctx, store, b, positions, src, fixture.Now)["TEST"]
+			src.quote.BidCents, src.quote.AskCents = binding.Plan.StopMicros/20_000, binding.Decision.Quote.AskMicros/10_000
+			if wide := screenBids(ctx, store, b, positions, src, fixture.Now)["TEST"]; !wide.doubtful(binding) || wide.Judge != narrow.Quote {
+				t.Fatal("wide quote lost the recent narrow one", wide, narrow)
+			}
+			src.quote.BidCents, src.quote.AskCents = 1965, narrowAsk
 			if stressed {
 				filled.Store(true)
 				holdingKeepsReviews(t, fixture, store, w, src, binding)
@@ -413,10 +423,11 @@ func screenStopNeedsNarrowQuote(t *testing.T, f *stockFixture, store screenBookS
 	t.Helper()
 	ctx, start := t.Context(), f.now
 	stop, entry := b.Plan.StopMicros, b.Decision.Quote.AskMicros
+	var judge pr.Quote
 	step := func(after time.Duration, bid, ask int64) (pr.Position, error) {
 		t.Helper()
 		f.now = start.Add(after)
-		q := heldBid{pr.Quote{Market: b.Plan.Market, BidMicros: bid, Evidence: pr.Evidence{ID: fmt.Sprint("held-", after), ObservedAt: f.now, AvailableAt: f.now}}, ask, 0, false}
+		q := heldBid{pr.Quote{Market: b.Plan.Market, BidMicros: bid, Evidence: pr.Evidence{ID: fmt.Sprint("held-", after), ObservedAt: f.now, AvailableAt: f.now}}, ask, 0, false, judge}
 		err := protectBoundStock(ctx, store, f.Binding, f.Trader, f.Now, b, true, map[string]heldBid{b.Plan.Market.Instrument: q}, nil)
 		h, readErr := store.ReviewPosition(ctx, b, 0, nil)
 		if readErr != nil {
@@ -428,6 +439,13 @@ func screenStopNeedsNarrowQuote(t *testing.T, f *stockFixture, store screenBookS
 	if pos, err := step(2*time.Second, entry-10_000, entry); err != nil || pos.Open() != b.StockNanos {
 		t.Fatal("entry fill not reconciled", pos, err)
 	}
+	// A recent narrow quote judges the stop while the current one is too
+	// wide, so the pass succeeds and nothing is sold.
+	judge = pr.Quote{Market: b.Plan.Market, BidMicros: entry - 10_000, Evidence: pr.Evidence{ID: "held-2s", ObservedAt: start.Add(2 * time.Second), AvailableAt: start.Add(2 * time.Second)}}
+	if pos, err := step(2500*time.Millisecond, stop/2, stop+entry); err != nil || pos.Triggered != "" || pos.PendingExit != 0 {
+		t.Fatal("wide quote failed the pass despite a recent narrow one", pos, err)
+	}
+	judge = pr.Quote{}
 	for i, bid := range []int64{stop / 2, stop, weakenedMicros(b)} {
 		pos, err := step(time.Duration(3+i)*time.Second, bid, bid*2+entry)
 		if !errors.Is(err, errDoubtfulBid) || pos.Triggered != "" || pos.PendingExit != 0 {
@@ -456,7 +474,7 @@ func TestDoubtfulBid(t *testing.T) {
 		{80_000_000, 97_000_000, false},   // both sides fell through the stop
 		{120_000_000, 140_000_000, false}, // wide above the target
 	} {
-		q := heldBid{pr.Quote{BidMicros: c.bid}, c.ask, 0, false}
+		q := heldBid{pr.Quote{BidMicros: c.bid}, c.ask, 0, false, pr.Quote{}}
 		if q.doubtful(b) != c.want {
 			t.Error(c)
 		}
@@ -532,7 +550,7 @@ func holdingKeepsReviews(t *testing.T, f *stockFixture, store screenBookStore, w
 		}
 	}
 	quote(2*time.Second, entry-10_000, entry)
-	held := map[string]heldBid{p.Plan.Market.Instrument: {pr.Quote{Market: p.Plan.Market, BidMicros: entry - 10_000, Evidence: pr.Evidence{ID: "held", ObservedAt: f.now, AvailableAt: f.now}}, entry, 0, false}}
+	held := map[string]heldBid{p.Plan.Market.Instrument: {pr.Quote{Market: p.Plan.Market, BidMicros: entry - 10_000, Evidence: pr.Evidence{ID: "held", ObservedAt: f.now, AvailableAt: f.now}}, entry, 0, false, pr.Quote{}}}
 	if err := protectBoundStock(ctx, store, b, f.Trader, f.Now, p, true, held, nil); err != nil {
 		t.Fatal(err)
 	}
