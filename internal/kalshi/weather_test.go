@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,6 +159,50 @@ func TestWeatherPredictionRetainsInputsBeforeReturning(t *testing.T) {
 	s.err = errors.New("durability failure")
 	if _, err = c.PredictWeather(context.Background(), s, ticker); !errors.Is(err, s.err) {
 		t.Fatal("prediction escaped failed storage", err)
+	}
+}
+
+func TestWeatherPredictionFallsBackToRecentStationReading(t *testing.T) {
+	obs := func(at time.Time, celsius any) map[string]any {
+		return map[string]any{"properties": map[string]any{"station": "https://api.weather.gov/stations/KMDW", "timestamp": at.Format(time.RFC3339), "temperature": map[string]any{"value": celsius, "unitCode": "wmoUnit:degC"}}}
+	}
+	now := time.Now().UTC()
+	tests := []struct {
+		name     string
+		list     []any
+		stationF float64
+		ok       bool
+	}{
+		// NOAA's latest reading has no temperature yet; the list holds it
+		// unchecked, then the two readings before it.
+		{"newest usable reading", []any{obs(now.Add(-10*time.Minute), nil), obs(now.Add(-40*time.Minute), 25), obs(now.Add(-100*time.Minute), 10)}, 77, true},
+		{"only stale readings", []any{obs(now.Add(-10*time.Minute), nil), obs(now.Add(-3*time.Hour), 25)}, 0, false},
+		{"future reading", []any{obs(now.Add(time.Hour), 25)}, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, f, ticker, _ := weatherFixture(t)
+			f["/stations/KMDW/observations/latest"] = obs(now.Add(-10*time.Minute), nil)
+			f["/stations/KMDW/observations"] = map[string]any{"features": tt.list}
+			s := &weatherTestStore{}
+			got, err := c.PredictWeather(context.Background(), s, ticker)
+			if !tt.ok {
+				if err == nil || len(s.predictions) != 0 {
+					t.Fatal("unusable fallback produced a prediction", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var p WeatherPrediction
+			if err = json.Unmarshal(got.Payload, &p); err != nil {
+				t.Fatal(err)
+			}
+			if p.StationF != tt.stationF || len(p.Evidence) != 7 || !slices.ContainsFunc(p.Evidence, func(e WeatherEvidence) bool { return strings.HasSuffix(e.URL, "/observations?limit=6") }) {
+				t.Fatal(p.StationF, len(p.Evidence))
+			}
+		})
 	}
 }
 
