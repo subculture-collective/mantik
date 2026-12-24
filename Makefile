@@ -130,6 +130,7 @@ release-preflight-check: ## Check source/image preflight guards without starting
 install-check: ## Check the one-command installer contract without installing anything
 	python3 -m unittest discover -s scripts -p 'test_install.py'
 	python3 -m unittest discover -s scripts -p 'test_update.py'
+	python3 -m unittest discover -s scripts -p 'test_cleanup.py'
 	python3 -m unittest discover -s scripts -p 'test_release_workflow.py'
 	python3 -m unittest discover -s scripts -p 'test_web_build.py'
 
