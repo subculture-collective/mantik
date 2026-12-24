@@ -102,7 +102,8 @@ jobs:
 
   integration_storage_a:
     timeout-minutes: 60
-    runs-on: ubuntu-latest
+    # Kvant or Kuznya. On Buran this shard never finishes within its 30 minutes.
+    runs-on: [ubuntu-latest, kvant]
     steps:
       - uses: actions/checkout@v4
       - name: Remove stale test containers
