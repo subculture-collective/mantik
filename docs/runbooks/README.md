@@ -11,5 +11,6 @@
 - [Qualification collector](qual-collector.md): the services behind a trading
   window (#168)
 - [Nightly backup](backup.md) of the database and private files
+- [Daily cleanup](cleanup.md) of raw provider responses
 - [Web app on the tailnet](web-app.md): `mantik web` as a user service,
   published with `tailscale serve`

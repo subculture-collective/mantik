@@ -1,0 +1,12 @@
+[Unit]
+Description=Mantik daily cleanup: pack raw provider responses and drop old ones
+After=mantik-backup.service
+
+[Service]
+Type=oneshot
+# Owner-edited settings: see docs/runbooks/cleanup.md.
+EnvironmentFile=%h/.config/mantik/cleanup.env
+ExecStart=%h/.local/share/mantik/cleanup.sh
+TimeoutStartSec=6h
+Nice=10
+IOSchedulingClass=idle
