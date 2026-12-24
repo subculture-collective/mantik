@@ -102,7 +102,7 @@ jobs:
 
   integration_storage_a:
     timeout-minutes: 60
-    # Kvant or Kuznya. On Buran this shard never finishes within its 30 minutes.
+    # Kvant or Kuznya. Buran takes too long for this shard.
     runs-on: [ubuntu-latest, kvant]
     steps:
       - uses: actions/checkout@v4

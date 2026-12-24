@@ -254,7 +254,7 @@ def main(argv=None):
         # instead of mounting a host path: Gitea job paths may not exist on the
         # Docker daemon host. No ports, shared volumes, or existing DB are used.
         # Each test binary/group runs sequentially against this owned database.
-        # Splitting complete top-level cases bounds each 30-minute suite alarm;
+        # Splitting complete top-level cases bounds each 50-minute suite alarm;
         # individual request/transaction deadlines and race checks are unchanged.
         run("docker", "create", "--name", runner, *label_args(), "--network", "container:" + name,
             "-w", "/src", "-e", "MANTIK_TEST_DATABASE_URL=" +

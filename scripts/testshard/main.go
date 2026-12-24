@@ -197,7 +197,7 @@ func run(ctx context.Context, o options, stdout, stderr io.Writer) error {
 				escaped[i] = regexp.QuoteMeta(name)
 			}
 			pattern := "^(" + strings.Join(escaped, "|") + ")$"
-			if err := execute(ctx, plan.dir, stdout, stderr, plan.binary, "-test.run="+pattern, "-test.count=1", "-test.timeout=30m", "-test.v=true"); err != nil {
+			if err := execute(ctx, plan.dir, stdout, stderr, plan.binary, "-test.run="+pattern, "-test.count=1", "-test.timeout=50m", "-test.v=true"); err != nil {
 				return err
 			}
 		}
