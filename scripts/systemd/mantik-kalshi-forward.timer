@@ -1,0 +1,11 @@
+[Unit]
+Description=Forecast Kalshi poll and news markets once a day, for scoring only
+
+[Timer]
+# The daily approval market settles at 13:00 New York time.
+OnCalendar=*-*-* 14:30:00 America/New_York
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
