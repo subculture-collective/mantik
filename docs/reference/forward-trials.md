@@ -524,13 +524,15 @@ and skips, with the reason:
   Until then the recipe could not place a quote, so a trial would spend its
   window idle and still count towards `K`. The check reads the same
   retained forecasts and results as `GET /v1/kalshi/calibration`;
+- a weather recipe until its forecast model has
+  [beaten the market's price](kalshi-paper-check.md#beating-the-market);
 - any recipe once 8 Kalshi trials are running. A trial runs until its
   outcome deadline;
 - any recipe when the book's unallocated balance is below $1,000.
 
 A recipe the history check cannot run (the weather maker, which needs past
 forecasts) is admitted on its declaration alone once its calibration is
-ready. The limits are the owner's
+ready and its forecast has beaten the market's price. The limits are the owner's
 decision of 2026-12-13: a $10,000 book, $1,000 a trial, at most 8 at once.
 
 For each admitted recipe, admission records the declaration and then opens
@@ -628,7 +630,8 @@ t (0). The outcome records the events, mean, standard deviation, t, critical
 t, level, the programme's trial IDs, drawdown, net result and fees, cycled
 sessions and every event's return.
 
-Brier scores are diagnostics and decide nothing: the market's implied YES
+The trial's own Brier scores are diagnostics and decide nothing in the
+assessment: the market's implied YES
 probability at the sleeve's first fill in each settled market, and, where
 the fill came from an intent with a calibrated forecast (the weather maker),
 the sleeve's own forecast beside the market's score on the same markets.

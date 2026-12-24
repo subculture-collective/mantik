@@ -39,8 +39,11 @@ by label.
 
 The only accepted policy is `prospective-kalshi-event-v1`, the owner's
 decision of 2026-12-13: at least 60 settled events with a fill, a 126-session
-window, drawdown within 30%, and `K` shared with stock trials. Brier scores
-against the market's implied probability are diagnostics. A recipe may be
+window, drawdown within 30%, and `K` shared with stock trials. In the
+assessment, Brier scores against the market's implied probability are
+diagnostics. Before that, a recipe that quotes from a forecast may trade only
+while the forecast has
+[beaten the market's price](kalshi-paper-check.md#beating-the-market). A recipe may be
 stricter (more events, a shorter window, a smaller drawdown) but not weaker.
 
 ## Snapshot and decisions

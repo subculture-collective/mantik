@@ -46,6 +46,9 @@ const (
 	// ReasonKalshiUncalibrated skips a recipe that quotes only from a
 	// calibrated forecast until it could quote (#423).
 	ReasonKalshiUncalibrated = "its forecast model has too few settled markets in any calibration bucket it may quote in"
+	// ReasonKalshiMarketBetter skips a recipe that quotes from a forecast the
+	// market's price still beats.
+	ReasonKalshiMarketBetter = "its forecast model has not beaten the market's price over enough settled days"
 	ReasonKalshiAdmitted     = "admitted on its declaration"
 	ReasonKalshiHistoryOK    = "admitted: its latest history check passed the filter"
 )

@@ -25,6 +25,7 @@ const (
 // paper book it writes.
 type KalshiCycleStore interface {
 	kalshi.CycleStore
+	kalshi.PairedHistory
 	kalshi.PaperBookStore
 	KalshiOversightStore
 }
@@ -60,7 +61,8 @@ func NewKalshiCycleWorker(book string, interval time.Duration, recipes *kalshi.R
 }
 
 // Cycle loads the paper book, oversees its trials and promoted sleeves
-// (OverseeKalshiBook), runs one cycle at now under the resulting controls
+// (OverseeKalshiBook), stops sleeves whose forecast has not beaten the market
+// (gateKalshiForecasts), runs one cycle at now under the resulting controls
 // and saves it at the version it read. When another writer saved first, it
 // reloads and runs once more. A cycle that failed in one sleeve still saves
 // what the others did. Once the book is saved, the New York date is marked
@@ -78,6 +80,7 @@ func (w *KalshiCycleWorker) Cycle(ctx context.Context, store KalshiCycleStore, n
 		for _, id := range oversight.Promoted {
 			slog.Info("Kalshi trial promoted", "book", w.book, "sleeve", id)
 		}
+		gateErr := gateKalshiForecasts(ctx, store, w.options.Recipes, book, oversight.Controls, now)
 		options := w.options
 		options.Controls = oversight.Controls
 		report, runErr := kalshi.RunCycle(ctx, store, book, options, now)
@@ -88,7 +91,7 @@ func (w *KalshiCycleWorker) Cycle(ctx context.Context, store KalshiCycleStore, n
 		if err == nil {
 			err = store.MarkKalshiCycleDay(ctx, w.book, NewYorkDay(now), now)
 		}
-		return report, errors.Join(overseeErr, runErr, err)
+		return report, errors.Join(overseeErr, gateErr, runErr, err)
 	}
 }
 

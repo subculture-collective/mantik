@@ -74,24 +74,74 @@ func (w weatherHistory) KalshiWeatherSettlements(context.Context, time.Time) ([]
 	return w.settlements, nil
 }
 
+// pairedWeather is weatherHistory with the rest of the record admission
+// compares forecasts with the market on.
+type pairedWeather struct{ weatherHistory }
+
+func (pairedWeather) KalshiClaimsPredictions(context.Context, time.Time) ([]storage.KalshiClaimsPrediction, error) {
+	return nil, nil
+}
+
+func (pairedWeather) KalshiMarketsAsOf(context.Context, time.Time) ([]storage.KalshiMarket, error) {
+	return nil, nil
+}
+
+func (pairedWeather) KalshiResultAsOf(context.Context, string, time.Time) (storage.KalshiResult, bool, error) {
+	return storage.KalshiResult{}, false, nil
+}
+
+// priced gives every forecast a fresh market midpoint: 30 cents where YES
+// happened and 70 cents where it did not when the market was wrong, and the
+// reverse when it was right.
+func (w weatherHistory) priced(marketWrong bool) weatherHistory {
+	for i := range w.predictions {
+		bid := int64(690000)
+		if w.settlements[i].Yes == marketWrong {
+			bid = 290000
+		}
+		w.predictions[i].Benchmark = &storage.KalshiBenchmark{Status: "fresh", ObservedAt: w.predictions[i].AsOf, BidMicros: bid, AskMicros: bid + 20000, MidpointMicros: float64(bid + 10000)}
+	}
+	return w
+}
+
 // settledWeather is n settled forecasts of the baseline model at probability p.
 func settledWeather(n int, p float64) weatherHistory {
 	var w weatherHistory
 	base := time.Date(2020, 1, 1, 15, 0, 0, 0, time.UTC)
 	for i := range n {
 		at := base.Add(time.Duration(i) * 24 * time.Hour)
-		ticker := "KXHIGHCHI-T" + strconv.Itoa(i)
+		ticker := "KXHIGHCHI-DAY" + strconv.Itoa(i) + "-T50"
 		w.predictions = append(w.predictions, storage.KalshiWeatherPrediction{ID: "p" + strconv.Itoa(i), MarketTicker: ticker, ModelVersion: kalshi.WeatherModelVersion, AsOf: at, RecordedAt: at, CloseTime: at.Add(time.Hour), Probability: p})
 		w.settlements = append(w.settlements, storage.KalshiWeatherSettlement{MarketTicker: ticker, Yes: i%2 == 0, SettledAt: at.Add(2 * time.Hour), ObservedAt: at.Add(3 * time.Hour)})
 	}
 	return w
 }
 
-// calibratedWeather has 20 settled forecasts in the 50-60% bucket, enough
-// for both weather recipes to quote.
-func calibratedWeather(t *testing.T) weatherHistory {
+// calibratedWeather has 20 settled forecasts in the 50-60% bucket that were
+// closer than the market's price, enough for both weather recipes to quote.
+func calibratedWeather(t *testing.T) pairedWeather {
 	t.Helper()
-	return settledWeather(20, .55)
+	return pairedWeather{settledWeather(20, .55).priced(true)}
+}
+
+func TestAdmitKalshiForwardTrialsWaitsForTheForecastToBeatTheMarket(t *testing.T) {
+	ctx := context.Background()
+	m, registry := kalshiTrialStore(t, 10000)
+	for name, history := range map[string]weatherHistory{
+		"market closer": settledWeather(40, .55).priced(false),
+		"no prices":     settledWeather(40, .55),
+	} {
+		run, err := AdmitKalshiForwardTrials(ctx, m, pairedWeather{history}, "kalshi-book", registry, nil)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if d := decisionFor(t, run, "kalshi-weather-maker-v1"); d.Status != forwardtrial.Skipped || d.Reason != forwardtrial.ReasonKalshiMarketBetter {
+			t.Fatal(name, d)
+		}
+	}
+	if trials, _ := m.KalshiForwardTrials(ctx); len(trials) != 0 {
+		t.Fatal("a forecast worse than the market was trialled", trials)
+	}
 }
 
 func TestAdmitKalshiForwardTrialsWaitsForCalibration(t *testing.T) {
@@ -108,7 +158,7 @@ func TestAdmitKalshiForwardTrialsWaitsForCalibration(t *testing.T) {
 	}
 	short.predictions = append(short.predictions, low.predictions...)
 	short.settlements = append(short.settlements, low.settlements...)
-	run, err := AdmitKalshiForwardTrials(ctx, m, short, "kalshi-book", registry, nil)
+	run, err := AdmitKalshiForwardTrials(ctx, m, pairedWeather{short}, "kalshi-book", registry, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

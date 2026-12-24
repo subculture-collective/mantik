@@ -127,14 +127,18 @@ is absent. A void general result remains unscored.
 
 `Matched` out of `Predictions` gives coverage. `Missing` counts the first
 exclusion per ticker. Check unresolved results, voids, settlement clocks
-and event identities before inspecting price gaps. Within each event,
+and event identities before inspecting price gaps. A weather market that
+is not collected takes its event from its ticker. Within each event,
 average the squared errors on the same matched thresholds for both
 forecasts. Then average event means equally within each model version.
 `Events` counts distinct event IDs. Weather stations on the same date
 can still be correlated.
 
 `Difference` subtracts market Brier from model Brier. Null means no
-pairs. A negative value alone gives no trading authority. The revised
+pairs. A negative value alone gives no trading authority. `Days` counts
+the UTC dates the scored markets closed on. `DailyT` is the t of the same
+difference averaged by day, each day weighted equally. It is null with
+fewer than two days or no spread between them. The revised
 DOL replay has no simultaneous exchange quote and is never pooled here.
 
 A read-only cross-check at 2026-12-14 07:30 UTC found 12 weather v1,
@@ -142,3 +146,28 @@ A read-only cross-check at 2026-12-14 07:30 UTC found 12 weather v1,
 All 155 therefore belong in pending, with zero paired events and null
 scores. Eleven claims tickers had some prior book and no weather ticker
 did. A prior book alone does not establish freshness or two-sided depth.
+
+### Beating the market
+
+A strategy may quote from a forecast model only while the model has beaten
+the market's price (owner decision, 2026-12-23). That needs at least 20
+scored days and a `DailyT` of -1.73 or lower, the one-sided 5% level at 20
+days. Days count, not events, because every city shares one day's weather.
+A model with no comparison has not beaten the market.
+
+- [Trial admission](forward-trials.md#kalshi-trials) skips the recipe until
+  then, so its window does not open.
+- The [cycle](kalshi-book.md#the-cycle) checks again each time it runs. It
+  stops every rehearsal, trial and promoted sleeve whose model does not pass
+  with `forecast_not_beating_market`, and withdraws what rests. What the
+  sleeve holds still settles. The sleeve quotes again once the model passes.
+  If the comparison cannot be read, the sleeve stops and the cycle reports
+  the error.
+
+This is a filter, not proof of an edge. It is checked again and again, so a
+model no better than the market can pass by luck, and a better forecast can
+still lose to fees and poor fills. The forward trial decides that.
+
+On 2026-12-23 neither daily high model passed. For Chicago and New York the
+model scored 0.158 and the market 0.067 over 12 events. For the 22 other
+cities an offline check gave 0.167 against 0.118 over 132 events.
