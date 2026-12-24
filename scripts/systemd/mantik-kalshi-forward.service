@@ -1,0 +1,14 @@
+[Unit]
+Description=Mantik Kalshi poll and news forecasts, scored without trading (one run a day)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# The news forecasts use the signed-in claude CLI. Install the script first:
+# see research/kalshiforward/README.md.
+Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+TimeoutStartSec=3h
+Nice=10
+ExecStart=/usr/bin/python3 -I %h/.local/share/mantik/kalshi-forward.py run --dir %h/.local/state/mantik-research/kalshi-forward

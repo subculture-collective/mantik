@@ -7,7 +7,7 @@ SHELL := /usr/bin/env bash
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*##"; printf "Commands:\n"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-verify: fmt-check lint test web-types-check web build compose-config open-pilot-check pilot-check backtesting-contract-check recovery-contract-check release-preflight-check rehearsal-check model-outage-check spy-check-contract-check install-check ## Run all checks
+verify: fmt-check lint test web-types-check web build compose-config open-pilot-check pilot-check backtesting-contract-check kalshi-forward-check recovery-contract-check release-preflight-check rehearsal-check model-outage-check spy-check-contract-check install-check ## Run all checks
 
 fmt: ## Format Go files
 	@find cmd internal migrations research/options scripts/testshard scripts/spycheck scripts/gatecheck scripts/capitalcheck scripts/kalshicheck scripts/webtypes -name '*.go' -print0 | xargs -0 -r gofmt -w
@@ -113,6 +113,10 @@ pilot-check: ## Check pilot resource and evidence guards without starting Docker
 .PHONY: backtesting-contract-check
 backtesting-contract-check: ## Check external fixture transport/comparison rules without installing libraries
 	python3 -m unittest discover -s research/backtesting -p 'test_adapter.py'
+
+.PHONY: kalshi-forward-check
+kalshi-forward-check: ## Check the forward scoring of poll and news forecasts without network access
+	python3 -m unittest discover -s research/kalshiforward -p 'test_forward.py'
 
 .PHONY: recovery-contract-check
 recovery-contract-check: ## Check restored-owner proof, target guards and recovery drill helpers without Docker or a broker

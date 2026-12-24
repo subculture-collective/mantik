@@ -35,6 +35,9 @@ source inspection do not establish reproduction or performance.
 - [Pre-2016 daily history source](pre-2016-daily-history-source.md) — #159
   chooses Tiingo's free tier; source checks, known issues and a proposed
   publication rule.
+- [Kalshi poll and news forecasts](../../research/kalshiforward/README.md) —
+  scored forward against the market's price, without trading; rules fixed
+  2026-12-23.
 - [Kalshi economic-release source](kalshi-economic-source.md) — #400 recommends weekly
   jobless claims; waiting on the owner.
 - [Non-price data source](non-price-data-source.md) — #195 recommends the
