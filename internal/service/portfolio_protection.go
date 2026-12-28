@@ -148,6 +148,11 @@ func protectBoundStock(ctx context.Context, store PortfolioRuntimeStore, b Portf
 	if screen && pos.Open() == 0 && pos.Entered == position.StockNanos {
 		return nil
 	}
+	if pos.Open() == 0 && pos.Entered == 0 {
+		if none, err := supervisor.unclaimed(ctx, position); err != nil || none {
+			return err
+		}
+	}
 	held, hasBid := bids[position.Plan.Market.Instrument]
 	bid := held.Quote
 	doubtful := screen && hasBid && !held.Carried && held.doubtful(position) && !exitDue(position, pos, at)

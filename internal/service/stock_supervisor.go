@@ -283,6 +283,37 @@ func (s StockSupervisor) Sync(ctx context.Context, b pr.Binding, marks map[strin
 	return next, err
 }
 
+// unclaimed reports a bound entry that never claimed funds. Route binds
+// before it claims, so a claim that fails leaves a binding that never
+// reached the broker and holds nothing to protect. A claim or a book
+// reservation for the entry means it did go further, and is not unclaimed.
+func (s StockSupervisor) unclaimed(ctx context.Context, b pr.Binding) (bool, error) {
+	if !s.bound() {
+		return false, errStockEntry
+	}
+	cfg := s.Binding
+	hash, err := strategygate.Hash(cfg)
+	if err != nil {
+		return false, err
+	}
+	rows, err := s.Store.PortfolioReservations(ctx, cfg.Budget.ID, b.Book, cfg.KalshiBookID, nil)
+	if err != nil {
+		return false, err
+	}
+	j, err := portfolio.ReplayReservations(cfg.Budget.ID, cfg.PolicyVersion, hash, rows)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := j.ByOpportunity[b.ID()]; ok {
+		return false, nil
+	}
+	state, err := s.Store.CappedBook(ctx, b.Book)
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(state.Events, func(c account.BookCommand) bool { return c.Order != nil && c.Order.ID == b.EntryID() }), nil
+}
+
 func (s StockSupervisor) stockOwner(ctx context.Context, b pr.Binding) (pr.History, account.CappedState, error) {
 	var empty pr.History
 	if !s.bound() {
